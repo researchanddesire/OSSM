@@ -122,7 +122,7 @@ hardware accepts its first frame. A change to the acceleration cap discards the
 prepared prefix. An explicit Stop brakes like zero Speed, then ends. A second
 Stop, guard trips and loss of ownership revoke playback immediately.
 Serial motion continues to submit one acknowledged 20 ms target at a time.
-Play reports busy when the planner or its workspace cannot be allocated.
+Play reports busy when the planner or its workspace cannot be allocated. If the planner worker's task stack does not fit in internal RAM at once, Play retries for about one second before it returns `resource_exhausted`. While a drawn pattern plays, the background pairing-status check of an unpaired OSSM waits and runs after Stop, so its TLS handshake takes neither the worker's RAM nor time on the planner's core.
 
 After Stop, `patternplanner` reports
 `RAD_PATTERN_PLANNER prepared discarded emptyTurns maxPrepared plannerStackFreeBytes`.

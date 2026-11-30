@@ -2,6 +2,7 @@
 #include "OneButton.h"
 #include "components/HeaderBar.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "ossm/Events.h"
 #include "ossm/menu/menu.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -57,7 +58,9 @@ void __attribute__((weak)) setup() {
     initBoard();
     radHilStart();
 
-    ESP_LOGD("MAIN", "Starting OSSM");
+    // Why the previous run ended (panic, task watchdog, brownout, ...), so an
+    // unexpected restart leaves a cause in the USB log. See esp_reset_reason_t.
+    ESP_LOGW("MAIN", "Starting OSSM; reset reason %d", static_cast<int>(esp_reset_reason()));
 
     // Display
     initDisplay();

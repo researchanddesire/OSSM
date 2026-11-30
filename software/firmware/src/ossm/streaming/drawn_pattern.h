@@ -48,6 +48,9 @@ void requestDrawnPatternStop();
 // Controller loss: ends a remote loop at once and resets the BLE Speed to 0.
 void cancelRemoteDrawnPattern();
 bool drawnPatternActive();
+// Never blocks (for timer callbacks): true while a pattern plays or while the
+// controller is busy, for example starting a pattern's planner worker.
+bool drawnPatternBusy();
 // Accepted rate goals on the monotonic device clock. The eight newest
 // records survive Stop. Sequence zero reads the newest record.
 struct PatternRateStamp {

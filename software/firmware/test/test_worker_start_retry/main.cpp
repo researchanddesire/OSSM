@@ -74,6 +74,15 @@ void test_foreground_tls_job_defers_the_allocation() {
 void test_paired_device_needs_no_worker() {
     TEST_ASSERT_TRUE(decide(true, false) == Decision::NotNeeded);
     TEST_ASSERT_TRUE(decide(true, true) == Decision::NotNeeded);
+    TEST_ASSERT_TRUE(decide(true, false, true) == Decision::NotNeeded);
+}
+
+void test_drawn_pattern_playback_defers_the_allocation() {
+    // A playing drawn pattern owns the radio core's planner and its worker
+    // stack; the background TLS round waits until it ends.
+    TEST_ASSERT_TRUE(decide(false, false, true) == Decision::Defer);
+    TEST_ASSERT_TRUE(decide(false, true, true) == Decision::Defer);
+    TEST_ASSERT_TRUE(decide(false, false, false) == Decision::Create);
 }
 
 void test_retry_delay_doubles_from_the_initial_delay() {
@@ -168,6 +177,7 @@ int main(int, char **) {
     RUN_TEST(test_unpaired_worker_is_created_when_no_foreground_tls_job_runs);
     RUN_TEST(test_foreground_tls_job_defers_the_allocation);
     RUN_TEST(test_paired_device_needs_no_worker);
+    RUN_TEST(test_drawn_pattern_playback_defers_the_allocation);
     RUN_TEST(test_retry_delay_doubles_from_the_initial_delay);
     RUN_TEST(test_retry_delay_is_capped_and_never_overflows);
     RUN_TEST(test_retry_delay_edge_inputs);

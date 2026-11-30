@@ -131,11 +131,21 @@ public:
 
     bool hasQueueStorage() const { return rows_.hasStorage(); }
 
+    // A Play is refused only if the worker's stack cannot be had within about
+    // three seconds (a TLS handshake's length). Internal RAM is briefly short while a background TLS round or
+    // the previous pattern's worker is still being released.
+    static constexpr unsigned startAttempts = 60, startRetryMs = 50;
+
     bool start() {
         if (!hasQueueStorage()) return false;
 #ifdef ARDUINO
         ++references_;
-        if (xTaskCreatePinnedToCore(workerMain, "drawnPlan", stackBytes, this, 8, &worker_, 0) != pdPASS) {
+        bool created = false;
+        for (unsigned attempt = 0; attempt < startAttempts && !created; ++attempt) {
+            if (attempt) vTaskDelay(pdMS_TO_TICKS(startRetryMs));
+            created = xTaskCreatePinnedToCore(workerMain, "drawnPlan", stackBytes, this, 8, &worker_, 0) == pdPASS;
+        }
+        if (!created) {
             --references_;
             return false;
         }

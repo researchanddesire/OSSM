@@ -16,13 +16,17 @@ namespace worker_start_retry {
 
 enum class Decision : uint8_t {
     Create,     // try to create the worker now
-    Defer,      // a foreground TLS job is using the heap: wait, allocate nothing
+    Defer,      // the heap or the radio core is busy: wait, allocate nothing
     NotNeeded,  // the worker's answer is already known (paired another way)
 };
 
-inline Decision decide(bool answerKnown, bool foregroundTlsActive) {
+// A drawn pattern plays from a timed pulse planner on the radio core and
+// allocates its own worker when Play is accepted. A background TLS round
+// (15 KB stack plus handshake buffers, Wi-Fi bursts at high priority) can then
+// starve both, so it waits until the pattern ends.
+inline Decision decide(bool answerKnown, bool foregroundTlsActive, bool drawnPatternPlaying = false) {
     if (answerKnown) return Decision::NotNeeded;
-    if (foregroundTlsActive) return Decision::Defer;
+    if (foregroundTlsActive || drawnPatternPlaying) return Decision::Defer;
     return Decision::Create;
 }
 

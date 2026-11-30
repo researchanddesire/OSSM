@@ -940,6 +940,10 @@ bool drawnPatternActive() {
     std::lock_guard<std::mutex> guard(lock);
     return stage != Stage::Idle;
 }
+bool drawnPatternBusy() {
+    std::unique_lock<std::mutex> guard(lock, std::try_to_lock);
+    return !guard.owns_lock() || stage != Stage::Idle;
+}
 bool drawnPatternRateStamp(uint32_t sequence, PatternRateStamp &out) {
     std::lock_guard<std::mutex> guard(lock);
     if (sequence==0) sequence=rateSequence;
