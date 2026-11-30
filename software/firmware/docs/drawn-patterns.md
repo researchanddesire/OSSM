@@ -1,8 +1,8 @@
 # Drawn patterns
 
-Draw one cycle in the Dashboard, preview it with the Speed control and save it to your library. Connect to a nearby OSSM, choose Prepare and follow its homing prompts. Press Play. On the classic OSSM the wired knob sets Speed. At zero, the pattern holds its place. Raising Speed resumes the same path. Stop ends playback. Choose a Depth and Stroke that leave at least one native step of travel before pressing Play. You may adjust a valid window while the pattern is still waiting at zero Speed before its first move. Once Speed is positive or the pattern has entered its path, changing either travel endpoint ends playback and requires a new Play. Setting the window to zero also ends an armed session.
+Draw one cycle in the Dashboard, preview it with the Speed control and save it to your library. Connect to a nearby OSSM, choose Prepare and follow its homing prompts. Press Play. On the classic OSSM the wired knob sets Speed. At zero, the pattern holds its place. Raising Speed resumes the same path. Stop brakes along the same path as zero Speed, then ends playback. Choose a Depth and Stroke that leave at least one native step of travel before pressing Play. You may adjust a valid window while the pattern is still waiting at zero Speed before its first move. Once Speed is positive or the pattern has entered its path, changing either travel endpoint ends playback and requires a new Play. Setting the window to zero also ends an armed session.
 
-**Offline replay.** Return to the menu and select Save to OSSM in the Dashboard. The OSSM keeps four named slots across power cycles. Saving replaces the chosen slot. Select **Saved patterns** in the wired menu, turn the encoder to a name, then click to choose it. An asterisk marks the current selection. A long press or Back leaves the selector. Choosing a name returns to the menu with Streaming highlighted and the motor stopped. With the wired remote, select Streaming, complete its normal preflight and double-click the encoder to play the saved curve. Double-click again to stop. A long press returns to the menu. Booting or reconnecting leaves playback stopped. The ALT controller lacks the wired encoder and speed knob. Use the Dashboard’s saved-pattern playback with an explicit software speed on that controller.
+**Offline replay.** Return to the menu and select Save to OSSM in the Dashboard. The OSSM keeps four named slots across power cycles. Saving replaces the chosen slot. Select **Saved patterns** in the wired menu, turn the encoder to a name, then click to choose it. An asterisk marks the current selection. A long press or Back leaves the selector. Choosing a name returns to the menu with Streaming highlighted and the motor stopped. With the wired remote, select Streaming, complete its normal preflight and double-click the encoder to play the saved curve. Double-click again to brake and stop. A further double-click while it brakes stops at once. A long press returns to the menu. Booting or reconnecting leaves playback stopped. The ALT controller lacks the wired encoder and speed knob. Use the Dashboard’s saved-pattern playback with an explicit software speed on that controller.
 
 The optional BLE setting `setting.afterHomingPosition` sets the parking distance in millimetres from the retracted, backed-off reference after homing. Its range is 0–100 mm. The controller limits the target to the measured usable stroke. The default of 0 mm parks at the retracted reference. The setting is held in memory until reboot.
 
@@ -16,9 +16,9 @@ The `speedEnvelope: 4` planner allows the jerk already present in the drawing to
 
 A direct or saved-slot Play with a zero-width travel range returns `limits_zero`. Even small nonzero Depth and Stroke settings can round down to zero native steps. Expanding that range leaves playback stopped.
 
-Zero Speed requests an infinite cycle time. A Play begun at zero waits in place. A running curve brakes to a stationary point, holds there under its current owner and resumes from the settled phase when Speed rises. Explicit Stop, lease expiry, disconnect and guard trips still end the session. An authored pause point scales with Sensation independently of the Speed control.
+Zero Speed requests an infinite cycle time. A Play begun at zero waits in place. A running curve brakes to a stationary point, holds there under its current owner and resumes from the settled phase when Speed rises. Explicit Stop also brakes to a stationary point, then ends the session. Lease expiry, disconnect and guard trips end it at once. An authored pause point scales with Sensation independently of the Speed control.
 
-Losing the controlling BLE connection cancels a remote drawing immediately. A previously explicit zero remains zero through disconnection and reconnection. A fresh connection can read status without claiming motion. During shutdown of positive legacy motion, the remote speed eases down from the lower of the current remote input and the applied speed. A fresh accepted driving command can take control.
+Losing the controlling BLE connection cancels a remote drawing immediately and sets the remote Speed to zero, so a new controller and the next Play start from zero. A previously explicit zero remains zero through disconnection and reconnection. A fresh connection can read status without claiming motion. During shutdown of positive legacy motion, the remote speed eases down from the lower of the current remote input and the applied speed. A fresh accepted driving command can take control.
 
 Pattern status advertises `speedLaw: 2`. An active status or `pattern.keepalive` includes `speedPlan`, an array in the order `[speedPct, nominalMmS, plannedPeakMmS, state, limit]`. The two speeds use millimetres per second rounded to one decimal place. `nominalMmS` is the Speed percentage times the configured nominal maximum. On a classic OSSM this maximum is 1,000 mm/s. `plannedPeakMmS` is the planned peak of the base drawing, before an optional vibration is added. Both describe commands. The top-level legacy numeric `periodMs` uses zero when no finite cycle is set. Read `sensor.read` at `pattern.speed` for the same named fields with version 2 and an explicitly nullable `periodMs`. Its `phaseRateHz` is the continuous target in cycles per second. Millisecond periods round up for compatibility and saturate at 4,294,967,295 ms for very small positive settings. A finite positive rate remains available in `phaseRateHz`. A long stopped diagnostic may omit the version flag from the main status. The separate read remains available. States are `idle`, `waiting`, `running`, `pausing` and `paused`. The limit identifies `speed`, `acceleration`, `jerk`, `sampling` or a `flat` path. The value `backend` identifies a lower drive or transport ceiling. Earlier envelope revisions can report `vibration` when they slow the base curve to reserve capacity for a carrier.
 
@@ -31,12 +31,12 @@ After playback ends, the optional `lastStop` object reports the first stop reaso
 | `pattern.play` | `samples`, `periodMs` | Start a live loop from stationary, homed Streaming. |
 | `pattern.play` | `{}` | Play the pattern stored on the OSSM over the same live connection. |
 | `pattern.keepalive` | `{}` | Renew the active loop. Send once per second. Five seconds without renewal stops it. |
-| `pattern.stop` | `{}` | Cancel the loop. To leave Streaming or abort homing, use `target.set` at `target.menu`. |
+| `pattern.stop` | `{}` | Brake the loop along the zero-Speed path, then end it with `lastStop.reason` `stop`. The reply can still report it active while it brakes. A second `pattern.stop` ends it at once. To leave Streaming or abort homing, use `target.set` at `target.menu`. |
 | `pattern.save` | `samples`, `periodMs` | Replace the selected pattern while stopped at the menu. |
 
 All five operations require the connection's RAD BLE control lease. The original `samples` field contains 16–128 unsigned byte positions encoded as hexadecimal pairs. A byte of 0 is the shallowest extension in the configured travel window. A byte of 255 is the deepest. For example, a cycle starting at 0, reaching 255, then falling to 64 starts shallow, fully extends within that window, then retracts to about one-quarter extension. The established `stream:<percent>:<time>` waypoint interface uses the opposite percentage convention. Each sample occupies an equal fraction of the requested 500–60,000 ms cycle. The last interval joins the last sample to the first. All supported interpolants keep each segment between its endpoints. The original version 1 firmware shares velocity at each knot. Version 2 also shares acceleration. Playback starts at a minimum to enter the cycle from rest. The device sets the travel window and stretches time to respect its motion limits.
 
-For STEP/DIR, the firmware locates the first half-step crossing within each 2 ms phase frame. FastAccelStepper distributes the signed pulses until the next crossing and the controller carries timer rounding forward. A pause preserves direction. The queue preloads up to ten pulse groups and aims for 16 ms of driver-reported time, about 20 ms including the active group. An exhausted queue stops playback. A normal Stop drains the finite pulse tail for up to 25 ms. Physical revocation flushes the pulse queue immediately. The serial backend sends bounded absolute targets every 20 ms through the existing acknowledged drive interface. At 20 pulses/mm, one commanded step spans 0.05 mm. These timings describe commands. Actual drive response requires physical measurement. The Dashboard needs a BLE connection for a live session. The wired remote can initiate offline playback of the saved curve.
+For STEP/DIR, the firmware locates the first half-step crossing within each 2 ms phase frame. FastAccelStepper distributes the signed pulses until the next crossing and the controller carries timer rounding forward. A pause preserves direction. The queue preloads up to ten pulse groups and aims for 16 ms of driver-reported time, about 20 ms including the active group. An exhausted queue stops playback. An explicit Stop first brakes along the zero-Speed path; once the shaft is stationary, ending playback drains the finite pulse tail for up to 25 ms. A braking Stop that has not settled within 5 s ends at once. Physical revocation flushes the pulse queue immediately. The serial backend sends bounded absolute targets every 20 ms through the existing acknowledged drive interface. At 20 pulses/mm, one commanded step spans 0.05 mm. These timings describe commands. Actual drive response requires physical measurement. The Dashboard needs a BLE connection for a live session. The wired remote can initiate offline playback of the saved curve.
 
 Historical prototypes and design discussions are available in the [original pattern branch](https://github.com/KinkyMakers/OSSM-hardware/pull/261), the [Bézier proof of concept](https://github.com/KinkyMakers/OSSM-hardware/pull/208) and the [streaming planner](https://github.com/KinkyMakers/OSSM-hardware/pull/319).
 
@@ -108,13 +108,19 @@ has space covered, or when no software frame is ready. Both cores calculate
 outside the controller mailbox and publish against the same generation and
 frame number. The peripheral's lookahead and the Stop limit stay unchanged.
 
-A change from one positive Speed to another can finish up to eight prepared
-frames of the current speed law (16 ms). The new plan starts at their exact
-final position, rate and acceleration. A second positive edit during that
-handoff replaces the pending goal at the same boundary. Status and timing
-records report the applied goal when the hardware accepts its first frame.
-Zero Speed, a change to the acceleration cap, or a Sensation edit on a
-marked drawing discards the prepared prefix. Stop, guard trips and loss of ownership revoke playback immediately.
+Every live Speed or Sensation edit on a running STEP/DIR clock finishes up to
+sixteen prepared frames of the current law (32 ms): a change between positive
+Speeds, a change to zero, a resume while braking, and a Sensation edit on a
+marked drawing. The new plan, including braking to zero, starts at their exact
+final position, rate and acceleration. With the 16 ms hardware queue, the
+planner has 48 ms to publish the first frame of the new law, so no edit waits
+for a frame calculated on demand. A second edit during that handoff replaces
+the pending goal at the same boundary. Once every frame of the applied law is
+used, a further edit keeps up to sixteen frames of the pending law instead.
+Status and timing records report the applied goal and strength when the
+hardware accepts its first frame. A change to the acceleration cap discards the
+prepared prefix. An explicit Stop brakes like zero Speed, then ends. A second
+Stop, guard trips and loss of ownership revoke playback immediately.
 Serial motion continues to submit one acknowledged 20 ms target at a time.
 Play reports busy when the planner or its workspace cannot be allocated.
 
@@ -126,16 +132,15 @@ after initial warmup. Maximum depth is measured in software frames. The last
 field is the worker's minimum unused stack in bytes as last sampled. Zero
 indicates no reading. Both the worker and its ring are released after Stop.
 
-When the positive STEP/DIR queue is full, the same planner can use idle
-capacity to prepare up to four 2 ms braking frames from the last accepted
-position and phase. Every newly accepted positive frame or control change
-retires this prediction. A Speed change to zero uses the current prediction
-or computes the first braking row on demand. Stop and the motor guard still
-revoke immediately. After Stop, `patternpause` returns
-`RAD_PATTERN_PAUSE computed adopted changes maximumComputeUs`. Computed
-includes speculative rows overtaken by a new cursor. Adopted counts rows
-copied into the braking plan before motor admission. Changes counts the
-eligible positive-to-zero transitions during this Play.
+A Speed change to zero never calculates its first braking frame on demand. The
+planner prepares the braking frames while the hardware plays the retained
+prefix. The motor guard and a second Stop still revoke immediately. After
+Stop, `patternpause` returns
+`RAD_PATTERN_PAUSE computed adopted changes maximumComputeUs`. Computed counts
+braking frames published after a change to zero. Adopted counts prepared frames
+of the running law kept as the lead-in before braking. Changes counts the
+positive-to-zero transitions on a running clock during this Play. The maximum
+is the longest calculation of one braking frame, including preemption.
 
 ## Experimental sensation modifiers
 

@@ -100,7 +100,7 @@ void test_retries_wrap_marks_and_retained_boundary_match_uncompressed_rows() {
         first->offered = expected.front().offered = true;
         TEST_ASSERT_EQUAL_PTR(first, queue.front());
         if (iteration % 11 == 0) {
-            const unsigned requested = (iteration / 11) % 12;
+            const unsigned requested = (iteration / 11) % (FrameQueue::maxRetained + 4);
             const unsigned keep = std::min(requested, FrameQueue::maxRetained);
             Cursor boundary{};
             TEST_ASSERT_EQUAL_UINT(keep, queue.truncate(requested, boundary));

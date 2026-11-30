@@ -39,7 +39,13 @@ bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
 bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
+// Immediate end: ownership transfer, mode exit, OTA and storage paths.
 void cancelDrawnPattern();
+// An ordinary user Stop (BLE pattern.stop, wired double-click). Moving
+// playback brakes along the Speed-zero path, then ends with reason "stop".
+// A second request, the guard, lease loss and disconnect end it at once.
+void requestDrawnPatternStop();
+// Controller loss: ends a remote loop at once and resets the BLE Speed to 0.
 void cancelRemoteDrawnPattern();
 bool drawnPatternActive();
 // Accepted rate goals on the monotonic device clock. The eight newest

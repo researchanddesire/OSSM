@@ -34,7 +34,10 @@ struct Frame : Cursor {
 class FrameQueue {
 public:
     static constexpr unsigned capacity = 64;
-    static constexpr unsigned maxRetained = 8;
+    // A Speed edit keeps up to 32 ms of already prepared rows. Together with
+    // the 16 ms hardware horizon, the planner has 48 ms to publish the first
+    // row of the new law before the peripheral could run dry.
+    static constexpr unsigned maxRetained = 16;
 
     bool hasStorage() const { return static_cast<bool>(storage_); }
     unsigned size() const { return count_; }
@@ -150,25 +153,43 @@ public:
         decoded_ = false;
     }
 
-    // Return the exact boundary for retargeting. Decode at most 16 ms of
-    // previously planned rows, using integer copies only. Discarded suffix
-    // rows and in-flight results are invalidated by the caller's generation.
-    unsigned truncate(unsigned retained, Cursor &newTail) {
-        retained = std::min({retained, count_, maxRetained});
-        newTail = acceptedCursor();
+    // A retained prefix of already planned rows and its storage extent.
+    struct Prefix {
+        unsigned rows = 0, end = 0, words = 0;
+    };
+
+    // Decode the exact boundary for retargeting: the final cursor of at most
+    // maxRetained rows, using integer copies only. This only reads the ring.
+    // The caller must first stop every producer from pushing (a new
+    // generation that is not configured) and must be the only consumer.
+    Prefix prefix(unsigned retained, Cursor &newTail) const {
+        Prefix out;
+        out.rows = std::min({retained, count_, maxRetained});
+        newTail = committed();
         unsigned pos = read_;
-        unsigned retainedWords = 0;
-        for (unsigned i = 0; i < retained; ++i) {
+        for (unsigned i = 0; i < out.rows; ++i) {
             apply(pos, newTail);
             const unsigned length = lengths_[record(i)];
-            retainedWords += length;
+            out.words += length;
             pos = advance(pos, length);
         }
-        count_ = retained;
-        used_ = retainedWords;
-        write_ = pos;
-        if (!retained) decoded_ = false;
-        return retained;
+        out.end = pos;
+        return out;
+    }
+
+    // Drop every row after a decoded prefix. Discarded suffix rows and
+    // in-flight results are invalidated by the caller's generation.
+    void keep(const Prefix &kept) {
+        count_ = kept.rows;
+        used_ = kept.words;
+        write_ = kept.end;
+        if (!kept.rows) decoded_ = false;
+    }
+
+    unsigned truncate(unsigned retained, Cursor &newTail) {
+        const auto kept = prefix(retained, newTail);
+        keep(kept);
+        return kept.rows;
     }
 
 private:

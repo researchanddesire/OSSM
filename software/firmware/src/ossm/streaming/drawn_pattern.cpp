@@ -93,6 +93,11 @@ PatternSpeedStatus speedStatus;
 double goalRate = 0, stampedGoal = -1;
 uint32_t drainAt = 0, entryStopBudget = 0;
 unsigned stationaryFrames = 0;
+// An ordinary user Stop brakes along the Speed-zero path before it ends.
+// The bound only ends an unusually long brake; it is not a motion deadline.
+bool stopRequested = false;
+uint32_t stopRequestedAt = 0;
+constexpr uint32_t stopBrakeLimitMs = 5000;
 
 uint32_t lastServiceEnd = 0;
 bool haveServiceEnd = false;
@@ -196,6 +201,7 @@ void stopLocked(const char *reason, uint32_t now, int8_t driverResult = 0) {
                 stage == Stage::Playing ? now - lastFrameAt : 0};
     if (stage != Stage::Waiting) pattern_motor::stop(owner);
     stage = Stage::Idle;
+    stopRequested = false;
     activeMarkers = nullptr;
     serialMarkers.reset();
     if (rawPlanner) {
@@ -271,6 +277,14 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     const auto &markerIndex = activeMarkers ? activeMarkers->index : unmarked;
     if (!caps.ready) return stopLocked("guard", now);
     if (caps.serial != serial) return stopLocked("backend_changed", now);
+    if (stopRequested) {
+        // An ordinary Stop brakes along the same path as Speed zero, then
+        // ends. Guard, lease, owner and backend checks above stay immediate.
+        if (stage == Stage::Waiting || stage == Stage::Paused || now - stopRequestedAt >= stopBrakeLimitMs)
+            return stopLocked("stop", now);
+        caps.fraction = 0;
+        caps.speed = 0;
+    }
     const bool zero = caps.fraction == 0;
     if (!confirmWindow(caps.from, caps.to, zero, now)) return;
     if (!(caps.fullSpeed > 0 && caps.stepsPerMm > 0 && caps.fraction >= 0 && caps.fraction <= 1 &&
@@ -278,18 +292,37 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         if (stage != Stage::Waiting) stopLocked("limits_zero", now);
         return;
     }
-    const bool pendingPositive = rawPlanner && rawPlanner->positivePending();
+    const bool handoffPending = rawPlanner && rawPlanner->positivePending();
+    // Rows of the previously applied law are still ahead of the pending goal.
+    const bool pendingPositive = handoffPending && rawPlanner->retainedFront();
     const bool limitsChanged = caps.speed != lastSpeed || caps.acceleration != lastAcceleration;
     const bool strengthChanged = caps.strength != lastStrength;
-    // Only an ordinary positive Speed edit can retain an outgoing prefix.
-    // Explicit Stop/revocation is checked outside and inside the motor
-    // submit. Zero, acceleration or strength edits discard the prefix.
-    const bool positiveEdit = rawPlanner && stage == Stage::Playing && rawClockStarted && !zero &&
-        lastSpeed > 0 && caps.speed != lastSpeed && caps.acceleration == lastAcceleration && !strengthChanged;
-    const bool superseded = pendingPositive && (limitsChanged || strengthChanged || zero);
-    if (positiveEdit && !pendingPositive) {
+    // Every ordinary Speed or Sensation edit on a running raw clock retains
+    // an outgoing prefix of prepared rows: a positive change, a pause to zero,
+    // a resume while braking and a new effect strength. The peripheral then
+    // never waits for a row that must be calculated on demand. Explicit
+    // Stop/revocation is checked outside and inside the motor submit. A
+    // change of the acceleration cap still discards the prefix.
+    const bool retainEdit = rawPlanner && stage == Stage::Playing && rawClockStarted &&
+        caps.acceleration == lastAcceleration && (caps.speed != lastSpeed || strengthChanged);
+    bool retargeted = false;
+    const auto retargetPrepared = [&](drawn_pattern::VibrationClock &boundary, bool toZero) {
+        // Never restart a peripheral which actually ran out of timed pulses.
+        if (!pattern_motor::pulseClockRunning()) {
+            stopLocked("pulse_underrun", pattern_motor::now());
+            return false;
+        }
+        if (!retargeted) rawPlanner->retarget(boundary, toZero);
+        retargeted = true;
+        return true;
+    };
+    // Once every applied row has been consumed, a further edit retains rows
+    // of the pending law. Any other edit discards that pending law.
+    const bool superseded = (retainEdit ? pendingPositive : handoffPending) && (limitsChanged || strengthChanged);
+    if (retainEdit && !pendingPositive) {
         rawPlanner->previousSpeed = speedStatus;
         rawPlanner->previousBudget = vibrationBudget;
+        rawPlanner->previousStrength = lastStrength;
     } else if (superseded) {
         vibrationBudget = rawPlanner->previousBudget;
     }
@@ -343,19 +376,23 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     if (stage == Stage::Paused) return;
     const bool requestedVibration = !zero && markerIndex.hasVibration && caps.strength > 0;
     const bool reserve = markerIndex.hasVibration;
-    const bool startRawPause = zero && lastSpeed > 0 && rawClockStarted && rawPlanner &&
-        committedTargetValid && !pendingPositive && !strengthChanged && caps.acceleration == lastAcceleration;
     if (zero && lastSpeed != 0) {
-        if (!startRawPause) invalidateFrames();
+        if (retainEdit) {
+            // Brake from the end of the retained prefix, exactly as a
+            // positive edit continues from it.
+            auto boundaryVibration = vibration;
+            if (!retargetPrepared(boundaryVibration, true)) return;
+        } else {
+            invalidateFrames();
+        }
         lastSpeed = 0;
     }
-    const bool refreshVibration = !pendingPositive && (reserve != reserveVibration ||
+    const bool refreshVibration = !handoffPending && (reserve != reserveVibration ||
         (reconfigureAfterFade && vibration.gain.atZero()));
     if (!zero && (stage == Stage::Waiting || refreshVibration || limitsChanged || superseded)) {
         auto boundaryVibration = vibration;
-        if (positiveEdit) {
-            if (!pattern_motor::pulseClockRunning()) return stopLocked("pulse_underrun", pattern_motor::now());
-            rawPlanner->retarget(boundaryVibration);
+        if (retainEdit) {
+            if (!retargetPrepared(boundaryVibration, false)) return;
         } else {
             invalidateFrames();
         }
@@ -398,7 +435,14 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         stationaryFrames = 0;
     }
     if (caps.strength != lastStrength) {
-        invalidateFrames();
+        if (retainEdit) {
+            // The new strength starts at the retained boundary. Its gain
+            // ramp and pause decisions continue from that exact cursor.
+            auto boundaryVibration = vibration;
+            if (!retargetPrepared(boundaryVibration, false)) return;
+        } else {
+            invalidateFrames();
+        }
         committedTargetValid = false;
         lastStrength = caps.strength;
     }
@@ -452,8 +496,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     const auto cursor = [&]() {
         return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid};
     };
-    if (startRawPause) rawPlanner->pause(inputs(), cursor());
-    else if (rawPlanner && !rawPlanner->configured()) rawPlanner->configure(inputs(), cursor());
+    if (rawPlanner && !rawPlanner->configured()) rawPlanner->configure(inputs(), cursor());
 
     const unsigned firstOrdinal = acceptedFrames;
     for (unsigned i = 0; i < (serial ? 1u : pulseFramesPerTurn); ++i) {
@@ -497,9 +540,11 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             successors.initialRows = remaining;
             const auto lookahead = remaining + (rawClockStarted ? drawn_pattern::PreparedPulses::horizonRows : 0);
             rawPlanner->successors(successors, lookahead - 1, endAtQuiet, zero);
-            const auto &firstGoal = rawPlanner->retainedFront() ? rawPlanner->previousSpeed : speedStatus;
+            const bool retainedFirst = rawPlanner->retainedFront();
+            const auto &firstGoal = retainedFirst ? rawPlanner->previousSpeed : speedStatus;
+            const double firstStrength = retainedFirst ? rawPlanner->previousStrength : caps.strength;
             if (stampedGoal != firstGoal.phaseRateHz || lastAppliedPeriod != firstGoal.periodMs ||
-                (activeMarkers && (lastStampedStrength != caps.strength ||
+                (activeMarkers && (lastStampedStrength != firstStrength ||
                  frame.vibration.gain.goal() != vibration.gain.goal()))) {
                 successors.gainBoundaries |= 1u;
             }
@@ -596,15 +641,16 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             const bool boundary = successors.count && successors.boundaryAt(consumed);
             retainedGoal = rawPlanner && rawPlanner->retainedFront();
             const auto &applied = retainedGoal ? rawPlanner->previousSpeed : speedStatus;
+            const double appliedStrength = retainedGoal ? rawPlanner->previousStrength : caps.strength;
             if ((consumed == 0 || boundary) &&
                 (entryToRaw || stampedGoal != applied.phaseRateHz || lastAppliedPeriod != applied.periodMs ||
-                (activeMarkers && (lastStampedStrength != caps.strength ||
+                (activeMarkers && (lastStampedStrength != appliedStrength ||
                                    vibration.gain.goal() != accepted.vibration.gain.goal())))) {
                 // A single guarded refill can cross a live rate boundary.
                 // Its exact logical ordinal, incoming cursor and acceptance
                 // time remain distinct even if more rows then reach FAS.
                 const auto at = boundary ? batch.attempts[attemptIndex].boundaryAtMs : pattern_motor::now();
-                recordRateGoal(at, batch.attempts[attemptIndex].result.timing, caps.strength,
+                recordRateGoal(at, batch.attempts[attemptIndex].result.timing, appliedStrength,
                                accepted.vibration.gain.goal(), entryToRaw, applied);
             }
             const bool finalRow = consumed + 1 == result.frames;
@@ -789,6 +835,7 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
     upper = caps.to;
     windowRail = caps.rail;
     lastStop = {};
+    stopRequested = false;
     work = {};
     feedGap = {};
     refillSchedule = {};
@@ -869,10 +916,25 @@ void cancelDrawnPattern() {
     std::lock_guard<std::mutex> guard(lock);
     stopLocked("stop", pattern_motor::now());
 }
+void requestDrawnPatternStop() {
+    ControlRequest request;
+    std::lock_guard<std::mutex> guard(lock);
+    // Only motion that can follow the pause path brakes. A second Stop, a
+    // waiting or parked loop, or any other stage ends playback now.
+    const bool brakes = !stopRequested && (stage == Stage::Playing || stage == Stage::Positioning ||
+                                           stage == Stage::EntryBraking || stage == Stage::Draining);
+    if (!brakes) return stopLocked("stop", pattern_motor::now());
+    stopRequested = true;
+    stopRequestedAt = pattern_motor::now();
+}
 void cancelRemoteDrawnPattern() {
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
-    if (!local) stopLocked("remote_release", pattern_motor::now());
+    if (local || stage == Stage::Idle) return;
+    stopLocked("remote_release", pattern_motor::now());
+    // The lost controller's Speed must not survive into the menu or the
+    // next session. A new controller starts from an explicit zero.
+    writeBleSpeed(0, true);
 }
 bool drawnPatternActive() {
     std::lock_guard<std::mutex> guard(lock);
