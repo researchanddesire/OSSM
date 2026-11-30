@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include <cmath>
+#include <esp_heap_caps.h>
 #include "ossm/streaming/drawn_pattern.h"
 #include "constants/Version.h"
 #include "serialIdentityProtocol.h"
@@ -214,6 +215,18 @@ void announcePatternFeel(uint32_t sequence) {
                   unsigned(work.plannerStackFree));
 }
 
+// Read-only at any time: internal RAM and drawn-pattern planner lifetimes.
+[[gnu::noinline]] void announceHeap() {
+    constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const auto available = heap_caps_get_free_size(internal);
+    const auto largest = heap_caps_get_largest_free_block(internal);
+    const auto minimum = heap_caps_get_minimum_free_size(internal);
+    const auto planners = streaming::drawnPatternPlannerLifetime();
+    Serial.printf("RAD_HEAP %u %u %u %u %u %u %u\n", unsigned(available), unsigned(largest), unsigned(minimum),
+                  unsigned(planners.created - planners.destroyed), unsigned(planners.created),
+                  unsigned(planners.destroyed), unsigned(planners.workersStarted - planners.workersExited));
+}
+
 [[gnu::noinline]] void announcePatternSchedule(uint32_t argument) {
     streaming::PatternWork work;
     if (argument > 1 || !streaming::stoppedPatternWork(work)) {
@@ -276,6 +289,7 @@ void console(void*) {
             else if (strcmp(command, "patternretry") == 0) announcePatternRetry();
             else if (strcmp(command, "patternbuffer") == 0) announcePatternBuffer();
             else if (strcmp(command, "patterncost") == 0) announcePatternCost();
+            else if (strcmp(command, "patternheap") == 0) announceHeap();
             else if (strcmp(command, "identitystack") == 0) {
                 Serial.printf("RAD_ID_STACK %lu %lu\n", static_cast<unsigned long>(consoleStackBytes),
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));

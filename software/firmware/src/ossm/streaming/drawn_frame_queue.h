@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -11,6 +12,41 @@
 #include "drawn_prepared_pulses.h"
 
 namespace streaming::frame_plan {
+
+// Holds one released block of a fixed size while keeping is on, so the next
+// Play reuses it instead of carving the same internal RAM again from a heap
+// that radio and TLS allocations fragment between Plays. Whoever empties the
+// slot while keeping is off frees the block. Policy supplies allocate/free.
+template<class Policy>
+class BlockCache {
+public:
+    void *take() {
+        if (void *block = slot_.exchange(nullptr)) return block;
+        ++allocations_;
+        return Policy::allocate();
+    }
+    void give(void *block) {
+        if (!block) return;
+        void *empty = nullptr;
+        if (keeping_.load() && slot_.compare_exchange_strong(empty, block)) {
+            if (keeping_.load()) return;
+            block = slot_.exchange(nullptr); // keeping ended meanwhile
+        }
+        Policy::free(block);
+    }
+    void keep(bool enabled) {
+        keeping_.store(enabled);
+        if (!enabled) Policy::free(slot_.exchange(nullptr));
+    }
+    bool holding() const { return slot_.load() != nullptr; }
+    // Heap allocations requested because the slot was empty.
+    uint32_t allocations() const { return allocations_.load(); }
+
+private:
+    std::atomic<void *> slot_{nullptr};
+    std::atomic<bool> keeping_{false};
+    std::atomic<uint32_t> allocations_{0};
+};
 
 struct Cursor {
     drawn_pattern::MarkedPhase phase;
@@ -40,6 +76,10 @@ public:
     static constexpr unsigned maxRetained = 16;
 
     bool hasStorage() const { return static_cast<bool>(storage_); }
+    // Keeps the ring storage of the last destroyed queue for the next one.
+    static void keepStorage(bool enabled) { storageCache_.keep(enabled); }
+    static uint32_t storageAllocations() { return storageCache_.allocations(); }
+    static bool holdingStorage() { return storageCache_.holding(); }
     unsigned size() const { return count_; }
     const Cursor &committed() const { return cursors_[frontIndex_ ^ 1]; }
     bool full() const {
@@ -211,9 +251,17 @@ private:
     Frame cursors_[2];
     unsigned frontIndex_ = 0;
     Cursor &acceptedCursor() { return cursors_[frontIndex_ ^ 1]; }
+    struct StorageBlocks {
+        static void *allocate() { return new (std::nothrow) uint32_t[storageWords]; }
+        static void free(void *block) { delete[] static_cast<uint32_t *>(block); }
+    };
+    inline static BlockCache<StorageBlocks> storageCache_;
+    struct ReturnStorage {
+        void operator()(uint32_t *words) const { storageCache_.give(words); }
+    };
     // Allocate before starting the worker. The unchanged 64-row ring and
     // controller can occupy separate heap blocks on a fragmented ESP32.
-    std::unique_ptr<uint32_t[]> storage_{new (std::nothrow) uint32_t[storageWords]};
+    std::unique_ptr<uint32_t[], ReturnStorage> storage_{static_cast<uint32_t *>(storageCache_.take())};
     uint8_t lengths_[capacity];
     unsigned firstRecord_ = 0, count_ = 0, read_ = 0, write_ = 0, used_ = 0;
     bool decoded_ = false;

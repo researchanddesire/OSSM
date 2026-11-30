@@ -965,10 +965,17 @@ void setDrawnPatternReady(uint64_t revision, bool enabled, const char *exitReaso
         stopLocked(exitReason, pattern_motor::now());
         ready = true;
         owner = revision;
+        RawFramePlanner::keepBetweenPlays(true);
     } else if (owner == revision) {
         ready = false;
         stopLocked(exitReason, pattern_motor::now());
+        // Leaving Streaming returns the planner's RAM for TLS and updates.
+        RawFramePlanner::keepBetweenPlays(false);
     }
+}
+PatternPlannerLifetime drawnPatternPlannerLifetime() {
+    return {RawFramePlanner::created(), RawFramePlanner::destroyed(),
+            RawFramePlanner::workersStarted(), RawFramePlanner::workersExited()};
 }
 namespace {
 bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, unsigned frameLimit,

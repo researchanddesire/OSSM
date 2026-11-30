@@ -117,6 +117,13 @@ struct PatternStatus {
 };
 PatternStatus drawnPatternStatus();
 
+// STEP/DIR planner objects and planning tasks created and ended since boot,
+// for the read-only USB `patternheap` diagnostic. Never takes the mailbox.
+struct PatternPlannerLifetime {
+    uint32_t created = 0, destroyed = 0, workersStarted = 0, workersExited = 0;
+};
+PatternPlannerLifetime drawnPatternPlannerLifetime();
+
 // Called only by the guarded streaming task.
 void setDrawnPatternReady(uint64_t revision, bool ready, const char *exitReason = "mode_exit");
 uint32_t patternServiceMicros();

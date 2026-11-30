@@ -122,15 +122,27 @@ hardware accepts its first frame. A change to the acceleration cap discards the
 prepared prefix. An explicit Stop brakes like zero Speed, then ends. A second
 Stop, guard trips and loss of ownership revoke playback immediately.
 Serial motion continues to submit one acknowledged 20 ms target at a time.
-Play reports busy when the planner or its workspace cannot be allocated. If the planner worker's task stack does not fit in internal RAM at once, Play retries for about one second before it returns `resource_exhausted`. While a drawn pattern plays, the background pairing-status check of an unpaired OSSM waits and runs after Stop, so its TLS handshake takes neither the worker's RAM nor time on the planner's core.
+Play reports busy when the planner or its workspace cannot be allocated. If the planner worker's task stack does not fit in internal RAM at once when the worker is first started, Play retries for about three seconds before it returns `resource_exhausted`. The first STEP/DIR Play after entering Streaming allocates the planner (about 3 KB), its 3,840-byte ring and the worker's 4 KB stack. While Streaming stays open, Stop keeps these blocks and parks the worker, and each later Play reuses them instead of allocating them again from a heap that Bluetooth, Wi-Fi and TLS work fragment between Plays. A Play that starts while the previous worker is still finishing a calculation takes a second set, and only one set is kept afterwards. Leaving Streaming releases them; the parked worker exits within 250 ms. A marked drawing still allocates its marker index for each Play. While a drawn pattern plays, the background pairing-status check of an unpaired OSSM waits and runs after Stop, so its TLS handshake takes neither the worker's RAM nor time on the planner's core.
 
 After Stop, `patternplanner` reports
 `RAD_PATTERN_PLANNER prepared discarded emptyTurns maxPrepared plannerStackFreeBytes`.
 The first two counters describe software frames published and discarded on
 changes of control. Empty turns count feeder visits with no available frame
 after initial warmup. Maximum depth is measured in software frames. The last
-field is the worker's minimum unused stack in bytes as last sampled. Zero
-indicates no reading. Both the worker and its ring are released after Stop.
+field is the worker's minimum unused stack in bytes since the worker started,
+as last sampled. Zero indicates no reading. After Stop the planner ends, its
+blocks are kept for the next Play and the worker parks; leaving Streaming
+releases them.
+
+At any time, USB `patternheap` reports
+`RAD_HEAP internalFree internalLargest internalMinEverFree livePlanners plannersCreated plannersDestroyed liveWorkers`.
+The first three fields are bytes of internal 8-bit RAM: free now, the largest
+free block, and the lowest free total since boot. `plannersCreated` and
+`plannersDestroyed` count STEP/DIR planners since boot, and `livePlanners` is
+their difference. It is 1 while a Play runs or brakes after Stop and returns to
+0 when the Play ends. `liveWorkers` counts planning tasks: 1 from the first
+STEP/DIR Play until the OSSM leaves Streaming, otherwise 0. Blocks kept for the
+next Play count as used RAM, not as live planners.
 
 A Speed change to zero never calculates its first braking frame on demand. The
 planner prepares the braking frames while the hardware plays the retained

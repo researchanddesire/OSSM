@@ -100,6 +100,18 @@ private:
 using RingMutex = std::mutex;
 #endif
 
+class RawFramePlanner;
+#ifdef ARDUINO
+// One planning task serves each Play in turn. Between Plays it parks with no
+// planner; it exits only after Streaming closes (retire).
+struct PlannerWorkerSlot {
+    RingMutex mux;
+    TaskHandle_t task = nullptr;
+    RawFramePlanner *next = nullptr; // carries the worker's reference
+    bool retire = false;
+};
+#endif
+
 // The planner can only publish RAM. The feeder retains exclusive ownership
 // of the motor and of accepted cursor state. A generation change discards
 // completed rows AND any calculation currently outside the short ring lock.
@@ -127,7 +139,35 @@ public:
     };
 
     RawFramePlanner(const drawn_pattern::Waveform &source, std::unique_ptr<Marking> markers)
-        : marking(std::move(markers)), workerLane_(source), assistLane_(source) {}
+        : marking(std::move(markers)), workerLane_(source), assistLane_(source) { ++created_; }
+    ~RawFramePlanner() { ++destroyed_; }
+
+    // While Streaming is open, a stopped planner's object block and ring
+    // storage are kept for the next Play, and the worker task parks instead
+    // of exiting. Each Play then reuses the same internal RAM blocks rather
+    // than allocating ~11 KB in four blocks from a heap that radio and TLS
+    // work fragment between Plays. Leaving Streaming releases all of them.
+    static void *operator new(std::size_t, const std::nothrow_t &) noexcept { return objectCache_.take(); }
+    static void operator delete(void *block) noexcept { objectCache_.give(block); }
+    static void operator delete(void *block, const std::nothrow_t &) noexcept { objectCache_.give(block); }
+    static void keepBetweenPlays(bool enabled) {
+        objectCache_.keep(enabled);
+        FrameQueue::keepStorage(enabled);
+#ifdef ARDUINO
+        // A parked worker notices within one park interval and exits.
+        if (!enabled) {
+            std::lock_guard<RingMutex> guard(shared_.mux);
+            shared_.retire = true;
+        }
+#endif
+    }
+    // Lifetime counts since boot for the USB `patternheap` diagnostic.
+    static uint32_t created() { return created_.load(); }
+    static uint32_t destroyed() { return destroyed_.load(); }
+    static uint32_t workersStarted() { return workersStarted_.load(); }
+    static uint32_t workersExited() { return workersExited_.load(); }
+    static uint32_t objectAllocations() { return objectCache_.allocations(); }
+    static bool holdingObject() { return objectCache_.holding(); }
 
     bool hasQueueStorage() const { return rows_.hasStorage(); }
 
@@ -135,20 +175,27 @@ public:
     // three seconds (a TLS handshake's length). Internal RAM is briefly short while a background TLS round or
     // the previous pattern's worker is still being released.
     static constexpr unsigned startAttempts = 60, startRetryMs = 50;
+    // A parked worker wakes this often to notice that Streaming has closed.
+    static constexpr unsigned parkMs = 250;
 
     bool start() {
         if (!hasQueueStorage()) return false;
 #ifdef ARDUINO
-        ++references_;
-        bool created = false;
-        for (unsigned attempt = 0; attempt < startAttempts && !created; ++attempt) {
-            if (attempt) vTaskDelay(pdMS_TO_TICKS(startRetryMs));
-            created = xTaskCreatePinnedToCore(workerMain, "drawnPlan", stackBytes, this, 8, &worker_, 0) == pdPASS;
-        }
-        if (!created) {
+        ++references_; // the worker's reference, handed over below
+        worker_ = acquireWorker();
+        if (!worker_) {
             --references_;
             return false;
         }
+        RawFramePlanner *displaced;
+        {
+            std::lock_guard<RingMutex> guard(shared_.mux);
+            displaced = shared_.next;
+            shared_.next = this;
+        }
+        // A planner stopped before the worker reached it never runs.
+        if (displaced) displaced->release();
+        xTaskNotifyGive(worker_);
 #else
         if (!workerAvailable) return false;
 #endif
@@ -323,6 +370,12 @@ public:
 #endif
 
 private:
+    struct ObjectBlocks {
+        static void *allocate() { return ::operator new(sizeof(RawFramePlanner), std::nothrow); }
+        static void free(void *block) { ::operator delete(block); }
+    };
+    inline static BlockCache<ObjectBlocks> objectCache_;
+    inline static std::atomic<uint32_t> created_{0}, destroyed_{0}, workersStarted_{0}, workersExited_{0};
     RingMutex mux_;
     std::atomic<unsigned> references_{1};
     struct Lane {
@@ -385,24 +438,72 @@ private:
         return Action::Produced;
     }
 #ifdef ARDUINO
+    // The worker's handle while this planner is open. The shared worker
+    // cannot exit before Streaming closes, which first closes this planner.
     TaskHandle_t worker_ = nullptr;
-    static void workerMain(void *opaque) {
-        auto *self = static_cast<RawFramePlanner *>(opaque);
+    inline static PlannerWorkerSlot shared_;
+
+    // Called only by the controller, under its mailbox.
+    static TaskHandle_t acquireWorker() {
+        {
+            std::lock_guard<RingMutex> guard(shared_.mux);
+            shared_.retire = false;
+            if (shared_.task) return shared_.task;
+        }
+        TaskHandle_t task = nullptr;
+        bool created = false;
+        for (unsigned attempt = 0; attempt < startAttempts && !created; ++attempt) {
+            if (attempt) vTaskDelay(pdMS_TO_TICKS(startRetryMs));
+            created = xTaskCreatePinnedToCore(workerMain, "drawnPlan", stackBytes, nullptr, 8, &task, 0) == pdPASS;
+        }
+        if (!created) return nullptr;
+        ++workersStarted_;
+        std::lock_guard<RingMutex> guard(shared_.mux);
+        shared_.task = task;
+        return task;
+    }
+
+    static void workerMain(void *) {
+        for (;;) {
+            RawFramePlanner *planner;
+            {
+                std::lock_guard<RingMutex> guard(shared_.mux);
+                planner = shared_.next;
+                shared_.next = nullptr;
+                if (!planner && shared_.retire) {
+                    // Nobody notifies a retiring worker: it only parks with
+                    // a timeout, so its handle is never used after this.
+                    shared_.task = nullptr;
+                    shared_.retire = false;
+                    break;
+                }
+            }
+            if (!planner) {
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(parkMs));
+                continue;
+            }
+            planner->run();
+            planner->release();
+        }
+        ++workersExited_;
+        vTaskDelete(nullptr);
+    }
+
+    void run() {
         unsigned batch = 0;
         TickType_t measuredAt = xTaskGetTickCount() - pdMS_TO_TICKS(1000);
         for (;;) {
-            const auto action = self->prepare([] {});
-            if (action == Action::Exit) break;
+            const auto action = prepare([] {});
+            if (action == Action::Exit) return;
             if (action == Action::Wait) {
                 const auto now = xTaskGetTickCount();
                 if (now - measuredAt >= pdMS_TO_TICKS(1000)) {
                     const auto free = uxTaskGetStackHighWaterMark(nullptr);
-                    std::lock_guard<RingMutex> guard(self->mux_);
-                    self->counters_.stackFree = free;
+                    std::lock_guard<RingMutex> guard(mux_);
+                    counters_.stackFree = free;
                     measuredAt = now;
                 }
-                // A finite wait also retires a worker closed while asleep.
-                // Its handle is never notified after it was asked to exit.
+                // A finite wait also notices a planner closed while asleep.
                 ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
                 batch = 0;
             } else if (++batch == 6) {
@@ -412,8 +513,6 @@ private:
                 batch = 0;
             }
         }
-        self->release();
-        vTaskDelete(nullptr);
     }
 #endif
     void wake() {

@@ -6,6 +6,13 @@
 #include "../../src/services/communication/leased_speed.h"
 #include "../../src/ossm/streaming/drawn_pattern.cpp"
 
+// Refuses one nothrow array size: a Play whose ring storage cannot be had.
+size_t refuseArraySize = 0;
+void *operator new[](size_t size, const std::nothrow_t &) noexcept {
+    if (size == refuseArraySize) return nullptr;
+    return ::operator new[](size);
+}
+
 namespace io = streaming::pattern_motor;
 using namespace streaming;
 namespace {
@@ -2178,8 +2185,206 @@ void test_collapsing_a_valid_waiting_window_disarms_it_at_zero_speed() {
     }
 }
 
+namespace {
+uint32_t livePlanners() {
+    return frame_plan::RawFramePlanner::created() - frame_plan::RawFramePlanner::destroyed();
+}
+void runUntilStopped(unsigned limitMs) {
+    for (unsigned i = 0; i < limitMs && drawnPatternActive(); ++i) tick();
+}
+}
+
+// Whatever ends a Play, its planner ends with it. While Streaming stays open
+// later Plays reuse the first Play's planner and ring blocks; an overlapping
+// Play takes one more set; leaving Streaming releases what was kept.
+void test_planner_lifecycle_ends_every_play_and_reuses_its_blocks() {
+    using Planner = frame_plan::RawFramePlanner;
+    using frame_plan::FrameQueue;
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+    TEST_ASSERT_FALSE(Planner::holdingObject());
+    TEST_ASSERT_FALSE(FrameQueue::holdingStorage());
+    const auto objects = Planner::objectAllocations();
+    const auto rings = FrameQueue::storageAllocations();
+    const auto created = Planner::created();
+    enum class End { Brake, Cancel, Guard, Lease, ControllerLoss, WaitingStop, WorkerFailure, Marked, LiveEdit, Assist };
+    unsigned plays = 0;
+    for (unsigned round = 0; round < 3; ++round) {
+        for (const auto end : {End::Brake, End::Cancel, End::Guard, End::Lease, End::ControllerLoss,
+                               End::WaitingStop, End::WorkerFailure, End::Marked, End::LiveEdit, End::Assist}) {
+            clockMs = 0;
+            frames.clear();
+            crossings.clear();
+            simulateReserve = false;
+            io::observedPulseRunning = true;
+            Planner::pumpInline = Planner::assistAvailable = Planner::workerAvailable = true;
+            motor.ready = true;
+            motor.speed = 250;
+            motor.strength = 0;
+            feedback = {io::Frame::Accepted};
+            ++plays;
+            switch (end) {
+            case End::Brake:
+                motor.speed = 16000;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+                feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+                tick(3);
+                simulateReserve = true;
+                reserveThrough = clockMs + 16;
+                tick(50);
+                requestDrawnPatternStop();
+                tick(3);
+                TEST_ASSERT_TRUE(drawnPatternActive()); // braking keeps its planner
+                TEST_ASSERT_EQUAL_UINT32(1, livePlanners());
+                runUntilStopped(6000);
+                TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::Cancel:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(25);
+                TEST_ASSERT_FALSE(frames.empty());
+                cancelDrawnPattern();
+                break;
+            case End::Guard:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(10);
+                motor.ready = false;
+                tick();
+                TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::Lease:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(5);
+                clockMs += drawn_pattern::leaseMs;
+                tick();
+                TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::ControllerLoss:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(5);
+                cancelRemoteDrawnPattern();
+                TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::WaitingStop:
+                motor.speed = 0;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick();
+                requestDrawnPatternStop();
+                break;
+            case End::WorkerFailure:
+                Planner::workerAvailable = false;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::WorkerMemory), int(start()));
+                break;
+            case End::Marked: {
+                drawn_pattern::Modifiers marked;
+                marked.entries[marked.count++] = {150, 420, 0};
+                marked.entries[marked.count++] = {530, 530, 30000};
+                motor.strength = .5;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+                    samples, 32, 2000, revision, true, drawn_pattern::SampleFormat::Q8, marked)));
+                tick(25);
+                requestDrawnPatternStop();
+                runUntilStopped(6000);
+                break;
+            }
+            case End::LiveEdit:
+                motor.speed = 5000;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+                tick(3);
+                for (const double speed : {14000., 0., 9000.}) {
+                    motor.speed = speed; // retains a prepared prefix each time
+                    tick(5);
+                }
+                cancelDrawnPattern();
+                break;
+            case End::Assist: {
+                Planner::pumpInline = false;
+                motor.speed = 1000;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(2);
+                for (unsigned i = 0; i < Planner::warmupRows; ++i) rawPlanner->prepare([] {});
+                feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 6400};
+                tick(2);
+                auto *planner = rawPlanner;
+                TEST_ASSERT_TRUE(planner->requestAssist(0));
+                planner->assist([] {
+                    cancelDrawnPattern();
+                    TEST_ASSERT_EQUAL_UINT32(1, livePlanners()); // the helper's reference
+                });
+                break;
+            }
+            }
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(created + plays, Planner::created());
+    TEST_ASSERT_EQUAL_UINT32(objects + 1, Planner::objectAllocations());
+    TEST_ASSERT_EQUAL_UINT32(rings + 1, FrameQueue::storageAllocations());
+
+    // A worker still finishing the stopped Play's calculation: the next Play
+    // takes a second set, and only one set is kept afterwards.
+    Planner::pumpInline = true;
+    simulateReserve = false;
+    motor.ready = true;
+    motor.speed = 250;
+    feedback = {io::Frame::Accepted};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick(5);
+    auto *old = rawPlanner;
+    old->retainForTest();
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(1, livePlanners());
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_UINT32(2, livePlanners());
+    TEST_ASSERT_EQUAL_UINT32(objects + 2, Planner::objectAllocations());
+    TEST_ASSERT_EQUAL_UINT32(rings + 2, FrameQueue::storageAllocations());
+    old->releaseForTest();
+    TEST_ASSERT_EQUAL_UINT32(1, livePlanners());
+    tick(5);
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+    TEST_ASSERT_TRUE(Planner::holdingObject());
+    TEST_ASSERT_TRUE(FrameQueue::holdingStorage());
+
+    // Leaving Streaming returns the kept blocks to the heap.
+    setDrawnPatternReady(revision, false);
+    TEST_ASSERT_FALSE(Planner::holdingObject());
+    TEST_ASSERT_FALSE(FrameQueue::holdingStorage());
+    const auto lifetime = drawnPatternPlannerLifetime();
+    TEST_ASSERT_EQUAL_UINT32(lifetime.created, lifetime.destroyed);
+    setDrawnPatternReady(revision, true);
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_UINT32(objects + 3, Planner::objectAllocations());
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+}
+
+// Without ring storage Play is refused, the half-built planner ends at once
+// and a retry reuses its kept object block.
+void test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it() {
+    using Planner = frame_plan::RawFramePlanner;
+    TEST_ASSERT_FALSE(frame_plan::FrameQueue::holdingStorage());
+    const auto objects = Planner::objectAllocations();
+    motor.speed = 250;
+    refuseArraySize = 3840;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::QueueMemory), int(start()));
+    refuseArraySize = 0;
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+    TEST_ASSERT_TRUE(Planner::holdingObject());
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_UINT32(objects + 1, Planner::objectAllocations());
+    tick(25);
+    TEST_ASSERT_FALSE(frames.empty());
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_planner_lifecycle_ends_every_play_and_reuses_its_blocks);
+    RUN_TEST(test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it);
     RUN_TEST(test_window_edit_serializes_with_finite_and_timed_driver_admission);
     RUN_TEST(test_window_edits_at_zero_wait_for_deliberate_motion_and_preserve_equal_step_bounds);
     RUN_TEST(test_zero_window_rejects_direct_and_stored_play_without_arming);
