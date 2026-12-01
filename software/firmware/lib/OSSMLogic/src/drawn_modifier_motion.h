@@ -89,6 +89,34 @@ namespace drawn_pattern {
             return &markers->entries[lo - 1];
         }
 
+        // The same lookup as range(phase). The result cannot change while the
+        // authored coordinate (x1000) stays in [from, until).
+        const Modifier *range(double phase, double &from, double &until) const {
+            from = 0;
+            until = 1000;
+            if (!hasVibration) return nullptr;
+            const double p = authored(phase) * 1000;
+            unsigned lo = 0, hi = markers->count;
+            while (lo < hi) {
+                const unsigned k = (lo + hi) / 2;
+                if (markers->entries[k].start <= p)
+                    lo = k + 1;
+                else
+                    hi = k;
+            }
+            if (lo < markers->count) until = markers->entries[lo].start;
+            if (!lo) return nullptr;
+            const auto &m = markers->entries[lo - 1];
+            from = m.start;
+            if (!m.isVibration()) return nullptr;
+            if (p >= m.end) {
+                from = m.end;
+                return nullptr;
+            }
+            until = std::min<double>(until, m.end);
+            return &m;
+        }
+
         double authored(double phase) const {
             const double p = phase + offset;
             return p - std::floor(p);
@@ -426,7 +454,10 @@ namespace drawn_pattern {
                  jRoom / (p3 + 3 * p2 * h1 + 3 * p1 * h2 + 2 * h3)});
             return cache.amplitude;
         }
-        struct Window { double start, width, height; };
+        struct Window {
+            double start, width, height;
+            bool banded = false;  // a sub-window of one spatial band
+        };
         Window window(const Modifier &region, double authored, const MarkerIndex &index) const {
             double start = region.start * .001;
             double width = (region.end - region.start) * .001;
@@ -441,11 +472,21 @@ namespace drawn_pattern {
                 start = left * .001;
                 width = (right - left) * .001;
                 height = amplitude(width, index.bandUse(band), true);
+                return {start, width, height, true};
             }
             return {start, width, height};
         }
         // Recreated with the budget whenever governing limits change.
         mutable AmplitudeCache rangeCache{}, bandCache{};
+    };
+
+    // One planned row samples the same marker and window at every trial
+    // time. Keep the lookup while the authored coordinate stays where it
+    // cannot change. Valid only for one MarkerIndex and VibrationBudget.
+    struct CarrierLookup {
+        const Modifier *region = nullptr;
+        VibrationBudget::Window window{};
+        double from = 1, until = 0;
     };
 
     struct VibrationClock {
@@ -457,14 +498,31 @@ namespace drawn_pattern {
             carrier -= std::floor(carrier);
         }
         double offset(double y, double playbackPhase, const MarkerIndex &index,
-                      const VibrationBudget &budget) const {
+                      const VibrationBudget &budget, CarrierLookup *lookup = nullptr) const {
             const double level = gain.value();
             if (!(level > 0)) return 0;
-            const auto *region = index.range(playbackPhase);
-            if (!region) return 0;
             const double authored = index.authored(playbackPhase);
-            const auto window = budget.window(*region, authored, index);
-            if (window.height == 0) return 0;
+            const double at = authored * 1000;
+            const Modifier *region;
+            VibrationBudget::Window window{};
+            if (lookup && at >= lookup->from && at < lookup->until) {
+                region = lookup->region;
+                window = lookup->window;
+            } else {
+                double from, until;
+                region = index.range(playbackPhase, from, until);
+                if (region) {
+                    window = budget.window(*region, authored, index);
+                    if (window.banded) {
+                        // The sub-window belongs to one spatial band only.
+                        const double band = std::floor(authored * MarkerIndex::subdivisions);
+                        from = std::max(from, band * MarkerIndex::bandWidth);
+                        until = std::min(until, (band + 1) * MarkerIndex::bandWidth);
+                    }
+                }
+                if (lookup) *lookup = {region, window, from, until};
+            }
+            if (!region || window.height == 0) return 0;
             const double u = (authored - window.start) / window.width;
             const double bell = 4 * u * (1 - u);
             const double wave =

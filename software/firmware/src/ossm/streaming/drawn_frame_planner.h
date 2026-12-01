@@ -32,6 +32,14 @@ struct Inputs {
     bool zero = false, serial = false, vibrationEnabled = false;
 };
 
+#ifndef ARDUINO
+// Host tests compare every marked row's edge with a whole-grid bisection.
+struct CrossingAudit {
+    unsigned rows = 0, reversing = 0, mismatched = 0;
+};
+inline CrossingAudit *crossingAuditForTest = nullptr;
+#endif
+
 inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
                       const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex *markers) {
     static const drawn_pattern::MarkerIndex empty;
@@ -51,11 +59,16 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
         else p.advance(seconds, in.limits, index, in.strength, &brake);
         if (index.hasVibration) v.advance(seconds, amplitude);
     };
+    // Every trial of one row reuses its marker and carrier-window lookup.
+    drawn_pattern::CarrierLookup lookup;
+    // Unrounded extension below `upper`, in steps.
+    const auto extension = [&](const auto &p, const auto &v) {
+        const double y = curve.position(p.phase);
+        return (in.upper - in.lower) * y + v.offset(y, p.phase, index, in.budget, &lookup);
+    };
     const auto target = [&](const auto &p, const auto &v) {
         if (v.gain.atZero()) return curve.nativeTarget(p.phase, in.lower, in.upper);
-        const double y = curve.position(p.phase);
-        return in.upper - static_cast<int32_t>(std::lround(
-            (in.upper - in.lower) * y + v.offset(y, p.phase, index, in.budget)));
+        return in.upper - static_cast<int32_t>(std::lround(extension(p, v)));
     };
 
     frame.phase = phase;
@@ -72,12 +85,41 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
             frame.crossing = curve.firstPlainStepCrossing(frame.from, frame.target, phase.phase,
                                                           clock, in.dt, in.lower, in.upper);
         } else {
-            frame.crossing = drawn_pattern::firstStepCrossing(frame.from, frame.target, [&](double fraction) {
+            // Search the original grid outward from a linear estimate of
+            // the half-step crossing between this row's two ends. A monotone
+            // row gets the same edge as bisection in two or three trials
+            // instead of eleven. A row that reverses inside its 2 ms can
+            // resolve to a different flip of the same predicate.
+            const double start = extension(phase, vibration);
+            const double end = extension(frame.phase, frame.vibration);
+            const double threshold = double(in.upper) - frame.from + (frame.target < frame.from ? .5 : -.5);
+            const double estimate = (threshold - start) / (end - start);
+            const unsigned guess = std::isfinite(estimate) && estimate > 0
+                ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
+                : 0;
+            const auto beforeEdge = [&](unsigned grid) {
                 auto p = phase;
                 auto v = vibration;
-                advance(p, v, in.dt * fraction);
-                return target(p, v);
-            });
+                advance(p, v, in.dt * (double(grid) / drawn_pattern::crossingGrid));
+                return target(p, v) == frame.from;
+            };
+            frame.crossing = drawn_pattern::encodeStepCrossing(
+                drawn_pattern::gallopingStepCrossing(guess, beforeEdge));
+#ifndef ARDUINO
+            if (crossingAuditForTest) {
+                auto &audit = *crossingAuditForTest;
+                ++audit.rows;
+                bool monotone = true, after = false;
+                for (unsigned grid = 0; grid <= drawn_pattern::crossingGrid; ++grid) {
+                    if (!beforeEdge(grid)) after = true;
+                    else if (after) monotone = false;
+                }
+                const auto bisected = drawn_pattern::encodeStepCrossing(
+                    drawn_pattern::bisectStepCrossing(0, drawn_pattern::crossingGrid, beforeEdge));
+                if (!monotone) ++audit.reversing;
+                else if (bisected != frame.crossing) ++audit.mismatched;
+            }
+#endif
         }
     }
     frame.valid = true;

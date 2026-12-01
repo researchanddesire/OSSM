@@ -1,4 +1,6 @@
 #include <unity.h>
+#include <cstdio>
+#include <cmath>
 #include <vector>
 #include <thread>
 #include "../../src/ossm/state/ble.cpp"
@@ -2381,8 +2383,68 @@ void test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it() {
     TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
 }
 
+
+// Rows with vibration and pauses search for their first STEP edge outward
+// from a linear estimate. Every monotone row must get exactly the edge that
+// a bisection of the whole grid finds, at each Speed and effect strength.
+void test_marked_rows_find_the_same_edge_as_whole_grid_bisection() {
+    using namespace drawn_pattern;
+    constexpr unsigned n = 64;
+    char hex[4 * n + 1];
+    for (unsigned i = 0; i < n; ++i)
+        std::snprintf(hex + 4 * i, 5, "%04x", unsigned(std::lround((1 - std::cos(2 * M_PI * i / n)) / 2 * 65535)));
+    Waveform curve;
+    TEST_ASSERT_TRUE(curve.decode(hex, 4 * n, 2000, SampleFormat::Q16));
+    const std::vector<std::vector<Modifier>> markings = {
+        {{450, 900, 0}, {980, 980, 600}},
+        {{28, 60, 0}, {70, 119, 0}, {125, 156, 0}, {163, 219, 0}, {234, 281, 0}, {296, 296, 1493},
+         {330, 380, 0}, {400, 440, 0}, {470, 470, 800}, {520, 600, 0}, {640, 700, 0}, {720, 720, 400},
+         {760, 820, 0}, {850, 900, 0}, {930, 930, 300}},
+    };
+    frame_plan::CrossingAudit audit;
+    frame_plan::crossingAuditForTest = &audit;
+    const double stepsPerMm = 20, span = 100 * stepsPerMm, full = 1000 * stepsPerMm, accel = 25000 * stepsPerMm;
+    for (const auto &marks : markings) {
+        for (double fraction : {.15, .5, 1.}) {
+            for (double strength : {.3, 1.}) {
+                frame_plan::Marking marking;
+                TEST_ASSERT_TRUE(marking.authored.reserve(marks.size()));
+                for (const auto &m : marks) marking.authored.entries[marking.authored.count++] = m;
+                TEST_ASSERT_TRUE(marking.index.reset(marking.authored, curve.authoredStart(), &curve));
+                const auto pace = curve.pace(span, full, accel, fraction, 2);
+                frame_plan::Inputs in;
+                in.limits = {pace.rate, pace.phaseAcceleration, pace.phaseJerk};
+                in.dt = .002;
+                in.lower = -4000;
+                in.upper = in.lower + int32_t(span);
+                in.strength = strength;
+                in.vibrationEnabled = true;
+                in.budget = {span, full * fraction, accel, stepsPerMm,
+                             {std::min(pace.rate / fraction, pace.rate + pace.phaseAcceleration * .52),
+                              pace.phaseAcceleration, pace.phaseJerk},
+                             pace.fullPathJerkLimit, full, pace.rate,
+                             curve.maximumSlope(span), curve.maximumCurvature(span), curve.maximumThird(span)};
+                marking.brakeBounds.reset(in.limits);
+                in.brake = marking.brakeBounds;
+                frame_plan::Cursor cursor{};
+                frame_plan::Frame row{};
+                for (unsigned k = 0; k < 2500; ++k) {
+                    frame_plan::calculate(in, cursor, row, curve, &marking.index);
+                    cursor = row;
+                }
+            }
+        }
+    }
+    frame_plan::crossingAuditForTest = nullptr;
+    TEST_ASSERT_GREATER_THAN_UINT32(5000, audit.rows);
+    TEST_ASSERT_EQUAL_UINT32(0, audit.mismatched);
+    // Reversals inside one 2 ms row are rare: turns only.
+    TEST_ASSERT_LESS_THAN_UINT32(audit.rows / 20, audit.reversing);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_marked_rows_find_the_same_edge_as_whole_grid_bisection);
     RUN_TEST(test_planner_lifecycle_ends_every_play_and_reuses_its_blocks);
     RUN_TEST(test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it);
     RUN_TEST(test_window_edit_serializes_with_finite_and_timed_driver_admission);
