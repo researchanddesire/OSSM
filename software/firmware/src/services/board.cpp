@@ -47,7 +47,7 @@ void initBoard() {
     pinMode(Pins::Remote::encoderSwitch,
             INPUT_PULLDOWN);  // Rotary Encoder Pushbutton
 
-#if OSSM_HAT_SERIAL_BACKEND
+#if OSSM_HAT_CLASSIC_DRIVER
     digitalWrite(Pins::Hat::direction, LOW);
     pinMode(Pins::Hat::direction, OUTPUT);
     pinMode(Pins::Hat::rx, INPUT);

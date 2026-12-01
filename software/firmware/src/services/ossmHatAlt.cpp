@@ -1,6 +1,6 @@
 #include "ossmHat.h"
 
-#if !OSSM_HAT_SERIAL_BACKEND
+#if !OSSM_HAT_CLASSIC_DRIVER
 
 #include <Arduino.h>
 #include <rom/ets_sys.h>
@@ -13,6 +13,7 @@
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "hat_logic.h"
+#include "ossmHatProtocol.hpp"
 #include "services/ossmHatMode.h"
 #include "services/stepper.h"
 #include "services/motorMotion.h"
@@ -22,12 +23,10 @@ namespace ossm_hat {
 
 namespace {
 
-// 57AIM registers (YZ-AIM manual section V.2).
-constexpr uint16_t serialControlRegister = 0x00;  // 1 = STEP/DIR ignored
-constexpr uint16_t telemetryRegister = 0x0E;      // alarm, current, speed, voltage, ...
-constexpr uint16_t telemetryCount = 10;           // ... through position at 0x16/0x17
-
-constexpr uint8_t servoId = 1;
+// 57AIM registers (YZ-AIM manual section V.2): 0x00 control mode (1 = STEP/DIR
+// ignored) and 0x01 RS-485 output, then telemetry from telemetryStart.
+constexpr uint16_t controlRegister = 0x00;
+constexpr uint16_t controlCount = 2;
 // FastAccelStepper takes the first pulse counters (ESP32: 8, ESP32-S3: 4).
 constexpr uint8_t pulseCounterUnit = SOC_PCNT_UNITS_PER_GROUP - 1;
 // Every read takes the full telemetry, which is back ~4.6 ms after the request
@@ -41,6 +40,8 @@ constexpr uint32_t minSpacingUs = 3900;
 // counts as gone. Counting failures, not time, ignores CPU stalls.
 constexpr uint32_t maxFailures = 20;
 constexpr uint32_t readerStack = 3072;
+// One slot in this many reads the control mode instead of telemetry.
+constexpr uint32_t controlEverySlots = controlPollMs / readSlot;
 
 HardwareSerial &uart = Serial2;
 bool present = false;
@@ -58,6 +59,11 @@ enum ProbeState : uint8_t { NotProbed, Skipped, Probed };
 std::atomic<uint8_t> probeState{NotProbed};
 std::atomic<uint32_t> foundBaud{0};
 FastAccelStepper *pulseStepper = nullptr;
+// The same readings in the form every board shares, for the interlock and
+// the HAT diagnostics. Guarded by `lock`.
+OssmHatTelemetry shared;
+OssmHatControlSnapshot controls;
+SampleRate sampleRate;
 
 // ── One request on the bus at a time ────────────────────────────────────
 uint8_t sent[8];
@@ -68,7 +74,7 @@ uint32_t replyTimeoutMs = 10;
 uint32_t lastStartUs = 0;
 
 void prepareRead(uint16_t address, uint16_t count) {
-    sentLength = AimFrame::buildRead(sent, servoId, address, count);
+    sentLength = AimFrame::buildRead(sent, motorId, address, count);
     replyLength = AimFrame::replyLength(AimFrame::fcReadHolding, count);
 }
 
@@ -82,7 +88,7 @@ bool exchange() {
     size_t received = 0;
     for (;;) {
         const auto reply =
-            AimFrame::parseReply(rx, received, servoId, sent[1], replyLength);
+            AimFrame::parseReply(rx, received, motorId, sent[1], replyLength);
         if (reply.status == AimFrame::Status::Ok) {
             if (reply.offset > 0) memmove(rx, rx + reply.offset, replyLength);
             return true;
@@ -130,13 +136,40 @@ void storeReply(int32_t atPulses) {
         anchorCounts = hat_logic::anchorAt(reading.positionCounts, atPulses,
                                            Config::Hat::countsPerPulse);
     }
+    // A gap longer than freshness starts a new continuity, as on the classic
+    // board, so a reference cannot outlive a lost servo.
+    if (!fresh(shared, now) && ++shared.continuity == 0) ++shared.continuity;
+    shared.positionCounts = reading.positionCounts;
+    shared.currentAmps = reading.currentAmps;
+    shared.voltageVolts = reading.voltage;
+    shared.speedRpm = reading.speedRpm;
+    shared.temperatureC = reading.temperatureC;
+    shared.outputPercent = reading.outputPercent;
+    shared.alarm = reading.alarm;
+    shared.updatedAtMs = now;
+    if (++shared.sequence == 0) ++shared.sequence;
+    sampleRate.accepted(now);
     portEXIT_CRITICAL(&lock);
+}
+
+bool readControls() {
+    prepareRead(controlRegister, controlCount);
+    if (!exchange()) return false;
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&lock);
+    controls.valid = true;
+    controls.modbusEnable = AimFrame::be16(rx + 3);
+    controls.outputEnable = AimFrame::be16(rx + 5);
+    controls.updatedAtMs = now;
+    controls.continuity = shared.continuity;
+    portEXIT_CRITICAL(&lock);
+    return true;
 }
 
 // One read, paired with the pulse total halfway through it (about when the
 // servo samples its encoder). Needs the pulse counter attached.
 bool read() {
-    prepareRead(telemetryRegister, telemetryCount);
+    prepareRead(telemetryStart, telemetryCount);
     const int32_t before = countPulses();
     if (!exchange()) return false;
     const int32_t after = countPulses();
@@ -158,8 +191,9 @@ bool openAt(uint32_t baud) {
 void readLoop(void *) {
     TickType_t wake = xTaskGetTickCount();
     uint32_t failures = 0;
+    uint32_t slot = 0;
     for (;;) {
-        if (read()) {
+        if (++slot % controlEverySlots == 0 ? readControls() : read()) {
             failures = 0;
         } else if (++failures >= maxFailures) {
             // Motion never depended on the HAT: only the readings go.
@@ -200,7 +234,7 @@ bool begin() {
         return false;
     }
     // A motor powered up with the board may need a moment before it answers.
-    prepareRead(telemetryRegister, telemetryCount);
+    prepareRead(telemetryStart, telemetryCount);
     for (int attempt = 0; attempt < 3 && !present; attempt++) {
         for (uint32_t baud : {115200u, 19200u}) {
             if (openAt(baud) && exchange()) {
@@ -222,15 +256,15 @@ bool begin() {
         ESP_LOGI("HAT", "No OSSM HAT: STEP/DIR only");
         return false;
     }
-    // The firmware never writes to the servo. One left in serial control
-    // (a power cycle clears it) would not follow the pulses.
-    prepareRead(serialControlRegister, 1);
-    if (exchange() && AimFrame::be16(rx + 3) != 0) {
+    lastCount = pulseStepper->readPulseCounter();
+    read();  // anchor the encoder at boot, before any motion
+    // The firmware never writes to the servo. One left in RS-485 control
+    // (a power cycle clears it) would not follow the pulses: the interlock
+    // refuses to enable it.
+    if (readControls() && controls.modbusEnable != 0) {
         ESP_LOGE("HAT", "Servo is in RS-485 control and ignores STEP/DIR; "
                         "power-cycle the motor");
     }
-    lastCount = pulseStepper->readPulseCounter();
-    read();  // anchor the encoder at boot, before any motion
     portENTER_CRITICAL(&lock);
     anchorCounts = hat_logic::anchorAt(latest.positionCounts, samplePulses,
                                        Config::Hat::countsPerPulse);
@@ -269,10 +303,10 @@ int32_t followingErrorPulses() {
 
 }  // namespace ossm_hat
 
-// Unsupported serial-position platforms expose no writable HAT transport.
-// The ALT telemetry API above remains available to motor:: and STEP/DIR modes.
+// The common HAT view. Detection here is the boot-time answer; readings go
+// stale, as on the classic board, if the servo later stops answering.
 void initOssmHat() { ossm_hat::begin(); }
-bool ossmHatDetected() { return false; }
+bool ossmHatDetected() { return ossm_hat::isPresent(); }
 
 ossm_hat_presence::Report getOssmHatPresence() {
     using namespace ossm_hat_presence;
@@ -288,29 +322,52 @@ ossm_hat_presence::Report getOssmHatPresence() {
     return report;
 }
 
-bool readOssmHatTelemetry(OssmHatTelemetry &) { return false; }
 OssmHatStatus getOssmHatStatus() {
+    using namespace ossm_hat;
     OssmHatStatus status;
-    status.discoveryComplete = true;
+    status.detected = present;
+    status.discoveryComplete = beginAttempted;
+    status.baudRate = present ? uart.baudRate() : 0;
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&lock);
+    const auto sample = shared;
+    sampleRate.read(now, status.sampleRateHz, status.sampleWindowMs, status.sampleCount);
+    portEXIT_CRITICAL(&lock);
+    status.fresh = fresh(sample, now);
+    status.ageMs = sample.sequence ? now - sample.updatedAtMs : UINT32_MAX;
+    status.startupReady = status.fresh && status.sampleRateHz >= 30 && status.sampleWindowMs >= 500;
     return status;
 }
-bool readOssmHatControlSnapshot(OssmHatControlSnapshot &) { return false; }
-void requestOssmHatEmergencyStop() {}
-OssmHatStopStatus getOssmHatEmergencyStopStatus() { return {}; }
-bool clearOssmHatStopAfterReview() { return true; }
+
+bool readOssmHatTelemetry(OssmHatTelemetry &out) {
+    portENTER_CRITICAL(&ossm_hat::lock);
+    out = ossm_hat::shared;
+    portEXIT_CRITICAL(&ossm_hat::lock);
+    return ossm_hat::fresh(out, millis());
+}
+
+bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
+    portENTER_CRITICAL(&ossm_hat::lock);
+    out = ossm_hat::controls;
+    const auto sample = ossm_hat::shared;
+    portEXIT_CRITICAL(&ossm_hat::lock);
+    out.valid = ossm_hat::controlsFresh(out, sample, millis());
+    return out.valid;
+}
+
+step_dir_interlock::Observation getOssmHatInterlockObservation() {
+    OssmHatStatus status;
+    status.detected = ossm_hat::present;
+    portENTER_CRITICAL(&ossm_hat::lock);
+    const auto sample = ossm_hat::shared;
+    const auto controls = ossm_hat::controls;
+    portEXIT_CRITICAL(&ossm_hat::lock);
+    return ossm_hat::interlockObservation(status, sample, controls, millis());
+}
+
 bool ossmHatOwnsPin(int pin) {
     return ossm_hat::isPresent() &&
            (pin == Pins::Hat::de || pin == Pins::Hat::tx || pin == Pins::Hat::rx);
 }
-void setOssmHatPositionValidator(OssmHatPositionValidator) {}
-bool requestOssmHatPreparePositionControl(uint64_t, int32_t, uint16_t, uint16_t) {
-    return false;
-}
-bool requestOssmHatEnablePositionControl(uint64_t) { return false; }
-bool queueOssmHatPositionTarget(uint64_t, uint32_t, int32_t, uint16_t, uint16_t,
-                               uint32_t) { return false; }
-OssmHatPositionStatus getOssmHatPositionStatus() { return {}; }
-void cancelOssmHatPositionControl() {}
-OssmHatTxAudit getOssmHatTxAudit() { return {}; }
 
-#endif  // !OSSM_HAT_SERIAL_BACKEND
+#endif  // !OSSM_HAT_CLASSIC_DRIVER

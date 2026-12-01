@@ -2,7 +2,7 @@
 
 #include "services/ossmHat.h"
 
-#if OSSM_HAT_SERIAL_BACKEND
+#if OSSM_HAT_CLASSIC_DRIVER
 
 #include <Arduino.h>
 #include <cmath>

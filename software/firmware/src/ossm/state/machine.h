@@ -21,7 +21,6 @@ struct OSSMStateMachine {
 
         return make_transition_table(
         // clang-format off
-            "idle"_s + event<InspectBoot> = "menu"_s,
             "idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "homing"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,

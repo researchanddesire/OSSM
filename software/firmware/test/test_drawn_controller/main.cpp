@@ -107,7 +107,7 @@ bool configureEntry(uint64_t ticket, const State &caps) {
     entryAcceleration = caps.acceleration;
     return true;
 }
-FrameResult submit(int32_t target, uint64_t ticket, bool, uint16_t crossing, unsigned followingHolds) {
+FrameResult submit(int32_t target, uint64_t ticket, uint16_t crossing, unsigned followingHolds) {
     waitAtMotorGate(BlockedCommand::Frame);
     if (stopAtFrame) {
         if (!read(ticket).ready) return {Frame::Rejected, "guard"};
@@ -157,7 +157,7 @@ void stop(uint64_t ticket) {
 
 void setUp() {
     ++revision;
-    motor = {true, false, false, false, -100, -2000, -1000, 0, 8000};
+    motor = {true, false, false, -100, -2000, -1000, 0, 8000};
     restAtEntry = true;
     clockMs = 0;
     frames.clear();
@@ -189,7 +189,7 @@ void setUp() {
 }
 void tearDown() { setDrawnPatternReady(revision, false); }
 
-void test_worker_allocation_failure_leaves_motor_and_serial_available() {
+void test_worker_allocation_failure_leaves_motor_available() {
     using Planner = frame_plan::RawFramePlanner;
     Planner::workerAvailable = false;
     motor.speed = 250;
@@ -197,13 +197,7 @@ void test_worker_allocation_failure_leaves_motor_and_serial_available() {
     TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_UINT(0, entrySubmissions);
     TEST_ASSERT_EQUAL_UINT(0, stops);
-    motor.serial = true;
-    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-    tick(25);
-    TEST_ASSERT_FALSE(frames.empty());
-    cancelDrawnPattern();
     Planner::workerAvailable = true;
-    motor.serial = false;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
 }
 
@@ -1125,25 +1119,6 @@ void test_guard_rejection_and_stale_task_do_not_touch_a_new_owner() {
     TEST_ASSERT_EQUAL_INT(int(PatternStart::NotReady), int(start()));
 }
 
-void test_no_phase_catchup_after_backpressure_or_a_scheduling_gap() {
-    motor.speed = 200;
-    motor.serial = true;
-    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-    tick(30);
-    TEST_ASSERT_EQUAL_UINT(1, frames.size());
-    feedback = {io::Frame::Retry, "serial_pending"};
-    tick(100);
-    TEST_ASSERT_EQUAL_UINT(1, frames.size());
-    feedback = {io::Frame::Accepted};
-    tick();
-    TEST_ASSERT_EQUAL_UINT(2, frames.size());
-    TEST_ASSERT_TRUE(std::abs(frames[1] - frames[0]) <= 4);
-    clockMs += 201;
-    tick();
-    TEST_ASSERT_FALSE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_UINT(2, frames.size());
-}
-
 void test_verified_prime_tail_freezes_phase_and_preserves_raw_starvation_deadline() {
     motor.speed = 2;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
@@ -1193,7 +1168,7 @@ void test_prime_tail_still_obeys_stop_zero_guard_lease_owner_and_service_loss() 
 }
 
 void test_asymmetric_extension_loop_enters_at_shallow_end_and_reaches_deep_end() {
-    motor.serial = true;
+    timedPulses = true;
     motor.from = -1997;  // deepest native target
     motor.to = -1000;    // shallowest native target
     motor.speed = 100000;
@@ -1202,7 +1177,7 @@ void test_asymmetric_extension_loop_enters_at_shallow_end_and_reaches_deep_end()
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
         int(startDrawnPattern(pattern, sizeof(pattern) - 1, 2000, revision)));
     tick(2001);
-    TEST_ASSERT_EQUAL_UINT32(100, frames.size());
+    TEST_ASSERT_EQUAL_UINT32(1001, frames.size());  // one 2 ms row per tick pair
     TEST_ASSERT_EQUAL_INT32(-1000, frames[0]);   // y = 0
     TEST_ASSERT_TRUE(std::find(frames.begin(), frames.end(), -1997) != frames.end());
     TEST_ASSERT_TRUE(std::find(frames.begin(), frames.end(), -1500) != frames.end());
@@ -1464,49 +1439,46 @@ void test_sensation_preserves_plain_commands_including_live_edits_and_speed_zero
         "ff66ffffff66fd99fa9af668f103ea6ce2a1d9a4cf75c457b8f5ad90a22"
         "c96c88b648000749b69375dd3526f470a3ba8308a265b1d5e15930efc0997"
         "056502660099";
-    for (bool serial : {false, true}) {
-        std::vector<int32_t> reference;
-        std::vector<uint16_t> edges;
-        for (int level : {50, 0, 1, 100, -1}) {
-            setUp();
-            motor.serial = serial;
-            motor.from = -3280;
-            motor.to = 0;
-            motor.acceleration = io::baseAcceleration(1000000);
-            timedPulses = !serial;
-            io::setSensation(level < 0 ? 0 : level);
-            motion_link::Owner lease;
-            lease.onMotionCommand(7);
-            TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
-                fullWidth, sizeof(fullWidth) - 1, 12000, revision, false, drawn_pattern::SampleFormat::Q16)));
-            tick(20);
-            TEST_ASSERT_EQUAL_STRING("waiting", drawnPatternStatus().speed.state);
-            TEST_ASSERT_TRUE(frames.empty());
-            motor.speed = serial ? 1000 : 20000;
-            for (unsigned t = 0; t < 6200; ++t) {
-                if (t % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
-                if (t == 900) motor.speed = 0;
-                if (t == 4000) {
-                    TEST_ASSERT_EQUAL_STRING("paused", drawnPatternStatus().speed.state);
-                    motor.speed = serial ? 250 : 5000;
-                }
-                if (t == 4800) motor.speed *= 4;
-                if (level < 0 && t % 137 == 0) {
-                    constexpr unsigned levels[] = {0, 1, 50, 100};
-                    TEST_ASSERT_TRUE(applyLeasedBleSensation(lease, 7, levels[(t / 137) % 4]));
-                }
-                tick();
+    std::vector<int32_t> reference;
+    std::vector<uint16_t> edges;
+    for (int level : {50, 0, 1, 100, -1}) {
+        setUp();
+        motor.from = -3280;
+        motor.to = 0;
+        motor.acceleration = io::baseAcceleration(1000000);
+        timedPulses = true;
+        io::setSensation(level < 0 ? 0 : level);
+        motion_link::Owner lease;
+        lease.onMotionCommand(7);
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+            fullWidth, sizeof(fullWidth) - 1, 12000, revision, false, drawn_pattern::SampleFormat::Q16)));
+        tick(20);
+        TEST_ASSERT_EQUAL_STRING("waiting", drawnPatternStatus().speed.state);
+        TEST_ASSERT_TRUE(frames.empty());
+        motor.speed = 20000;
+        for (unsigned t = 0; t < 6200; ++t) {
+            if (t % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+            if (t == 900) motor.speed = 0;
+            if (t == 4000) {
+                TEST_ASSERT_EQUAL_STRING("paused", drawnPatternStatus().speed.state);
+                motor.speed = 5000;
             }
-            TEST_ASSERT_TRUE(drawnPatternActive());
-            TEST_ASSERT_TRUE(*std::min_element(frames.begin(), frames.end()) <
-                             *std::max_element(frames.begin(), frames.end()));
-            if (reference.empty()) { reference = frames; edges = crossings; }
-            else { TEST_ASSERT_TRUE(reference == frames); TEST_ASSERT_TRUE(edges == crossings); }
-            cancelDrawnPattern();
-            const auto committed = frames.size();
-            tick(10);
-            TEST_ASSERT_EQUAL_UINT(committed, frames.size());
+            if (t == 4800) motor.speed *= 4;
+            if (level < 0 && t % 137 == 0) {
+                constexpr unsigned levels[] = {0, 1, 50, 100};
+                TEST_ASSERT_TRUE(applyLeasedBleSensation(lease, 7, levels[(t / 137) % 4]));
+            }
+            tick();
         }
+        TEST_ASSERT_TRUE(drawnPatternActive());
+        TEST_ASSERT_TRUE(*std::min_element(frames.begin(), frames.end()) <
+                         *std::max_element(frames.begin(), frames.end()));
+        if (reference.empty()) { reference = frames; edges = crossings; }
+        else { TEST_ASSERT_TRUE(reference == frames); TEST_ASSERT_TRUE(edges == crossings); }
+        cancelDrawnPattern();
+        const auto committed = frames.size();
+        tick(10);
+        TEST_ASSERT_EQUAL_UINT(committed, frames.size());
     }
 }
 
@@ -1546,7 +1518,7 @@ void test_whole_sine_range_has_an_effect_at_low_speed_without_retiming_the_base(
     }
 }
 
-void test_marked_plateau_streams_six_hz_through_both_backends_and_hard_stop() {
+void test_marked_plateau_streams_six_hz_and_hard_stops() {
     using namespace drawn_pattern;
     const char flat[] = "80808080808080808080808080808080";
     Modifiers m;
@@ -1556,32 +1528,29 @@ void test_marked_plateau_streams_six_hz_through_both_backends_and_hard_stop() {
     motor.acceleration = 100000;
     motor.stepsPerMm = 20;
     motor.strength = 1;
-    for (bool serial : {false, true}) {
-        motor.serial = serial;
-        timedPulses = !serial;
-        nextPulseAt = 0;
-        frames.clear();
-        motor.ready = true;
-        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
-                              int(startDrawnPattern(flat, 32, 4000, revision, true, SampleFormat::Q8, m)));
-        tick(4500);
-        TEST_ASSERT_TRUE(drawnPatternActive());
-        const int32_t centre = motor.to - std::lround((motor.to - motor.from) * 128. / 255.);
-        bool above = false, below = false;
-        unsigned crossings = 0;
-        for (size_t i = 1; i < frames.size(); ++i) {
-            TEST_ASSERT_TRUE(frames[i] >= motor.from && frames[i] <= motor.to);
-            above |= frames[i] > centre + 2;
-            below |= frames[i] < centre - 2;
-            if (frames[i] > centre && frames[i - 1] <= centre) ++crossings;
-        }
-        TEST_ASSERT_TRUE(above && below);
-        TEST_ASSERT_GREATER_THAN_UINT32(12, crossings);
-        motor.ready = false;
-        tick(1);
-        TEST_ASSERT_FALSE(drawnPatternActive());
-        TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
+    timedPulses = true;
+    nextPulseAt = 0;
+    frames.clear();
+    motor.ready = true;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
+                          int(startDrawnPattern(flat, 32, 4000, revision, true, SampleFormat::Q8, m)));
+    tick(4500);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    const int32_t centre = motor.to - std::lround((motor.to - motor.from) * 128. / 255.);
+    bool above = false, below = false;
+    unsigned crossings = 0;
+    for (size_t i = 1; i < frames.size(); ++i) {
+        TEST_ASSERT_TRUE(frames[i] >= motor.from && frames[i] <= motor.to);
+        above |= frames[i] > centre + 2;
+        below |= frames[i] < centre - 2;
+        if (frames[i] > centre && frames[i - 1] <= centre) ++crossings;
     }
+    TEST_ASSERT_TRUE(above && below);
+    TEST_ASSERT_GREATER_THAN_UINT32(12, crossings);
+    motor.ready = false;
+    tick(1);
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
 }
 void test_paged_markers_survive_controller_copy_and_give_exact_pause() {
     using namespace drawn_pattern;
@@ -1635,7 +1604,7 @@ void test_effects_closer_than_the_minimum_gap_are_refused_before_playback() {
     cancelDrawnPattern();
 }
 
-void test_remote_long_hold_keeps_lease_stop_and_guard_live_on_both_backends() {
+void test_remote_long_hold_keeps_lease_stop_and_guard_live() {
     using namespace drawn_pattern;
     Modifiers markers;
     markers.count = 1;
@@ -1643,37 +1612,34 @@ void test_remote_long_hold_keeps_lease_stop_and_guard_live_on_both_backends() {
     motor.speed = 450;
     motor.stepsPerMm = 20;
     motor.strength = 1.;
-    for (bool serial : {false, true}) {
-        timedPulses = !serial;
-        motor.serial = serial;
-        auto play = [&]() {
-            nextPulseAt = 0;
-            frames.clear();
-            TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
-                samples, 32, 2000, revision, false, SampleFormat::Q8, markers)));
-        };
-        play();
-        for (unsigned seconds = 0; seconds < 32; seconds += 4) {
-            tick(4000);
-            TEST_ASSERT_TRUE(renewDrawnPattern(revision));
-        }
-        TEST_ASSERT_TRUE(drawnPatternActive());
-        TEST_ASSERT_FALSE(frames.empty());
-        TEST_ASSERT_TRUE(std::all_of(frames.begin(), frames.end(), [&](int32_t v) { return v == motor.to; }));
-        cancelDrawnPattern();
-        TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
-        play();
-        tick(leaseMs);
-        for (unsigned elapsed = 0; elapsed < 1000 && drawnPatternActive(); ++elapsed) tick();
-        TEST_ASSERT_FALSE(drawnPatternActive());
-        TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
-        play();
-        tick(100);
-        motor.ready = false;
-        tick();
-        TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
-        motor.ready = true;
+    timedPulses = true;
+    auto play = [&]() {
+        nextPulseAt = 0;
+        frames.clear();
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+            samples, 32, 2000, revision, false, SampleFormat::Q8, markers)));
+    };
+    play();
+    for (unsigned seconds = 0; seconds < 32; seconds += 4) {
+        tick(4000);
+        TEST_ASSERT_TRUE(renewDrawnPattern(revision));
     }
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_FALSE(frames.empty());
+    TEST_ASSERT_TRUE(std::all_of(frames.begin(), frames.end(), [&](int32_t v) { return v == motor.to; }));
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+    play();
+    tick(leaseMs);
+    for (unsigned elapsed = 0; elapsed < 1000 && drawnPatternActive(); ++elapsed) tick();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
+    play();
+    tick(100);
+    motor.ready = false;
+    tick();
+    TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
+    motor.ready = true;
 }
 
 void test_refill_turn_is_bounded_and_retains_work_only_after_stop() {
@@ -1787,60 +1753,57 @@ void test_retry_reuses_frame_but_replans_for_live_inputs_and_safety() {
     TEST_ASSERT_EQUAL_UINT(5, summary.plans);
 }
 
-void test_indefinite_zero_parks_and_resumes_same_phase_on_both_backends() {
+void test_indefinite_zero_parks_and_resumes_same_phase() {
     using namespace drawn_pattern;
     Modifiers modifiers;
     modifiers.entries[modifiers.count++] = {100, 650, 0};
     modifiers.entries[modifiers.count++] = {875, 875, 30000};
-    for (bool serial : {false, true}) {
-        motor.serial = serial;
-        motor.acceleration = 500000;
-        motor.strength = .5;
-        motor.speed = 0;
-        nextPulseAt = 0;
-        timedPulses = !serial;
-        const auto previousEntries = entrySubmissions;
-        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
-            samples, 32, 12000, revision, false, SampleFormat::Q8, modifiers)));
-        tick(200);
-        TEST_ASSERT_EQUAL_INT(previousEntries, entrySubmissions);
-        TEST_ASSERT_EQUAL_STRING("waiting", drawnPatternStatus().speed.state);
-        motor.speed = 5000;
-        tick(800);
-        TEST_ASSERT_TRUE(drawnPatternActive());
-        TEST_ASSERT_EQUAL_INT(previousEntries+1, entrySubmissions);
-        motor.speed = 0;
-        tick();
-        for (unsigned i=0; i<2000 && std::string(drawnPatternStatus().speed.state)!="paused"; ++i) tick();
-        const auto quiet = drawnPatternStatus();
-        TEST_ASSERT_TRUE(quiet.active);
-        TEST_ASSERT_EQUAL_STRING("paused", quiet.speed.state);
-        TEST_ASSERT_EQUAL_UINT32(0, quiet.periodMs);
-        TEST_ASSERT_EQUAL_DOUBLE(0, quiet.speed.phaseRateHz);
-        const auto at = motionPhase.phase;
-        const auto carrier = vibration.carrier;
-        TEST_ASSERT_TRUE(vibration.gain.atZero());
-        const auto count = frames.size();
-        for (unsigned j=0;j<8;++j) {
-            TEST_ASSERT_TRUE(renewDrawnPattern(revision));
-            tick(4000);
-        }
-        TEST_ASSERT_EQUAL_UINT(count, frames.size());
-        TEST_ASSERT_EQUAL_DOUBLE(at, motionPhase.phase);
-        TEST_ASSERT_EQUAL_DOUBLE(carrier, vibration.carrier);
-        TEST_ASSERT_FALSE(stoppedPatternWork(work));
-        motor.speed = 10000;
-        tick(serial ? 22 : 3);
-        TEST_ASSERT_EQUAL_STRING("running", drawnPatternStatus().speed.state);
-        TEST_ASSERT_TRUE(drawnPatternActive());
-        TEST_ASSERT_EQUAL_INT(previousEntries+1, entrySubmissions);
-        TEST_ASSERT_DOUBLE_WITHIN(.002, at, motionPhase.phase);
-        cancelDrawnPattern();
-        TEST_ASSERT_FALSE(drawnPatternActive());
-        const auto last = frames.size();
-        tick(60);
-        TEST_ASSERT_EQUAL_UINT(last, frames.size());
+    motor.acceleration = 500000;
+    motor.strength = .5;
+    motor.speed = 0;
+    nextPulseAt = 0;
+    timedPulses = true;
+    const auto previousEntries = entrySubmissions;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+        samples, 32, 12000, revision, false, SampleFormat::Q8, modifiers)));
+    tick(200);
+    TEST_ASSERT_EQUAL_INT(previousEntries, entrySubmissions);
+    TEST_ASSERT_EQUAL_STRING("waiting", drawnPatternStatus().speed.state);
+    motor.speed = 5000;
+    tick(800);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_INT(previousEntries+1, entrySubmissions);
+    motor.speed = 0;
+    tick();
+    for (unsigned i=0; i<2000 && std::string(drawnPatternStatus().speed.state)!="paused"; ++i) tick();
+    const auto quiet = drawnPatternStatus();
+    TEST_ASSERT_TRUE(quiet.active);
+    TEST_ASSERT_EQUAL_STRING("paused", quiet.speed.state);
+    TEST_ASSERT_EQUAL_UINT32(0, quiet.periodMs);
+    TEST_ASSERT_EQUAL_DOUBLE(0, quiet.speed.phaseRateHz);
+    const auto at = motionPhase.phase;
+    const auto carrier = vibration.carrier;
+    TEST_ASSERT_TRUE(vibration.gain.atZero());
+    const auto count = frames.size();
+    for (unsigned j=0;j<8;++j) {
+        TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+        tick(4000);
     }
+    TEST_ASSERT_EQUAL_UINT(count, frames.size());
+    TEST_ASSERT_EQUAL_DOUBLE(at, motionPhase.phase);
+    TEST_ASSERT_EQUAL_DOUBLE(carrier, vibration.carrier);
+    TEST_ASSERT_FALSE(stoppedPatternWork(work));
+    motor.speed = 10000;
+    tick(3);
+    TEST_ASSERT_EQUAL_STRING("running", drawnPatternStatus().speed.state);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_INT(previousEntries+1, entrySubmissions);
+    TEST_ASSERT_DOUBLE_WITHIN(.002, at, motionPhase.phase);
+    cancelDrawnPattern();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    const auto last = frames.size();
+    tick(60);
+    TEST_ASSERT_EQUAL_UINT(last, frames.size());
 }
 
 void test_operator_pause_preserves_remaining_authored_hold() {
@@ -1972,53 +1935,50 @@ static void checkWindowEditsAtDriverAdmission(bool viaBle) {
         while (!ready() && std::chrono::steady_clock::now() < until) std::this_thread::yield();
         return ready();
     };
-    for (bool serial : {false, true}) {
-        for (auto command : {BlockedCommand::Entry, BlockedCommand::Frame}) {
-            motor.serial = serial;
-            motor.rail = 2000;
-            motor.speed = 1000;
-            motor.from = -2000;
-            motor.to = -1000;
-            settings.stroke = 50;
-            settings.depth = 100;
-            TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
-            if (command == BlockedCommand::Frame) tick();
-            blockedCommand = command;
-            atMotorGate = releaseMotorGate = false;
-            std::thread feeder([] { for (int i = 0; i < 40 && !atMotorGate.load(); ++i) tick(); });
-            if (!waitFor([] { return atMotorGate.load(); })) {
-                releaseMotorGate = true;
-                feeder.join();
-                TEST_FAIL_MESSAGE("Expected a real driver admission");
-            }
-            std::thread control([viaBle] {
-                if (viaBle) {
-                    motion_link::Owner link;
-                    link.onMotionCommand(7);
-                    link.takeCommand(7, "set:depth:20", [] { brakeDrawnPattern("window_changed"); });
-                }
-                DrawnWindowEdit edit;
-                edit.set(50, 20);
-            });
-            const bool editPending = waitFor([] { return streaming::pendingControl.load() != 0; });
+    for (auto command : {BlockedCommand::Entry, BlockedCommand::Frame}) {
+        motor.rail = 2000;
+        motor.speed = 1000;
+        motor.from = -2000;
+        motor.to = -1000;
+        settings.stroke = 50;
+        settings.depth = 100;
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+        if (command == BlockedCommand::Frame) tick();
+        blockedCommand = command;
+        atMotorGate = releaseMotorGate = false;
+        std::thread feeder([] { for (int i = 0; i < 40 && !atMotorGate.load(); ++i) tick(); });
+        if (!waitFor([] { return atMotorGate.load(); })) {
             releaseMotorGate = true;
             feeder.join();
-            control.join();
-            blockedCommand = BlockedCommand::None;
-            TEST_ASSERT_TRUE(editPending);
-            TEST_ASSERT_EQUAL_FLOAT(100, depthAtMotorWrite);
-            TEST_ASSERT_EQUAL_FLOAT(20, settings.depth);
-            // The loop brakes on the window it was planned for, then ends.
-            const auto edited = frames.size();
-            for (unsigned elapsed = 0; elapsed < 6000 && drawnPatternActive(); ++elapsed) tick();
-            TEST_ASSERT_FALSE(drawnPatternActive());
-            TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
-            for (size_t i = edited; i < frames.size(); ++i)
-                TEST_ASSERT_TRUE(frames[i] >= -2000 && frames[i] <= -1000);
-            const auto count = frames.size();
-            tick(50);
-            TEST_ASSERT_EQUAL_UINT(count, frames.size());
+            TEST_FAIL_MESSAGE("Expected a real driver admission");
         }
+        std::thread control([viaBle] {
+            if (viaBle) {
+                motion_link::Owner link;
+                link.onMotionCommand(7);
+                link.takeCommand(7, "set:depth:20", [] { brakeDrawnPattern("window_changed"); });
+            }
+            DrawnWindowEdit edit;
+            edit.set(50, 20);
+        });
+        const bool editPending = waitFor([] { return streaming::pendingControl.load() != 0; });
+        releaseMotorGate = true;
+        feeder.join();
+        control.join();
+        blockedCommand = BlockedCommand::None;
+        TEST_ASSERT_TRUE(editPending);
+        TEST_ASSERT_EQUAL_FLOAT(100, depthAtMotorWrite);
+        TEST_ASSERT_EQUAL_FLOAT(20, settings.depth);
+        // The loop brakes on the window it was planned for, then ends.
+        const auto edited = frames.size();
+        for (unsigned elapsed = 0; elapsed < 6000 && drawnPatternActive(); ++elapsed) tick();
+        TEST_ASSERT_FALSE(drawnPatternActive());
+        TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
+        for (size_t i = edited; i < frames.size(); ++i)
+            TEST_ASSERT_TRUE(frames[i] >= -2000 && frames[i] <= -1000);
+        const auto count = frames.size();
+        tick(50);
+        TEST_ASSERT_EQUAL_UINT(count, frames.size());
     }
 }
 
@@ -2053,79 +2013,70 @@ void test_window_edits_at_zero_wait_for_deliberate_motion_and_preserve_equal_ste
 
 void test_zero_window_rejects_direct_and_stored_play_without_arming() {
     using drawn_pattern::SampleFormat;
-    for (bool serial : {false, true}) {
-        motor.serial = serial;
-        motor.rail = 3276;
-        for (const auto &[depth, stroke] : {std::pair{80, 0}, {0, 100}, {1, 1}}) {
-            const auto span = streaming_logic::calculateMaxStroke(stroke, depth, motor.rail);
-            const auto near = streaming_logic::calculateDepthOffset(motor.rail, span, depth);
-            TEST_ASSERT_EQUAL_INT(0, span);
-            motor.from = motor.to = -near;
-            for (auto speed : {0, 5000}) {
-                motor.speed = speed;
-                // Wired recall and BLE stored-slot Play preflight before reading flash.
-                TEST_ASSERT_EQUAL_INT(int(PatternStart::NoTravel), int(drawnPatternStartStatus(revision)));
-                TEST_ASSERT_EQUAL_INT(int(PatternStart::NoTravel), int(start()));
-                auto marks = std::make_unique<drawn_pattern::Modifiers>();
-                marks->entries[marks->count++] = {0, 1000, 0};
-                TEST_ASSERT_EQUAL_INT(int(PatternStart::NoTravel), int(startOwnedDrawnPattern(
-                    samples, 32, 2000, revision, true, SampleFormat::Q8, std::move(marks))));
-                TEST_ASSERT_FALSE(drawnPatternActive());
-            }
-            motor.from = -2620;
-            motor.to = -1965;
-            tick(300);
-            TEST_ASSERT_EQUAL_UINT(0, entrySubmissions);
-            TEST_ASSERT_TRUE(frames.empty());
-        }
-    }
-}
-
-void test_changed_positive_waiting_window_requires_new_play_before_first_driver_write() {
-    for (bool serial : {false, true}) {
-        for (bool wiredEdit : {false, true}) {
-            motor.serial = serial;
-            motor.rail = 3276;
-            motor.from = -3276;
-            motor.to = 0;
-            settings.stroke = settings.depth = 100;
-            settings.speed = 25;
-            motor.speed = 5000;
-            TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
-            if (wiredEdit) {
-                DrawnWindowEdit edit;
-                edit.set(25, 80);
-            }
-            // The fallback covers a changed motor snapshot even before the first tick.
-            motor.from = -2620;
-            motor.to = -1965;
-            tick(300);
+    motor.rail = 3276;
+    for (const auto &[depth, stroke] : {std::pair{80, 0}, {0, 100}, {1, 1}}) {
+        const auto span = streaming_logic::calculateMaxStroke(stroke, depth, motor.rail);
+        const auto near = streaming_logic::calculateDepthOffset(motor.rail, span, depth);
+        TEST_ASSERT_EQUAL_INT(0, span);
+        motor.from = motor.to = -near;
+        for (auto speed : {0, 5000}) {
+            motor.speed = speed;
+            // Wired recall and BLE stored-slot Play preflight before reading flash.
+            TEST_ASSERT_EQUAL_INT(int(PatternStart::NoTravel), int(drawnPatternStartStatus(revision)));
+            TEST_ASSERT_EQUAL_INT(int(PatternStart::NoTravel), int(start()));
+            auto marks = std::make_unique<drawn_pattern::Modifiers>();
+            marks->entries[marks->count++] = {0, 1000, 0};
+            TEST_ASSERT_EQUAL_INT(int(PatternStart::NoTravel), int(startOwnedDrawnPattern(
+                samples, 32, 2000, revision, true, SampleFormat::Q8, std::move(marks))));
             TEST_ASSERT_FALSE(drawnPatternActive());
-            TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
-            TEST_ASSERT_EQUAL_UINT(0, entrySubmissions);
-            TEST_ASSERT_TRUE(frames.empty());
         }
-    }
-}
-
-void test_collapsing_a_valid_waiting_window_disarms_it_at_zero_speed() {
-    for (bool serial : {false, true}) {
-        motor.serial = serial;
-        motor.rail = 3276;
-        motor.from = -3276;
-        motor.to = 0;
-        motor.speed = settings.speed = 0;
-        settings.stroke = settings.depth = 100;
-        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
-        { DrawnWindowEdit edit; edit.set(0, 100); }
-        TEST_ASSERT_FALSE(drawnPatternActive());
-        TEST_ASSERT_EQUAL_STRING("limits_zero", drawnPatternStatus().lastStop.reason);
-        { DrawnWindowEdit edit; edit.set(100, 100); }
-        motor.speed = 5000;
+        motor.from = -2620;
+        motor.to = -1965;
         tick(300);
         TEST_ASSERT_EQUAL_UINT(0, entrySubmissions);
         TEST_ASSERT_TRUE(frames.empty());
     }
+}
+
+void test_changed_positive_waiting_window_requires_new_play_before_first_driver_write() {
+    for (bool wiredEdit : {false, true}) {
+        motor.rail = 3276;
+        motor.from = -3276;
+        motor.to = 0;
+        settings.stroke = settings.depth = 100;
+        settings.speed = 25;
+        motor.speed = 5000;
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+        if (wiredEdit) {
+            DrawnWindowEdit edit;
+            edit.set(25, 80);
+        }
+        // The fallback covers a changed motor snapshot even before the first tick.
+        motor.from = -2620;
+        motor.to = -1965;
+        tick(300);
+        TEST_ASSERT_FALSE(drawnPatternActive());
+        TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
+        TEST_ASSERT_EQUAL_UINT(0, entrySubmissions);
+        TEST_ASSERT_TRUE(frames.empty());
+    }
+}
+
+void test_collapsing_a_valid_waiting_window_disarms_it_at_zero_speed() {
+    motor.rail = 3276;
+    motor.from = -3276;
+    motor.to = 0;
+    motor.speed = settings.speed = 0;
+    settings.stroke = settings.depth = 100;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+    { DrawnWindowEdit edit; edit.set(0, 100); }
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("limits_zero", drawnPatternStatus().lastStop.reason);
+    { DrawnWindowEdit edit; edit.set(100, 100); }
+    motor.speed = 5000;
+    tick(300);
+    TEST_ASSERT_EQUAL_UINT(0, entrySubmissions);
+    TEST_ASSERT_TRUE(frames.empty());
 }
 
 namespace {
@@ -2411,43 +2362,39 @@ static void checkApproachRows(const std::vector<int32_t> &rows, int32_t from, in
 }
 
 // The move from rest to the drawing's first point is ordinary timed rows on a
-// smooth curve, never a finite (trapezoidal) move, on both backends. The
+// smooth curve, never a finite (trapezoidal) move. The
 // drawing then starts from rest at its first point.
 void test_approach_reaches_the_first_point_smoothly_then_plays() {
-    for (bool serial : {false, true}) {
-        restAtEntry = false;
-        timedPulses = !serial;
-        motor.serial = serial;
-        motor.position = -100;
-        motor.speed = 16000;
-        motor.acceleration = 500000;
-        frames.clear();
-        nextPulseAt = 0;
-        entrySubmissions = 0;
-        feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
-        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-        const int32_t entry = -1000; // `samples` begins at its minimum: the shallow end
-        for (unsigned ms = 1; ms <= 20000 && (frames.empty() || frames.back() != entry); ++ms) {
-            tick();
-            if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
-            if (frames.size() && frames.back() != entry) TEST_ASSERT_EQUAL_STRING("positioning", stageName());
-        }
-        TEST_ASSERT_GREATER_THAN_UINT(20, frames.size());
-        checkApproachRows(frames, -100, entry, serial ? 50 : 500);
-        TEST_ASSERT_EQUAL_INT(1, entrySubmissions); // backend limits only, never a move
-        TEST_ASSERT_EQUAL_INT32(-100, motor.position);
-        const auto arrived = frames.size();
-        for (unsigned ms = 1; ms <= 3000; ++ms) {
-            tick();
-            if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
-        }
-        TEST_ASSERT_EQUAL_STRING("playing", stageName());
-        // The drawing starts from rest and reaches its deep end.
-        TEST_ASSERT_LESS_OR_EQUAL_INT32(1, std::abs(frames[arrived] - entry));
-        TEST_ASSERT_TRUE(*std::min_element(frames.begin() + arrived, frames.end()) < -1900);
-        cancelDrawnPattern();
+    restAtEntry = false;
+    timedPulses = true;
+    motor.position = -100;
+    motor.speed = 16000;
+    motor.acceleration = 500000;
+    frames.clear();
+    nextPulseAt = 0;
+    entrySubmissions = 0;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    const int32_t entry = -1000; // `samples` begins at its minimum: the shallow end
+    for (unsigned ms = 1; ms <= 20000 && (frames.empty() || frames.back() != entry); ++ms) {
+        tick();
+        if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+        if (frames.size() && frames.back() != entry) TEST_ASSERT_EQUAL_STRING("positioning", stageName());
     }
-    motor.serial = false;
+    TEST_ASSERT_GREATER_THAN_UINT(20, frames.size());
+    checkApproachRows(frames, -100, entry, 500);
+    TEST_ASSERT_EQUAL_INT(1, entrySubmissions); // backend limits only, never a move
+    TEST_ASSERT_EQUAL_INT32(-100, motor.position);
+    const auto arrived = frames.size();
+    for (unsigned ms = 1; ms <= 3000; ++ms) {
+        tick();
+        if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+    }
+    TEST_ASSERT_EQUAL_STRING("playing", stageName());
+    // The drawing starts from rest and reaches its deep end.
+    TEST_ASSERT_LESS_OR_EQUAL_INT32(1, std::abs(frames[arrived] - entry));
+    TEST_ASSERT_TRUE(*std::min_element(frames.begin() + arrived, frames.end()) < -1900);
+    cancelDrawnPattern();
 }
 
 // Speed flipping between 20% and 100% while the shaft approaches its first
@@ -2628,7 +2575,7 @@ int main() {
     RUN_TEST(test_zero_window_rejects_direct_and_stored_play_without_arming);
     RUN_TEST(test_changed_positive_waiting_window_requires_new_play_before_first_driver_write);
     RUN_TEST(test_collapsing_a_valid_waiting_window_disarms_it_at_zero_speed);
-    RUN_TEST(test_worker_allocation_failure_leaves_motor_and_serial_available);
+    RUN_TEST(test_worker_allocation_failure_leaves_motor_available);
     RUN_TEST(test_retired_planner_keeps_its_own_source_and_cannot_publish_after_stop);
     RUN_TEST(test_worker_retargets_from_last_accepted_frame_with_continuous_slider_changes);
     RUN_TEST(test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change);
@@ -2653,18 +2600,18 @@ int main() {
     RUN_TEST(test_feed_gap_retains_driver_retry_after_a_single_accepted_edge);
     RUN_TEST(test_stopped_service_cost_retains_failing_turn_and_longest_interval);
     RUN_TEST(test_pause_drain_deadline_and_resume_position_fail_closed);
-    RUN_TEST(test_indefinite_zero_parks_and_resumes_same_phase_on_both_backends);
+    RUN_TEST(test_indefinite_zero_parks_and_resumes_same_phase);
     RUN_TEST(test_raw_queue_acquisition_restamps_delayed_stationary_entry);
     RUN_TEST(test_stationary_lead_starts_a_fresh_clock_for_a_speed_edit_and_new_owner);
     RUN_TEST(test_retry_reuses_frame_but_replans_for_live_inputs_and_safety);
     RUN_TEST(test_refill_turn_is_bounded_and_retains_work_only_after_stop);
-    RUN_TEST(test_remote_long_hold_keeps_lease_stop_and_guard_live_on_both_backends);
+    RUN_TEST(test_remote_long_hold_keeps_lease_stop_and_guard_live);
     RUN_TEST(test_effects_closer_than_the_minimum_gap_are_refused_before_playback);
     RUN_TEST(test_paged_markers_survive_controller_copy_and_give_exact_pause);
     RUN_TEST(test_modifier_zero_reproduces_each_original_target_and_strength_writes_obey_ownership);
     RUN_TEST(test_sensation_preserves_plain_commands_including_live_edits_and_speed_zero);
     RUN_TEST(test_whole_sine_range_has_an_effect_at_low_speed_without_retiming_the_base);
-    RUN_TEST(test_marked_plateau_streams_six_hz_through_both_backends_and_hard_stop);
+    RUN_TEST(test_marked_plateau_streams_six_hz_and_hard_stops);
     RUN_TEST(test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_time);
     RUN_TEST(test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownership);
     RUN_TEST(test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits);
@@ -2676,7 +2623,6 @@ int main() {
     RUN_TEST(test_remote_renewal_zero_pause_and_no_restart_after_stop);
     RUN_TEST(test_local_recall_survives_unrelated_remote_lease_but_obeys_user_controls);
     RUN_TEST(test_guard_rejection_and_stale_task_do_not_touch_a_new_owner);
-    RUN_TEST(test_no_phase_catchup_after_backpressure_or_a_scheduling_gap);
     RUN_TEST(test_stored_lookup_preflight_rejects_active_legacy_or_drawn_motion);
     return UNITY_END();
 }

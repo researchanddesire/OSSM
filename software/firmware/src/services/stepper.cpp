@@ -16,10 +16,6 @@ void stepperTranslateFrame(StepperFrame to) {
     // strokingMachine.keepoutBoundary (6 mm) in stroke_engine.cpp.
     constexpr int32_t keepoutSteps =
         static_cast<int32_t>(6.0f * Config::Driver::stepsPerMM);
-    if (motorMotionUsesSerial()) {
-        if (mirrorMotorMotionFrame(keepoutSteps)) stepperFrame = to;
-        return;
-    }
     stepper->setCurrentPosition(
         -(stepper->getCurrentPosition() + keepoutSteps));
     stepperFrame = to;

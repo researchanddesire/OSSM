@@ -2,19 +2,21 @@
 
 #include <cstdint>
 
+#include "ossmHatPresence.h"
+#include "step_dir_interlock.h"
+
 #if defined(ESP_PLATFORM) || defined(ARDUINO_ARCH_ESP32)
 #include "sdkconfig.h"
 #endif
 
-// The independently qualified serial-position backend uses classic ESP32
-// peripherals. The S3 ALT board retains its existing read-only HAT + STEP/DIR.
+// Both boards move on STEP/DIR and only read the drive. The classic ESP32 V2
+// decodes its HAT's bus in ossmHat.cpp, including another master's traffic;
+// the S3 ALT board polls its on-board RS-485 servo in ossmHatAlt.cpp.
 #if defined(CONFIG_IDF_TARGET_ESP32) && !defined(OSSM_ALT)
-#define OSSM_HAT_SERIAL_BACKEND 1
+#define OSSM_HAT_CLASSIC_DRIVER 1
 #else
-#define OSSM_HAT_SERIAL_BACKEND 0
+#define OSSM_HAT_CLASSIC_DRIVER 0
 #endif
-#include "ossmHatEmergency.h"
-#include "ossmHatPresence.h"
 
 // A single CRC-checked AIM read of 0x0E..0x17 (or a larger encompassing
 // block). Encoder counts are 32768/revolution; STEP/DIR gear is unrelated.
@@ -34,48 +36,25 @@ struct OssmHatTelemetry {
 };
 
 struct OssmHatStatus {
-    bool serialCapable = OSSM_HAT_SERIAL_BACKEND;
-    // Detection is latched after a complete valid sample. A disconnected HAT
-    // must never silently select the legacy sensors during a motion session.
+    // Detection is latched after a complete valid sample. Stale readings
+    // after an outage are reported as not fresh, never as a missing HAT.
     bool detected = false;
     bool fresh = false;
+    // Another master was heard: receive-only until reboot.
     bool passive = false;
-    // Latched at detection: this board is the only RS-485 master and the
-    // drive reported STEP/DIR control (register 0 == 0). Motion then stays on
-    // STEP/DIR with this board's own polling as the feedback monitor.
-    bool stepDirDrive = false;
     bool discoveryComplete = false;
     uint32_t baudRate = 0;
     uint32_t ageMs = UINT32_MAX;
     uint32_t validFrames = 0;
     uint32_t crcErrors = 0;
-    // Measured accepted coherent samples over the last second. Readiness
-    // requires at least a half-second observation, not an instantaneous rate.
+    // Measured accepted coherent samples over the last second.
     float sampleRateHz = 0;
     uint32_t sampleWindowMs = 0;
     uint16_t sampleCount = 0;
     bool startupReady = false;
 };
 
-struct OssmHatStopStatus {
-    bool requested = false;
-    bool complete = false;
-    bool verified = false;
-    bool passiveBlocked = false;
-    // Not sent: the drive was in STEP/DIR control, where it ignores the
-    // serial output-off. GPIO ENA is the stop for STEP/DIR motion.
-    bool stepDirControl = false;
-    uint16_t modbusEnable = UINT16_MAX;
-    uint16_t driveOutputEnable = UINT16_MAX;
-    uint32_t requestedAtMs = 0;
-    uint32_t completedAtMs = 0;
-    uint16_t attempts = 0;
-    bool hadFailure = false;
-    uint32_t firstFailureAtMs = 0;
-    uint16_t firstFailureMode = UINT16_MAX;
-    uint16_t firstFailureOutput = UINT16_MAX;
-};
-
+// Registers 0 (control mode: 0 = STEP/DIR, 1 = RS-485) and 1 (RS-485 output).
 struct OssmHatControlSnapshot {
     bool valid = false;
     uint16_t modbusEnable = UINT16_MAX;
@@ -84,169 +63,47 @@ struct OssmHatControlSnapshot {
     uint32_t continuity = 0;
 };
 
-// Verbatim FC03 response covering registers 0x00 through 0x19, including its CRC.
-// The observation time uses the device uptime clock.
+// Verbatim FC03 response covering registers 0x00 through 0x19, including its
+// CRC. The observation time uses the device uptime clock.
 struct OssmHatDriveConfig {
     uint8_t frame[57] = {};
     uint32_t observedAtMs = 0;
     uint32_t continuity = 0;
 };
 
-#if OSSM_HAT_SERIAL_BACKEND
-namespace shared_bus { struct Observation; }
-// Master: this board owns the bus and the drive is in serial control.
-// StepDir: this board owns the bus but the drive is in STEP/DIR control.
-// ReceiveOnly: another master (the Test Rig's PC guard) owns the bus.
-enum class OssmHatBusMode : uint8_t { Undetected, Master, StepDir, ReceiveOnly };
-OssmHatBusMode getOssmHatBusMode();
-inline bool ossmHatCanSelectSerial() {
-    return getOssmHatBusMode() == OssmHatBusMode::Master;
-}
-// Capture mode, telemetry and control from the same UART publication state.
-// The caller supplies the motion backend's separate serial-selection latch.
-shared_bus::Observation getOssmHatSharedBusObservation();
+constexpr uint32_t ossmHatFreshnessMs = 250;
+
+// Starts the HAT reader. It only ever sends FC03 register reads.
+void initOssmHat();
+bool ossmHatDetected();
+// Whether a HAT is installed, for the serial console and BLE. Available on
+// every board, including the ALT.
+ossm_hat_presence::Report getOssmHatPresence();
+bool readOssmHatTelemetry(OssmHatTelemetry &out);
+OssmHatStatus getOssmHatStatus();
+// Register 0/1 snapshot, refreshed every 100 ms while the HAT owns the bus,
+// or as often as another master reads it. False after 2 s, on a telemetry
+// gap, or before controls were observed.
+bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out);
+// The interlock's view of the drive, captured from one publication.
+step_dir_interlock::Observation getOssmHatInterlockObservation();
+// True for expansion pins the HAT is using.
+bool ossmHatOwnsPin(int pin);
+
+#if OSSM_HAT_CLASSIC_DRIVER
 bool readOssmHatDriveConfig(OssmHatDriveConfig &out);
+
 // Device processing timestamps, independently sampled for fault diagnosis.
 // They do not assert when a byte reached the UART pins.
 struct OssmHatRxProgress {
     uint32_t pollAtMs, byteAtMs, publishAtMs, bytesSinceSample, crcSinceSample;
 };
 OssmHatRxProgress getOssmHatRxProgress();
-#endif
-
-constexpr uint32_t ossmHatFreshnessMs = 250;
-
-// Starts the sole background UART2 owner. Discovery/telemetry is read-only;
-// explicit guarded APIs separately queue RAM motion setup/absolute targets or
-// priority output disable. No EEPROM writes are sent. Call after pin setup.
-void initOssmHat();
-bool ossmHatDetected();
-// Read-only: whether a HAT is installed, for the serial console and BLE.
-// Available on every board, including the ALT.
-ossm_hat_presence::Report getOssmHatPresence();
-bool readOssmHatTelemetry(OssmHatTelemetry &out);
-OssmHatStatus getOssmHatStatus();
-// Read-only register 0/1 snapshot, refreshed once a second by the active UART
-// owner. False after 2s, on a telemetry gap, or before controls were observed.
-bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out);
-
-// Priority request serviced by the UART owner, never by a second bus client.
-// The caller must immediately disable GPIO ENA/pulses before requesting this.
-// It writes ONLY register1=0 and reads registers0/1 back. It never changes
-// control mode: mode0 remains mode0. Serial stop is verified only for mode1
-// with output bit0 off. It never restores control or physical power and
-// refuses TX on a passive/shared bus.
-// Idempotent until an explicit reviewed clear: repeated enforcement preserves
-// the first result instead of replacing it or re-queueing bus commands.
-// After an unverified stop, the owner may reassert ONLY output-off/readback
-// at>=1s intervals on a restored fresh sole-master link. First failure/attempt
-// diagnostics remain available; no motion or mode-selection retry occurs.
-void requestOssmHatEmergencyStop();
-OssmHatStopStatus getOssmHatEmergencyStopStatus();
-
-// Explicit review only: clear the stop-command latch while ENA is high and no
-// owner command is pending/in flight. No TX, drive restore or automatic arm.
-bool clearOssmHatStopAfterReview();
-
-// TX/RX/DE remain reserved while discovery/reconnect is running, including
-// when no motor answers. IO15 is not connected to the V2.3 HAT and stays free.
-bool ossmHatOwnsPin(int pin);
-
-enum class OssmHatPositionFault : uint8_t {
-    None, Cancelled, InvalidParameters, SessionRejected, Expired,
-    TelemetryLost, SharedBus, UnsupportedBaud, ControlMismatch, Protocol
-};
-
-struct OssmHatPositionStatus {
-    uint64_t session = 0;
-    bool requested = false;
-    bool prepared = false;
-    bool enabled = false;
-    bool pending = false;
-    bool faulted = false;
-    OssmHatPositionFault fault = OssmHatPositionFault::None;
-    uint32_t queuedRequestId = 0;
-    uint32_t acknowledgedRequestId = 0;
-    int32_t targetCounts = 0;
-    // Intended target of the correlated request, not the FC7B response word.
-    int32_t acknowledgedTargetCounts = 0;
-    uint16_t maximumSpeedRpm = 0;
-    uint16_t accelerationRpmPerSec = 0;
-    uint32_t acknowledgedAtMs = 0;
-    // Raw low-word-first FC7B response value; the immediate current-position
-    // word need not equal the accepted target. Diagnostic only: it never
-    // refreshes coherent FC03 telemetry or proves physical arrival.
-    bool vendorReplyAvailable = false;
-    int32_t vendorReplyValue = 0;
-    uint32_t vendorReplyAtMs = 0;
-};
-
-// The guard owns authorization. Invoked outside the HAT state lock before
-// every committed setup/enable/position TX; zero is never a valid session.
-// A true motion argument additionally requires live arm/enable authorization.
-using OssmHatPositionValidator = bool (*)(uint64_t session, bool motion);
-void setOssmHatPositionValidator(OssmHatPositionValidator validator);
-
-// Software transport only. Preparation requires already-verified serial
-// mode1/output0, exclusive115200 UART and healthy coherent >=30Hz telemetry.
-// It seeds an absolute encoder hold and verifies RAM speed/acceleration;
-// output remains disabled until a separate explicit guarded enable request.
-// No motor encoder re-zero, STEP/DIR gear, baud or EEPROM writes are made.
-bool requestOssmHatPreparePositionControl(uint64_t session, int32_t holdCounts,
-                                        uint16_t maximumSpeedRpm,
-                                        uint16_t accelerationRpmPerSec);
-bool requestOssmHatEnablePositionControl(uint64_t session);
-
-// A single coalescing mailbox: newer targets replace unsent targets, with at
-// most one ordinary absolute target transaction per20ms. Positions
-// are signed raw encoder counts (32768/rev), never planner steps. FC0x7B is
-// absolute; FC0x10@0x0C is incremental and is deliberately not used for moves.
-// Limits must equal the disabled/readback-verified session limits; trajectory
-// speed/acceleration changes belong to the local planner, not live RAM writes.
-// A positive transport ACK is not physical arrival; use fresh telemetry.
-bool queueOssmHatPositionTarget(uint64_t session, uint32_t requestId,
-                               int32_t targetCounts, uint16_t maximumSpeedRpm,
-                               uint16_t accelerationRpmPerSec,
-                               uint32_t maximumAgeMs = 100);
-OssmHatPositionStatus getOssmHatPositionStatus();
-
-// Revokes all queued intent immediately and queues the existing priority
-// register1=0 stop/readback (no mode change). A frame committed before cancellation can finish;
-// only verified serial stop is a serial-motion stop acknowledgement. GPIO ENA
-// or pulse cessation alone is not proof that a serial move has stopped.
-void cancelOssmHatPositionControl();
-
-enum class OssmHatControlWriteType : uint8_t {
-    None, AbsoluteTarget, OutputEnable, OutputDisable, SpeedSetup,
-    AccelerationSetup, ModeWrite, Other
-};
-
-struct OssmHatTxAudit {
-    uint64_t controlWrites = 0;
-    uint64_t absoluteTargets = 0;
-    uint64_t outputEnables = 0;
-    uint64_t outputDisables = 0;
-    uint64_t setupWrites = 0;
-    uint64_t modeWrites = 0;
-    OssmHatControlWriteType lastType = OssmHatControlWriteType::None;
-    uint8_t lastFunction = 0;
-    uint16_t lastRegister = UINT16_MAX;  // FC7B has no register address
-    int32_t lastValue = 0;  // request target is int32 MSB-first; FC06 is uint16
-    uint32_t lastAtMs = 0;
-    uint16_t lastAcceptedBytes = 0;
-    bool lastCompleteFrame = false;
-};
-
-// Actual UART writes accepted by the sole owner, before ACK/readback. Reads,
-// queued intents and rejected/cancelled requests do not count. A partial
-// control frame counts conservatively and is labeled incomplete. No reset API.
-OssmHatTxAudit getOssmHatTxAudit();
-
-#if !OSSM_HAT_SERIAL_BACKEND
+#else
 #include "hat_logic.h"
 
-// Compatibility API for the telemetry-only STEP/DIR board. These readings
-// never authorize the classic ESP32 serial-position backend.
+// The ALT board's servo readings for motor::, anchored to the STEP pulse
+// count that ossmHatAlt.cpp observes.
 namespace ossm_hat {
 
 // The latest full read of the servo.

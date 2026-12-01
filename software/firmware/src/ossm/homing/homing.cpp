@@ -2,7 +2,6 @@
 
 #include "Strings.h"
 #include "homing_logic.h"
-#include "motor_feedback_logic.h"
 #include "motor_supply.h"
 #include "constants/Config.h"
 #include "constants/Pins.h"
@@ -36,10 +35,8 @@ namespace {
 struct HomingTaskContext {
     MotorHomingTicket ticket;
     uint8_t pass;
+    // Contact is the HAT's measured current instead of the analog sensor.
     bool useHat;
-    // False for STEP/DIR motion, including a receive-only HAT whose bus
-    // another master guards: its telemetry is used, its transmitter is not.
-    bool serialMotion;
 };
 
 bool mqttPausedForHoming = false;
@@ -75,15 +72,14 @@ bool hatSampleReady(OssmHatTelemetry &sample) {
            (sample.alarm == 0 || sample.alarm == 0x10);
 }
 
-bool submitMove(const HomingTaskContext &context, int32_t target, bool markMotion) {
+bool submitMove(const HomingTaskContext &context, int32_t target) {
     return runMotorHomingCommand(context.ticket, [&] {
-        if (markMotion && !motorSafetyBeginHomingMotion(context.ticket)) return false;
-        return stepper->moveTo(target, false) == 0;
+        return motorSafetyCanEnableOutputs() && stepper->moveTo(target, false) == 0;
     });
 }
 
-bool moveAndWait(const HomingTaskContext &context, int32_t target, bool markMotion = false) {
-    if (!submitMove(context, target, markMotion)) return false;
+bool moveAndWait(const HomingTaskContext &context, int32_t target) {
+    if (!submitMove(context, target)) return false;
     while (stepper->isRunning()) {
         if (!motorHomingTicketCurrent(context.ticket)) return false;
         if (context.useHat) {
@@ -126,8 +122,8 @@ void resumeMqttAfterHoming() {
 }
 
 bool prepareHoming(const HomingTaskContext &context) {
-    // A serial target can still be decelerating after output disable. Frame
-    // translation/direction changes require fresh stationary encoder data.
+    // A stopped pattern can still be draining its last pulses. Frame
+    // translation and direction changes need a stopped counter.
     const uint32_t waitingAt = millis();
     while (stepper->isRunning()) {
         if (!motorHomingTicketCurrent(context.ticket) || millis() - waitingAt >= 200)
@@ -175,7 +171,7 @@ void runHomingPass(const HomingTaskContext &context) {
     stateMachine->process_event(HomingPassDone{context.ticket, context.pass});
     return;
 #endif
-    if (!motorSafetyBeginHomingPass(context.pass, context.ticket)) {
+    if (!motorSafetyBeginHomingPass(context.ticket)) {
         failHoming(context, motorSafetyReason());
         return;
     }
@@ -199,7 +195,7 @@ void runHomingPass(const HomingTaskContext &context) {
     const float parkExtensionMm = UserConfig::afterHomingPositionMm.load();
     const int16_t sign = backward ? 1 : -1;
     const int32_t target = round(sign * Config::Driver::maxStrokeSteps);
-    if (!submitMove(context, target, true)) {
+    if (!submitMove(context, target)) {
         failHoming(context, motorSafetyReason());
         return;
     }
@@ -209,7 +205,6 @@ void runHomingPass(const HomingTaskContext &context) {
             (xTaskGetTickCount() - started) * portTICK_PERIOD_MS, 40000);
     };
     float peakCurrentRise = 0;
-    motor_feedback_logic::HatContactDetector hatContact;
     while (motorHomingTicketCurrent(context.ticket)) {
         bool overLimit;
         if (context.useHat) {
@@ -222,16 +217,12 @@ void runHomingPass(const HomingTaskContext &context) {
                 failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
                 return;
             }
-            const float current = sample.currentAmps;
-            // On STEP/DIR the pulses already sent keep pressing the stop
-            // until they are taken back. React to the first loaded sample
-            // and retreat quickly, as boards without a HAT do, so the contact
-            // ends well inside an external guard's 200 ms limit.
-            overLimit = context.serialMotion
-                ? hatContact.update(sample.sequence, sample.updatedAtMs,
-                      sample.positionCounts, current, Config::Hat::sensorlessCurrentLimitAmps,
-                      32768.0 / (Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm))
-                : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps);
+            // The pulses already sent keep pressing the stop until they are
+            // taken back. React to the first loaded sample and retreat
+            // quickly, as boards without a HAT do, so the contact ends well
+            // inside an external guard's 200 ms limit.
+            overLimit = homing_logic::isCurrentOverLimit(sample.currentAmps, 0,
+                                                         Config::Hat::homingCurrentAmps);
         } else {
             const float current = motor::getCurrent();
             const float limit = motor::getHomingCurrentLimit();
@@ -254,16 +245,14 @@ void runHomingPass(const HomingTaskContext &context) {
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
             stepper->stopMove();
-            stepper->setSpeedInHz(context.serialMotion ? 25_mm : 250_mm);
+            stepper->setSpeedInHz(250_mm);
             retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
-        if (!moveAndWait(context, retreat, true)) {
+        if (!moveAndWait(context, retreat)) {
             failHoming(context, motorSafetyReason());
             return;
         }
-        // The serial axis reads telemetry and takes its own short lock. Keep
-        // that work outside the guard's publication critical section.
         const int32_t stoppedPosition = stepper->getCurrentPosition();
         if (!commitMotorHomingState(context.ticket, [&] {
             calibration.measuredStrokeSteps = homing_logic::calculateMeasuredStroke(
@@ -271,10 +260,6 @@ void runHomingPass(const HomingTaskContext &context) {
             return true;
         })) return;
         if (context.useHat) finishMotorFeedbackHomingPass(context.ticket);
-        if (!motorSafetyEndHomingPass(context.ticket)) {
-            failHoming(context, motorSafetyReason());
-            return;
-        }
         if (!runMotorHomingCommand(context.ticket, [] {
             stepper->forceStopAndNewPosition(0);
             stepperFrame = StepperFrame::Native;
@@ -285,10 +270,6 @@ void runHomingPass(const HomingTaskContext &context) {
             return;
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
-        if (backward && !motorSafetyBeginNormalOperation(context.ticket)) {
-            failHoming(context, motorSafetyReason());
-            return;
-        }
         const int32_t rest = homing_logic::calculatePostHomingPosition(
             sign, calibration.measuredStrokeSteps, parkExtensionMm, Config::Driver::stepsPerMM);
         if ((!context.useHat || backward) && !moveAndWait(context, rest)) {
@@ -312,8 +293,7 @@ void startHomingTask(void *parameter) {
 
 void createHomingTask(MotorHomingTicket ticket, uint8_t pass) {
     if (!motorHomingTicketCurrent(ticket)) return;
-    auto *context = new (std::nothrow) HomingTaskContext{ticket, pass, ossmHatDetected(),
-                                                           motorMotionUsesSerial()};
+    auto *context = new (std::nothrow) HomingTaskContext{ticket, pass, ossmHatDetected()};
     BaseType_t created = pdFAIL;
     for (int attempt = 0; context != nullptr && attempt < 20 && created != pdPASS; ++attempt) {
         if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(250));
@@ -326,7 +306,7 @@ void createHomingTask(MotorHomingTicket ticket, uint8_t pass) {
     delete context;
     if (commitMotorHomingState(ticket, [] { taskCreationFailed.store(true); return true; })) {
         errorState.message = ui::strings::homingTookTooLong;
-        const HomingTaskContext failed{ticket, pass, ossmHatDetected(), motorMotionUsesSerial()};
+        const HomingTaskContext failed{ticket, pass, ossmHatDetected()};
         failHoming(failed, ui::strings::homingTookTooLong);
     }
 }

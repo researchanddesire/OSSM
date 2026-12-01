@@ -113,25 +113,4 @@ class StationaryEncoderWindow {
     int64_t maximum_ = 0;
 };
 
-// A high-current sample during acceleration is not an endpoint. Require a
-// stationary encoder window while current remains above the contact threshold.
-class HatContactDetector {
-  public:
-    void reset() { window_.reset(); }
-
-    bool update(uint32_t sequence, uint32_t sampleAtMs,
-                int32_t encoderCounts, float currentAmps,
-                float thresholdAmps, double countsPerMm) {
-        if (!std::isfinite(currentAmps) || !std::isfinite(thresholdAmps) ||
-            thresholdAmps < 0 || currentAmps <= thresholdAmps) {
-            reset();
-            return false;
-        }
-        return window_.update(sequence, sampleAtMs, encoderCounts, countsPerMm * 0.25, 30);
-    }
-
-  private:
-    StationaryEncoderWindow window_;
-};
-
 } // namespace motor_feedback_logic

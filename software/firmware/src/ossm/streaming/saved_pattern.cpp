@@ -17,7 +17,7 @@ constexpr char storageNamespace[] = "drawnPattern";
 // Both mutation entry points are state-machine menu actions. The state
 // machine holds its mode-transition lock through the atomic NVS write.
 bool stopped() {
-    return !getMotorSafetyStatus().armed && !(stepper && stepper->isRunning());
+    return !(stepper && stepper->isRunning());
 }
 // Missing/invalid records retain the existing empty/legacy fallback. An I/O
 // failure aborts the transaction, so a partial read cannot replace valid NVS.

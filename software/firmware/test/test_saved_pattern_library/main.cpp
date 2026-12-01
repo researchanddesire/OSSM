@@ -281,13 +281,7 @@ void test_storage_requires_stationary_current_feedback_when_available() {
     state.homing = true;
     TEST_ASSERT_FALSE(state.stopped());
     state.homing = false;
-    state.armed = true;
-    TEST_ASSERT_FALSE(state.stopped());
-    state.armed = false;
     state.pulsesRunning = true;
-    TEST_ASSERT_FALSE(state.stopped());
-    state.pulsesRunning = false;
-    state.serialQuiet = false;
     TEST_ASSERT_FALSE(state.stopped());
 }
 

@@ -37,7 +37,7 @@ struct Reading {
 };
 
 bool readHat(Reading &out) {
-#if OSSM_HAT_SERIAL_BACKEND
+#if OSSM_HAT_CLASSIC_DRIVER
     OssmHatTelemetry sample;
     if (!readOssmHatTelemetry(sample)) return false;
     out.sequence = sample.sequence;
