@@ -40,8 +40,17 @@ struct CrossingAudit {
 inline CrossingAudit *crossingAuditForTest = nullptr;
 #endif
 
+// One lane's previous row ends where its next row begins. Its unrounded
+// extension only seeds the next edge estimate: a stale value can cost a few
+// extra probes, never a different edge.
+struct RowCarry {
+    double phase = -1, carrier = -1, extension = 0;
+    int32_t target = 0;
+};
+
 inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
-                      const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex *markers) {
+                      const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex *markers,
+                      RowCarry *carry = nullptr) {
     static const drawn_pattern::MarkerIndex empty;
     const auto &index = markers ? *markers : empty;
     const uint32_t start = patternServiceMicros();
@@ -74,7 +83,10 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     frame.phase = phase;
     frame.vibration = vibration;
     advance(frame.phase, frame.vibration, in.dt);
-    frame.target = target(frame.phase, frame.vibration);
+    // A marked row keeps its unrounded end for the edge estimate. Without a
+    // carrier it is exactly the plain target's span * position.
+    const double end = markers ? extension(frame.phase, frame.vibration) : 0;
+    frame.target = markers ? in.upper - static_cast<int32_t>(std::lround(end)) : target(frame.phase, frame.vibration);
     frame.targetKnown = true;
     frame.from = begin.targetKnown ? begin.target : target(phase, vibration);
     frame.crossing = 32768;
@@ -90,10 +102,12 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
             // row gets the same edge as bisection in two or three trials
             // instead of eleven. A row that reverses inside its 2 ms can
             // resolve to a different flip of the same predicate.
-            const double start = extension(phase, vibration);
-            const double end = extension(frame.phase, frame.vibration);
+            const double opening = carry && carry->phase == phase.phase && carry->carrier == vibration.carrier &&
+                                           carry->target == frame.from
+                                       ? carry->extension
+                                       : extension(phase, vibration);
             const double threshold = double(in.upper) - frame.from + (frame.target < frame.from ? .5 : -.5);
-            const double estimate = (threshold - start) / (end - start);
+            const double estimate = (threshold - opening) / (end - opening);
             const unsigned guess = std::isfinite(estimate) && estimate > 0
                 ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
                 : 0;
@@ -122,6 +136,7 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
 #endif
         }
     }
+    if (carry && markers) *carry = {frame.phase.phase, frame.vibration.carrier, end, frame.target};
     frame.valid = true;
     frame.offered = false;
     frame.planUs = patternServiceMicros() - start;
@@ -426,6 +441,7 @@ private:
         Inputs inputs;
         Cursor start;
         Frame row;
+        RowCarry carry;
         uint32_t generation = 0;
         bool reloadInputs = true;
     };
@@ -455,7 +471,7 @@ private:
             if (assist) ++counters_.assistAttempts;
         }
         afterSnapshot();
-        calculate(lane.inputs, lane.start, lane.row, lane.model, marking ? &marking->index : nullptr);
+        calculate(lane.inputs, lane.start, lane.row, lane.model, marking ? &marking->index : nullptr, &lane.carry);
         {
             std::lock_guard<RingMutex> guard(mux_);
             if (closed_) return Action::Exit;

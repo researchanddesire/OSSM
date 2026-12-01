@@ -1,3 +1,8 @@
+// The planner and its curve math run for every 2 ms row on a core shared
+// with Wi-Fi and BLE. The project builds at -Og; optimize this hot path.
+#ifdef ESP_PLATFORM
+#pragma GCC optimize("O2")
+#endif
 #include "drawn_waveform.h"
 #include "drawn_modifier_motion.h"
 #include "drawn_phase_rate.h"
