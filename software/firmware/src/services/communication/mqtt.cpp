@@ -6,6 +6,7 @@
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
 #include "constants/Version.h"
+#include "ossm/streaming/drawn_pattern.h"
 #include "services/ossmHealth.h"
 
 // Define the global variables here
@@ -69,6 +70,19 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
     mqttConnected = false;
 }
 
+// A TLS handshake briefly needs most of the free internal RAM and CPU0 time,
+// both of which drawn-pattern playback depends on. While a pattern plays,
+// hold each reconnect in the MQTT task until it ends; an established session
+// stays connected. Runs in the MQTT task, which owns the client's API lock
+// here: nothing else calls the client while it is disconnected, and TLS jobs,
+// homing and OTA end playback before they stop MQTT.
+void event_before_connect_handler(void* handler_args, esp_event_base_t base,
+                                  int32_t event_id, void* event_data) {
+    if (!streaming::drawnPatternBusy()) return;
+    ESP_LOGW("MQTT", "Reconnect deferred while a drawn pattern plays");
+    while (streaming::drawnPatternBusy()) vTaskDelay(pdMS_TO_TICKS(250));
+}
+
 void initMQTT() {
     delay(2000);
 
@@ -106,4 +120,6 @@ void initMQTT() {
                                    event_connected_handler, nullptr);
     esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_DISCONNECTED,
                                    event_disconnected_handler, nullptr);
+    esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_BEFORE_CONNECT,
+                                   event_before_connect_handler, nullptr);
 }

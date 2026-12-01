@@ -1,4 +1,5 @@
 #include "streaming.h"
+#include "drawn_pattern.h"
 
 #include <queue>
 #include <chrono>
@@ -60,38 +61,50 @@ static void startStreamingTask(void *pvParameters) {
     stepper->setSpeedInHz(maxSpeed);
     stepper->setAcceleration(maxAccel);
 
-    while (isInCorrectState()) {
-        if (!motorSafetyCanEnableOutputs()) break;
-        uint16_t currentBuffer = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - best).count();
-        // Wait for new command from BLE
-        // Get next move
-        PositionTime targetPositionTime;
-        if (!targetQueue.peek(targetPositionTime)) {
+    setDrawnPatternReady(safetyRevision, true);
+    PositionTime targetPositionTime{};
+    bool haveTarget = false;
+    const char *exitReason = "mode_exit";
+    for (;;) {
+        const uint32_t wakeUs = patternServiceMicros();
+        if (!isInCorrectState()) break;
+        if (!calibration.isHomed) {
+            exitReason = "reference_lost";
+            stateMachine->process_event(PatternReferenceLost{safetyRevision});
+            break;
+        }
+        if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
+        bool refillNow;
+        if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
+            haveTarget = false;
+            lastPositionTime = {};
+            best = std::chrono::steady_clock::now();
+            // A depleted raw queue gets another separately guarded turn.
+            // All other paths, including driver retries, yield a full tick.
+            if (!refillNow) vTaskDelay(1);
+            continue;
+        }
+        // Keep the actual popped item pending while waiting for reversal.
+        // Producers can replace the front of a full queue at any time.
+        if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
+        if (!haveTarget) {
             vTaskDelay(1);
             continue;
         }
-        //Wait for previous command to finish if it isn't moving in the same direction.
-        const int positionDelta = targetPositionTime.position - lastPositionTime.position;
-        targetPositionTime.direction = (positionDelta > 0) - (positionDelta < 0);
-        bool sameDirection = lastPositionTime.direction == targetPositionTime.direction;
-        if (!sameDirection && stepper->isRunning()){
+        const int delta = targetPositionTime.position - lastPositionTime.position;
+        targetPositionTime.direction = streaming_logic::waypointDirection(delta, lastPositionTime.direction);
+        if (targetPositionTime.direction != lastPositionTime.direction && stepper->isRunning()) {
             vTaskDelay(1);
             continue;
         }
-        // Take the target off the queue. A full queue may have dropped the
-        // peeked one meanwhile, so work the direction out again from what
-        // was actually taken.
-        targetQueue.pop(targetPositionTime);
-        {
-            const int takenDelta =
-                targetPositionTime.position - lastPositionTime.position;
-            targetPositionTime.direction = (takenDelta > 0) - (takenDelta < 0);
-        }
+        haveTarget = false;
 
         float timeSeconds = targetPositionTime.inTime / 1000.0f;
 
         // settime is when the message was received. If we trust the source we can reduce perceived lag by creating a buffer.
         if (USE_LATENCY_COMPENSATION){
+            const uint16_t currentBuffer = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - best).count();
             int16_t mincomp =  min(int(settings.buffer * 2),int(lastPositionTime.inTime));
             int16_t offset = mincomp - currentBuffer;
             int16_t lag = std::chrono::duration_cast<std::chrono::milliseconds>(targetPositionTime.setTime - best).count();
@@ -140,6 +153,7 @@ static void startStreamingTask(void *pvParameters) {
         vTaskDelay(1);
     }
 
+    setDrawnPatternReady(safetyRevision, false, exitReason);
     vTaskDelete(nullptr);
 }
 
@@ -149,8 +163,11 @@ void startStreaming() {
     const uint32_t stackSize = 5 * configMINIMAL_STACK_SIZE;
     auto *revision = new (std::nothrow) uint64_t(getMotorSafetyStatus().controlRevision);
     if (!revision) return;
+    // Keep radio callbacks off the timed refill core. HAT sampling and the
+    // pulse driver can preempt the feeder even during a low-water refill.
     if (!Tasks::startOperation(startStreamingTask, "startStreamingTask",
-                               stackSize, nullptr, revision)) {
+                               stackSize, nullptr, revision, Tasks::stepperCore,
+                               Tasks::streamingPriority)) {
         delete revision;
         return;
     }

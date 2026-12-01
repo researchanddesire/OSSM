@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <limits>
 
+#include "motor_supply.h"
+
 // One finite, explicitly reviewed characterization, not normal authorization.
 // Runtime owns exact identity, known free corridor, wiring review, fixture/bus
 // ownership, preverified UART disable, NVS sentinel and every physical effect.
@@ -382,7 +384,7 @@ private:
         if (sample.currentAmps > 0.25f) {
             fail(Failure::Current, nowMs); return false;
         }
-        if (sample.voltageVolts < 20 || sample.voltageVolts > 36) {
+        if (!motor_supply::healthy(sample.voltageVolts)) {
             fail(Failure::Voltage, nowMs); return false;
         }
         if (sample.alarm != 0 && sample.alarm != 0x10) {

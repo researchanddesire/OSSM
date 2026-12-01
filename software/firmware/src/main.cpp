@@ -2,7 +2,10 @@
 #include "OneButton.h"
 #include "components/HeaderBar.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "ossm/Events.h"
+#include "ossm/menu/menu.h"
+#include "ossm/streaming/saved_pattern.h"
 #include "ossm/OSSM.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/state/state.h"
@@ -56,7 +59,9 @@ void __attribute__((weak)) setup() {
     initBoard();
     radHilStart();
 
-    ESP_LOGD("MAIN", "Starting OSSM");
+    // Why the previous run ended (panic, task watchdog, brownout, ...), so an
+    // unexpected restart leaves a cause in the USB log. See esp_reset_reason_t.
+    ESP_LOGW("MAIN", "Starting OSSM; reset reason %d", static_cast<int>(esp_reset_reason()));
 
     // Display
     initDisplay();
@@ -79,6 +84,7 @@ void __attribute__((weak)) setup() {
     // state machine can start homing: hashing the image stalls everything
     // outside IRAM, including the OSSM HAT readings homing stops on.
     cacheSketchMd5();
+    streaming::loadSavedPattern();
 
     // The production health boot record hashes the running image too, so it
     // belongs here, before homing. It registers its Wi-Fi hook before the
@@ -97,9 +103,20 @@ void __attribute__((weak)) setup() {
     updateLEDForMachineStatus();  // Set initial LED state
 
     // // link functions to be called on events.
-    button.attachClick([]() { stateMachine->process_event(ButtonPress{}); });
-    button.attachDoubleClick(
-        []() { stateMachine->process_event(DoublePress{}); });
+    button.attachClick([]() {
+        if (stateMachine->is("savedPatterns.idle"_s))
+            stateMachine->process_event(menu::WiredPatternChoice{});
+        else
+            stateMachine->process_event(ButtonPress{});
+    });
+    button.attachDoubleClick([]() {
+        // Only the physical switch may start a loop without a BLE lease.
+        if (stateMachine->is("streaming.idle"_s)) {
+            streaming::toggleWiredPattern();
+        } else {
+            stateMachine->process_event(DoublePress{});
+        }
+    });
     button.attachLongPressStart(
         []() { stateMachine->process_event(LongPress{}); });
 
@@ -107,6 +124,7 @@ void __attribute__((weak)) setup() {
         [](void *pvParameters) {
             while (true) {
                 button.tick();
+                encoderClick.update(button.isIdle());
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
@@ -136,6 +154,8 @@ void __attribute__((weak)) setup() {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
             initMQTT();
+            // Only schedules the pairing-status check: a timer starts each
+            // round once this task's stack is free, and retries if it cannot.
             pages::startPairingStatusCheck();
             vTaskDelete(nullptr);
         },

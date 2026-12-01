@@ -3,6 +3,7 @@
 #include "FirmwareProvenance.h"
 
 #include "command/commands.hpp"
+#include "ossm/play_controls/play_controls.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/menu.h"
@@ -13,7 +14,6 @@
 #include "ossm/state_json.hpp"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
-#include "services/encoder.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 
@@ -68,10 +68,7 @@ void OSSM::ble_click(String commandString) {
     ESP_LOGD("OSSM", "COMMAND: %d", command.command);
 
     String currentState;
-    if (stateMachine != nullptr) {
-        stateMachine->visit_current_states(
-            [&currentState](auto state) { currentState = state.c_str(); });
-    }
+    writeStateName(currentState);
 
     switch (command.command) {
         case Commands::goToStrokeEngine:
@@ -107,32 +104,19 @@ void OSSM::ble_click(String commandString) {
             triggerMenuActionFromBle(Menu::Pairing);
             break;
         case Commands::setSpeed:
-            // BLE devices can be trusted to send true value
-            // and can bypass potentiomer smoothing logic
-            bleState.lastSpeedCommandWasFromBLE = true;
-            // Use speed knob config to determine how to handle BLE speed
-            // command
-            settings.speedBLE = command.value;
+            writeBleSpeed(command.value, true);
             break;
         case Commands::setStroke:
-            session.playControl = PlayControls::STROKE;
-            encoder.setEncoderValue(command.value);
-            settings.stroke = command.value;
+            play_controls::setRemoteControl(PlayControls::STROKE, command.value);
             break;
         case Commands::setDepth:
-            session.playControl = PlayControls::DEPTH;
-            encoder.setEncoderValue(command.value);
-            settings.depth = command.value;
+            play_controls::setRemoteControl(PlayControls::DEPTH, command.value);
             break;
         case Commands::setSensation:
-            session.playControl = PlayControls::SENSATION;
-            encoder.setEncoderValue(command.value);
-            settings.sensation = command.value;
+            play_controls::setRemoteControl(PlayControls::SENSATION, command.value);
             break;
         case Commands::setBuffer:
-            session.playControl = PlayControls::BUFFER;
-            encoder.setEncoderValue(command.value);
-            settings.buffer = command.value;
+            play_controls::setRemoteControl(PlayControls::BUFFER, command.value);
             break;
         case Commands::setPattern:
             settings.pattern = static_cast<StrokePatterns>(command.value % 7);
@@ -150,23 +134,32 @@ void OSSM::ble_click(String commandString) {
     }
 }
 
-String OSSM::getStateFingerprint() {
-    String currentState;
+void OSSM::writeStateName(String &output) {
+    output.remove(0);
     if (stateMachine != nullptr) {
         stateMachine->visit_current_states(
-            [&currentState](auto state) { currentState = state.c_str(); });
+            [&output](auto state) { output = state.c_str(); });
     }
+}
 
-    String output = currentState + ":";
-    output += String((int)settings.speed) + ":";
-    output += String((int)settings.stroke) + ":";
-    output += String((int)settings.sensation) + ":";
-    output += String((int)settings.depth) + ":";
-    output += String(static_cast<int>(settings.pattern)) + ":";
-    output += networkStatus.error + ":" + networkStatus.pairingCode + ":" +
-              String(networkStatus.isPaired ? 1 : 0) + ":" + networkStatus.targetVersion + ":";
+void OSSM::writeStateFingerprint(String &output) {
+    // This buffer survives across BLE status polls. Appending each field in
+    // place keeps an unchanged connected device off the shared heap.
+    writeStateName(output);
+    for (int value : {static_cast<int>(settings.speed), static_cast<int>(settings.stroke),
+                      static_cast<int>(settings.sensation), static_cast<int>(settings.depth),
+                      static_cast<int>(settings.pattern)}) {
+        output += ':';
+        output += value;
+    }
+    output += ':';
+    output += networkStatus.error;
+    output += ':';
+    output += networkStatus.pairingCode;
+    output += networkStatus.isPaired ? ":1:" : ":0:";
+    output += networkStatus.targetVersion;
+    output += ':';
     output += sessionId;
-    return output;
 }
 
 // ┌──────────────────────────────────────────────────────────────────────┐
@@ -199,10 +192,7 @@ String OSSM::getStateFingerprint() {
 // └──────────────────────────────────────────────────────────────────────┘
 String OSSM::getCurrentState() {
     StateJsonInput input;
-    if (stateMachine != nullptr) {
-        stateMachine->visit_current_states(
-            [&input](auto state) { input.state = state.c_str(); });
-    }
+    writeStateName(input.state);
 
     float positionMm = motor::getPositionMm();
     if (isnan(positionMm)) positionMm = 0.0f;

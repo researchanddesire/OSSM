@@ -107,7 +107,7 @@ void test_discovery_blocks_arm_without_latching() {
     bench.guard.setStopPathVerified(false);
     TEST_ASSERT_FALSE(bench.guard.arm(bench.now));
     bench.guard.setStopPathVerified(true);
-    bench.voltage = 19.0f;
+    bench.voltage = 17.0f;
     bench.sample();
     TEST_ASSERT_FALSE(bench.guard.arm(bench.now));
     TEST_ASSERT_EQUAL(static_cast<int>(Fault::None), static_cast<int>(bench.guard.fault()));
@@ -259,7 +259,7 @@ void test_fatal_alarm_voltage_and_overcurrent_have_immediate_stops() {
     alarm.sample();
     assertFault(Fault::Alarm, alarm.guard);
 
-    for (float value : {19.99f, 36.01f}) {
+    for (float value : {17.99f, 36.01f}) {
         Bench supply;
         supply.arm();
         supply.voltage = value;

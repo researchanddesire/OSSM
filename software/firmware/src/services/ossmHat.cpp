@@ -3,6 +3,7 @@
 #if OSSM_HAT_SERIAL_BACKEND
 
 #include <Arduino.h>
+#include <atomic>
 #include <cmath>
 #include <driver/gpio.h>
 #include <driver/uart.h>
@@ -11,12 +12,15 @@
 #include <soc/uart_struct.h>
 
 #include "constants/Pins.h"
+#include "tasks.h"
 #include "ossmHatMode.h"
 #include "ossmHatProtocol.hpp"
 #include "ossmHatPositionProtocol.hpp"
 #include "ossmHatTxAudit.hpp"
 #include "ossmHatEmergencyInternal.h"
 #include "ossmHatEmergencyLogic.hpp"
+#include "shared_bus_logic.h"
+#include "motor_supply.h"
 
 namespace {
 
@@ -30,9 +34,14 @@ constexpr uint32_t pollIntervalMs = 20;
 constexpr uint32_t reconnectAfterMs = 2000;
 
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
+// A stalled reader must not prevent the safety task from recording its last
+// progress. These counters are diagnostic only and do not authorize motion.
+std::atomic<uint32_t> rxPollAt{0}, rxByteAt{0}, rxPublishAt{0};
+std::atomic<uint32_t> rxBytesSinceSample{0}, rxCrcSinceSample{0};
 OssmHatStatus publishedStatus;
 OssmHatTelemetry publishedSample;
 OssmHatControlSnapshot publishedControls;
+OssmHatDriveConfig publishedDriveConfig;
 OssmHatStopStatus publishedStop;
 bool pendingStop = false;
 bool stopInFlight = false;
@@ -79,7 +88,7 @@ bool positionConditions(uint64_t session, bool motion, bool requireEnabled,
         !ossm_hat::controlsFresh(controls, sample, now) || controls.modbusEnable != 1 ||
         !std::isfinite(sample.currentAmps) || sample.currentAmps < 0 ||
         !std::isfinite(sample.voltageVolts) ||
-        sample.voltageVolts < 20 || sample.voltageVolts > 36 ||
+        !motor_supply::healthy(sample.voltageVolts) ||
         (sample.alarm != 0 && sample.alarm != 0x10)) return false;
     if (requireEnabled && (controls.outputEnable & 1U) == 0) return false;
     if (!motion && ((controls.outputEnable & 1U) != 0 || sample.currentAmps >= 0.5f))
@@ -229,11 +238,14 @@ bool stopExchange(const uint8_t *request, size_t length, uint8_t function,
             const uint8_t observed = observer.push(static_cast<uint8_t>(byte), millis());
             const auto partial = AimFrame::parseReply(
                 response, received, ossm_hat::motorId, function, replyLength);
-            // FC06 replies echo their request. Only the exact CRC-validated
-            // echo currently expected by this exchange is our own reply.
+            // FC06 replies echo their request's address, function and
+            // register. The AIM answers a write it does not apply (register 1
+            // while in STEP/DIR mode) with the register's current value, so
+            // only those four bytes identify our own reply in this window.
+            // Whether the write took effect is checked separately below.
             const bool ownEcho = function == AimFrame::fcWriteSingle &&
                 partial.status == AimFrame::Status::Ok &&
-                std::memcmp(response + partial.offset, request, 6) == 0;
+                std::memcmp(response + partial.offset, request, 4) == 0;
             if ((observed & ossm_hat::Decoder::ExternalRequest) && !ownEcho && !lateOwn) {
                 externalMaster = true;
                 return false;
@@ -332,7 +344,8 @@ void reader(void *) {
     // Install both raw IRQs on this pinned core, with UART1 clean before the
     // ordinary UART2 driver is initialized. No UART1 default pins are attached.
     ossm_hat_emergency::installHardware();
-    ossm_hat::Decoder decoder;
+    OssmHatDriveConfig driveConfig;
+    ossm_hat::Decoder decoder(&driveConfig);
     ossm_hat::SampleRate sampleRate;
     OssmHatStatus status;
 #ifdef OSSM_HAT_LISTEN_ONLY
@@ -347,6 +360,7 @@ void reader(void *) {
     bool awaiting = false;
     uint32_t slotAt = millis();
     uint32_t lastByteAt = slotAt;
+    uint32_t lastRxStamp = 0, bytesSinceSample = 0, crcAtSample = 0;
     uint32_t lastFrameAt = slotAt;
     uint32_t lastPollAt = slotAt;
     uint32_t lastControlPollAt = 0;
@@ -397,7 +411,14 @@ void reader(void *) {
         status.startupReady=status.fresh && status.sampleRateHz>=30 && status.sampleWindowMs>=500;
         portENTER_CRITICAL(&stateMux);
         publishedSample=decoder.sample(); publishedControls=decoder.controls(); publishedStatus=status;
+        if (driveConfig.continuity != publishedDriveConfig.continuity ||
+            driveConfig.observedAtMs != publishedDriveConfig.observedAtMs) {
+            publishedDriveConfig = driveConfig;
+        }
         portEXIT_CRITICAL(&stateMux);
+        rxBytesSinceSample.store(bytesSinceSample, std::memory_order_relaxed);
+        rxCrcSinceSample.store(decoder.crcErrors() - crcAtSample, std::memory_order_relaxed);
+        rxPublishAt.store(at, std::memory_order_relaxed);
         ossm_hat_emergency::ownerLease(lockedBaud && !status.passive && status.baudRate==115200);
         ossm_hat_emergency::observe(decoder.sample(),decoder.controls());
     };
@@ -536,6 +557,7 @@ void reader(void *) {
     };
 
     for (;;) {
+        rxPollAt.store(millis(), std::memory_order_relaxed);
         if (emergencyService()) { vTaskDelay(pdMS_TO_TICKS(1)); continue; }
         uint32_t now = millis();
         portENTER_CRITICAL(&stateMux);
@@ -545,10 +567,22 @@ void reader(void *) {
         if (performStop) { pendingStop = false; stopInFlight = true; }
         portEXIT_CRITICAL(&stateMux);
         if (performStop) {
+            const bool stepDirNow = status.stepDirDrive &&
+                ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), now) &&
+                decoder.controls().modbusEnable == 0;
             decoder.invalidateControls();
             OssmHatStopStatus stopped = stopRequest;
             if (stopped.attempts != UINT16_MAX) ++stopped.attempts;
-            if (status.passive || !uartReady || !lockedBaud || !status.detected) {
+            if (stepDirNow && !status.passive) {
+                // The drive answers register1=0 with its unchanged value in
+                // STEP/DIR control, so the write can never verify. ENA is
+                // already HIGH; that is the stop for STEP/DIR motion.
+                stopped.stepDirControl = true;
+                stopped.modbusEnable = 0;
+                stopped.complete = true;
+                stopped.completedAtMs = millis();
+                ESP_LOGW(tag, "Drive in STEP/DIR control; RS485 output-off not sent, GPIO stop applies");
+            } else if (status.passive || !uartReady || !lockedBaud || !status.detected) {
                 stopped.passiveBlocked = status.passive;
                 stopped.complete = true;
                 stopped.completedAtMs = millis();
@@ -562,7 +596,7 @@ void reader(void *) {
                     ESP_LOGE(tag, "External/ambiguous RS485 master during stop; receive only");
                 }
             }
-            if (!stopped.verified && !stopped.hadFailure) {
+            if (!stopped.verified && !stopped.stepDirControl && !stopped.hadFailure) {
                 stopped.hadFailure = true;
                 stopped.firstFailureAtMs = stopped.completedAtMs;
                 stopped.firstFailureMode = stopped.modbusEnable;
@@ -589,13 +623,35 @@ void reader(void *) {
             !awaiting && Serial2.available()) {
             decoder.reset();
         }
-        while (uartReady && Serial2.available()) {
-            const int byte = Serial2.read();
-            if (byte < 0) break;
+        // Serial2.read(buffer, n) is nonblocking. After detecting an external
+        // master, drain buffered input in bursts on the core that feeds STEP.
+        // Each byte still reaches the same parser and interlocks in order.
+        uint8_t bytes[32];
+        size_t next = 0, count = 0;
+        while (uartReady) {
+            if (next == count) {
+                if (!Serial2.available()) break;
+                count = Serial2.read(bytes, status.passive ? sizeof(bytes) : 1);
+                if (count == 0) break;
+                next = 0;
+            }
+            const uint8_t byte = bytes[next++];
             now = millis();
             lastByteAt = now;
-            const bool lateOwn = latePositionReply.push(static_cast<uint8_t>(byte), now);
-            const uint8_t events = decoder.push(static_cast<uint8_t>(byte), now);
+            const bool lateOwn = latePositionReply.push(byte, now);
+            const uint8_t events = decoder.push(byte, now);
+            ++bytesSinceSample;
+            if (events & ossm_hat::Decoder::Telemetry) {
+                bytesSinceSample = 0;
+                crcAtSample = decoder.crcErrors();
+            }
+            // At most once per millisecond, including inside a long drain.
+            if (now != lastRxStamp) {
+                lastRxStamp = now;
+                rxByteAt.store(now, std::memory_order_relaxed);
+                rxBytesSinceSample.store(bytesSinceSample, std::memory_order_relaxed);
+                rxCrcSinceSample.store(decoder.crcErrors() - crcAtSample, std::memory_order_relaxed);
+            }
             if ((events & ossm_hat::Decoder::ExternalRequest) && !lateOwn) {
                 if (!status.passive) {
                     ESP_LOGI(tag, "External RS485 master detected; receive only until reboot");
@@ -612,9 +668,15 @@ void reader(void *) {
             }
             if (events & ossm_hat::Decoder::Telemetry) {
                 if (!status.detected) {
-                    ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)",
+                    // Polled discovery reads registers 0..25, so the reply
+                    // that detects the HAT also carries the control mode.
+                    status.stepDirDrive = !status.passive &&
+                        (events & ossm_hat::Decoder::Controls) &&
+                        decoder.controls().modbusEnable == 0;
+                    ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)%s",
                              static_cast<unsigned long>(status.baudRate),
-                             status.passive ? "passive" : "polled");
+                             status.passive ? "passive" : "polled",
+                             status.stepDirDrive ? "; drive in STEP/DIR control" : "");
                 }
                 status.detected = true;
                 status.discoveryComplete = true;
@@ -782,7 +844,7 @@ void initOssmHat() {
     digitalWrite(Pins::Hat::direction, LOW);
     initialized = true;
     if (xTaskCreatePinnedToCore(reader, "ossmHat", 4096, nullptr,
-                              configMAX_PRIORITIES - 3, nullptr, 1) != pdPASS) {
+                              Tasks::hatReaderPriority, nullptr, Tasks::stepperCore) != pdPASS) {
         ESP_LOGE(tag, "Cannot create HAT reader task");
         portENTER_CRITICAL(&stateMux);
         publishedStatus.discoveryComplete = true;
@@ -797,11 +859,44 @@ bool ossmHatDetected() {
     return detected;
 }
 
+OssmHatBusMode getOssmHatBusMode() {
+    portENTER_CRITICAL(&stateMux);
+    const bool detected = publishedStatus.detected;
+    const bool passive = publishedStatus.passive;
+    const bool stepDir = publishedStatus.stepDirDrive;
+    portEXIT_CRITICAL(&stateMux);
+    if (!detected) return OssmHatBusMode::Undetected;
+    if (passive) return OssmHatBusMode::ReceiveOnly;
+    return stepDir ? OssmHatBusMode::StepDir : OssmHatBusMode::Master;
+}
+
+shared_bus::Observation getOssmHatSharedBusObservation() {
+    shared_bus::Observation seen;
+    portENTER_CRITICAL(&stateMux);
+    seen.hatDetected = publishedStatus.detected;
+    seen.receiveOnly = publishedStatus.passive;
+    seen.stepDirDrive = publishedStatus.stepDirDrive;
+    const auto sample = publishedSample;
+    const auto control = publishedControls;
+    portEXIT_CRITICAL(&stateMux);
+    const uint32_t now = millis();
+    seen.telemetryFresh = ossm_hat::fresh(sample, now);
+    seen.controlsFresh = ossm_hat::controlsFresh(control, sample, now);
+    seen.modbusEnable = control.modbusEnable;
+    return seen;
+}
+
 bool readOssmHatTelemetry(OssmHatTelemetry &out) {
     portENTER_CRITICAL(&stateMux);
     out = publishedSample;
     portEXIT_CRITICAL(&stateMux);
     return ossm_hat::fresh(out, millis());
+}
+
+OssmHatRxProgress getOssmHatRxProgress() {
+    return {rxPollAt.load(std::memory_order_relaxed), rxByteAt.load(std::memory_order_relaxed),
+            rxPublishAt.load(std::memory_order_relaxed), rxBytesSinceSample.load(std::memory_order_relaxed),
+            rxCrcSinceSample.load(std::memory_order_relaxed)};
 }
 
 OssmHatStatus getOssmHatStatus() {
@@ -826,6 +921,16 @@ bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
     const uint32_t now = millis();
     out.valid = ossm_hat::controlsFresh(out, sample, now);
     return out.valid;
+}
+
+bool readOssmHatDriveConfig(OssmHatDriveConfig &out) {
+    portENTER_CRITICAL(&stateMux);
+    out = publishedDriveConfig;
+    const auto sample = publishedSample;
+    const auto controls = publishedControls;
+    portEXIT_CRITICAL(&stateMux);
+    return ossm_hat::controlsFresh(controls, sample, millis()) &&
+           out.continuity == controls.continuity && out.observedAtMs == controls.updatedAtMs;
 }
 
 void requestOssmHatEmergencyStop() {
