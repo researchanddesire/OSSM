@@ -25,6 +25,7 @@
 #include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatEmergency.h"
+#include "services/ossmHatMode.h"
 #include "services/stepper.h"
 
 namespace {
@@ -131,6 +132,9 @@ bool required() {
     if ((busMode == OssmHatBusMode::ReceiveOnly || busMode == OssmHatBusMode::StepDir) &&
         !motorMotionSerialLatched())
         return false;
+    // A serial `hat off` boot deliberately runs without the HAT, so the HAT
+    // remembered from earlier boots is not required; `hat auto` restores it.
+    if (ossmHatOff()) return false;
     return rememberedHat || ossmHatDetected();
 #endif
 }
@@ -1018,9 +1022,11 @@ bool motorSafetyCanEnableOutputs() {
     const auto sharedSeen = sharedBusObservation();
     if (shared_bus::active(sharedSeen)) return shared_bus::pulsesAllowed(sharedSeen);
     // Discovery or serial selection can race the initial classification.
-    // Only the legacy board can proceed without either interlock.
+    // Only the legacy board can proceed without either interlock; a serial
+    // `hat off` boot is one, even with a HAT remembered from earlier boots.
     if (!needed)
-        return !sharedSeen.hatDetected && !sharedSeen.serialSelected && !rememberedHat.load();
+        return !sharedSeen.hatDetected && !sharedSeen.serialSelected &&
+               (!rememberedHat.load() || ossmHatOff());
     return initialized.load() && armed && deadlineArmed &&
            hat.ageMs <= 100 && hat.sampleRateHz >= 30 &&
            (!localExclusive.load() || !hat.passive) && controls;
