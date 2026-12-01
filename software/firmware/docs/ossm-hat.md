@@ -1,26 +1,22 @@
-# OSSM V2.3 RS-485 HAT motion and feedback
+# OSSM RS-485 HAT: STEP/DIR motion with read-only feedback
 
-The firmware discovers a live 57AIM30 feedback path at startup, then reads motor
-position, current, supply voltage and alarm through UART2. A detected HAT that
-owns its bus selects absolute RS485 position commands for homing, Simple
-Penetration, Streaming and StrokeEngine. Boards without a detected/remembered HAT
-retain STEP/DIR, and so does a HAT that shares its bus with another master (see
-[Shared PC safety bus](#shared-pc-safety-bus)) or whose drive is in STEP/DIR
-control (see [STEP/DIR drive on an owned bus](#stepdir-drive-on-an-owned-bus)).
-Discovery is read-only; serial motion requires an explicitly armed session and a
-proven independent GPIO or UART timer stop. A HAT that selected serial motion never silently falls back to pulses.
+Every OSSM moves its motor with STEP/DIR pulses from FastAccelStepper: V1, a V2
+without a HAT, a V2 with the V2.3 RS-485 HAT and the S3 ALT board. The HAT is a
+sensor. It reads the 57AIM30 drive's encoder position, current, supply voltage,
+speed, temperature, alarm and control mode over UART2. The firmware only sends
+FC03 register reads; it never writes a drive register, its gearing, EEPROM,
+baud or absolute encoder, and nothing in it removes physical motor power.
 
-This serial motion backend applies to classic ESP32 V2 boards. The ESP32-S3
-OSSM ALT build retains its existing read-only HAT telemetry and STEP/DIR motion;
-the classic ESP32 emergency UART/timer peripheral code does not run on the ALT.
-The shared `motor::` API, smaller motion task stacks, start retries and negative
-native Streaming coordinates are preserved from the newer firmware.
+The shared motion code uses the HAT in three ways:
 
-The supported serial admission state is already-configured Modbus mode1 with
-output bit0 off, exclusive 115200-baud ownership and fresh feedback. Firmware
-refuses arbitrary mode0-to-mode1 transitions because a stale serial target could
-become active. It does not write gearing, EEPROM, baud or the absolute encoder.
-No firmware command in this feature removes physical motor power.
+- an interlock that enables outputs only while the drive is in STEP/DIR control
+  (`lib/OSSMLogic/src/step_dir_interlock.h`);
+- two telemetry trips, a drive alarm and a supply outside 18..36 V;
+- the measured encoder position, which can re-anchor the pulse count
+  (`lib/OSSMLogic/src/step_anchor.h`).
+
+Without fresh HAT readings a board behaves as one without a HAT, with the
+exceptions the interlock below describes.
 
 The pinout, AIM register scaling and leading-zero reply workaround come from
 [Alex Warner's HAT work](https://github.com/KinkyMakers/OSSM-Hardware/tree/faa79768fccbdbec5b236f6c96457b45fcaca74c/Hardware/Servo%20Tools/Gold%20Motor/RS485-Hat-Test).
@@ -43,20 +39,23 @@ see Alex's wiring reference. A powered ESP32 alone does not prove motor power.
 There is no dedicated HAT presence pin. `ossmHatDetected()` becomes true only
 after a CRC-valid request/reply supplies the complete alarm/current/voltage/
 position register block from motor address 1. It remains true after an outage;
-`readOssmHatTelemetry()` separately rejects samples older than 250 ms. An absent,
-unpowered, incorrectly wired or differently addressed motor cannot be detected.
+`readOssmHatTelemetry()` separately rejects samples older than 250 ms. A gap
+longer than that starts a new telemetry continuity, and every position
+reference is bound to the continuity it was taken in. An absent, unpowered,
+incorrectly wired or differently addressed motor cannot be detected.
 
 `getOssmHatPresence()` reports this as installed `yes`, `no` (discovery
 finished without an answer), `checking` or `off` (`hat off`), with the bus mode
-of a detected HAT. The USB console prints it as one readable `OSSM HAT:` line
-when it is first known and again if a HAT answers later; the `hat` record and
-the BLE `motor.hat` reading carry it as `installed` and `busMode` (see
+of a detected HAT: `stepdir` when the HAT owns its bus, `receive_only` when
+another master was heard. The USB console prints it as one readable `OSSM HAT:`
+line when it is first known and again if a HAT answers later; the `hat` record
+and the BLE `motor.hat` reading carry it as `installed` and `busMode` (see
 `docs/serial-identity.md` in the repository root).
 
 Discovery listens at 115200, 19200, 9600 and 38400 baud before attempting any
 read-only FC03 probe. Successful operation locks the baud. Reconnection searches
 again without changing motor baud or identity. The main state machine waits up
-to ten seconds for initial discovery before selecting its sensor backend.
+to ten seconds for initial discovery before homing selects its current sensor.
 
 GPIO2/22/33 stay reserved during discovery and reconnection, even when no HAT
 answers. Both BLE GPIO interfaces reject writes to these pins, and ADC surface
@@ -64,72 +63,19 @@ reads skip them because `analogRead()` can change UART pin modes. The alternate
 `AJ_DEVELOPMENT_HARDWARE` display uses GPIO22; HAT initialization is disabled for
 that conflicting pinout.
 
-## Turning the HAT off
+## Polling
 
-The serial command `hat off` (see `docs/serial-identity.md` in the repository
-root) makes the next boot run as a board without a HAT, as an
-`OSSM_HAT_DISABLED` build does: no reader task or discovery, DE held LOW so
-nothing is sent on the bus, and homing on the board's analog current sensor.
-GPIO2/22/33 stay reserved. The HAT requirement remembered from earlier boots is
-not applied while the HAT is off, and it is kept for when `hat auto` turns
-detection back on. Builds with `OSSM_HAT_REQUIRE_SAFETY` still require the HAT,
-so they refuse to home with it off. The ALT board skips its HAT probe the same
-way.
+A HAT that owns its bus polls every 20 ms. Most polls read the telemetry block
+at `0x0E`, count 10. Every 100 ms the poll reads from register 0, count 26,
+instead: one coherent reply with the control mode (`0x00`, 0 = STEP/DIR,
+1 = RS-485), register `0x01` and the whole telemetry block. Request starts stay
+far above the drive's minimum gap of about 3.8 ms, and each request waits for a
+quiet bus.
 
-## Shared PC safety bus
-
-Modbus RTU does not arbitrate between masters. A HAT that observes another
-master, such as the Test Rig's independent PC guard, stays receive-only until
-reboot. It correlates that master's FC03 requests and replies, and it can send
-neither a serial target nor a serial stop. The firmware therefore keeps motion on
-STEP/DIR, as on a board without a HAT, with the other master as the independent
-monitor (`lib/OSSMLogic/src/shared_bus_logic.h`):
-
-- The onboard serial guard and its per-boot stop qualification are not required.
-  Homing uses the current and position decoded from the other master's reads.
-- ENA is lowered only while those reads supply fresh telemetry and a fresh
-  register 0 showing STEP/DIR control (`0x00 = 0`). The other master must read
-  register 0 with count 26 at least once a second alongside its telemetry polls;
-  a telemetry-only `0x0E` block omits the control mode. A position-only stream
-  cannot make current and voltage appear fresh.
-- If the reads stop, or the drive leaves STEP/DIR control, while ENA is low, the
-  guard latches `TelemetryStale` or `StopPathUnverified`, stops pulses and raises
-  ENA. A drive in serial control stores pulses and runs them on handback.
-- A latched fault still blocks motion until `target.guardReset`; that reviewed
-  reset accepts the same stopped STEP/DIR evidence.
-- A board whose HAT selected the serial backend before another master appeared
-  never returns to pulses.
-
-### STEP/DIR drive on an owned bus
-
-Polled discovery reads registers 0 through 25, so the reply that detects the HAT
-also carries register 0. If this board is the only master and the drive reports
-STEP/DIR control (`0x00 = 0`), the board latches that classification until reboot.
-Motion stays on STEP/DIR with this board's own polling as the monitor, under the
-same interlock as a shared bus: ENA is lowered only while its reads supply fresh
-telemetry and a fresh register 0 showing STEP/DIR control. Homing uses the HAT's
-current and encoder, and the serial guard and its per-boot qualification are
-not required. A drive reporting serial control (`0x00 = 1`) selects the serial
-backend as before.
-
-A drive in STEP/DIR control answers the register1=0 output-off with register 1
-unchanged, so that write can never verify. In this mode the stop is not sent:
-ENA is the stop for STEP/DIR motion. In any mode, an FC06 reply in this board's
-own reply window is matched on address, function and register, not value, so a
-write the drive declined is never mistaken for another master's request.
-
-`motor.driveSafety` reports `stopMethod: external-guard` and the USB `hat` record
-reports `externalGuard: true` in this arrangement. The PR hardware workflow
-flashes the ordinary staging image, which the Test Rig guard's polling keeps
-receive-only. `RAD_HIL_HAT_LISTEN_ONLY=1` builds a diagnostic image that is
-receive-only from its first instruction.
-
-Normal staging and production builds poll the full telemetry block at `0x0E`,
-count 10, plus control/telemetry at register 0, count 26, once a second, with
-a nominal 20 ms interval subject to transaction time. They listen first, require
-a quiet bus before probing, and latch receive-only mode after observing another
-master. Listen-first discovery is not an arbitration guarantee: use the explicit
-listen-only build when sharing any bus with another master.
+Discovery listens first, requires a quiet bus before probing, and latches
+receive-only mode after observing another master's request or any register
+write. Listen-first discovery is not an arbitration guarantee: use the explicit
+listen-only build (below) when sharing a bus with another master.
 
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
@@ -137,23 +83,8 @@ call, and at most 512 bytes (its receive ring) per pass before it publishes
 the ring is full, the ESP-IDF driver can wait one RTOS tick in every read call.
 One byte per call then drains about one byte per millisecond, against about 3.4
 from the Test Rig guard's polling, so the pass never ends. On the rig that held
-the guard's snapshot stale for 0.9 to 5.3 s shortly after MQTT started, and the
-guard refused motion on 4 of 20 cold boots.
-
-Once serial position preparation is requested, every existing telemetry poll
-includes register0/count26, through cancellation and final quiet. This supplies
-fresh control-mode evidence during the GPIO stop test without adding a second
-polling transaction or a second UART owner.
-
-The explicit `hat-validation-16mb` profile uses the ESP32 guard as the primary safety
-monitor instead: pause the PC RTU master before using it. That image requires a
-working HAT and boots into a stopped inspection menu. It cannot fall back to ADC
-homing, and it does not auto-home after flashing. Existing installed PC-based HIL
-gates remain separate; a manual onboard-guard run must not be relabeled as a
-passing PC-guard run.
-
-Serial motion requires exclusive UART ownership; the HAT cannot send targets
-while the PC is acting as an RTU master.
+the readings stale for 0.9 to 5.3 s shortly after MQTT started, and motion was
+refused on 4 of 20 cold boots.
 
 On a classic ESP32, the read-only USB command `driveconfig` returns
 `RAD_DRIVE_CONFIG <observation uptime in ms> <57-byte reply in hex>` or
@@ -164,167 +95,161 @@ Use the register table in the YZ-AIM manual to interpret the words. Register
 `0x03` selects the drive's internal acceleration curve below 60000. The
 electronic gear ratio is in `0x0A/0x0B` and the input function in `0x19`.
 
-## Serial position commands and commissioning
+## The STEP/DIR interlock
 
-`MotionAxis` adapts the existing motion modes to the HAT or FastAccelStepper.
-Logical coordinates remain pulse-equivalent steps. The serial adapter anchors
-them to fresh absolute encoder counts, converts direction/frame changes locally,
-and never re-zeros the motor. A bounded local acceleration planner submits at
-most one waypoint per20ms, requires the preceding request's correlated ACK before
-advancing, and stops advancing beyond a1mm following envelope. The immediate
-FC7B position word need not equal the requested target. Arrival requires fresh,
-quiet FC03 encoder samples; an ACK alone is never physical arrival.
+A drive in RS-485 control ignores STEP pulses but counts them, and runs them
+when control returns to STEP/DIR. Pulses are therefore valid only while the
+drive is in STEP/DIR control. The interlock decides from one coherent HAT
+snapshot. "Enable" means lowering ENA for homing or a mode; "continue" means
+keeping ENA low while motion runs.
 
-The vendor absolute command is FC0x7B (MSB-first request, low-word-first reply).
-FC0x10 at register0x0C is incremental and is not used for moves. RAM speed/ramp
-limits are written and read back only while serial output is disabled. The initial
-normal cap is37RPM (24.67mm/s with the stock40mm/revolution pulley), with a
-1500RPM/s motor ramp cap; the local trajectory may request less. Ordinary targets
-must use the same verified limits. Enable is a separate final guarded write.
-Stop cancels pending work, asserts GPIO26 HIGH as a best effort, writes only register1=0 and
-verifies mode1/output0 plus physical stationarity. It never changes control mode.
+| Board | Enable outputs | Keep running |
+| --- | --- | --- |
+| No HAT detected this boot | Always | Always |
+| HAT owns the bus | A fresh register 0 == 0 | Unless a fresh register 0 != 0 |
+| HAT receive-only | Fresh reads of the other master show register 0 == 0 | Same as enable |
 
-GPIO26 drives the PCB's ENA transistor; it is not a motor-power switch. Its ability
-to stop a serial move must be characterized on the actual connected harness.
-The tested harness did not establish this GPIO stop authority in serial mode.
-Each boot starts with normal serial motion blocked until a separate stop path
-is qualified. The explicit BLE
-`target.guardProbe` commissioning request requires a lease and both
-`reviewed:true` and `positiveCorridorClear:true`. The operator must verify an
-unoccupied positive encoder direction before requesting it. It is one-shot per
-boot and is never automatically run at startup.
+- **No HAT.** The board moves on its own sensors, as V1 and a bare V2 do. The
+  former rule that kept a once-seen HAT required after a reboot is gone: it
+  existed because serial motion could leave a drive counting pulses, and no
+  build switches a drive to RS-485 control any more.
+- **The HAT owns the bus.** No other master can change the drive's mode while
+  this board moves. A fresh register 0 == 0 read is required before outputs are
+  enabled. Register 0 == 1 refuses the enable with "Drive is in RS-485 control;
+  power-cycle the motor"; the firmware never writes it back. If the readings
+  stop mid-motion, motion continues on STEP/DIR and the board's own sensors.
+  `motor.guard` and the error reasons report "No fresh RS485 readings from the
+  drive; using the board's sensors". A new enable waits for fresh readings.
+- **The HAT is receive-only** (see [Shared PC safety bus](#shared-pc-safety-bus)).
+  Pulses run only while the other master's reads are fresh and show register
+  0 == 0, exactly as before.
 
-The independent safety task supervises this single target of at most+0.5mm at
-1RPM/15RPM/s, bounded to0.25A,2mm/s, a0.75mm envelope and3seconds. After measured
-positive progress, it asserts ENA HIGH while at least0.25mm remains to the target.
-It then requires six unique quiet samples over100ms, after100ms braking, with
-no intervening UART control write and ENA continuously HIGH. UART output-off is
-mandatory within250ms of the GPIO cut, followed by a fresh readback and separate
-physical quiet proof. Any failure blocks ordinary serial operation and latches
-the warning; there is no reverse, retry or automatic homing. Success grants only
-a volatile proof tied to the current telemetry continuity. Fault, mode change,
-bus contention, lost feedback or reboot revokes it. A normal home remains a
-separate explicit action with exactly two allowed contacts.
+Two telemetry trips apply to every HAT board: a drive alarm other than the AIM
+battery warning `0x10`, and a supply outside 18..36 V
+(`lib/OSSMLogic/src/motor_supply.h`). The 18 V floor only rejects a missing or
+failing supply: a 20 V supply that reads 19.8 V still moves, and the drive
+alarms on a real undervoltage itself. Either trip refuses an enable. While
+outputs are enabled, either one, or a rule above that stops pulses, latches a
+fault: ENA goes HIGH at once, queued pulses are flushed, and the reason is shown
+on the display, the LED, USB (`RAD_GUARD fault=<code> reason=<text>`) and BLE.
+Fault codes keep the earlier guard's numbering: 2 for stale shared-bus reads,
+6 for an alarm, 7 for the supply and 16 for a drive that left STEP/DIR control.
 
-### UART timer stop qualification
+A latched fault blocks motion until a reboot or the reviewed BLE
+`target.guardReset`, which needs stopped pulses and never enables outputs.
+Faults are no longer stored in NVS; the old `motorGuard` keys are ignored.
+Homing and a mode entry that the interlock refuses show the same reason; a
+drawn pattern it stops ends with `guard`.
 
-The alternate stop uses an unused UART1 and raw level3 IRAM interrupts on core1.
-It isolates both TX22 and DE2 from the ordinary UART2 owner, waits for a quiet
-RTU bus, and sends only the fixed register1=0 frame. Actual shift-register idle
-ends DE assertion. The stop obligation begins before output enable and survives
-software disarm until fresh output-off and physical quiet are verified.
-Guard silence beyond34ms, coherent telemetry silence beyond80ms, a pending
-off request beyond50ms, or a fault can trigger the alternate path. No task lock,
-normal UART driver or flash code is required to transmit that frame.
+The safety monitor runs every 5 ms at the highest task priority. On the ALT
+board, which has no ENA line, a trip stops the pulses.
 
-Before any enable, reviewed `target.guardTimerPreflight` requests with explicit
-`cacheOff:false` and then `cacheOff:true` must each pass. They never enable the
-drive. The second uses the pinned SDK's shared flash-operation lock and real
-cache-disabled interval; it performs no erase or write. Both require an actual
-interrupt transmission, echo, coherent output-off readback and500ms of measured
-quiet at an observed rate of at least45Hz. GPIO DE LOW/TX HIGH fencing remains
-through full UART2 teardown and reset. Every queued target and old reply loses
-authority before clean transport restoration with a new telemetry continuity.
+## Shared PC safety bus
 
-The separate one-shot `target.guardTimerProbe` then requires `reviewed:true` and
-`positiveCorridorClear:true`. It uses one+0.5mm target at1RPM/15RPM/s, a0.25A
-limit, a0.75mm envelope and3second deadline. It requires measured positive
-progress, a real timer-originated stop while at least0.25mm remains, and fresh
-physical quiet before and after restoration. Powered samples are limited to
-2mm/s. Only after the first coherent output-off sample may passive settling use
-the separate30mm/s ceiling. All nonzero alarms block these non-homing tests,
-including the battery warning otherwise permitted by the homing policy.
+Modbus RTU does not arbitrate between masters. A HAT that observes another
+master, such as the Test Rig's independent PC guard, stays receive-only until
+reboot. It correlates that master's FC03 requests and replies and never
+transmits. The other master is the independent monitor:
 
-Success grants a volatile UART timer proof bound to the restored emergency epoch
-and new telemetry continuity. It does not change `gpioStopVerified`. A fault or
-reboot revokes authority. Genuine fault takeovers never automatically restore
-UART2; only a successful reviewed qualification can do so. Homing and normal
-motion remain separate requests after qualification.
+- Homing uses the current and position decoded from the other master's reads.
+- ENA is lowered only while those reads supply fresh telemetry and a fresh
+  register 0 showing STEP/DIR control (`0x00 = 0`). The other master must read
+  register 0 with count 26 at least once a second alongside its telemetry polls;
+  a telemetry-only `0x0E` block omits the control mode. A position-only stream
+  cannot make current and voltage appear fresh.
+- If the reads stop, or the drive leaves STEP/DIR control, while ENA is low,
+  the monitor latches fault 2 or 16, stops pulses and raises ENA.
+- When the other master hands the drive back to STEP/DIR control, it may have
+  moved the shaft. The pulse count is re-anchored before the next motion (see
+  below).
 
-This mechanism assumes bounded level3 interrupt masking and a functioning CPU,
-APB clock, UART, bus and motor controller. It cannot cover a permanently masked
-interrupt, failed processor or broken physical bus. A transmitted stop without
-fresh readback and physical quiet is never reported as a verified stop.
-
-## Independent onboard motor guard
-
-A high-priority FreeRTOS task runs every 5 ms, independently of the UART reader and
-motion tasks. It accepts only coherent physical encoder/current/voltage/alarm
-samples. Before arming, it requires at least 30 Hz observed over 500 ms, samples no
-older than 100 ms, healthy 18..36 V supply/alarm data, GPIO26 HIGH readback, and at
-least 100 ms of measured stationary position with current below0.5A. HAT motion
-requires mode1 and a per-boot GPIO or UART timer stop proof, followed by a disabled,
-verified hold before enabling serial output. Register readback and actual GPIO
-stop authority are distinct checks.
-
-Every firmware output-enable path, including StrokeEngine, goes through the
-guard. Fault/disarm and output enabling share a lock. A separate hardware timer
-asserts ENA HIGH and invokes the qualified UART fallback if the safety task
-misses its34ms deadline. Serial disable is credited only to a proven GPIO path
-or actual fresh register1=0 readback; GPIO HIGH alone is insufficient. The sole
-ordinary UART owner also requests and verifies mode1/output bit0=0 when it owns
-the bus; it refuses to compete with another master.
-
-The initial conservative policy bounds current to 2.2 A (not a motor rating), loaded contact to 200 ms, and actual homing speed
-to 30 mm/s. Only two explicitly sequenced homing contacts are allowed. Homing and
-retreat use 25 mm/s. After the two contacts it learns physical encoder boundaries;
-normal operation enforces 6 mm margins plus conservative velocity projection over
-the telemetry/stop allowance. Unexpected stationary load trips within 50 ms.
-High-speed stopping dynamics require separate physical validation; this policy
-can conservatively reject fast travel before a nominal trajectory reaches an end.
-
-The homing speed limit uses an encoder window spanning at least 60 ms and three
-distinct samples. Individual UART completion intervals vary with reply length
-and scheduler timing; they must not turn a steady 25 mm/s traverse into a false
-overspeed. Instantaneous estimates remain conservative inputs to bounds and
-stopped/contact checks. `motor.guardFault` and USB fault logs freeze the last
-accepted sample, interval and both speed estimates at a live fault. A fault
-restored from NVS can lack that in-memory sample detail.
+The USB `hat` record reports `externalGuard: true` in this arrangement. The PR
+hardware workflow flashes the ordinary staging image, which the Test Rig
+guard's polling keeps receive-only. `RAD_HIL_HAT_LISTEN_ONLY=1` builds a
+diagnostic image that is receive-only from its first instruction.
 
 On the classic board, a stale shared-bus trip also freezes the UART reader's
-progress. The stopped fault reporter prints `RAD_GUARD_RX`. Its uptime fields
-`tripAt`, `pollAt`, `byteAt` and `publishAt` give the monitor's fault time,
-the reader's last loop entry, its latest software byte read and its most
-recent snapshot publication, in milliseconds. `bytesSinceSample` and
-`crcSinceSample` count decoded bytes and CRC rejections since the most recent
-accepted telemetry frame. The counters are sampled during draining and at
-publication. Physical byte arrival and UART hardware overruns require
-separate measurements.
+progress. The fault reporter prints `RAD_GUARD_RX`. Its uptime fields `tripAt`,
+`pollAt`, `byteAt` and `publishAt` give the monitor's fault time, the reader's
+last loop entry, its latest software byte read and its most recent snapshot
+publication, in milliseconds. `bytesSinceSample` and `crcSinceSample` count
+decoded bytes and CRC rejections since the most recent accepted telemetry
+frame. Physical byte arrival and UART hardware overruns require separate
+measurements.
 
-Each commanded homing approach and retreat also starts an encoder-progress
-watchdog. Under-threshold current cannot hide a stalled axis: absent directional
-progress of 0.25 mm trips within 100 ms. Only one contact-qualified retreat marker
-can grant a new 100 ms grace period, with an absolute 200 ms no-progress cap.
-Loaded contact retains its separate 200 ms limit. Oscillation cannot renew the
-progress clock; stopped-reference capture starts before this motion clock.
-The HAT's second pass starts directly from the first retreated zero, so the
-whole uncalibrated traverse is watched. The final parking move uses the normal
-guard with both measured boundaries. Concurrent cached telemetry snapshots are
-ordered by sequence; an older snapshot cannot rewind or refresh the guard.
+## Homing
 
-Faults persist in NVS, including an interrupted armed run. A remembered HAT makes
-later boot failures fail closed rather than selecting ADC homing. Faults show on
-the display/LED, USB and BLE. A reviewed reset requires fresh stopped-motor proof
-and never arms automatically. `target.guardPrepare` prepares the serial hold and
-RAM limits while outputs stay disabled; it is distinct from clearing a fault
-or enabling motion. None of these operations claims physical power removal.
+Homing uses STEP/DIR on every board. With a detected HAT, contact is the first
+fresh sample above 1.2 A (`Config::Hat::homingCurrentAmps`), and the carriage
+retreats at 250 mm/s: the pulses already sent keep pressing the stop until they
+are taken back, so the contact ends well inside an external guard's 200 ms
+limit. Homing requires samples no older than 100 ms, a supply of at least
+18 V and no fault alarm; lost feedback stops pulses and fails the home, and the
+log names the pass and the reason. After
+the first pass a HAT board starts its second pass directly from the retreated
+zero. A board without a HAT uses its analog current sensor and its six-point
+threshold, which is not interchangeable with amps.
+
+During homing the firmware learns the encoder's polarity from the first
+traverse and records the home reference: at the backed-off zero it waits for at
+least three fresh encoder readings spanning 60 ms with less than half a native
+step of shaft movement. A failed final reference requires a new home.
+
+Each homing request owns a generation ticket captured before task creation or
+blocking preparation. Stop/disarm cancels that ticket and asserts ENA HIGH
+before flushing queued homing commands. Delayed work must still own its ticket
+when enabling, submitting a move, publishing a reference or completing a pass.
+The second pass inherits the same ticket. A completed home returns to the menu;
+selecting an operating mode requires a new user action.
+
+## Re-anchoring the pulse count
+
+The pulse count is where motion believes the shaft is. It can drift: the drive
+can miss steps, an emergency flush can omit the command in flight (the ESP32
+RMT counter does not count it), and another master can move the drive. With a
+home reference, the encoder measures the shaft, so the firmware repositions
+from whichever source makes sense (`lib/OSSMLogic/src/step_anchor.h`):
+
+- **Keep** the count when it agrees with the encoder within 0.5 mm, or when the
+  encoder cannot be used and nothing has disturbed the count.
+- **Re-anchor** the count to the encoder when they disagree, or when the count
+  is known to be lost. The encoder must be fresh, in the continuity epoch of
+  the home reference, inside the homed travel, and the shaft must be at rest:
+  pulses idle and the encoder within half a step for 60 ms (waiting up to
+  300 ms).
+- **Re-home** when the count is lost and the encoder cannot restore it. This is
+  the earlier behaviour after an emergency flush.
+
+The firmware checks at three points:
+
+- every mode entry (Simple Penetration, StrokeEngine, Streaming), before the
+  frame translation, so drift is corrected before motion starts;
+- after an emergency pulse flush during a drawn pattern, instead of clearing the
+  home. Streaming resolves it before its next command, and a new Play waits
+  until it is resolved;
+- after another master hands the drive back to STEP/DIR control.
+
+A re-anchor writes the count in whichever frame is current, Native or
+StrokeEngine (`services/stepper.h`), using the same mirror formula as a frame
+translation. If a mode entry finds the count lost and the encoder unusable, it
+homes again, as a mode entered without a home does. Boards without a HAT, and
+the ALT board, keep the earlier behaviour: an emergency flush clears the home.
 
 ## Runtime helpers and units
 
 - `getMotorPositionMm()` uses fresh measured feedback after homing establishes
   encoder polarity and a stopped home reference. Otherwise it returns the
-  existing command-counter estimate; `motorPositionUsesRs485()` exposes the
-  choice. The serial motion adapter also uses measured position for completion;
-  its requested/acknowledged targets remain separate from physical position.
+  pulse count; `motorPositionUsesRs485()` exposes the choice.
 - `readMotorCurrentAmps(float&)` and `readMotorVoltageVolts(float&)` return false
   when fresh physical measurements are unavailable. They never invent a voltage
   from an ADC current input or relabel ADC values as amps.
 - AIM position is 32768 encoder counts per revolution, independent of the
-  configured 800 STEP/DIR pulses per revolution. Conversion uses the configured
-  pulley travel, learns direction from a homing traverse, and preserves Native
-  and StrokeEngine coordinate frames without changing the motor's absolute
-  encoder. An outage invalidates the reference even if it occurred between
-  telemetry consumers' reads; another home is needed to restore measured position.
+  configured 800 STEP/DIR pulses per revolution (40.96 counts per pulse).
+  Conversion uses the configured pulley travel, learns direction from a homing
+  traverse, and preserves Native and StrokeEngine coordinate frames without
+  changing the motor's absolute encoder. An outage invalidates the reference
+  even if it occurred between telemetry consumers' reads; another home is needed
+  to restore measured position.
 - `getMotorPositionMm()` is in millimetres in the shared counter's current frame
   (`services/stepper.h`). Native reads 0 at the homed rest position and counts
   extension negative; StrokeEngine reads extension minus the 6 mm keepout. The
@@ -340,45 +265,52 @@ or enabling motion. None of these operations claims physical power removal.
   percentage of travel. `extensionMm` has the same source as `positionMm`,
   named by `positionSource`.
 
-Homing selects RS-485 current when the HAT is detected. Its separate
-`Config::Hat::sensorlessCurrentLimitAmps` is initially 1.5 A; the legacy threshold
-is six ADC percentage points and is not interchangeable. Contact requires three
-distinct loaded samples over at least 30 ms with less than 0.25 mm encoder travel.
-At the backed-off zero, homing waits for at least three fresh encoder readings
-spanning 60 ms with less than half a native step of shaft movement before
-recording the physical origin. Stroke and Depth use this origin. A failed
-final zero reference requires a new home.
+## Turning the HAT off
 
-Homing requires samples no older than 100 ms, supply at least 18 V, and no fatal
-alarm (AIM battery warning `0x10` is permitted). Lost feedback stops pulses and
-disables output, including during retreat and final reposition. The independent
-guard still enforces the two deliberate contacts and their current/duration limits.
+The serial command `hat off` (see `docs/serial-identity.md` in the repository
+root) makes the next boot run as a board without a HAT, as an
+`OSSM_HAT_DISABLED` build does: no reader task or discovery, DE held LOW so
+nothing is sent on the bus, and homing on the board's analog current sensor.
+GPIO2/22/33 stay reserved. With nothing detected the interlock is in its no-HAT
+state, so motion runs on STEP/DIR with the board's own sensors. `hat auto`
+turns detection back on from the next boot. The ALT board skips its HAT probe
+the same way. The setting is not stored while the motor's outputs are enabled,
+because a flash write stalls both cores.
 
-**The amp threshold, stop dynamics and physical homing behavior require validation
-on the actual fixture before merge.** Native tests establish parsing and math,
-not safe physical contact. A previously detected/required HAT losing feedback
-latches the motion interlock rather than resuming from a position estimate.
+## ALT board
 
-Each homing request owns a generation ticket captured before task creation or
-blocking preparation. Stop/disarm cancels that ticket and asserts disabled output
-before flushing queued homing commands. Delayed work must still own its ticket
-when arming, enabling, submitting a move, publishing a reference or completing a
-pass. The second pass inherits the same ticket. A completed home returns to the
-menu; selecting an operating mode requires a new user action. This cancellation
-contract covers homing. Normal-mode task creation captures the control revision;
-stale startup/fault events cannot adopt a newer Home request's revision.
+The S3 ALT board's servo sits on an on-board RS-485 transceiver, read by
+`services/ossmHatAlt.cpp` every 5 ms, with the control mode read every 100 ms.
+The reader never hears another master, so the interlock always treats its HAT
+as owning the bus. It keeps its own position model: a pulse counter pairs each
+reading with the STEP total, and `motor::getPositionMm()` adds the measured
+following error. The ALT board has no ENA line.
 
 ## Inspecting the running ESP32
 
 The existing USB input reader accepts the read-only `hat` command on every track.
 Its `RAD_HAT` JSON record reports detection, freshness, passive mode, baud, sample
-age, position source and fresh measurements. It does not reset or move the motor.
+age, position source, fresh measurements and the interlock: `guardReady`
+(outputs may be enabled), `guardArmed` (outputs are enabled), `guardLatched`,
+`guardFault`, `outputDisabled` and `externalGuard`, with `installed` and
+`busMode` as above. It does not reset or move the motor.
+
+RAD BLE exposes read-only `motor.hat`, `motor.guard`, `motor.currentAmps` (A)
+and `motor.voltageVolts` (V) resources. `motor.guard` reports `ready`, `armed`,
+`latched`, `fault`, `reason`, `outputDisabled`, `activeMaster`, `sampleAgeMs`
+and, while fresh, `modbusEnable`. The Analog surface also includes explicitly
+named amp/volt fields, and Motion reports `positionSource`. Existing
+`analog.motorCurrent` and `analog.motorCurrentFiltered` retain their ADC units.
+Absent/stale amp or volt reads return `unavailable`; detailed HAT diagnostics omit
+stale measurements. The MQTT state schema is unchanged and uses the position
+helper for its existing numeric position field.
 
 ### Shaft feedback timing
 
-When the guard's telemetry snapshot is more than 100 ms old, the firmware opens a
-stall record. The 100 ms is a reporting threshold only. The guard's freshness and
-stop limits do not change. All times use the controller's `millis()` clock.
+When the HAT's latest reading is more than 100 ms old while a HAT is detected,
+the firmware opens a stall record. The 100 ms is a reporting threshold only. The
+interlock's freshness and stop limits do not change. All times use the
+controller's `millis()` clock.
 
 The record lists how long ago each stage of the feedback path last happened:
 
@@ -386,74 +318,33 @@ The record lists how long ago each stage of the feedback path last happened:
 2. it took bytes from the UART driver (`uart`)
 3. it decoded the other master's request or sent its own (`request`)
 4. it accepted a CRC-valid reply (`frame`)
-5. it published the sample to the guard (`publish`)
+5. it published the sample (`publish`)
 
 It also records the longest reader-loop gap during the stall and the reader's
-last reported position in its loop. From the guard task on the other core it
-samples what the reader's core is running: the reader, the idle task, or another
-task, which is named. It also records the most bytes the reader drained in one
-pass. The most upstream stage that stopped is reported as the `finding`:
+last reported position in its loop. From the interlock task on the other core
+it samples what the reader's core is running: the reader, the idle task, or
+another task, which is named. It also records the most bytes the reader drained
+in one pass. The most upstream stage that stopped is reported as the `finding`:
 
 - `reader-preempted`, `reader-blocked` or `reader-busy`: the reader stopped,
   while its core ran another task, sat idle, or kept running the reader.
 - `no-uart-bytes`: the reader ran but the UART driver delivered nothing.
 - `no-requests` or `no-replies`: bytes arrived, but no request decoded, or no
   reply was accepted.
-- `not-published`: replies were accepted, but the guard's snapshot did not change.
+- `not-published`: replies were accepted, but the published sample did not
+  change.
 - `guard-only`: every reader stage was fresh.
 
 The firmware writes one `RAD_FEEDBACK {json}` line on USB serial for each stall
-when it ends, at most one a second. When the guard faults (a refusal), it writes
-the stall that was open at that moment, then again when that stall ends. Only the
-first refusal of a boot is kept. The read-only `feedback` command prints the
-latest stall and the refusal. Each line also gives the longest gap since boot for
-every stage, with the time it ended (`longest`). The `last` object gives the last
-time homing finished, MQTT started and connected, a pairing-status round started,
-and a BLE central connected. The pull-request harness drops these lines from its
-redacted log, so read them from a raw serial capture.
-
-RAD BLE exposes read-only `motor.guard`, `motor.guardControl`, `motor.hat`, `motor.currentAmps` (A) and
-`motor.voltageVolts` (V) resources. The Analog surface also includes explicitly
-named amp/volt fields, and Motion reports `positionSource`. Existing
-`analog.motorCurrent` and `analog.motorCurrentFiltered` retain their ADC units.
-Absent/stale amp or volt reads return `unavailable`; detailed HAT diagnostics omit
-stale measurements. The MQTT state schema is unchanged and uses the position
-helper for its existing numeric position field.
-
-`motor.drive` reports the selected backend and trajectory state;
-`motor.serial` separates queued/acknowledged targets and raw vendor reply words;
-`motor.serialTx` counts actual accepted UART control writes;
-`motor.driveSafety` distinguishes GPIO and UART timer proofs and verified limits;
-`motor.serialProbe` reports the GPIO commissioning result. The separate
-`motor.serialTimerProbe` and `motor.serialEmergency` use3 and5 read-only pages,
-respectively, selected by integer `page`. Match their procedure identities and
-bracket terminal evidence with unchanged summary pages. Raw microsecond timer
-values have their own clock domain; `nowUs`/`capturedAtMs` provide a paired capture.
-None of these
-read-only resources arms or resets anything.
-
-## Verification
-
-Run native suites `test_ossm_hat`, `test_motor_feedback`, `test_motor_guard`,
-`test_homing_logic`, `test_homing_session`, `test_ossm_hat_position`,
-`test_serial_axis`, `test_serial_interlock_probe`, `test_hat_emergency`,
-`test_serial_timer_probe`, `test_serial_stop_diagnostics` and `test_state_json`.
-They cover independent fixed protocol vectors, leading zeroes,
-CRC errors, incomplete and mismatched replies, other masters, noise recovery,
-freshness/continuity, encoder rollover, polarity, frame conversion and contact
-qualification. Build both staging and production hardware variants through the
-normal PR workflow. Required Test Rig evidence must identify the exact enrolled
-board, show the PC guard remaining healthy, and compare the ESP32's `hat`/BLE readings
-with independently observed position/current/voltage/alarm while recording the motor and
-remote. Record absence/disconnect behavior separately; do not claim a passing
-motion demonstration if any safety preflight is unavailable.
-
-An explicitly authorized manual run using the onboard-guard inspection profile
-with the PC master paused is supplemental evidence. Label its firmware commit,
-guard mode, actual result and recording timebase separately; it cannot satisfy
-the required Test Rig checks. A failed or incomplete home is not a normal-operation
-demonstration. Keep a fault latched and halt further motion when contact or stop
-behavior needs review.
+when it ends, at most one a second. When the interlock latches a fault (a
+refusal), it writes the stall that was open at that moment, then again when that
+stall ends. Only the first refusal of a boot is kept. The read-only `feedback`
+command prints the latest stall and the refusal. Each line also gives the
+longest gap since boot for every stage, with the time it ended (`longest`). The
+`last` object gives the last time homing finished, MQTT started and connected,
+a pairing-status round started, and a BLE central connected. The pull-request
+harness drops these lines from its redacted log, so read them from a raw serial
+capture.
 
 ## Force Limit and Warm Up Mode
 
@@ -461,6 +352,8 @@ A machine whose HAT answers can limit how hard it pushes. The setting is a
 percentage, `settings.force`: 100 is off, and 0 to 99 set a ceiling on the
 current the HAT reads from the drive (AIM register 0x0F). A board without a
 HAT, or with `hat off`, ignores the setting and does not offer Warm Up Mode.
+The reading comes from the same read-only polling as the rest of the HAT's
+telemetry, on both the classic and the ALT board.
 
 What that reading is matters. Measured on the Test Rig (57AIM30, 23 V,
 2026-12-02) it is the drive's supply current, so it follows electrical power,
@@ -484,20 +377,21 @@ setting, so the percentage is roughly the share of the motor's strongest
 standstill push. The push itself has not been measured with a force gauge;
 the percentage is not newtons.
 
-The firmware never writes a torque limit to the drive. `services/forceLimit`
-takes a reading every 5 ms (a timer callback; no task of its own) and enforces
-the ceiling in two ways
+The firmware never writes a torque limit to the drive; the HAT only reads it.
+`services/forceLimit` takes a reading every 5 ms (a timer callback; no task of
+its own) and enforces the ceiling on the STEP pulses, in two ways
 (`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Yield.** Three consecutive readings more than 15 % above the ceiling end
   the stroke that is running (readings only just above it trim the speed by
-  5 % and let the stroke finish). The mode brakes within 40 ms without losing steps (a millimetre
-  or two at warm-up speeds; no harder than a pattern's own turn-around at high
-  speed) and carries on with its next stroke, which moves the other way.
-  Simple Penetration and Stroke Engine turn around; a streamed position stops
-  and waits for the next streamed point; a drawn or saved pattern brakes as it
-  does on Stop, with the reason `force_limit`. The reading lags the motor by
-  about a tenth of a second, so the next yield waits at least 0.4 s.
+  5 % and let the stroke finish). The mode brakes within 40 ms without losing
+  steps (a millimetre or two at warm-up speeds; no harder than a pattern's own
+  turn-around at high speed) and carries on with its next stroke, which moves
+  the other way. Simple Penetration and Stroke Engine turn around; a streamed
+  position stops and waits for the next streamed point; a drawn or saved
+  pattern brakes as it does on Stop, with the reason `force_limit`. The reading
+  lags the motor by about a tenth of a second, so the next yield waits at least
+  0.4 s.
 - **Ease off.** Every yield lowers a scale applied to the requested speed in
   every mode, so a pattern too fast for the ceiling slows until it fits under
   it. The cut follows how far over the reading was (10 to 40 %). Two seconds
@@ -510,10 +404,10 @@ the ceiling in two ways
 If the readings stop while a ceiling is set, the speed scale is zero until
 they return: a ceiling that cannot be measured is treated as reached.
 
-Readings are 5 to 10 ms apart, the drive filters them, and braking takes
-distance, so the push passes the ceiling briefly before it drops. It is a ceiling the machine backs away
-from, not a mechanical limit, and it is not a substitute for the emergency
-stop. It does not apply during homing.
+Readings are 5 to 20 ms apart, the drive filters them, and braking takes
+distance, so the push passes the ceiling briefly before it drops. It is a
+ceiling the machine backs away from, not a mechanical limit, and it is not a
+substitute for the emergency stop. It does not apply during homing.
 
 **Warm Up Mode** is the menu entry (listed under Stroke Engine when a HAT
 answers). It is Stroke Engine with the ceiling starting at 30 % and the knob on
@@ -544,3 +438,23 @@ at 2 A a second (`force_gauge::Meter`): a stroke's peak is shorter than the
 time between two notifications. A read of `motion.forceLimit` reports the
 same number as `load`. The RADR draws it as a bar with a tick at the limit.
 It is the supply current described above, not newtons.
+
+## Verification
+
+Run the native suites `test_step_dir_interlock`, `test_step_anchor`,
+`test_ossm_hat`, `test_motor_feedback`, `test_homing_logic`,
+`test_homing_session`, `test_state_json`, `test_uart_drain`,
+`test_feedback_timing`, `test_hat_presence`, `test_position_telemetry`,
+`test_force_limit` and `test_force_gauge`. They cover the interlock matrix,
+the re-anchor decisions, fixed protocol vectors, leading zeroes, CRC errors,
+incomplete and mismatched replies, other masters, noise recovery,
+freshness/continuity, encoder rollover, polarity and frame conversion. Build
+the staging and production hardware variants through the normal PR workflow.
+Required Test Rig evidence must identify the exact enrolled board, show the PC
+guard remaining healthy, and compare the ESP32's `hat`/BLE readings with
+independently observed position/current/voltage/alarm while recording the motor
+and remote. Record absence/disconnect behaviour separately.
+
+**The amp threshold, stop dynamics and physical homing behaviour require
+validation on the actual fixture before merge.** Native tests establish
+parsing, decisions and math, not safe physical contact.

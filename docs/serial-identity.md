@@ -47,10 +47,10 @@ OSSM HAT: not checked (HAT off; send "hat auto" and restart to look for one)
 The read-only `hat` command returns the `RAD_HAT` status record. Its
 `installed` field is `yes`, `no`, `checking` (the board is still looking) or
 `off` (the `hat off` setting below is in effect, so the board does not look).
-With a HAT installed, `busMode` says how it uses the bus: `serial` (the board
-drives the motor over RS-485), `stepdir` (the drive follows STEP/DIR and the
-HAT reads it) or `receive_only` (another master, such as the Test Rig's guard,
-owns the bus). Over BLE, the `motor.hat` reading carries the same `installed`
+With a HAT installed, `busMode` says how it uses the bus: `stepdir` (the HAT
+owns the bus and reads the drive, which follows STEP/DIR) or `receive_only`
+(another master, such as the Test Rig's guard, owns the bus). The motor always
+moves on STEP/DIR; the HAT never writes to the drive. Over BLE, the `motor.hat` reading carries the same `installed`
 and `busMode`, plus `mode` (`auto` or `off`).
 
 There is no presence pin: a HAT counts as installed once its motor answers, so
