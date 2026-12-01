@@ -20,15 +20,15 @@ namespace Tasks {
     // Constants can stay in the header
     constexpr int stepperCore = 1;
     constexpr int operationTaskCore = 0;
-    // The radio controller and Wi-Fi run on CPU0. Service the bounded STEP
-    // queue beside its driver, strictly below the HAT reader and FAS tasks.
-    constexpr UBaseType_t hatReaderPriority = configMAX_PRIORITIES - 3;
+    // The radio controller and Wi-Fi run on CPU0. On the stepper core the
+    // bounded STEP refill runs first, below only the pulse driver. The
+    // read-only HAT reader and BLE housekeeping (legacy commands, state
+    // notifications, the lost-link ramp) use the time the refill leaves:
+    // above it they starved the 16 ms STEP queue after live Speed edits.
+    // The HAT's 512-byte receive buffer covers the refill's longest turns.
     constexpr UBaseType_t streamingPriority = configMAX_PRIORITIES - 4;
-    // BLE housekeeping (legacy commands, state notifications, the lost-link
-    // ramp) shares the stepper core but only uses time the refill leaves.
-    // Above the refill it rebuilt state notifications every 20 ms during
-    // playback and starved the STEP queue after live Speed edits.
-    constexpr UBaseType_t bleLoopPriority = streamingPriority - 1;
+    constexpr UBaseType_t hatReaderPriority = streamingPriority - 1;
+    constexpr UBaseType_t bleLoopPriority = streamingPriority - 2;
 
     // Start a motion mode's task. Internal RAM fragments while TLS sessions
     // come and go, so retry briefly before giving up; logs and returns false
