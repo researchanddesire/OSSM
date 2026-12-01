@@ -100,6 +100,18 @@ private:
 using RingMutex = std::mutex;
 #endif
 
+class RawFramePlanner;
+#ifdef ARDUINO
+// One planning task serves each Play in turn. Between Plays it parks with no
+// planner; it exits only after Streaming closes (retire).
+struct PlannerWorkerSlot {
+    RingMutex mux;
+    TaskHandle_t task = nullptr;
+    RawFramePlanner *next = nullptr; // carries the worker's reference
+    bool retire = false;
+};
+#endif
+
 // The planner can only publish RAM. The feeder retains exclusive ownership
 // of the motor and of accepted cursor state. A generation change discards
 // completed rows AND any calculation currently outside the short ring lock.
@@ -107,10 +119,10 @@ class RawFramePlanner {
 public:
     static constexpr unsigned capacity = FrameQueue::capacity;
     static constexpr unsigned warmupRows = 12;
-    static constexpr unsigned pausePrefix = 4;
-    // Only a positive Speed-to-Speed edit may finish this already-planned
-    // prefix. At 2 ms/frame it gives the new law at most 16 ms of software
-    // handoff. A second edit cannot extend the boundary.
+    // Every live Speed edit, including a pause to zero and a resume while
+    // braking, finishes at most this already-planned prefix (32 ms). No row
+    // of the new law, braking included, is ever needed sooner. A second edit
+    // cannot extend the boundary while rows of the applied law remain.
     static constexpr unsigned retargetPrefix = FrameQueue::maxRetained;
     static constexpr unsigned reserveForAssist = 16;
     static constexpr unsigned stackBytes = 4096;
@@ -119,6 +131,7 @@ public:
     // edit. No static allocation or worker access is needed while idle.
     PatternSpeedStatus previousSpeed;
     drawn_pattern::VibrationBudget previousBudget;
+    double previousStrength = 0;
     struct Counters {
         uint32_t produced = 0, discarded = 0, emptyTurns = 0, peakDepth = 0;
         uint32_t pauseComputed = 0, pauseAdopted = 0, pauseChanges = 0, pauseMaxUs = 0;
@@ -126,24 +139,66 @@ public:
     };
 
     RawFramePlanner(const drawn_pattern::Waveform &source, std::unique_ptr<Marking> markers)
-        : marking(std::move(markers)), workerLane_(source), assistLane_(source) {}
+        : marking(std::move(markers)), workerLane_(source), assistLane_(source) { ++created_; }
+    ~RawFramePlanner() { ++destroyed_; }
+
+    // While Streaming is open, a stopped planner's object block and ring
+    // storage are kept for the next Play, and the worker task parks instead
+    // of exiting. Each Play then reuses the same internal RAM blocks rather
+    // than allocating ~11 KB in four blocks from a heap that radio and TLS
+    // work fragment between Plays. Leaving Streaming releases all of them.
+    static void *operator new(std::size_t, const std::nothrow_t &) noexcept { return objectCache_.take(); }
+    static void operator delete(void *block) noexcept { objectCache_.give(block); }
+    static void operator delete(void *block, const std::nothrow_t &) noexcept { objectCache_.give(block); }
+    static void keepBetweenPlays(bool enabled) {
+        objectCache_.keep(enabled);
+        FrameQueue::keepStorage(enabled);
+#ifdef ARDUINO
+        // A parked worker notices within one park interval and exits.
+        if (!enabled) {
+            std::lock_guard<RingMutex> guard(shared_.mux);
+            shared_.retire = true;
+        }
+#endif
+    }
+    // Lifetime counts since boot for the USB `patternheap` diagnostic.
+    static uint32_t created() { return created_.load(); }
+    static uint32_t destroyed() { return destroyed_.load(); }
+    static uint32_t workersStarted() { return workersStarted_.load(); }
+    static uint32_t workersExited() { return workersExited_.load(); }
+    static uint32_t objectAllocations() { return objectCache_.allocations(); }
+    static bool holdingObject() { return objectCache_.holding(); }
 
     bool hasQueueStorage() const { return rows_.hasStorage(); }
+
+    // A Play is refused only if the worker's stack cannot be had within about
+    // three seconds (a TLS handshake's length). Internal RAM is briefly short while a background TLS round or
+    // the previous pattern's worker is still being released.
+    static constexpr unsigned startAttempts = 60, startRetryMs = 50;
+    // A parked worker wakes this often to notice that Streaming has closed.
+    static constexpr unsigned parkMs = 250;
 
     bool start() {
         if (!hasQueueStorage()) return false;
 #ifdef ARDUINO
-        ++references_;
-        if (xTaskCreatePinnedToCore(workerMain, "drawnPlan", stackBytes, this, 8, &worker_, 0) != pdPASS) {
+        ++references_; // the worker's reference, handed over below
+        worker_ = acquireWorker();
+        if (!worker_) {
             --references_;
             return false;
         }
+        RawFramePlanner *displaced;
+        {
+            std::lock_guard<RingMutex> guard(shared_.mux);
+            displaced = shared_.next;
+            shared_.next = this;
+        }
+        // A planner stopped before the worker reached it never runs.
+        if (displaced) displaced->release();
+        xTaskNotifyGive(worker_);
 #else
         if (!workerAvailable) return false;
 #endif
-        // Optional speculation must never take memory needed for the normal
-        // planner queue or its task stack. The first configure publishes it.
-        pauseRows_.reset(new (std::nothrow) Frame[pausePrefix]);
         return true;
     }
 
@@ -175,7 +230,6 @@ public:
     void invalidate(bool warmup = false) {
         std::lock_guard<RingMutex> guard(mux_);
         ++generation_;
-        pauseCount_ = 0;
         counters_.discarded += rows_.size();
         rows_.clear(tail_);
         configured_ = false;
@@ -184,56 +238,47 @@ public:
         if (warmup) warmed_ = false;
     }
 
-    // Keep the first few rows of the applied law. Their final cursor is
-    // the sole origin for the new generation. Old work outside this
-    // prefix, including any calculation on either CPU, cannot publish.
-    void retarget(drawn_pattern::VibrationClock &boundaryVibration) {
-        std::lock_guard<RingMutex> guard(mux_);
-        ++generation_;
-        pauseCount_ = 0;
-        const unsigned before = rows_.size();
-        retained_ = rows_.truncate(positivePending_ ? retained_ : retargetPrefix, tail_);
-        counters_.discarded += before - retained_;
-        if (retained_) boundaryVibration = tail_.vibration;
-        positivePending_ = true;
-        configured_ = false;
-    }
-
-    // Switch at the last hardware-accepted positive row. Any precomputed
-    // braking rows start at exactly that cursor. No positive suffix survives.
-    void pause(const Inputs &in, const Cursor &accepted) {
+    // Keep the first rows of the applied law. Their final cursor is the sole
+    // origin for the new generation, whether that law is a new positive
+    // Speed, braking to zero or a resume from braking. Old work outside this
+    // prefix, including any calculation on either CPU, cannot publish. The
+    // hardware keeps receiving these ready rows while the new law is planned,
+    // so a Speed edit never waits for a row calculated on demand.
+    void retarget(drawn_pattern::VibrationClock &boundaryVibration, bool toZero = false) {
+        unsigned limit, before;
         {
             std::lock_guard<RingMutex> guard(mux_);
             ++generation_;
-            counters_.discarded += rows_.size();
             configured_ = false;
-            retained_ = 0;
-            positivePending_ = false;
-            ++counters_.pauseChanges;
+            before = rows_.size();
+            // Once every applied row is consumed the pending law is at the
+            // front. A further edit then retains a full prefix of that law.
+            limit = positivePending_ && retained_ ? retained_ : retargetPrefix;
         }
-        // The motor mailbox serializes the consumer. Both producers now
-        // see an unconfigured queue and stale calculations cannot publish.
-        // Encode the prefix with interrupts enabled, then release it once.
-        rows_.clear(accepted);
-        tail_ = accepted;
-        for (unsigned i = 0; i < pauseCount_; ++i) {
-            rows_.push(pauseRows_[i], tail_);
-            tail_ = pauseRows_[i];
-        }
+        // Neither producer can push into an unconfigured new generation and
+        // only this serialized consumer pops. Decode the retained prefix
+        // with interrupts enabled, then publish the cut under the ring lock.
+        Cursor tail;
+        const auto kept = rows_.prefix(limit, tail);
         {
             std::lock_guard<RingMutex> guard(mux_);
-            tailOrdinal_ += pauseCount_;
-            counters_.produced += pauseCount_;
-            counters_.pauseAdopted += pauseCount_;
-            pauseCount_ = 0;
-            inputs_ = in;
-            configured_ = true;
+            rows_.keep(kept);
+            tail_ = tail;
+            retained_ = kept.rows;
+            counters_.discarded += before - kept.rows;
+            if (toZero) {
+                ++counters_.pauseChanges;
+                counters_.pauseAdopted += kept.rows;
+            }
+            positivePending_ = true;
         }
-        wake();
+        if (kept.rows) boundaryVibration = tail.vibration;
     }
 
     // Only the serialized motor consumer reads or changes these two fields.
     bool retainedFront() const { return retained_ != 0; }
+    // A Speed handoff (positive, zero or resume) is waiting behind the
+    // retained rows of the applied law.
     bool positivePending() const { return positivePending_; }
 
     enum class Action { Produced, Wait, Exit };
@@ -243,46 +288,13 @@ public:
         return prepareRow(workerLane_, capacity - 1, false, afterSnapshot);
     }
 
-    // Same worker and private polynomial cache as normal production. Start
-    // an optional braking solve only when the normal queue is already full.
-    // Recheck after each row. A pop, retarget or Stop cancels a stale solve.
-    template<class AfterSnapshot>
-    Action preparePause(AfterSnapshot afterSnapshot) {
-        auto &lane = workerLane_;
-        uint32_t generation, committed;
-        {
-            std::lock_guard<RingMutex> guard(mux_);
-            if (closed_) return Action::Exit;
-            if (!configured_ || !warmed_ || inputs_.zero || positivePending_ || !rows_.full() ||
-                !pauseRows_ || pauseCount_ == pausePrefix || !rows_.committed().targetKnown)
-                return Action::Wait;
-            generation = generation_;
-            committed = committedOrdinal_;
-            lane.start = pauseCount_ ? static_cast<const Cursor &>(pauseRows_[pauseCount_ - 1])
-                                     : rows_.committed();
-            lane.inputs = inputs_;
-            lane.inputs.zero = true;
-            lane.inputs.limits.rate = 0;
-            lane.inputs.vibrationEnabled = false;
-            lane.reloadInputs = true;
-        }
-        afterSnapshot();
-        calculate(lane.inputs, lane.start, lane.row, lane.model, marking ? &marking->index : nullptr);
-        {
-            std::lock_guard<RingMutex> guard(mux_);
-            if (closed_) return Action::Exit;
-            ++counters_.pauseComputed;
-            counters_.pauseMaxUs = std::max(counters_.pauseMaxUs, lane.row.planUs);
-            if (generation == generation_ && committed == committedOrdinal_)
-                pauseRows_[pauseCount_++] = lane.row;
-        }
-        return Action::Produced;
-    }
-
     // Called with playback ownership still held. A helper holds a lifetime
     // reference, not a motor lease. No helper can submit to the peripheral.
     bool requestAssist(unsigned maximumReady) {
         std::lock_guard<RingMutex> guard(mux_);
+#ifndef ARDUINO
+        if (!assistAvailable) return false;
+#endif
         if (!configured_ || !warmed_ || closed_ || assisting_ || rows_.size() > maximumReady) return false;
         assisting_ = true;
         assistAtDepth_ = maximumReady;
@@ -308,7 +320,6 @@ public:
 #ifndef ARDUINO
         if (pumpInline) {
             while (prepare([] {}) == Action::Produced) {}
-            while (preparePause([] {}) == Action::Produced) {}
         }
 #endif
         std::lock_guard<RingMutex> guard(mux_);
@@ -341,8 +352,6 @@ public:
             else positivePending_ = false;
             const bool full = rows_.full();
             rows_.pop();
-            ++committedOrdinal_;
-            pauseCount_ = 0;
             if (decodeNext) next = rows_.front();
             refill = full && !rows_.full();
         }
@@ -353,12 +362,20 @@ public:
 #ifndef ARDUINO
     // The deterministic host runner advances the same production planner on
     // demand. Threaded tests use the worker's prepare/release lifetime.
-    inline static bool pumpInline = true, workerAvailable = true;
+    // assistAvailable=false models a feeder that cannot calculate either,
+    // so only already prepared rows can reach the peripheral.
+    inline static bool pumpInline = true, workerAvailable = true, assistAvailable = true;
     void retainForTest() { ++references_; }
     void releaseForTest() { release(); }
 #endif
 
 private:
+    struct ObjectBlocks {
+        static void *allocate() { return ::operator new(sizeof(RawFramePlanner), std::nothrow); }
+        static void free(void *block) { ::operator delete(block); }
+    };
+    inline static BlockCache<ObjectBlocks> objectCache_;
+    inline static std::atomic<uint32_t> created_{0}, destroyed_{0}, workersStarted_{0}, workersExited_{0};
     RingMutex mux_;
     std::atomic<unsigned> references_{1};
     struct Lane {
@@ -374,9 +391,6 @@ private:
     Inputs inputs_;
     Cursor tail_;
     FrameQueue rows_;
-    std::unique_ptr<Frame[]> pauseRows_;
-    uint32_t committedOrdinal_ = 0;
-    unsigned pauseCount_ = 0;
     Counters counters_;
     unsigned assistAtDepth_ = 0, retained_ = 0;
     uint32_t generation_ = 0, tailOrdinal_ = 0;
@@ -411,6 +425,10 @@ private:
                 ++tailOrdinal_;
                 ++counters_.produced;
                 if (assist) ++counters_.assistPublished;
+                if (lane.inputs.zero) {
+                    ++counters_.pauseComputed;
+                    counters_.pauseMaxUs = std::max(counters_.pauseMaxUs, lane.row.planUs);
+                }
                 counters_.peakDepth = std::max(counters_.peakDepth, rows_.size());
                 if (rows_.size() >= warmupRows) warmed_ = true;
             } else if (lane.generation != generation_) {
@@ -420,25 +438,72 @@ private:
         return Action::Produced;
     }
 #ifdef ARDUINO
+    // The worker's handle while this planner is open. The shared worker
+    // cannot exit before Streaming closes, which first closes this planner.
     TaskHandle_t worker_ = nullptr;
-    static void workerMain(void *opaque) {
-        auto *self = static_cast<RawFramePlanner *>(opaque);
+    inline static PlannerWorkerSlot shared_;
+
+    // Called only by the controller, under its mailbox.
+    static TaskHandle_t acquireWorker() {
+        {
+            std::lock_guard<RingMutex> guard(shared_.mux);
+            shared_.retire = false;
+            if (shared_.task) return shared_.task;
+        }
+        TaskHandle_t task = nullptr;
+        bool created = false;
+        for (unsigned attempt = 0; attempt < startAttempts && !created; ++attempt) {
+            if (attempt) vTaskDelay(pdMS_TO_TICKS(startRetryMs));
+            created = xTaskCreatePinnedToCore(workerMain, "drawnPlan", stackBytes, nullptr, 8, &task, 0) == pdPASS;
+        }
+        if (!created) return nullptr;
+        ++workersStarted_;
+        std::lock_guard<RingMutex> guard(shared_.mux);
+        shared_.task = task;
+        return task;
+    }
+
+    static void workerMain(void *) {
+        for (;;) {
+            RawFramePlanner *planner;
+            {
+                std::lock_guard<RingMutex> guard(shared_.mux);
+                planner = shared_.next;
+                shared_.next = nullptr;
+                if (!planner && shared_.retire) {
+                    // Nobody notifies a retiring worker: it only parks with
+                    // a timeout, so its handle is never used after this.
+                    shared_.task = nullptr;
+                    shared_.retire = false;
+                    break;
+                }
+            }
+            if (!planner) {
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(parkMs));
+                continue;
+            }
+            planner->run();
+            planner->release();
+        }
+        ++workersExited_;
+        vTaskDelete(nullptr);
+    }
+
+    void run() {
         unsigned batch = 0;
         TickType_t measuredAt = xTaskGetTickCount() - pdMS_TO_TICKS(1000);
         for (;;) {
-            auto action = self->prepare([] {});
-            if (action == Action::Wait) action = self->preparePause([] {});
-            if (action == Action::Exit) break;
+            const auto action = prepare([] {});
+            if (action == Action::Exit) return;
             if (action == Action::Wait) {
                 const auto now = xTaskGetTickCount();
                 if (now - measuredAt >= pdMS_TO_TICKS(1000)) {
                     const auto free = uxTaskGetStackHighWaterMark(nullptr);
-                    std::lock_guard<RingMutex> guard(self->mux_);
-                    self->counters_.stackFree = free;
+                    std::lock_guard<RingMutex> guard(mux_);
+                    counters_.stackFree = free;
                     measuredAt = now;
                 }
-                // A finite wait also retires a worker closed while asleep.
-                // Its handle is never notified after it was asked to exit.
+                // A finite wait also notices a planner closed while asleep.
                 ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
                 batch = 0;
             } else if (++batch == 6) {
@@ -448,8 +513,6 @@ private:
                 batch = 0;
             }
         }
-        self->release();
-        vTaskDelete(nullptr);
     }
 #endif
     void wake() {

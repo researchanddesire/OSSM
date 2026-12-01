@@ -39,9 +39,18 @@ bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
 bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
+// Immediate end: ownership transfer, mode exit, OTA and storage paths.
 void cancelDrawnPattern();
+// An ordinary user Stop (BLE pattern.stop, wired double-click). Moving
+// playback brakes along the Speed-zero path, then ends with reason "stop".
+// A second request, the guard, lease loss and disconnect end it at once.
+void requestDrawnPatternStop();
+// Controller loss: ends a remote loop at once and resets the BLE Speed to 0.
 void cancelRemoteDrawnPattern();
 bool drawnPatternActive();
+// Never blocks (for timer callbacks): true while a pattern plays or while the
+// controller is busy, for example starting a pattern's planner worker.
+bool drawnPatternBusy();
 // Accepted rate goals on the monotonic device clock. The eight newest
 // records survive Stop. Sequence zero reads the newest record.
 struct PatternRateStamp {
@@ -107,6 +116,13 @@ struct PatternStatus {
     PatternSpeedStatus speed;
 };
 PatternStatus drawnPatternStatus();
+
+// STEP/DIR planner objects and planning tasks created and ended since boot,
+// for the read-only USB `patternheap` diagnostic. Never takes the mailbox.
+struct PatternPlannerLifetime {
+    uint32_t created = 0, destroyed = 0, workersStarted = 0, workersExited = 0;
+};
+PatternPlannerLifetime drawnPatternPlannerLifetime();
 
 // Called only by the guarded streaming task.
 void setDrawnPatternReady(uint64_t revision, bool ready, const char *exitReason = "mode_exit");

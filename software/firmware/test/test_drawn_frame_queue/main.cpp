@@ -100,7 +100,7 @@ void test_retries_wrap_marks_and_retained_boundary_match_uncompressed_rows() {
         first->offered = expected.front().offered = true;
         TEST_ASSERT_EQUAL_PTR(first, queue.front());
         if (iteration % 11 == 0) {
-            const unsigned requested = (iteration / 11) % 12;
+            const unsigned requested = (iteration / 11) % (FrameQueue::maxRetained + 4);
             const unsigned keep = std::min(requested, FrameQueue::maxRetained);
             Cursor boundary{};
             TEST_ASSERT_EQUAL_UINT(keep, queue.truncate(requested, boundary));
@@ -260,8 +260,36 @@ void test_fully_populated_markers_survive_queue_clear_and_new_generation() {
 void setUp() { refuseArraySize = 0; }
 void tearDown() {}
 
+// While Streaming is open one ring's storage outlives its queue and serves
+// the next one, even when the heap could not supply it again.
+void test_kept_ring_storage_is_reused_until_released() {
+    const auto before = FrameQueue::storageAllocations();
+    FrameQueue::keepStorage(true);
+    { FrameQueue first; TEST_ASSERT_TRUE(first.hasStorage()); }
+    TEST_ASSERT_TRUE(FrameQueue::holdingStorage());
+    refuseArraySize = 3840;
+    { FrameQueue reused; TEST_ASSERT_TRUE(reused.hasStorage()); }
+    refuseArraySize = 0;
+    TEST_ASSERT_EQUAL_UINT32(before + 1, FrameQueue::storageAllocations());
+    {
+        FrameQueue a, b; // overlapping Plays: the second ring is fresh
+        TEST_ASSERT_TRUE(a.hasStorage());
+        TEST_ASSERT_TRUE(b.hasStorage());
+    }
+    TEST_ASSERT_EQUAL_UINT32(before + 2, FrameQueue::storageAllocations());
+    TEST_ASSERT_TRUE(FrameQueue::holdingStorage()); // one kept, one freed
+    FrameQueue::keepStorage(false);
+    TEST_ASSERT_FALSE(FrameQueue::holdingStorage());
+    refuseArraySize = 3840;
+    { FrameQueue refused; TEST_ASSERT_FALSE(refused.hasStorage()); }
+    refuseArraySize = 0;
+    { FrameQueue fresh; TEST_ASSERT_TRUE(fresh.hasStorage()); }
+    TEST_ASSERT_FALSE(FrameQueue::holdingStorage());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_kept_ring_storage_is_reused_until_released);
     RUN_TEST(test_startup_buffers_fail_without_changing_old_markers_or_a_new_queue);
     RUN_TEST(test_retries_wrap_marks_and_retained_boundary_match_uncompressed_rows);
     RUN_TEST(test_fade_end_and_speed_park_limit_only_the_required_prepared_prefix);

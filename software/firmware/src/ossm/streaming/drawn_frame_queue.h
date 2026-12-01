@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -11,6 +12,41 @@
 #include "drawn_prepared_pulses.h"
 
 namespace streaming::frame_plan {
+
+// Holds one released block of a fixed size while keeping is on, so the next
+// Play reuses it instead of carving the same internal RAM again from a heap
+// that radio and TLS allocations fragment between Plays. Whoever empties the
+// slot while keeping is off frees the block. Policy supplies allocate/free.
+template<class Policy>
+class BlockCache {
+public:
+    void *take() {
+        if (void *block = slot_.exchange(nullptr)) return block;
+        ++allocations_;
+        return Policy::allocate();
+    }
+    void give(void *block) {
+        if (!block) return;
+        void *empty = nullptr;
+        if (keeping_.load() && slot_.compare_exchange_strong(empty, block)) {
+            if (keeping_.load()) return;
+            block = slot_.exchange(nullptr); // keeping ended meanwhile
+        }
+        Policy::free(block);
+    }
+    void keep(bool enabled) {
+        keeping_.store(enabled);
+        if (!enabled) Policy::free(slot_.exchange(nullptr));
+    }
+    bool holding() const { return slot_.load() != nullptr; }
+    // Heap allocations requested because the slot was empty.
+    uint32_t allocations() const { return allocations_.load(); }
+
+private:
+    std::atomic<void *> slot_{nullptr};
+    std::atomic<bool> keeping_{false};
+    std::atomic<uint32_t> allocations_{0};
+};
 
 struct Cursor {
     drawn_pattern::MarkedPhase phase;
@@ -34,9 +70,16 @@ struct Frame : Cursor {
 class FrameQueue {
 public:
     static constexpr unsigned capacity = 64;
-    static constexpr unsigned maxRetained = 8;
+    // A Speed edit keeps up to 32 ms of already prepared rows. Together with
+    // the 16 ms hardware horizon, the planner has 48 ms to publish the first
+    // row of the new law before the peripheral could run dry.
+    static constexpr unsigned maxRetained = 16;
 
     bool hasStorage() const { return static_cast<bool>(storage_); }
+    // Keeps the ring storage of the last destroyed queue for the next one.
+    static void keepStorage(bool enabled) { storageCache_.keep(enabled); }
+    static uint32_t storageAllocations() { return storageCache_.allocations(); }
+    static bool holdingStorage() { return storageCache_.holding(); }
     unsigned size() const { return count_; }
     const Cursor &committed() const { return cursors_[frontIndex_ ^ 1]; }
     bool full() const {
@@ -150,25 +193,43 @@ public:
         decoded_ = false;
     }
 
-    // Return the exact boundary for retargeting. Decode at most 16 ms of
-    // previously planned rows, using integer copies only. Discarded suffix
-    // rows and in-flight results are invalidated by the caller's generation.
-    unsigned truncate(unsigned retained, Cursor &newTail) {
-        retained = std::min({retained, count_, maxRetained});
-        newTail = acceptedCursor();
+    // A retained prefix of already planned rows and its storage extent.
+    struct Prefix {
+        unsigned rows = 0, end = 0, words = 0;
+    };
+
+    // Decode the exact boundary for retargeting: the final cursor of at most
+    // maxRetained rows, using integer copies only. This only reads the ring.
+    // The caller must first stop every producer from pushing (a new
+    // generation that is not configured) and must be the only consumer.
+    Prefix prefix(unsigned retained, Cursor &newTail) const {
+        Prefix out;
+        out.rows = std::min({retained, count_, maxRetained});
+        newTail = committed();
         unsigned pos = read_;
-        unsigned retainedWords = 0;
-        for (unsigned i = 0; i < retained; ++i) {
+        for (unsigned i = 0; i < out.rows; ++i) {
             apply(pos, newTail);
             const unsigned length = lengths_[record(i)];
-            retainedWords += length;
+            out.words += length;
             pos = advance(pos, length);
         }
-        count_ = retained;
-        used_ = retainedWords;
-        write_ = pos;
-        if (!retained) decoded_ = false;
-        return retained;
+        out.end = pos;
+        return out;
+    }
+
+    // Drop every row after a decoded prefix. Discarded suffix rows and
+    // in-flight results are invalidated by the caller's generation.
+    void keep(const Prefix &kept) {
+        count_ = kept.rows;
+        used_ = kept.words;
+        write_ = kept.end;
+        if (!kept.rows) decoded_ = false;
+    }
+
+    unsigned truncate(unsigned retained, Cursor &newTail) {
+        const auto kept = prefix(retained, newTail);
+        keep(kept);
+        return kept.rows;
     }
 
 private:
@@ -190,9 +251,17 @@ private:
     Frame cursors_[2];
     unsigned frontIndex_ = 0;
     Cursor &acceptedCursor() { return cursors_[frontIndex_ ^ 1]; }
+    struct StorageBlocks {
+        static void *allocate() { return new (std::nothrow) uint32_t[storageWords]; }
+        static void free(void *block) { delete[] static_cast<uint32_t *>(block); }
+    };
+    inline static BlockCache<StorageBlocks> storageCache_;
+    struct ReturnStorage {
+        void operator()(uint32_t *words) const { storageCache_.give(words); }
+    };
     // Allocate before starting the worker. The unchanged 64-row ring and
     // controller can occupy separate heap blocks on a fragmented ESP32.
-    std::unique_ptr<uint32_t[]> storage_{new (std::nothrow) uint32_t[storageWords]};
+    std::unique_ptr<uint32_t[], ReturnStorage> storage_{static_cast<uint32_t *>(storageCache_.take())};
     uint8_t lengths_[capacity];
     unsigned firstRecord_ = 0, count_ = 0, read_ = 0, write_ = 0, used_ = 0;
     bool decoded_ = false;

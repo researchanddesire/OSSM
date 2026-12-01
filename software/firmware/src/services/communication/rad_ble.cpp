@@ -295,7 +295,7 @@ radble::Result handlePatternCommand(const String &operation, JsonObjectConst arg
         return radble::Result::success(String("{\"count\":") + count + "}");
     }
     if (operation == "pattern.stop") {
-        cancelDrawnPattern();
+        requestDrawnPatternStop();
         discardModifierUpload();
         return patternStatus();
     }

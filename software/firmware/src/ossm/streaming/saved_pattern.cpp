@@ -84,7 +84,7 @@ void selectPatternInMenu(const SelectPattern &event) {
 
 void toggleWiredPattern() {
     if (drawnPatternActive()) {
-        cancelDrawnPattern();
+        requestDrawnPatternStop();
         return;
     }
     const auto revision = getMotorSafetyStatus().controlRevision;

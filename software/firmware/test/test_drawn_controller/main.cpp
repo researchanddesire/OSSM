@@ -6,6 +6,13 @@
 #include "../../src/services/communication/leased_speed.h"
 #include "../../src/ossm/streaming/drawn_pattern.cpp"
 
+// Refuses one nothrow array size: a Play whose ring storage cannot be had.
+size_t refuseArraySize = 0;
+void *operator new[](size_t size, const std::nothrow_t &) noexcept {
+    if (size == refuseArraySize) return nullptr;
+    return ::operator new[](size);
+}
+
 namespace io = streaming::pattern_motor;
 using namespace streaming;
 namespace {
@@ -161,6 +168,7 @@ void setUp() {
     finiteReads = legacyQueueReads = 0;
     frame_plan::RawFramePlanner::pumpInline = true;
     frame_plan::RawFramePlanner::workerAvailable = true;
+    frame_plan::RawFramePlanner::assistAvailable = true;
     io::observedPulseRunning = true;
     timedPulses = simulateReserve = compactHolds = false;
     stopAtFrame = 0;
@@ -263,158 +271,332 @@ void test_worker_retargets_from_last_accepted_frame_with_continuous_slider_chang
     TEST_ASSERT_GREATER_OR_EQUAL_UINT(64, stats.emptyTurns);
 }
 
-void test_pause_uses_only_exact_braking_rows_at_the_observed_5251st_cursor() {
+// Calculate the rows the controller must play after a live edit at the
+// current accepted cursor: the ready prefix of the running law, then the new
+// law from that prefix's exact final cursor.
+std::vector<frame_plan::Frame> expectedHandoff(double nextRate, bool nextZero, unsigned nextRows,
+                                               float *boundaryPhase = nullptr) {
     using Planner = frame_plan::RawFramePlanner;
-    for (const unsigned available : {0u, 1u, Planner::pausePrefix}) {
+    frame_plan::Inputs in;
+    in.limits = {goalRate, clockAcceleration, clockJerk};
+    in.dt = .002;
+    in.lower = lower;
+    in.upper = upper;
+    frame_plan::Cursor cursor{motionPhase, vibration, committedTarget, true};
+    std::vector<frame_plan::Frame> rows;
+    frame_plan::Frame row;
+    for (unsigned i = 0; i < Planner::retargetPrefix + nextRows; ++i) {
+        if (i == Planner::retargetPrefix) {
+            if (boundaryPhase) *boundaryPhase = static_cast<float>(cursor.phase.phase);
+            in.limits.rate = nextRate;
+            in.zero = nextZero;
+        }
+        frame_plan::calculate(in, cursor, row, curve, nullptr);
+        rows.push_back(row);
+        cursor = row;
+    }
+    return rows;
+}
+
+// A pause to zero finishes the ready prefix of the running law and brakes
+// from its exact final cursor. Neither CPU has to calculate a row on demand.
+void test_zero_speed_finishes_ready_prefix_and_brakes_from_its_exact_cursor() {
+    using Planner = frame_plan::RawFramePlanner;
+    Planner::pumpInline = true;
+    motor.from = -2231;
+    motor.to = motor.position = -1049;
+    motor.speed = 3000;
+    motor.acceleration = 500000;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+        shelfQ16, sizeof(shelfQ16)-1, 12000, revision, true, drawn_pattern::SampleFormat::Q16)));
+    stopAtFrame = 600;
+    for (unsigned i = 0; frames.size() < stopAtFrame && i < 2000; ++i) tick();
+    TEST_ASSERT_EQUAL_UINT(stopAtFrame, frames.size());
+    float boundaryPhase = 0;
+    const auto expected = expectedHandoff(0, true, 8, &boundaryPhase);
+
+    // Stall both CPUs at the edit. Only rows prepared before it can run.
+    Planner::pumpInline = false;
+    Planner::assistAvailable = false;
+    stopAtFrame = 0;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 8000};
+    const auto crossed = crossings.size();
+    motor.speed = 0;
+    tick();
+    TEST_ASSERT_TRUE(rawPlanner->positivePending());
+    TEST_ASSERT_EQUAL_DOUBLE(15, drawnPatternStatus().speed.speedPct); // applied until its boundary
+    tick(20);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_UINT(600 + Planner::retargetPrefix, frames.size());
+    TEST_ASSERT_EQUAL_STRING("running", drawnPatternStatus().speed.state);
+
+    Planner::pumpInline = true;
+    Planner::assistAvailable = true;
+    tick(10);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(600 + expected.size(), frames.size());
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[600 + i]);
+        TEST_ASSERT_EQUAL_UINT16(expected[i].crossing, crossings[crossed + i]);
+    }
+    PatternRateStamp stamp{};
+    TEST_ASSERT_TRUE(drawnPatternRateStamp(0, stamp));
+    TEST_ASSERT_EQUAL_UINT32(600 + Planner::retargetPrefix, stamp.frameIndex);
+    TEST_ASSERT_EQUAL_FLOAT(boundaryPhase, stamp.phase);
+    TEST_ASSERT_EQUAL_DOUBLE(0., stamp.goalRateHz);
+    TEST_ASSERT_FALSE(rawPlanner->positivePending());
+    TEST_ASSERT_EQUAL_STRING("pausing", drawnPatternStatus().speed.state);
+    cancelDrawnPattern();
+    PatternWork stats;
+    TEST_ASSERT_TRUE(stoppedPatternWork(stats));
+    TEST_ASSERT_EQUAL_UINT(1, stats.pauseChanges);
+    TEST_ASSERT_EQUAL_UINT(Planner::retargetPrefix, stats.pauseAdopted);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(8, stats.pauseComputed);
+}
+
+// The rig failures followed live edits: a 16 ms peripheral queue and
+// planner turns of 20-31 ms. A pause, an increase, a resume while braking and
+// a Sensation edit on a marked drawing must each leave enough ready rows to
+// cover a stall of BOTH planners.
+void test_speed_edits_keep_the_peripheral_fed_through_a_40ms_stall_of_both_planners() {
+    using Planner = frame_plan::RawFramePlanner;
+    enum class Edit { Pause, Faster, Resume, Sensation };
+    for (const auto edit : {Edit::Pause, Edit::Faster, Edit::Resume, Edit::Sensation}) {
+        clockMs = 0;
         frames.clear();
-        crossings.clear();
-        Planner::pumpInline = true;
-        motor.from = -2231;
-        motor.to = motor.position = -1049;
-        motor.speed = 200;
-        motor.strength = .5;
-        motor.acceleration = 500000;
-        compactHolds = true;
+        simulateReserve = false;
+        io::observedPulseRunning = true;
+        Planner::pumpInline = Planner::assistAvailable = true;
+        motor.speed = 16000; // 80%
+        motor.strength = 0;
+        drawn_pattern::Modifiers marks;
+        if (edit == Edit::Sensation) {
+            marks.entries[marks.count++] = {150, 420, 0};
+            marks.entries[marks.count++] = {530, 530, 30000};
+        }
         TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
-            shelfQ16, sizeof(shelfQ16)-1, 12000, revision, true, drawn_pattern::SampleFormat::Q16)));
-        stopAtFrame = 2478 - Planner::retargetPrefix;
-        for (unsigned i = 0; frames.size() < stopAtFrame && i < 6000; ++i) tick();
-        TEST_ASSERT_EQUAL_UINT(stopAtFrame, frames.size());
-        motor.speed = 3000;
-        stopAtFrame = 5250;
-        for (unsigned i = 0; frames.size() < stopAtFrame && i < 6000; ++i) tick();
-        TEST_ASSERT_EQUAL_UINT(stopAtFrame, frames.size());
-        PatternRateStamp stamp;
-        TEST_ASSERT_TRUE(drawnPatternRateStamp(0, stamp));
-        TEST_ASSERT_EQUAL_UINT32(2478, stamp.frameIndex);
-        TEST_ASSERT_FLOAT_WITHIN(1e-8, .049486108f, stamp.phase);
-
-        // Accept the last positive row with the background worker suspended.
-        // A preview from the previous frame must not survive that acceptance.
-        Planner::pumpInline = false;
-        stopAtFrame = 5251;
-        tick();
-        TEST_ASSERT_EQUAL_UINT(5251, frames.size());
-        TEST_ASSERT_EQUAL_INT(int(Planner::Action::Wait), int(rawPlanner->preparePause([]{})));
-        while (rawPlanner->prepare([]{}) == Planner::Action::Produced) {}
-        for (unsigned i = 0; i < available; ++i)
-            TEST_ASSERT_EQUAL_INT(int(Planner::Action::Produced), int(rawPlanner->preparePause([]{})));
-
-        frame_plan::Inputs in;
-        in.limits = {0, clockAcceleration, clockJerk};
-        in.zero = true;
-        in.dt = .002;
-        in.lower = lower;
-        in.upper = upper;
-        frame_plan::Cursor cursor{motionPhase, vibration, committedTarget, true};
-        const float phaseBefore = cursor.phase.phase;
-        frame_plan::Frame expected[Planner::pausePrefix + 1];
-        for (auto &row : expected) {
-            frame_plan::calculate(in, cursor, row, curve, nullptr);
-            cursor = row;
+            samples, 32, 2000, revision, false, drawn_pattern::SampleFormat::Q8, marks)));
+        feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+        tick(3);
+        simulateReserve = true;
+        reserveThrough = clockMs + 16;
+        if (edit == Edit::Resume) {
+            motor.speed = 0;
+            tick(60); // past the ready prefix, into actual braking
+            TEST_ASSERT_FALSE(rawPlanner->positivePending());
+            TEST_ASSERT_EQUAL_STRING("pausing", drawnPatternStatus().speed.state);
         }
-        stopAtFrame = 0;
-        feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 8000};
-        motor.speed = 0;
-        tick();
-        TEST_ASSERT_GREATER_OR_EQUAL_UINT(5251 + std::max(1u,available), frames.size());
-        TEST_ASSERT_LESS_OR_EQUAL_UINT(5251 + Planner::pausePrefix + 1, frames.size());
-        for (unsigned i = 0; i < frames.size()-5251; ++i) {
-            TEST_ASSERT_EQUAL_INT(expected[i].target, frames[5251+i]);
-            TEST_ASSERT_EQUAL_UINT(expected[i].crossing, crossings[i]);
+        tick(10);
+        TEST_ASSERT_TRUE(drawnPatternActive());
+        const auto before = frames.size();
+        Planner::pumpInline = Planner::assistAvailable = false;
+        if (edit == Edit::Sensation) motor.strength = .5;
+        else motor.speed = edit == Edit::Pause ? 0 : 20000;
+        for (unsigned ms = 0; ms < 40; ++ms) {
+            tick();
+            TEST_ASSERT_TRUE(drawnPatternActive());
         }
-        TEST_ASSERT_TRUE(drawnPatternRateStamp(0, stamp));
-        TEST_ASSERT_EQUAL_UINT32(5251, stamp.frameIndex);
-        TEST_ASSERT_EQUAL_FLOAT(phaseBefore, stamp.phase);
-        TEST_ASSERT_EQUAL_DOUBLE(0., stamp.goalRateHz);
+        TEST_ASSERT_GREATER_OR_EQUAL_UINT32(clockMs + 6, reserveThrough);
+        Planner::pumpInline = Planner::assistAvailable = true;
+        for (unsigned ms = 0; ms < 100; ++ms) {
+            tick();
+            TEST_ASSERT_GREATER_OR_EQUAL_UINT32(clockMs + 6, reserveThrough);
+        }
+        TEST_ASSERT_TRUE(drawnPatternActive());
+        TEST_ASSERT_EQUAL_STRING(edit == Edit::Pause ? "pausing" : "running", drawnPatternStatus().speed.state);
+        TEST_ASSERT_EQUAL_DOUBLE(edit == Edit::Pause ? 0 : edit == Edit::Sensation ? 80 : 100,
+                                 drawnPatternStatus().speed.speedPct);
+        if (edit == Edit::Sensation) {
+            // The new strength is recorded where the hardware first used it.
+            PatternRateStamp feel{}, first{};
+            for (uint32_t sequence = rateSequence; sequence && drawnPatternRateStamp(sequence, feel); --sequence) {
+                if (feel.requestedStrength != .5f) break;
+                first = feel;
+            }
+            TEST_ASSERT_EQUAL_FLOAT(.5f, first.requestedStrength);
+            TEST_ASSERT_EQUAL_UINT32(before + Planner::retargetPrefix, first.frameIndex);
+            TEST_ASSERT_EQUAL_FLOAT(0.f, feel.requestedStrength); // the stamp before it kept zero
+        }
         cancelDrawnPattern();
-        PatternWork stats;
-        TEST_ASSERT_TRUE(stoppedPatternWork(stats));
-        TEST_ASSERT_EQUAL_UINT(1, stats.pauseChanges);
-        TEST_ASSERT_EQUAL_UINT(available, stats.pauseAdopted);
+        TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
     }
 }
 
-void test_inflight_braking_prediction_cannot_cross_a_control_or_owner_change() {
+// An ordinary user Stop follows the same ready prefix and jerk-limited
+// braking as Speed zero, then ends. Revocation, lease loss and a second Stop
+// still end playback at once.
+void test_user_stop_brakes_along_the_pause_path_and_revocation_stays_immediate() {
     using Planner = frame_plan::RawFramePlanner;
-    enum class Change { Resume, Sensation, Stop, Guard, Lease, Geometry };
-    for (auto change : {Change::Resume, Change::Sensation, Change::Stop, Change::Guard,
-                        Change::Lease, Change::Geometry}) {
+    enum class Then { Settle, SecondStop, Guard, Lease };
+    for (const auto then : {Then::Settle, Then::SecondStop, Then::Guard, Then::Lease}) {
         clockMs = 0;
         frames.clear();
+        simulateReserve = false;
+        io::observedPulseRunning = true;
+        Planner::pumpInline = Planner::assistAvailable = true;
+        motor.ready = true;
+        motor.speed = 16000;
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+        feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+        tick(3);
+        simulateReserve = true;
+        reserveThrough = clockMs + 16;
+        tick(50);
+        const auto before = frames.size();
+        const auto expected = expectedHandoff(0, true, 8);
+        requestDrawnPatternStop();
+        TEST_ASSERT_TRUE(drawnPatternActive());
+        tick(3);
+        TEST_ASSERT_TRUE(drawnPatternActive());
+        TEST_ASSERT_GREATER_THAN_UINT(before, frames.size()); // still feeding the moving shaft
+        const auto braking = frames.size();
+        if (then == Then::SecondStop) {
+            requestDrawnPatternStop();
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+        } else if (then == Then::Guard) {
+            motor.ready = false;
+            tick();
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
+        } else if (then == Then::Lease) {
+            clockMs += drawn_pattern::leaseMs;
+            tick();
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
+        } else {
+            unsigned elapsed = 0;
+            for (; elapsed < 3000 && drawnPatternActive(); ++elapsed) {
+                if (elapsed % 1000 == 999) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+                tick();
+                if (drawnPatternActive()) TEST_ASSERT_GREATER_THAN_UINT32(clockMs, reserveThrough);
+            }
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+            // The shaft finished the ready prefix, then braked exactly like a pause.
+            TEST_ASSERT_GREATER_OR_EQUAL_UINT(before + expected.size(), frames.size());
+            for (unsigned i = 0; i < expected.size(); ++i)
+                TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[before + i]);
+            TEST_ASSERT_GREATER_THAN_UINT(before + expected.size(), frames.size());
+            TEST_ASSERT_EQUAL_INT32(frames[frames.size() - 2], frames.back()); // came to rest
+            PatternWork stats;
+            TEST_ASSERT_TRUE(stoppedPatternWork(stats));
+            TEST_ASSERT_EQUAL_UINT(1, stats.pauseChanges);
+            continue;
+        }
+        const auto atStop = frames.size();
+        TEST_ASSERT_LESS_OR_EQUAL_UINT(braking + 8, atStop);
+        tick(5);
+        TEST_ASSERT_EQUAL_UINT(atStop, frames.size());
+    }
+    // A loop that is still waiting at zero has nothing to brake.
+    motor.ready = true;
+    motor.speed = 0;
+    simulateReserve = false;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick();
+    requestDrawnPatternStop();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+}
+
+// Losing the controlling connection ends a remote loop at once and leaves an
+// explicit zero, so the lost controller's Speed cannot reach the menu or the
+// next Play. Wired recall and an idle controller are unaffected.
+void test_controller_loss_resets_the_remote_speed() {
+    settings.speedBLE = 60;
+    motor.speed = 12000;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick(3);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    cancelRemoteDrawnPattern();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_TRUE(settings.speedBLE.has_value());
+    TEST_ASSERT_EQUAL_FLOAT(0, settings.speedBLE.value());
+    TEST_ASSERT_TRUE(bleState.lastSpeedCommandWasFromBLE);
+
+    settings.speedBLE = 60;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+    tick(3);
+    cancelRemoteDrawnPattern();
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_FLOAT(60, settings.speedBLE.value());
+    cancelDrawnPattern();
+    cancelRemoteDrawnPattern();
+    TEST_ASSERT_EQUAL_FLOAT(60, settings.speedBLE.value());
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+}
+
+// A worker calculation held outside the ring lock across a pause, Stop or
+// revocation can never publish after that change.
+void test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change() {
+    using Planner = frame_plan::RawFramePlanner;
+    enum class Change { Pause, Stop, Guard, Lease, Geometry };
+    for (auto change : {Change::Pause, Change::Stop, Change::Guard, Change::Lease, Change::Geometry}) {
+        clockMs = 0;
+        frames.clear();
+        crossings.clear();
         Planner::pumpInline = true;
         motor.from = -1182;
         motor.to = motor.position = 0;
         motor.speed = 3000;
-        motor.strength = .5;
         motor.acceleration = 500000;
         motor.ready = true;
-        drawn_pattern::Modifiers marks;
-        marks.entries[marks.count++] = {0,800,0};
-        marks.entries[marks.count++] = {875,875,30000};
         TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
-            shelfQ16, sizeof(shelfQ16)-1, 12000, revision, false, drawn_pattern::SampleFormat::Q16, marks)));
-        compactHolds = true;
+            shelfQ16, sizeof(shelfQ16)-1, 12000, revision, false, drawn_pattern::SampleFormat::Q16)));
         stopAtFrame = 500;
         for (unsigned i = 0; frames.size() < stopAtFrame && i < 2000; ++i) tick();
         Planner::pumpInline = false;
         stopAtFrame = 501;
         tick();
         TEST_ASSERT_EQUAL_UINT(stopAtFrame, frames.size());
+        const auto before = frames.size();
+        const auto expected = expectedHandoff(0, true, 4);
+        // The accepted row opened one ring slot. Hold the worker's next
+        // positive row outside the ring lock while the controls change.
         auto *planner = rawPlanner;
-        while (planner->prepare([]{}) == Planner::Action::Produced) {}
-        TEST_ASSERT_EQUAL_INT(int(Planner::Action::Produced), int(planner->preparePause([]{})));
-        // Hold a real background solve outside its ring lock. The feeder
-        // may consume the first exact marked braking row or cancel without
-        // granting this unfinished second row access to the new generation.
         std::atomic<bool> captured{false}, resume{false};
         planner->retainForTest();
         std::thread worker([&] {
-            planner->preparePause([&] {
+            planner->prepare([&] {
                 captured = true;
                 while (!resume.load()) std::this_thread::yield();
             });
             planner->releaseForTest();
         });
         while (!captured.load()) std::this_thread::yield();
-        const auto before = frames.size();
-        stopAtFrame = before + 1;
+        stopAtFrame = 0;
+        feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 8000};
         if (change == Change::Guard) motor.ready = false;
         if (change == Change::Lease) clockMs += drawn_pattern::leaseMs;
         if (change == Change::Geometry) motor.from += 20;
         if (change == Change::Stop) cancelDrawnPattern();
         motor.speed = 0;
-        if (change == Change::Sensation) motor.strength = 1;
         tick();
         const bool active = drawnPatternActive();
         const auto after = frames.size();
-        PatternRateStamp stamp{};
-        if (active) {
-            drawnPatternRateStamp(0, stamp);
-            motor.speed = 1700;
-            tick();
-        }
         resume = true;
         worker.join();
-        if (change == Change::Resume || change == Change::Sensation) {
+        if (change == Change::Pause) {
             TEST_ASSERT_TRUE(active);
-            TEST_ASSERT_EQUAL_UINT(before + 1, after);
-            TEST_ASSERT_EQUAL_UINT32(before, stamp.frameIndex);
-            TEST_ASSERT_EQUAL_DOUBLE(0, stamp.goalRateHz);
+            TEST_ASSERT_LESS_OR_EQUAL_UINT(before + Planner::retargetPrefix, after);
             Planner::pumpInline = true;
-            stopAtFrame = before + 4;
-            tick(5);
-            TEST_ASSERT_TRUE(drawnPatternRateStamp(0, stamp));
-            TEST_ASSERT_EQUAL_UINT32(after, stamp.frameIndex);
-            TEST_ASSERT_GREATER_THAN_DOUBLE(0, stamp.goalRateHz);
+            tick(20);
+            TEST_ASSERT_GREATER_OR_EQUAL_UINT(before + expected.size(), frames.size());
+            for (unsigned i = 0; i < expected.size(); ++i) {
+                TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[before + i]);
+                TEST_ASSERT_EQUAL_UINT16(expected[i].crossing, crossings[i]);
+            }
             cancelDrawnPattern();
+            PatternWork stats;
+            TEST_ASSERT_TRUE(stoppedPatternWork(stats));
+            TEST_ASSERT_EQUAL_UINT(Planner::retargetPrefix, stats.pauseAdopted);
         } else {
             TEST_ASSERT_FALSE(active);
             TEST_ASSERT_EQUAL_UINT(before, after);
+            tick();
+            TEST_ASSERT_EQUAL_UINT(before, frames.size());
         }
-        PatternWork stats;
-        TEST_ASSERT_TRUE(stoppedPatternWork(stats));
-        TEST_ASSERT_EQUAL_UINT(change == Change::Resume ? 1u : 0u, stats.pauseAdopted);
     }
 }
 
@@ -506,9 +688,12 @@ void test_live_positive_retarget_recharges_low_peripheral_and_stamps_only_latest
     motor.speed = 20000; // replace the pending edit; never extend its boundary
     tick();
     TEST_ASSERT_TRUE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_UINT(before + Planner::retargetPrefix, frames.size());
+    // Only ready rows of the applied law, as far as the 16 ms reserve allows.
+    TEST_ASSERT_EQUAL_UINT(before + 11, frames.size());
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(14, reserveThrough - clockMs);
+    TEST_ASSERT_EQUAL_DOUBLE(initialRate, drawnPatternStatus().speed.phaseRateHz);
     for (unsigned i = 0; i < 20; ++i) rawPlanner->prepare([] {});
-    tick();
+    tick(12);
     TEST_ASSERT_GREATER_THAN_UINT(before + Planner::retargetPrefix, frames.size());
     PatternRateStamp changed{};
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0, changed));
@@ -572,8 +757,9 @@ void test_saved_marked_speed_change_refills_through_the_first_fading_gain_comman
     while (frames.size() < stopAtFrame && clockMs < 3000) tick();
     TEST_ASSERT_EQUAL_UINT(447, frames.size());
     TEST_ASSERT_TRUE(reconfigureAfterFade);
+    const unsigned boundary = 443 + frame_plan::RawFramePlanner::retargetPrefix;
     auto expectedPhase = motionPhase;
-    for (unsigned i=447; i<451; ++i)
+    for (unsigned i=447; i<boundary; ++i)
         expectedPhase.advance(.002, outgoing, activeMarkers->index, motor.strength);
     stopAtFrame = 0;
     simulateReserve = true;
@@ -582,9 +768,14 @@ void test_saved_marked_speed_change_refills_through_the_first_fading_gain_comman
     tick();
     TEST_ASSERT_GREATER_THAN_UINT(451, frames.size());
     TEST_ASSERT_GREATER_OR_EQUAL_UINT(14, reserveThrough - clockMs);
+    timedWriteCostMs = 0;
+    for (unsigned i = 0; i < 20 && frames.size() <= boundary; ++i) {
+        tick();
+        TEST_ASSERT_GREATER_OR_EQUAL_UINT(13, reserveThrough - clockMs);
+    }
     PatternRateStamp stamp{};
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0, stamp));
-    TEST_ASSERT_EQUAL_UINT32(451, stamp.frameIndex);
+    TEST_ASSERT_EQUAL_UINT32(boundary, stamp.frameIndex);
     TEST_ASSERT_EQUAL_DOUBLE(1, stamp.gain);
     TEST_ASSERT_EQUAL_DOUBLE(0, stamp.targetGain);
     TEST_ASSERT_FLOAT_WITHIN(1e-7, expectedPhase.phase, stamp.phase);
@@ -598,7 +789,7 @@ void test_saved_marked_speed_change_refills_through_the_first_fading_gain_comman
 
 void test_real_slow_to_fast_boundary_commits_its_actual_frame_clock_during_refill() {
     // Actual Q8, 30.6 mm travel, 5% Sensation and 1 -> 18% Speed.
-    // The retained 1% law ends before row 406. At this phase the next
+    // The retained 1% law ends before row 414. Near this phase the next
     // dozen targets can be identical, although their clocks differ.
     const char brake[] = "000103060b11181f28313b46515c6874808b97a3aeb9c4ced7e0e7eef4f9fcfe"
                          "fffefcf9f4eee7e0d7cec4b9aea3978b8074685c51463b31281f18110b060301";
@@ -614,13 +805,16 @@ void test_real_slow_to_fast_boundary_commits_its_actual_frame_clock_during_refil
     TEST_ASSERT_EQUAL_UINT(398, frames.size());
     PatternRateStamp old{};
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0, old));
+    using Planner = frame_plan::RawFramePlanner;
     auto expected = motionPhase;
     const drawn_pattern::PhaseLimits oldLimits{goalRate, clockAcceleration, clockJerk};
-    for (unsigned i = 0; i < 8; ++i) expected.advance(.002, oldLimits, unmarked, motor.strength);
+    for (unsigned i = 0; i < Planner::retargetPrefix; ++i)
+        expected.advance(.002, oldLimits, unmarked, motor.strength);
     motor.speed = 3600;
-    stopAtFrame = 402;
+    const unsigned boundary = 398 + Planner::retargetPrefix;
+    stopAtFrame = boundary - 4;
     while (frames.size() < stopAtFrame && clockMs < 3000) tick();
-    TEST_ASSERT_EQUAL_UINT(402, frames.size());
+    TEST_ASSERT_EQUAL_UINT(boundary - 4, frames.size());
     PatternRateStamp pendingStamp{};
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0, pendingStamp));
     TEST_ASSERT_EQUAL_UINT32(old.sequence, pendingStamp.sequence);
@@ -630,11 +824,11 @@ void test_real_slow_to_fast_boundary_commits_its_actual_frame_clock_during_refil
     timedWriteCostMs = 1;
     reserveThrough = clockMs + 5;
     tick();
-    TEST_ASSERT_EQUAL_UINT(410, frames.size());
+    TEST_ASSERT_EQUAL_UINT(boundary + 4, frames.size());
     PatternRateStamp changed{};
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0, changed));
     TEST_ASSERT_EQUAL_UINT32(old.sequence + 1, changed.sequence);
-    TEST_ASSERT_EQUAL_UINT32(406, changed.frameIndex);
+    TEST_ASSERT_EQUAL_UINT32(boundary, changed.frameIndex);
     TEST_ASSERT_EQUAL_UINT32(acceptedAtMs[4], changed.atMs);
     TEST_ASSERT_LESS_THAN_UINT32(acceptedAtMs.back(), changed.atMs);
     TEST_ASSERT_FLOAT_WITHIN(1.e-7f, expected.phase, changed.phase);
@@ -694,26 +888,35 @@ void test_guard_is_rechecked_before_extra_handoff_recharge_row() {
     TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
 }
 
-void test_urgent_zero_and_explicit_stop_cancel_a_pending_positive_handoff() {
+void test_zero_replaces_a_pending_positive_goal_at_its_boundary_and_stop_stays_immediate() {
     using drawn_pattern::FrameTiming;
     motor.speed = 4000;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
     feedback = {io::Frame::Accepted, nullptr, 0, FrameTiming::Running, 0, 16000};
     tick(3);
+    PatternRateStamp original{};
+    TEST_ASSERT_TRUE(drawnPatternRateStamp(0, original));
     motor.speed = 20000;
     feedback = {io::Frame::Retry,"pulse_full",0,FrameTiming::Running};
     tick();
     TEST_ASSERT_TRUE(rawPlanner->positivePending());
-    const auto boundary = frames.size();
+    const auto boundary = frames.size() + frame_plan::RawFramePlanner::retargetPrefix;
+    // Zero replaces the pending 100% goal at the same boundary. The applied
+    // 20% rows that are already prepared still run, so braking never waits
+    // for a row calculated after the edit.
     motor.speed = 0;
     feedback = {io::Frame::Accepted,nullptr,0,FrameTiming::Running};
     tick();
+    TEST_ASSERT_EQUAL_DOUBLE(20, drawnPatternStatus().speed.speedPct);
+    tick(20);
     PatternRateStamp zero{};
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0, zero));
+    TEST_ASSERT_EQUAL_UINT32(original.sequence + 1, zero.sequence); // 100% was never applied
     TEST_ASSERT_EQUAL_UINT(boundary, zero.frameIndex);
     TEST_ASSERT_EQUAL_DOUBLE(0, zero.goalRateHz);
     TEST_ASSERT_FALSE(rawPlanner->positivePending());
-    motor.speed = 4000;
+    TEST_ASSERT_EQUAL_STRING("pausing", drawnPatternStatus().speed.state);
+    motor.speed = 4000; // resume while braking
     tick();
     motor.speed = 20000;
     feedback = {io::Frame::Retry,"pulse_full",0,FrameTiming::Running};
@@ -1185,7 +1388,7 @@ void test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_tim
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0,revised));
     TEST_ASSERT_EQUAL_UINT32(first.sequence,revised.sequence);
     feedback={io::Frame::Accepted,nullptr,0,FrameTiming::Running};
-    tick(3);
+    tick(8); // through the 32 ms prefix of the applied law
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0,revised));
     TEST_ASSERT_EQUAL_UINT32(first.sequence+1,revised.sequence);
     TEST_ASSERT_EQUAL_UINT32(boundary,revised.frameIndex);
@@ -1212,7 +1415,7 @@ void test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_tim
     TEST_ASSERT_TRUE(drawnPatternRateStamp(abandoned,revised));
     TEST_ASSERT_FALSE(revised.leadKnown);
     // Eight retained events, including the latest, span multiple Plays.
-    for (int i=0;i<9;++i) { motor.speed=30+3*i; tick(4); }
+    for (int i=0;i<9;++i) { motor.speed=30+3*i; tick(8); }
     TEST_ASSERT_FALSE(drawnPatternRateStamp(first.sequence,revised));
     TEST_ASSERT_TRUE(drawnPatternRateStamp(0,revised));
     const auto latest=revised.sequence;
@@ -1982,8 +2185,206 @@ void test_collapsing_a_valid_waiting_window_disarms_it_at_zero_speed() {
     }
 }
 
+namespace {
+uint32_t livePlanners() {
+    return frame_plan::RawFramePlanner::created() - frame_plan::RawFramePlanner::destroyed();
+}
+void runUntilStopped(unsigned limitMs) {
+    for (unsigned i = 0; i < limitMs && drawnPatternActive(); ++i) tick();
+}
+}
+
+// Whatever ends a Play, its planner ends with it. While Streaming stays open
+// later Plays reuse the first Play's planner and ring blocks; an overlapping
+// Play takes one more set; leaving Streaming releases what was kept.
+void test_planner_lifecycle_ends_every_play_and_reuses_its_blocks() {
+    using Planner = frame_plan::RawFramePlanner;
+    using frame_plan::FrameQueue;
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+    TEST_ASSERT_FALSE(Planner::holdingObject());
+    TEST_ASSERT_FALSE(FrameQueue::holdingStorage());
+    const auto objects = Planner::objectAllocations();
+    const auto rings = FrameQueue::storageAllocations();
+    const auto created = Planner::created();
+    enum class End { Brake, Cancel, Guard, Lease, ControllerLoss, WaitingStop, WorkerFailure, Marked, LiveEdit, Assist };
+    unsigned plays = 0;
+    for (unsigned round = 0; round < 3; ++round) {
+        for (const auto end : {End::Brake, End::Cancel, End::Guard, End::Lease, End::ControllerLoss,
+                               End::WaitingStop, End::WorkerFailure, End::Marked, End::LiveEdit, End::Assist}) {
+            clockMs = 0;
+            frames.clear();
+            crossings.clear();
+            simulateReserve = false;
+            io::observedPulseRunning = true;
+            Planner::pumpInline = Planner::assistAvailable = Planner::workerAvailable = true;
+            motor.ready = true;
+            motor.speed = 250;
+            motor.strength = 0;
+            feedback = {io::Frame::Accepted};
+            ++plays;
+            switch (end) {
+            case End::Brake:
+                motor.speed = 16000;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+                feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+                tick(3);
+                simulateReserve = true;
+                reserveThrough = clockMs + 16;
+                tick(50);
+                requestDrawnPatternStop();
+                tick(3);
+                TEST_ASSERT_TRUE(drawnPatternActive()); // braking keeps its planner
+                TEST_ASSERT_EQUAL_UINT32(1, livePlanners());
+                runUntilStopped(6000);
+                TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::Cancel:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(25);
+                TEST_ASSERT_FALSE(frames.empty());
+                cancelDrawnPattern();
+                break;
+            case End::Guard:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(10);
+                motor.ready = false;
+                tick();
+                TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::Lease:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(5);
+                clockMs += drawn_pattern::leaseMs;
+                tick();
+                TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::ControllerLoss:
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(5);
+                cancelRemoteDrawnPattern();
+                TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
+                break;
+            case End::WaitingStop:
+                motor.speed = 0;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick();
+                requestDrawnPatternStop();
+                break;
+            case End::WorkerFailure:
+                Planner::workerAvailable = false;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::WorkerMemory), int(start()));
+                break;
+            case End::Marked: {
+                drawn_pattern::Modifiers marked;
+                marked.entries[marked.count++] = {150, 420, 0};
+                marked.entries[marked.count++] = {530, 530, 30000};
+                motor.strength = .5;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+                    samples, 32, 2000, revision, true, drawn_pattern::SampleFormat::Q8, marked)));
+                tick(25);
+                requestDrawnPatternStop();
+                runUntilStopped(6000);
+                break;
+            }
+            case End::LiveEdit:
+                motor.speed = 5000;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+                tick(3);
+                for (const double speed : {14000., 0., 9000.}) {
+                    motor.speed = speed; // retains a prepared prefix each time
+                    tick(5);
+                }
+                cancelDrawnPattern();
+                break;
+            case End::Assist: {
+                Planner::pumpInline = false;
+                motor.speed = 1000;
+                TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+                tick(2);
+                for (unsigned i = 0; i < Planner::warmupRows; ++i) rawPlanner->prepare([] {});
+                feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 6400};
+                tick(2);
+                auto *planner = rawPlanner;
+                TEST_ASSERT_TRUE(planner->requestAssist(0));
+                planner->assist([] {
+                    cancelDrawnPattern();
+                    TEST_ASSERT_EQUAL_UINT32(1, livePlanners()); // the helper's reference
+                });
+                break;
+            }
+            }
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(created + plays, Planner::created());
+    TEST_ASSERT_EQUAL_UINT32(objects + 1, Planner::objectAllocations());
+    TEST_ASSERT_EQUAL_UINT32(rings + 1, FrameQueue::storageAllocations());
+
+    // A worker still finishing the stopped Play's calculation: the next Play
+    // takes a second set, and only one set is kept afterwards.
+    Planner::pumpInline = true;
+    simulateReserve = false;
+    motor.ready = true;
+    motor.speed = 250;
+    feedback = {io::Frame::Accepted};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick(5);
+    auto *old = rawPlanner;
+    old->retainForTest();
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(1, livePlanners());
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_UINT32(2, livePlanners());
+    TEST_ASSERT_EQUAL_UINT32(objects + 2, Planner::objectAllocations());
+    TEST_ASSERT_EQUAL_UINT32(rings + 2, FrameQueue::storageAllocations());
+    old->releaseForTest();
+    TEST_ASSERT_EQUAL_UINT32(1, livePlanners());
+    tick(5);
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+    TEST_ASSERT_TRUE(Planner::holdingObject());
+    TEST_ASSERT_TRUE(FrameQueue::holdingStorage());
+
+    // Leaving Streaming returns the kept blocks to the heap.
+    setDrawnPatternReady(revision, false);
+    TEST_ASSERT_FALSE(Planner::holdingObject());
+    TEST_ASSERT_FALSE(FrameQueue::holdingStorage());
+    const auto lifetime = drawnPatternPlannerLifetime();
+    TEST_ASSERT_EQUAL_UINT32(lifetime.created, lifetime.destroyed);
+    setDrawnPatternReady(revision, true);
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_UINT32(objects + 3, Planner::objectAllocations());
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+}
+
+// Without ring storage Play is refused, the half-built planner ends at once
+// and a retry reuses its kept object block.
+void test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it() {
+    using Planner = frame_plan::RawFramePlanner;
+    TEST_ASSERT_FALSE(frame_plan::FrameQueue::holdingStorage());
+    const auto objects = Planner::objectAllocations();
+    motor.speed = 250;
+    refuseArraySize = 3840;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::QueueMemory), int(start()));
+    refuseArraySize = 0;
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+    TEST_ASSERT_TRUE(Planner::holdingObject());
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_UINT32(objects + 1, Planner::objectAllocations());
+    tick(25);
+    TEST_ASSERT_FALSE(frames.empty());
+    cancelDrawnPattern();
+    TEST_ASSERT_EQUAL_UINT32(0, livePlanners());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_planner_lifecycle_ends_every_play_and_reuses_its_blocks);
+    RUN_TEST(test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it);
     RUN_TEST(test_window_edit_serializes_with_finite_and_timed_driver_admission);
     RUN_TEST(test_window_edits_at_zero_wait_for_deliberate_motion_and_preserve_equal_step_bounds);
     RUN_TEST(test_zero_window_rejects_direct_and_stored_play_without_arming);
@@ -1992,8 +2393,11 @@ int main() {
     RUN_TEST(test_worker_allocation_failure_leaves_motor_and_serial_available);
     RUN_TEST(test_retired_planner_keeps_its_own_source_and_cannot_publish_after_stop);
     RUN_TEST(test_worker_retargets_from_last_accepted_frame_with_continuous_slider_changes);
-    RUN_TEST(test_inflight_braking_prediction_cannot_cross_a_control_or_owner_change);
-    RUN_TEST(test_pause_uses_only_exact_braking_rows_at_the_observed_5251st_cursor);
+    RUN_TEST(test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change);
+    RUN_TEST(test_zero_speed_finishes_ready_prefix_and_brakes_from_its_exact_cursor);
+    RUN_TEST(test_speed_edits_keep_the_peripheral_fed_through_a_40ms_stall_of_both_planners);
+    RUN_TEST(test_user_stop_brakes_along_the_pause_path_and_revocation_stays_immediate);
+    RUN_TEST(test_controller_loss_resets_the_remote_speed);
     RUN_TEST(test_live_clock_survives_observed_22ms_without_background_rows_and_stops_on_real_exhaustion);
     RUN_TEST(test_two_planners_publish_one_ordinal_and_an_explicit_stop_during_assist_retains_nothing);
     RUN_TEST(test_live_positive_retarget_recharges_low_peripheral_and_stamps_only_latest_boundary);
@@ -2003,7 +2407,7 @@ int main() {
     RUN_TEST(test_steady_recharge_rechecks_guard_before_its_next_prepared_row);
     RUN_TEST(test_guard_is_rechecked_before_extra_handoff_recharge_row);
     RUN_TEST(test_owner_lease_expiring_at_a_ready_pulse_boundary_stops_at_last_accepted_row);
-    RUN_TEST(test_urgent_zero_and_explicit_stop_cancel_a_pending_positive_handoff);
+    RUN_TEST(test_zero_replaces_a_pending_positive_goal_at_its_boundary_and_stop_stays_immediate);
     RUN_TEST(test_rejected_next_row_does_not_hide_a_started_prefill);
     RUN_TEST(test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns);
     RUN_TEST(test_operator_pause_preserves_remaining_authored_hold);
