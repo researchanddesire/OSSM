@@ -424,8 +424,8 @@ void test_speed_edits_keep_the_peripheral_fed_through_a_40ms_stall_of_both_plann
 }
 
 // An ordinary user Stop follows the same ready prefix and jerk-limited
-// braking as Speed zero, then ends. Revocation, lease loss and a second Stop
-// still end playback at once.
+// braking as Speed zero, then ends. Revocation and a second Stop still end
+// playback at once.
 void test_user_stop_brakes_along_the_pause_path_and_revocation_stays_immediate() {
     using Planner = frame_plan::RawFramePlanner;
     enum class Then { Settle, SecondStop, Guard, Lease };
@@ -461,10 +461,12 @@ void test_user_stop_brakes_along_the_pause_path_and_revocation_stays_immediate()
             TEST_ASSERT_FALSE(drawnPatternActive());
             TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
         } else if (then == Then::Lease) {
+            // A lapsing lease cannot restart or extend a brake. Past the
+            // brake bound the session ends as the Stop it already is.
             clockMs += drawn_pattern::leaseMs;
             tick();
             TEST_ASSERT_FALSE(drawnPatternActive());
-            TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
+            TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
         } else {
             unsigned elapsed = 0;
             for (; elapsed < 3000 && drawnPatternActive(); ++elapsed) {
@@ -501,21 +503,40 @@ void test_user_stop_brakes_along_the_pause_path_and_revocation_stays_immediate()
     TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
 }
 
-// Losing the controlling connection ends a remote loop at once and leaves an
-// explicit zero, so the lost controller's Speed cannot reach the menu or the
-// next Play. Wired recall and an idle controller are unaffected.
+// Losing the controlling connection leaves an explicit zero at once, so the
+// lost controller's Speed cannot reach the menu or the next Play. A moving
+// remote loop brakes along its drawing (never a hard stop), then ends with
+// "remote_release". Wired recall and an idle controller are unaffected.
 void test_controller_loss_resets_the_remote_speed() {
+    using Planner = frame_plan::RawFramePlanner;
     settings.speedBLE = 60;
-    motor.speed = 12000;
+    motor.speed = 16000;
+    Planner::pumpInline = Planner::assistAvailable = true;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
     tick(3);
+    simulateReserve = true;
+    reserveThrough = clockMs + 16;
+    tick(50);
     TEST_ASSERT_TRUE(drawnPatternActive());
-    cancelRemoteDrawnPattern();
-    TEST_ASSERT_FALSE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
+    const auto before = frames.size();
+    const auto expected = expectedHandoff(0, true, 8);
+    TEST_ASSERT_TRUE(cancelRemoteDrawnPattern());
     TEST_ASSERT_TRUE(settings.speedBLE.has_value());
     TEST_ASSERT_EQUAL_FLOAT(0, settings.speedBLE.value());
     TEST_ASSERT_TRUE(bleState.lastSpeedCommandWasFromBLE);
+    TEST_ASSERT_TRUE(drawnPatternActive()); // braking, not cut
+    TEST_ASSERT_TRUE(cancelRemoteDrawnPattern()); // a repeat keeps braking
+    // No renewals arrive from a lost controller. The brake still finishes.
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(before + expected.size(), frames.size());
+    for (unsigned i = 0; i < expected.size(); ++i)
+        TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[before + i]);
+    TEST_ASSERT_EQUAL_INT32(frames[frames.size() - 2], frames.back()); // came to rest
+    TEST_ASSERT_FALSE(cancelRemoteDrawnPattern());
+    simulateReserve = false;
 
     settings.speedBLE = 60;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
@@ -570,7 +591,7 @@ void test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change() {
         stopAtFrame = 0;
         feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 8000};
         if (change == Change::Guard) motor.ready = false;
-        if (change == Change::Lease) clockMs += drawn_pattern::leaseMs;
+        if (change == Change::Lease) renewedAt = clockMs - drawn_pattern::leaseMs; // lapse, no gap
         if (change == Change::Geometry) motor.from += 20;
         if (change == Change::Stop) cancelDrawnPattern();
         motor.speed = 0;
@@ -579,7 +600,8 @@ void test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change() {
         const auto after = frames.size();
         resume = true;
         worker.join();
-        if (change == Change::Pause) {
+        if (change == Change::Pause || change == Change::Lease || change == Change::Geometry) {
+            // A lapsed lease or a new window brakes exactly like a pause.
             TEST_ASSERT_TRUE(active);
             TEST_ASSERT_LESS_OR_EQUAL_UINT(before + Planner::retargetPrefix, after);
             Planner::pumpInline = true;
@@ -589,7 +611,14 @@ void test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change() {
                 TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[before + i]);
                 TEST_ASSERT_EQUAL_UINT16(expected[i].crossing, crossings[i]);
             }
-            cancelDrawnPattern();
+            if (change == Change::Pause) {
+                cancelDrawnPattern();
+            } else {
+                for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
+                TEST_ASSERT_FALSE(drawnPatternActive());
+                TEST_ASSERT_EQUAL_STRING(change == Change::Lease ? "lease_expired" : "window_changed",
+                                         drawnPatternStatus().lastStop.reason);
+            }
             PatternWork stats;
             TEST_ASSERT_TRUE(stoppedPatternWork(stats));
             TEST_ASSERT_EQUAL_UINT(Planner::retargetPrefix, stats.pauseAdopted);
@@ -857,22 +886,36 @@ void test_steady_recharge_rechecks_guard_before_its_next_prepared_row() {
     TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
 }
 
-void test_owner_lease_expiring_at_a_ready_pulse_boundary_stops_at_last_accepted_row() {
+// A lease that lapses at a ready pulse boundary never extends the positive
+// law: the following rows are the brake, and the loop ends at rest.
+void test_owner_lease_expiring_at_a_ready_pulse_boundary_brakes_and_never_restarts() {
     motor.speed = 5000;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
     feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
     tick(3);
-    TEST_ASSERT_TRUE(renewDrawnPattern(revision));
-    expireAfter = frames.size() + 1;
     simulateReserve = true;
-    reserveThrough = clockMs + 3;
+    reserveThrough = clockMs + 16;
+    tick(40);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    const auto before = frames.size();
+    const auto expected = expectedHandoff(0, true, 8);
+    renewedAt = clockMs - drawn_pattern::leaseMs; // lapses at this boundary
     tick();
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_FALSE(renewDrawnPattern(revision)); // a late renewal cannot revive it
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_UINT(expireAfter, frames.size());
     TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(before + expected.size(), frames.size());
+    for (unsigned i = 0; i < expected.size(); ++i)
+        TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[before + i]);
+    TEST_ASSERT_EQUAL_INT32(frames[frames.size() - 2], frames.back());
     PatternWork stopped;
     TEST_ASSERT_TRUE(stoppedPatternWork(stopped));
     TEST_ASSERT_EQUAL_UINT(frames.size(), stopped.frames);
+    const auto atStop = frames.size();
+    tick(20);
+    TEST_ASSERT_EQUAL_UINT(atStop, frames.size());
 }
 
 void test_guard_is_rechecked_before_extra_handoff_recharge_row() {
@@ -979,7 +1022,7 @@ void test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns() {
     feedback = {io::Frame::Retry, "pulse_full"};
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_FALSE(again); // no spin when the hardware cannot accept a frame
-    cancelRemoteDrawnPattern();
+    cancelDrawnPattern();
     const auto atStop = frames.size();
     TEST_ASSERT_FALSE(turn());
     TEST_ASSERT_FALSE(again);
@@ -1115,11 +1158,14 @@ void test_local_recall_survives_unrelated_remote_lease_but_obeys_user_controls()
     tick(5300);
     TEST_ASSERT_TRUE(drawnPatternActive());
     TEST_ASSERT_FALSE(renewDrawnPattern(revision));
-    cancelRemoteDrawnPattern();
+    TEST_ASSERT_FALSE(cancelRemoteDrawnPattern());
     TEST_ASSERT_TRUE(drawnPatternActive());
     ++motor.from;
     tick();
+    // A new window brakes on the old one, then ends.
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
     TEST_ASSERT_EQUAL_INT(1, stops);
 }
 
@@ -1210,6 +1256,9 @@ void test_prime_tail_still_obeys_stop_zero_guard_lease_owner_and_service_loss() 
     TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
     motor.ready = true;
     begin(); tick(drawn_pattern::leaseMs - 260);
+    // A brake that cannot progress past the prime tail ends at its bound.
+    for (unsigned elapsed = 0; elapsed < 6000 && drawnPatternActive(); ++elapsed) tick();
+    TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
     begin(); setDrawnPatternReady(revision, false, "mode_exit");
     TEST_ASSERT_EQUAL_STRING("mode_exit", drawnPatternStatus().lastStop.reason);
@@ -1307,7 +1356,10 @@ void test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownershi
     tick();
     TEST_ASSERT_TRUE(drawnPatternActive());
     writeSpeed(link, 8, "motion.speed", 75);
+    // Another controller's write takes ownership; the moving loop brakes.
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
     TEST_ASSERT_EQUAL_UINT16(8, link.owner());
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
     writeSpeed(link, 8, "motion.speed", 75); // a wired loop has no BLE owner
@@ -1319,7 +1371,9 @@ void test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownershi
     tick(4900);
     writeSpeed(link, 8, "motion.speed", 50);
     tick(100);
-    TEST_ASSERT_FALSE(drawnPatternActive()); // a setting write does not renew the five-second lease
+    // A setting write does not renew the five-second lease: the loop brakes.
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
+    TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
 }
 
@@ -1468,7 +1522,9 @@ void test_modifier_zero_reproduces_each_original_target_and_strength_writes_obey
     tick(4);
     TEST_ASSERT_TRUE(drawnPatternActive());
     TEST_ASSERT_TRUE(applyLeasedBleSensation(link, 8, 80));
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
     TEST_ASSERT_EQUAL_INT(8, link.owner());
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(launch(true)));
     TEST_ASSERT_TRUE(applyLeasedBleSensation(link, 8, 20));
@@ -1696,6 +1752,7 @@ void test_remote_long_hold_keeps_lease_stop_and_guard_live_on_both_backends() {
         TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
         play();
         tick(leaseMs);
+        for (unsigned elapsed = 0; elapsed < 1000 && drawnPatternActive(); ++elapsed) tick();
         TEST_ASSERT_FALSE(drawnPatternActive());
         TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
         play();
@@ -1868,7 +1925,7 @@ void test_indefinite_zero_parks_and_resumes_same_phase_on_both_backends() {
         TEST_ASSERT_TRUE(drawnPatternActive());
         TEST_ASSERT_EQUAL_INT(previousEntries+1, entrySubmissions);
         TEST_ASSERT_DOUBLE_WITHIN(.002, at, motionPhase.phase);
-        cancelRemoteDrawnPattern();
+        cancelDrawnPattern();
         TEST_ASSERT_FALSE(drawnPatternActive());
         const auto last = frames.size();
         tick(60);
@@ -2059,7 +2116,7 @@ static void checkWindowEditsAtDriverAdmission(bool viaBle) {
                 if (viaBle) {
                     motion_link::Owner link;
                     link.onMotionCommand(7);
-                    link.takeCommand(7, "set:depth:20", cancelDrawnPattern);
+                    link.takeCommand(7, "set:depth:20", [] { brakeDrawnPattern("window_changed"); });
                 }
                 DrawnWindowEdit edit;
                 edit.set(50, 20);
@@ -2071,10 +2128,14 @@ static void checkWindowEditsAtDriverAdmission(bool viaBle) {
             blockedCommand = BlockedCommand::None;
             TEST_ASSERT_TRUE(editPending);
             TEST_ASSERT_EQUAL_FLOAT(100, depthAtMotorWrite);
-            TEST_ASSERT_EQUAL_FLOAT(100, depthAtStop);
             TEST_ASSERT_EQUAL_FLOAT(20, settings.depth);
+            // The loop brakes on the window it was planned for, then ends.
+            const auto edited = frames.size();
+            for (unsigned elapsed = 0; elapsed < 6000 && drawnPatternActive(); ++elapsed) tick();
             TEST_ASSERT_FALSE(drawnPatternActive());
-            TEST_ASSERT_EQUAL_STRING(viaBle ? "stop" : "window_changed", drawnPatternStatus().lastStop.reason);
+            TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
+            for (size_t i = edited; i < frames.size(); ++i)
+                TEST_ASSERT_TRUE(frames[i] >= -2000 && frames[i] <= -1000);
             const auto count = frames.size();
             tick(50);
             TEST_ASSERT_EQUAL_UINT(count, frames.size());
@@ -2103,6 +2164,7 @@ void test_window_edits_at_zero_wait_for_deliberate_motion_and_preserve_equal_ste
     { DrawnWindowEdit edit; edit.set(26, 10); }
     TEST_ASSERT_TRUE(drawnPatternActive());
     { DrawnWindowEdit edit; edit.set(0, 10); }
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_STRING("limits_zero", drawnPatternStatus().lastStop.reason);
     { DrawnWindowEdit edit; edit.set(25, 10); }
@@ -2256,14 +2318,15 @@ void test_planner_lifecycle_ends_every_play_and_reuses_its_blocks() {
             case End::Lease:
                 TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
                 tick(5);
-                clockMs += drawn_pattern::leaseMs;
-                tick();
+                renewedAt = clockMs - drawn_pattern::leaseMs; // lapses without a scheduling gap
+                runUntilStopped(6000);
                 TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
                 break;
             case End::ControllerLoss:
                 TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
                 tick(5);
                 cancelRemoteDrawnPattern();
+                runUntilStopped(6000);
                 TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
                 break;
             case End::WaitingStop:
@@ -2468,7 +2531,7 @@ int main() {
     RUN_TEST(test_real_slow_to_fast_boundary_commits_its_actual_frame_clock_during_refill);
     RUN_TEST(test_steady_recharge_rechecks_guard_before_its_next_prepared_row);
     RUN_TEST(test_guard_is_rechecked_before_extra_handoff_recharge_row);
-    RUN_TEST(test_owner_lease_expiring_at_a_ready_pulse_boundary_stops_at_last_accepted_row);
+    RUN_TEST(test_owner_lease_expiring_at_a_ready_pulse_boundary_brakes_and_never_restarts);
     RUN_TEST(test_zero_replaces_a_pending_positive_goal_at_its_boundary_and_stop_stays_immediate);
     RUN_TEST(test_rejected_next_row_does_not_hide_a_started_prefill);
     RUN_TEST(test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns);
