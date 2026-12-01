@@ -11,12 +11,14 @@ inline void addModifierCapabilities(JsonDocument &result) {
     result["modifierVersion"] = 1;
     result["maxModifiers"] = drawn_pattern::Modifiers::capacity;
     result["maxPauseMs"] = drawn_pattern::maxPauseMs;
+    result["minEffectGap"] = drawn_pattern::minEffectGap;
     // Preserve deployed clients' capabilities before the optional planner revision.
     if (measureJson(result) > 347) result.remove("speedEnvelope");
     if (measureJson(result) > 347) {
         result.remove("modifierVersion");
         result.remove("maxModifiers");
         result.remove("maxPauseMs");
+        result.remove("minEffectGap");
         // The separate capability reads remain available after a long Stop
         // record. Preserve the entire record and all legacy status fields.
         if (result["lastStop"].is<JsonObjectConst>() && measureJson(result) > 347)

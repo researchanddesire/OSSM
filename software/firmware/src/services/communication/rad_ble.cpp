@@ -275,6 +275,10 @@ radble::Result patternStatus() {
     return radble::Result::success(output);
 }
 
+radble::Result tooDense() {
+    return radble::Result::failure("too_dense", "Effects are closer together than this OSSM can play");
+}
+
 std::mutex uploadLock;
 streaming::PatternModifierUpload modifierUpload;
 
@@ -353,6 +357,7 @@ radble::Result handlePatternCommand(const String &operation, JsonObjectConst arg
             return radble::Result::failure("invalid_value", "Upload the complete modifier set for this pattern");
     }
     const auto &markers = effects ? *effects : drawn_pattern::noModifiers();
+    if (!drawn_pattern::effectsSpaced(markers)) return tooDense();
     if (save) {
         const auto name = slot == selectedPatternSlot ? JsonString{} : args["name"].as<JsonString>();
         if (slot != selectedPatternSlot && (name.isNull() || !validPatternName(name.c_str(), name.size())))
@@ -379,6 +384,7 @@ radble::Result handlePatternCommand(const String &operation, JsonObjectConst arg
         return radble::Result::failure("resource_exhausted", "Insufficient memory for pattern queue");
     if (started == PatternStart::WorkerMemory)
         return radble::Result::failure("resource_exhausted", "Insufficient memory for pattern worker");
+    if (started == PatternStart::TooDense) return tooDense();
     if (started == PatternStart::Invalid)
         return radble::Result::failure("invalid_value", "Invalid pattern");
     return radble::Result::failure("not_ready", "Enter Streaming with a homed device and a ready motor");

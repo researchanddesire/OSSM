@@ -25,7 +25,7 @@ private:
 struct PatternReferenceLost { uint64_t revision; };
 bool patternOwnerCurrent(const PatternReferenceLost &event);
 enum class PatternStart {
-    Accepted, Invalid, NotReady, Busy, MarkerMemory, PlannerMemory, QueueMemory, WorkerMemory, NoTravel
+    Accepted, Invalid, TooDense, NotReady, Busy, MarkerMemory, PlannerMemory, QueueMemory, WorkerMemory, NoTravel
 };
 PatternStart drawnPatternStartStatus(uint64_t revision);
 PatternStart startDrawnPattern(const char *hex, size_t length, uint32_t periodMs, uint64_t ownerRevision,
@@ -119,6 +119,9 @@ struct PatternStatus {
     uint32_t periodMs;
     PatternStop lastStop;
     PatternSpeedStatus speed;
+    // While active: "positioning", "playing", "paused" or "braking". A brake
+    // also names the reason it will end with.
+    const char *stage = nullptr, *stopReason = nullptr;
 };
 PatternStatus drawnPatternStatus();
 
