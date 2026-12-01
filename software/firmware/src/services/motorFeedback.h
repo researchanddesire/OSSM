@@ -23,3 +23,14 @@ bool finishMotorFeedbackHomingPass(homing_session::Ticket ticket);
 // up to 300 ms for a new physical sample, without changing any motor register.
 // A missing/stale sample invalidates the reference until another valid home.
 bool rebaseMotorFeedbackAtHome(homing_session::Ticket ticket);
+
+// The pulse count lost pulses (an emergency flush) or another master had the
+// drive. With a home reference the count awaits a re-anchor; without one the
+// home is cleared.
+void motorAnchorLost();
+bool motorAnchorPending();
+// Keeps, re-anchors or gives up the pulse count against the encoder
+// (lib/OSSMLogic/src/step_anchor.h). Waits up to 300 ms for the shaft to rest
+// and writes the count as a pattern command of `owner`. False when the count
+// was lost and a new home is needed.
+bool anchorMotorPosition(uint64_t owner);

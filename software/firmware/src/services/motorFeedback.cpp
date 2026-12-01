@@ -5,17 +5,25 @@
 #if OSSM_HAT_CLASSIC_DRIVER
 
 #include <Arduino.h>
+#include <atomic>
 #include <cmath>
+#include <esp_log.h>
 
 #include "constants/Config.h"
 #include "motor_feedback_logic.h"
+#include "ossm/state/calibration.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "step_anchor.h"
 
 namespace {
 
 constexpr uint32_t stoppedSampleWaitMs = 300;
+// The final STEP can precede shaft rest: a resting encoder stays within half
+// a native step.
+constexpr double halfStepCounts =
+    motor_feedback_logic::encoderCountsPerRevolution / (2.0 * Config::Driver::motorStepPerRevolution);
 constexpr float keepoutMm = Config::Advanced::strokeZeroOffsetMm;
 constexpr float millimetersPerRevolution =
     Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm;
@@ -35,6 +43,8 @@ struct Reference {
 
 Reference reference;
 portMUX_TYPE referenceMux = portMUX_INITIALIZER_UNLOCKED;
+// The count is pending a re-anchor while these differ.
+std::atomic<uint32_t> anchorLosses{0}, anchorResolved{0};
 
 void invalidateHome() {
     portENTER_CRITICAL(&referenceMux);
@@ -74,16 +84,35 @@ bool captureStoppedSample(OssmHatTelemetry &sample, int32_t &command,
                     window.reset();
                     continuity = sample.continuity;
                 }
-                // The final STEP can precede shaft rest. Anchor home after
-                // at least 60 ms inside half a native step of encoder travel.
-                constexpr double halfStepCounts =
-                    motor_feedback_logic::encoderCountsPerRevolution / (2.0 * Config::Driver::motorStepPerRevolution);
+                // Anchor home after at least 60 ms inside half a native step.
                 if (window.update(sample.sequence, sample.updatedAtMs, sample.positionCounts, halfStepCounts, 60))
                     return true;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(5));
     }
+    return false;
+}
+
+// Waits up to 300 ms for idle pulses and an encoder within half a step for
+// 60 ms. `sample` is the last reading seen.
+bool waitForRest(OssmHatTelemetry &sample) {
+    motor_feedback_logic::StationaryEncoderWindow window;
+    uint32_t continuity = 0;
+    const uint32_t started = millis();
+    do {
+        if (stepper->isRunning() || !readOssmHatTelemetry(sample)) {
+            window.reset();
+        } else {
+            if (sample.continuity != continuity) {
+                window.reset();
+                continuity = sample.continuity;
+            }
+            if (window.update(sample.sequence, sample.updatedAtMs, sample.positionCounts, halfStepCounts, 60))
+                return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    } while (static_cast<uint32_t>(millis() - started) < stoppedSampleWaitMs);
     return false;
 }
 
@@ -150,6 +179,8 @@ bool beginMotorFeedbackHomingPass(homing_session::Ticket ticket) {
         reference.homeKnown = false;
         reference.passStarted = false;
         portEXIT_CRITICAL(&referenceMux);
+        // Homing rebuilds the count from the stops.
+        anchorResolved = anchorLosses.load();
         return true;
     })) return false;
     OssmHatTelemetry sample;
@@ -225,8 +256,64 @@ bool rebaseMotorFeedbackAtHome(homing_session::Ticket ticket) {
     });
 }
 
+void motorAnchorLost() {
+    portENTER_CRITICAL(&referenceMux);
+    const bool referenced = reference.homeKnown && reference.polarityKnown;
+    portEXIT_CRITICAL(&referenceMux);
+    if (referenced) ++anchorLosses;
+    else calibration.isHomed = false;
+}
+
+bool motorAnchorPending() { return anchorLosses.load() != anchorResolved.load(); }
+
+bool anchorMotorPosition(uint64_t owner) {
+    if (stepper == nullptr) return false;
+    const uint32_t losses = anchorLosses.load();
+    portENTER_CRITICAL(&referenceMux);
+    const Reference saved = reference;
+    portEXIT_CRITICAL(&referenceMux);
+
+    step_anchor::Inputs in;
+    in.reference = {saved.homeKnown && saved.polarityKnown, saved.homeContinuity,
+                    saved.homeEncoder, saved.encoderToNativeSign};
+    in.countTrusted = losses == anchorResolved.load();
+    OssmHatTelemetry sample;
+    in.settled = in.reference.valid && waitForRest(sample);
+    in.sampleFresh = in.settled && static_cast<uint32_t>(millis() - sample.updatedAtMs) <= 100;
+    in.sampleContinuity = sample.continuity;
+    in.sampleCounts = sample.positionCounts;
+    in.pulsesIdle = !stepper->isRunning();
+    in.nativeSteps = stepperNativePosition();
+    in.travelSteps = static_cast<int32_t>(calibration.measuredStrokeSteps);
+    in.toleranceSteps = static_cast<int32_t>(Config::Hat::reanchorToleranceMm * Config::Driver::stepsPerMM);
+    const auto result = step_anchor::decide(in, Config::Hat::countsPerPulse);
+
+    switch (result.decision) {
+        case step_anchor::Decision::Keep:
+            return true;
+        case step_anchor::Decision::Reanchor: {
+            const bool applied = runMotorPatternCommand(owner, [&] {
+                if (stepper->isRunning()) return false;
+                stepperSetNativePosition(result.nativeSteps);
+                return true;
+            });
+            if (!applied) return in.countTrusted;
+            ESP_LOGI("MotorFeedback", "Re-anchored the pulse count from %ld to %ld native steps",
+                     static_cast<long>(in.nativeSteps), static_cast<long>(result.nativeSteps));
+            anchorResolved = losses;
+            return true;
+        }
+        case step_anchor::Decision::Rehome:
+            break;
+    }
+    calibration.isHomed = false;
+    anchorResolved = losses;
+    return false;
+}
+
 #else
 #include <cmath>
+#include "ossm/state/calibration.h"
 #include "services/motor.h"
 #include "services/motorSafety.h"
 
@@ -252,4 +339,8 @@ bool finishMotorFeedbackHomingPass(homing_session::Ticket ticket) {
 bool rebaseMotorFeedbackAtHome(homing_session::Ticket ticket) {
     return motorHomingTicketCurrent(ticket);
 }
+// ALT pairs readings with its own pulse counter: a lost count needs a home.
+void motorAnchorLost() { calibration.isHomed = false; }
+bool motorAnchorPending() { return false; }
+bool anchorMotorPosition(uint64_t) { return true; }
 #endif

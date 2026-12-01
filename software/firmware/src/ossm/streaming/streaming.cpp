@@ -15,6 +15,7 @@
 #include "services/communication/queue.h"
 #include "services/forceLimit.h"
 #include "services/stepper.h"
+#include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include "services/tasks.h"
 
@@ -69,6 +70,8 @@ static void startStreamingTask(void *pvParameters) {
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
         if (!isInCorrectState()) break;
+        // A flushed pattern leaves the count to re-anchor, or clears the home.
+        if (motorAnchorPending()) anchorMotorPosition(safetyRevision);
         if (!calibration.isHomed) {
             exitReason = "reference_lost";
             stateMachine->process_event(PatternReferenceLost{safetyRevision});

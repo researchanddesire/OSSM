@@ -4,7 +4,7 @@
 #include <atomic>
 
 #include "drawn_waveform.h"
-#include "ossm/state/calibration.h"
+#include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 
 namespace {
@@ -112,10 +112,11 @@ public:
 private:
     void stopPulsesNow() {
         // The ESP32 RMT counter can omit the currently executing command.
-        // An emergency abort must flush right now; re-home before using its
-        // estimate for another pattern. Normal stops drain to an exact count.
+        // An emergency abort must flush right now; the count then needs a
+        // re-anchor or a new home before another pattern. Normal stops drain
+        // to an exact count.
         const bool unstarted = pulseQueue_.filling();
-        if (!unstarted && pulse_->isRunning()) calibration.isHomed = false;
+        if (!unstarted && pulse_->isRunning()) motorAnchorLost();
         pulse_->forceStopAndNewPosition(unstarted ? pulseQueue_.initialPosition() :
                                                     pulse_->getCurrentPosition());
         needsPulseRamp_ = true;

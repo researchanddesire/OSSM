@@ -12,6 +12,7 @@
 #include "saved_pattern_library.h"
 #include "services/feedbackTiming.h"
 #include "services/led.h"
+#include "services/motorFeedback.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
 #include "step_dir_interlock.h"
@@ -93,10 +94,7 @@ void stopMotorNow() {
 // the 5 ms monitor never waits for one.
 void flushLatchedStop(TickType_t wait) {
     if (commandMutex == nullptr || xSemaphoreTake(commandMutex, wait) != pdTRUE) return;
-    portENTER_CRITICAL(&safetyMux);
-    const bool latched = latchedFault != Fault::None;
-    portEXIT_CRITICAL(&safetyMux);
-    if (latched) stopMotorNow();
+    if (latched()) stopMotorNow();
     xSemaphoreGive(commandMutex);
 }
 
@@ -113,6 +111,7 @@ void publishLocked(const step_dir_interlock::Observation &seen, State state, boo
 
 void monitor(void *) {
     TickType_t wake = xTaskGetTickCount();
+    State previous = State::NoHat;
     for (;;) {
         const auto seen = getOssmHatInterlockObservation();
         const State state = step_dir_interlock::evaluate(seen);
@@ -135,12 +134,18 @@ void monitor(void *) {
             }
 #endif
         }
-        const bool latched = latchedFault != Fault::None;
-        if (latched) revokeLocked();
-        publishLocked(seen, state, enabled && !latched);
+        const bool faulted = latchedFault != Fault::None;
+        if (faulted) revokeLocked();
+        publishLocked(seen, state, enabled && !faulted);
         portEXIT_CRITICAL(&safetyMux);
         if (newlyLatched) feedbackTimingRefused(now, static_cast<uint8_t>(trip));
-        if (latched && stepper != nullptr && stepper->isRunning()) flushLatchedStop(0);
+        if (faulted && stepper != nullptr && stepper->isRunning()) flushLatchedStop(0);
+        // Another master may have moved the shaft before handing the drive
+        // back: the count needs a re-anchor before the next motion.
+        if (state == State::StepDir &&
+            (previous == State::DriveInRs485 || previous == State::MonitorSilent))
+            motorAnchorLost();
+        previous = state;
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
     }
 }
@@ -347,8 +352,16 @@ bool motorSafetyBeginHomingPass(MotorHomingTicket ticket) {
 
 bool motorSafetyBeginNormalOperation(uint64_t expectedRevision) {
     if (!motorSafetyEventCurrent(expectedRevision)) return false;
-    if (admitted()) return true;
-    errorState.message = motorSafetyReason();
+    if (!admitted()) {
+        errorState.message = motorSafetyReason();
+        return false;
+    }
+    if (anchorMotorPosition(expectedRevision)) return true;
+    // The count was lost and the encoder cannot restore it. Home again, as a
+    // mode entered without a home does. Homing takes a new revision, so the
+    // caller's fault event for this one is ignored.
+    if (!calibration.isHomed && motorSafetyEventCurrent(expectedRevision) && stateMachine != nullptr)
+        stateMachine->process_event(Home{});
     return false;
 }
 

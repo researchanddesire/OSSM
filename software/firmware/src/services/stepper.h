@@ -28,6 +28,10 @@ extern StepperFrame stepperFrame;
 // Translate the shared counter into `to` (exact math, no motion). No-op
 // when already in that frame. Call only with the motor stopped.
 void stepperTranslateFrame(StepperFrame to);
+// The shared counter read and written as a Native count, in whichever frame
+// is current. Call only with the motor stopped.
+int32_t stepperNativePosition();
+void stepperSetNativePosition(int32_t native);
 
 void initStepper();
 bool enableMotorOutputs();

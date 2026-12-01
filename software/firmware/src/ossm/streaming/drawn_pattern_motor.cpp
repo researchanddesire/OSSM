@@ -6,6 +6,7 @@
 #include "ossm/play_controls/play_controls.h"
 #include "ossm/state/settings.h"
 #include "services/communication/queue.h"
+#include "services/motorFeedback.h"
 #include "services/motorMotion.h"
 #include "services/motorSafety.h"
 #include "services/stepper.h"
@@ -23,8 +24,9 @@ void setSensation(uint8_t value) { play_controls::setRemoteControl(PlayControls:
 
 State read(uint64_t revision, bool annotated) {
     State state;
-    if (stepper == nullptr || !calibration.isHomed || stepperFrame != StepperFrame::Native ||
-        !current(revision) || !motorSafetyCanEnableOutputs()) return state;
+    if (stepper == nullptr || !calibration.isHomed || motorAnchorPending() ||
+        stepperFrame != StepperFrame::Native || !current(revision) ||
+        !motorSafetyCanEnableOutputs()) return state;
     const auto s = settings.speed, a = settings.sensation;
     const auto stroke = settings.stroke, depth = settings.depth;
     const auto rail = calibration.measuredStrokeSteps;
