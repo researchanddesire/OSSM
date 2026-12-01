@@ -131,8 +131,11 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
         return in.upper - static_cast<int32_t>(std::lround(extension(p, v)));
     };
 
-    frame.phase = phase;
-    frame.vibration = vibration;
+    // A row is a function of its inputs and the cursor it starts from. Each
+    // lane reuses one row buffer, so start from the whole cursor: a field
+    // left by that lane's previous row (an approach progress, say) must not
+    // reach the ring.
+    static_cast<Cursor &>(frame) = begin;
     advance(frame.phase, frame.vibration, in.dt);
     // A marked row keeps its unrounded end for the edge estimate. Without a
     // carrier it is exactly the plain target's span * position.

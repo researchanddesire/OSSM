@@ -2450,6 +2450,89 @@ void test_approach_reaches_the_first_point_smoothly_then_plays() {
     motor.serial = false;
 }
 
+// Speed flipping between 20% and 100% while the shaft approaches its first
+// point retimes the approach on its own curve: no row jumps by more than the
+// distance full speed covers in two rows, the path stays monotone, and the
+// drawing still starts from its first point.
+void test_approach_follows_live_speed_flips_without_a_jump() {
+    restAtEntry = false;
+    timedPulses = true;
+    motor.position = -100;
+    motor.acceleration = 500000;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    frames.clear();
+    nextPulseAt = 0;
+    const int32_t entry = -1000;
+    for (unsigned period : {6u, 10u, 24u, 50u}) {
+        motor.speed = 4000;
+        motor.position = -100;
+        frames.clear();
+        nextPulseAt = 0;
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+        for (unsigned ms = 1; ms <= 20000 && (frames.empty() || frames.back() != entry); ++ms) {
+            if (ms % period == 0) motor.speed = motor.speed == 4000 ? 20000 : 4000;
+            tick();
+            if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+            TEST_ASSERT_TRUE(drawnPatternActive());
+        }
+        TEST_ASSERT_EQUAL_INT32(entry, frames.back());
+        const double fullRow = 20000 * drawn_pattern::pulseFrameMs * .001;
+        int32_t previous = -100;
+        for (const auto row : frames) {
+            TEST_ASSERT_TRUE(row <= previous);                                   // monotone toward the entry
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(2 * fullRow, double(previous - row)); // never past two rows of full speed
+            previous = row;
+        }
+        cancelDrawnPattern();
+    }
+}
+
+// Each planner lane calculates into one reused row buffer. The assist lane
+// can last have calculated a row early in the approach, then a drawing row
+// much later. That drawing row must not keep the old approach progress: the
+// following row would restart the approach from that point, a jump of
+// thousands of steps back toward where the shaft rested.
+void test_a_drawing_row_never_inherits_a_previous_rows_approach_progress() {
+    restAtEntry = false;
+    timedPulses = true;
+    motor.position = -100;
+    motor.speed = 16000;
+    motor.acceleration = 500000;
+    frames.clear();
+    nextPulseAt = 0;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick();
+    frame_plan::Inputs in;
+    in.limits = {goalRate, clockAcceleration, clockJerk};
+    in.dt = drawn_pattern::pulseFrameMs * .001;
+    in.lower = lower;
+    in.upper = upper;
+    in.approach = approachLimits;
+    in.approachFrom = approachFrom;
+    in.approachTo = entry;
+
+    frame_plan::Cursor approaching{};
+    approaching.target = approachFrom;
+    approaching.targetKnown = true;
+    approaching.approach = .39;
+    frame_plan::Frame lane;
+    frame_plan::calculate(in, approaching, lane, curve, nullptr);
+    TEST_ASSERT_TRUE(lane.approach < 1);
+
+    frame_plan::Cursor playing{};
+    playing.target = entry;
+    playing.targetKnown = true;
+    frame_plan::Frame fresh;
+    frame_plan::calculate(in, playing, lane, curve, nullptr);
+    frame_plan::calculate(in, playing, fresh, curve, nullptr);
+    TEST_ASSERT_EQUAL_DOUBLE(playing.approach, lane.approach);
+    TEST_ASSERT_EQUAL_INT32(fresh.target, lane.target);
+    TEST_ASSERT_EQUAL_INT32(fresh.from, lane.from);
+    TEST_ASSERT_EQUAL_UINT16(fresh.crossing, lane.crossing);
+    cancelDrawnPattern();
+}
+
 // A pause to zero brakes the approach along its own curve and resumes from
 // the same point; Stop and a lapsed lease brake it and end; the guard is
 // immediate. A loop already resting on its first point has no approach.
@@ -2535,6 +2618,8 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_approach_reaches_the_first_point_smoothly_then_plays);
     RUN_TEST(test_approach_pauses_resumes_brakes_and_stays_guarded);
+    RUN_TEST(test_approach_follows_live_speed_flips_without_a_jump);
+    RUN_TEST(test_a_drawing_row_never_inherits_a_previous_rows_approach_progress);
     RUN_TEST(test_marked_rows_find_the_same_edge_as_whole_grid_bisection);
     RUN_TEST(test_planner_lifecycle_ends_every_play_and_reuses_its_blocks);
     RUN_TEST(test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it);
