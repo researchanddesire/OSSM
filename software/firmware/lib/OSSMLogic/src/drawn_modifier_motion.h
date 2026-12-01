@@ -177,10 +177,6 @@ namespace drawn_pattern {
 
     };
 
-    struct PhaseLimits {
-        double rate, acceleration, jerk;
-    };
-
     // Reused only while the clock limits remain unchanged. At cruise the
     // exact stopping distance is identical on every frame. During a forward
     // ramp the upper bound rules out distant pauses before solving the exact

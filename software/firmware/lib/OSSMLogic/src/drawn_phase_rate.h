@@ -6,6 +6,10 @@
 
 namespace drawn_pattern {
 
+struct PhaseLimits {
+    double rate, acceleration, jerk;
+};
+
 // Phase is the integral of the cycle rate. Each segment has constant phase
 // jerk, so phase rate and phase acceleration remain continuous on retargeting.
 class PhaseClock {

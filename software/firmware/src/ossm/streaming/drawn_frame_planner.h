@@ -30,7 +30,51 @@ struct Inputs {
     double strength = 0, dt = 0;
     int32_t lower = 0, upper = 0;
     bool zero = false, serial = false, vibrationEnabled = false;
+    // The smooth approach from the resting position to the first point.
+    drawn_pattern::PhaseLimits approach{};
+    int32_t approachFrom = 0, approachTo = 0;
 };
+
+// One row of the approach. Progress is monotone, so the first STEP edge is
+// found exactly by the same outward search as a marked row.
+inline void approachRow(const Inputs &in, const Cursor &begin, Frame &frame) {
+    using drawn_pattern::Approach;
+    const double span = double(in.approachTo) - in.approachFrom;
+    const auto at = [&](double progress) {
+        return in.approachFrom + static_cast<int32_t>(std::lround(span * Approach::position(progress)));
+    };
+    static_cast<Cursor &>(frame) = begin;
+    auto &clock = frame.phase.clock;
+    clock.setGoal(in.zero ? 0 : in.approach.rate, in.approach.acceleration, in.approach.jerk);
+    const auto ramp = clock;
+    const double progress = begin.approach + clock.advance(in.dt);
+    frame.target = at(progress);
+    if (progress >= 1) {
+        // Arrived with zero speed, acceleration and jerk. The drawing starts
+        // from rest on the next row.
+        frame.approach = 2;
+        clock = {};
+    } else {
+        frame.approach = progress;
+    }
+    frame.targetKnown = true;
+    frame.from = begin.targetKnown ? begin.target : at(begin.approach);
+    frame.crossing = 32768;
+    if (!in.serial && frame.from != frame.target) {
+        const double opening = span * Approach::position(begin.approach);
+        const double end = span * Approach::position(std::min(progress, 1.));
+        const double threshold = double(frame.from) - in.approachFrom + (frame.target > frame.from ? .5 : -.5);
+        const double estimate = (threshold - opening) / (end - opening);
+        const unsigned guess = std::isfinite(estimate) && estimate > 0
+            ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
+            : 0;
+        frame.crossing = drawn_pattern::encodeStepCrossing(drawn_pattern::gallopingStepCrossing(
+            guess, [&](unsigned grid) {
+                return at(begin.approach + ramp.distanceAt(in.dt * (double(grid) / drawn_pattern::crossingGrid))) ==
+                       frame.from;
+            }));
+    }
+}
 
 #ifndef ARDUINO
 // Host tests compare every marked row's edge with a whole-grid bisection.
@@ -54,6 +98,13 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     static const drawn_pattern::MarkerIndex empty;
     const auto &index = markers ? *markers : empty;
     const uint32_t start = patternServiceMicros();
+    if (begin.approach < 1) {
+        approachRow(in, begin, frame);
+        frame.valid = true;
+        frame.offered = false;
+        frame.planUs = patternServiceMicros() - start;
+        return;
+    }
     const auto &phase = begin.phase;
     const auto &vibration = begin.vibration;
     const bool withinEnvelope = phase.clock.secondsToGoal() == 0 &&
