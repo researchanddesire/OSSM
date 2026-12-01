@@ -30,13 +30,81 @@ struct Inputs {
     double strength = 0, dt = 0;
     int32_t lower = 0, upper = 0;
     bool zero = false, serial = false, vibrationEnabled = false;
+    // The smooth approach from the resting position to the first point.
+    drawn_pattern::PhaseLimits approach{};
+    int32_t approachFrom = 0, approachTo = 0;
+};
+
+// One row of the approach. Progress is monotone, so the first STEP edge is
+// found exactly by the same outward search as a marked row.
+inline void approachRow(const Inputs &in, const Cursor &begin, Frame &frame) {
+    using drawn_pattern::Approach;
+    const double span = double(in.approachTo) - in.approachFrom;
+    const auto at = [&](double progress) {
+        return in.approachFrom + static_cast<int32_t>(std::lround(span * Approach::position(progress)));
+    };
+    static_cast<Cursor &>(frame) = begin;
+    auto &clock = frame.phase.clock;
+    clock.setGoal(in.zero ? 0 : in.approach.rate, in.approach.acceleration, in.approach.jerk);
+    const auto ramp = clock;
+    const double progress = begin.approach + clock.advance(in.dt);
+    frame.target = at(progress);
+    if (progress >= 1) {
+        // Arrived with zero speed, acceleration and jerk. The drawing starts
+        // from rest on the next row.
+        frame.approach = 2;
+        clock = {};
+    } else {
+        frame.approach = progress;
+    }
+    frame.targetKnown = true;
+    frame.from = begin.targetKnown ? begin.target : at(begin.approach);
+    frame.crossing = 32768;
+    if (!in.serial && frame.from != frame.target) {
+        const double opening = span * Approach::position(begin.approach);
+        const double end = span * Approach::position(std::min(progress, 1.));
+        const double threshold = double(frame.from) - in.approachFrom + (frame.target > frame.from ? .5 : -.5);
+        const double estimate = (threshold - opening) / (end - opening);
+        const unsigned guess = std::isfinite(estimate) && estimate > 0
+            ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
+            : 0;
+        frame.crossing = drawn_pattern::encodeStepCrossing(drawn_pattern::gallopingStepCrossing(
+            guess, [&](unsigned grid) {
+                return at(begin.approach + ramp.distanceAt(in.dt * (double(grid) / drawn_pattern::crossingGrid))) ==
+                       frame.from;
+            }));
+    }
+}
+
+#ifndef ARDUINO
+// Host tests compare every marked row's edge with a whole-grid bisection.
+struct CrossingAudit {
+    unsigned rows = 0, reversing = 0, mismatched = 0;
+};
+inline CrossingAudit *crossingAuditForTest = nullptr;
+#endif
+
+// One lane's previous row ends where its next row begins. Its unrounded
+// extension only seeds the next edge estimate: a stale value can cost a few
+// extra probes, never a different edge.
+struct RowCarry {
+    double phase = -1, carrier = -1, extension = 0;
+    int32_t target = 0;
 };
 
 inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
-                      const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex *markers) {
+                      const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex *markers,
+                      RowCarry *carry = nullptr) {
     static const drawn_pattern::MarkerIndex empty;
     const auto &index = markers ? *markers : empty;
     const uint32_t start = patternServiceMicros();
+    if (begin.approach < 1) {
+        approachRow(in, begin, frame);
+        frame.valid = true;
+        frame.offered = false;
+        frame.planUs = patternServiceMicros() - start;
+        return;
+    }
     const auto &phase = begin.phase;
     const auto &vibration = begin.vibration;
     const bool withinEnvelope = phase.clock.secondsToGoal() == 0 &&
@@ -51,17 +119,25 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
         else p.advance(seconds, in.limits, index, in.strength, &brake);
         if (index.hasVibration) v.advance(seconds, amplitude);
     };
+    // Every trial of one row reuses its marker and carrier-window lookup.
+    drawn_pattern::CarrierLookup lookup;
+    // Unrounded extension below `upper`, in steps.
+    const auto extension = [&](const auto &p, const auto &v) {
+        const double y = curve.position(p.phase);
+        return (in.upper - in.lower) * y + v.offset(y, p.phase, index, in.budget, &lookup);
+    };
     const auto target = [&](const auto &p, const auto &v) {
         if (v.gain.atZero()) return curve.nativeTarget(p.phase, in.lower, in.upper);
-        const double y = curve.position(p.phase);
-        return in.upper - static_cast<int32_t>(std::lround(
-            (in.upper - in.lower) * y + v.offset(y, p.phase, index, in.budget)));
+        return in.upper - static_cast<int32_t>(std::lround(extension(p, v)));
     };
 
     frame.phase = phase;
     frame.vibration = vibration;
     advance(frame.phase, frame.vibration, in.dt);
-    frame.target = target(frame.phase, frame.vibration);
+    // A marked row keeps its unrounded end for the edge estimate. Without a
+    // carrier it is exactly the plain target's span * position.
+    const double end = markers ? extension(frame.phase, frame.vibration) : 0;
+    frame.target = markers ? in.upper - static_cast<int32_t>(std::lround(end)) : target(frame.phase, frame.vibration);
     frame.targetKnown = true;
     frame.from = begin.targetKnown ? begin.target : target(phase, vibration);
     frame.crossing = 32768;
@@ -72,14 +148,46 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
             frame.crossing = curve.firstPlainStepCrossing(frame.from, frame.target, phase.phase,
                                                           clock, in.dt, in.lower, in.upper);
         } else {
-            frame.crossing = drawn_pattern::firstStepCrossing(frame.from, frame.target, [&](double fraction) {
+            // Search the original grid outward from a linear estimate of
+            // the half-step crossing between this row's two ends. A monotone
+            // row gets the same edge as bisection in two or three trials
+            // instead of eleven. A row that reverses inside its 2 ms can
+            // resolve to a different flip of the same predicate.
+            const double opening = carry && carry->phase == phase.phase && carry->carrier == vibration.carrier &&
+                                           carry->target == frame.from
+                                       ? carry->extension
+                                       : extension(phase, vibration);
+            const double threshold = double(in.upper) - frame.from + (frame.target < frame.from ? .5 : -.5);
+            const double estimate = (threshold - opening) / (end - opening);
+            const unsigned guess = std::isfinite(estimate) && estimate > 0
+                ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
+                : 0;
+            const auto beforeEdge = [&](unsigned grid) {
                 auto p = phase;
                 auto v = vibration;
-                advance(p, v, in.dt * fraction);
-                return target(p, v);
-            });
+                advance(p, v, in.dt * (double(grid) / drawn_pattern::crossingGrid));
+                return target(p, v) == frame.from;
+            };
+            frame.crossing = drawn_pattern::encodeStepCrossing(
+                drawn_pattern::gallopingStepCrossing(guess, beforeEdge));
+#ifndef ARDUINO
+            if (crossingAuditForTest) {
+                auto &audit = *crossingAuditForTest;
+                ++audit.rows;
+                bool monotone = true, after = false;
+                for (unsigned grid = 0; grid <= drawn_pattern::crossingGrid; ++grid) {
+                    if (!beforeEdge(grid)) after = true;
+                    else if (after) monotone = false;
+                }
+                const auto bisected = drawn_pattern::encodeStepCrossing(
+                    drawn_pattern::bisectStepCrossing(0, drawn_pattern::crossingGrid, beforeEdge));
+                if (!monotone) ++audit.reversing;
+                else if (bisected != frame.crossing) ++audit.mismatched;
+            }
+#endif
         }
     }
+    if (carry && markers) *carry = {frame.phase.phase, frame.vibration.carrier, end, frame.target};
     frame.valid = true;
     frame.offered = false;
     frame.planUs = patternServiceMicros() - start;
@@ -384,6 +492,7 @@ private:
         Inputs inputs;
         Cursor start;
         Frame row;
+        RowCarry carry;
         uint32_t generation = 0;
         bool reloadInputs = true;
     };
@@ -413,7 +522,7 @@ private:
             if (assist) ++counters_.assistAttempts;
         }
         afterSnapshot();
-        calculate(lane.inputs, lane.start, lane.row, lane.model, marking ? &marking->index : nullptr);
+        calculate(lane.inputs, lane.start, lane.row, lane.model, marking ? &marking->index : nullptr, &lane.carry);
         {
             std::lock_guard<RingMutex> guard(mux_);
             if (closed_) return Action::Exit;

@@ -377,6 +377,41 @@ private:
     mutable double polynomial_[6]{};
 };
 
+// The move from rest to a drawing's first point. Its progress u in [0, 1]
+// follows s(u) = 35u^4 - 84u^5 + 70u^6 - 20u^7, whose speed, acceleration and
+// jerk are all zero at both ends. u advances on the same bounded-jerk
+// PhaseClock as playback, so Speed, a pause to zero and Stop shape the
+// approach exactly as they shape the drawing. No trapezoidal ramp is used.
+struct Approach {
+    // Maxima of |s'|, |s''| and |s'''| on [0, 1].
+    static constexpr double slope = 2.1875, curvature = 7.5132, third = 52.5;
+    static double position(double u) {
+        if (u <= 0) return 0;
+        if (u >= 1) return 1;
+        const double u2 = u * u;
+        return u2 * u2 * (35 + u * (-84 + u * (70 - 20 * u)));
+    }
+    // Progress-clock limits for `distance` steps, timed like Waveform::pace:
+    // at 100% no faster than `peak` (the drawing's own peak speed, if any)
+    // or fullSpeed, within 60% of the acceleration and the shape jerk
+    // ceiling. The rate scales with `fraction`; ramps use the drawing's
+    // live-change budgets.
+    static PhaseLimits limits(double distance, double fullSpeed, double peak, double acceleration,
+                              double fraction, uint32_t frameMs) {
+        if (!(distance > 0 && fullSpeed > 0 && acceleration > 0 && fraction > 0 && frameMs > 0)) return {};
+        const double controlJerk = acceleration / .100;
+        const double speed = peak > 0 ? std::min(fullSpeed, peak) : fullSpeed;
+        const double shapeJerk = .7 * acceleration / (frameMs / 1000.);
+        const double seconds = std::max({slope * distance / speed,
+                                         std::sqrt(curvature * distance / (.6 * acceleration)),
+                                         std::cbrt(third * distance / std::min(shapeJerk, .7 * controlJerk))});
+        const double pathSlope = slope * distance, pathCurvature = curvature * distance;
+        return {fraction / seconds,
+                std::min(.4 * acceleration / pathSlope, .15 * controlJerk * seconds / (3 * pathCurvature)),
+                .15 * controlJerk / pathSlope};
+    }
+};
+
 // The continuous phase clock advances on this interval, independently of the
 // sub-frame time at which the STEP peripheral emits an electrical edge.
 constexpr uint32_t pulseFrameMs = 2;

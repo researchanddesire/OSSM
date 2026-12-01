@@ -32,7 +32,9 @@ void readFiniteState(State &state, bool checkQueue);
 void setSensation(uint8_t value);
 uint32_t now();
 bool current(uint64_t revision);
-bool position(uint64_t revision, int32_t target, const State &limits, bool starting);
+// Sets the backend's finite speed and acceleration (used only by a one-step
+// re-prime before the first timed row). Never moves.
+bool configureEntry(uint64_t revision, const State &limits);
 FrameResult submit(int32_t target, uint64_t revision, bool serial, uint16_t crossing, unsigned followingHolds);
 #ifdef ARDUINO
 void submitPrepared(drawn_pattern::PulseBatch &batch, drawn_pattern::PreparedPulses::Target first,
@@ -55,7 +57,6 @@ inline void submitPrepared(drawn_pattern::PulseBatch &batch, drawn_pattern::Prep
 inline bool observedPulseRunning = true;
 inline bool pulseClockRunning() { return observedPulseRunning; }
 #endif
-bool pauseEntry(uint64_t revision);
 using drawn_pattern::Park;
 Park park(uint64_t revision, int32_t target, bool draining);
 void stop(uint64_t revision);

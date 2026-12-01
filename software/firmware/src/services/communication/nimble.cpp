@@ -1,3 +1,4 @@
+#include <atomic>
 #include "nimble.h"
 
 #include <ArduinoJson.h>
@@ -38,6 +39,9 @@ NimBLECharacteristic* pCommandCharacteristic = nullptr;
 static std::mutex motionOwnerLock;
 static motion_link::Owner motionOwner;
 static motion_link::DisconnectSpeed disconnectSpeed;
+// A lost controller's drawn pattern brakes first; the BLE loop returns to the
+// menu once it has ended. Any new motion command cancels that return.
+static std::atomic<bool> menuAfterDrawnBrake{false};
 
 static bool clearQueuedSpeeds() {
     bool lastWasZero = false;
@@ -50,8 +54,16 @@ static bool clearQueuedSpeeds() {
 }
 
 static void noteCommandLocked(uint16_t connection, const std::string &command) {
-    if (!motionOwner.takeCommand(connection, command, streaming::cancelDrawnPattern)) return;
+    // A legacy setting edit brakes a moving drawn pattern like a Stop. A
+    // mode or stream command still takes the motor at once.
+    const bool setting = command.rfind("set:", 0) == 0;
+    const bool window = command.rfind("set:stroke:", 0) == 0 || command.rfind("set:depth:", 0) == 0;
+    if (!motionOwner.takeCommand(connection, command, [&] {
+            if (setting) streaming::brakeDrawnPattern(window ? "window_changed" : "stop");
+            else streaming::cancelDrawnPattern();
+        })) return;
     disconnectSpeed.cancel();
+    menuAfterDrawnBrake = false;
 }
 
 void noteBleMotionCommand(uint16_t connection, const std::string &command) {
@@ -105,6 +117,7 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
         motionOwner.onMotionCommand(connection);
         clearQueuedSpeeds();
         disconnectSpeed.cancel();
+        menuAfterDrawnBrake = false;
     }
     return result;
 }
@@ -116,6 +129,7 @@ bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
     if (!streaming::applyLeasedBleSpeed(motionOwner, connection, value, selectBleSource)) return false;
     clearQueuedSpeeds();
     disconnectSpeed.cancel();
+    menuAfterDrawnBrake = false;
     return true;
 }
 
@@ -127,6 +141,7 @@ bool setLeasedBleSensation(uint16_t connection, uint8_t value) {
     if (!streaming::applyLeasedBleSensation(motionOwner, connection, value)) return false;
     if (changesOwner) clearQueuedSpeeds();
     disconnectSpeed.cancel();
+    menuAfterDrawnBrake = false;
     return true;
 }
 
@@ -208,7 +223,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
         const int remaining = pServer->getConnectedCount();
         radHilBleConnected(remaining != 0);
-        bool stopMotion;
+        bool stopMotion, drawnBraking = false;
         {
             std::lock_guard<std::mutex> guard(motionOwnerLock);
             stopMotion = motionOwner.onDisconnect(connInfo.getConnHandle(),
@@ -216,7 +231,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
             if (stopMotion) {
                 const bool pendingZero = clearQueuedSpeeds();
                 if (pendingZero) writeBleSpeed(0, true);
-                streaming::cancelRemoteDrawnPattern();
+                drawnBraking = streaming::cancelRemoteDrawnPattern();
                 if (ossm && disconnectSpeed.start(millis(), ossm->getSpeed(), settings.speedBLE)) {
                     writeBleSpeed(0, true);
                 }
@@ -234,7 +249,10 @@ class ServerCallbacks : public NimBLEServerCallbacks {
                 ESP_LOGW(NIMBLE_TAG,
                          "Motion owner disconnected (%d links remain); stopping",
                          remaining);
-            ossm->ble_click("go:menu");
+            // A moving drawn pattern brakes along its drawing first (never a
+            // hard stop); the BLE loop then returns to the menu.
+            if (drawnBraking) menuAfterDrawnBrake = true;
+            else ossm->ble_click("go:menu");
         }
         radBleServer.onDisconnect(connInfo.getConnHandle());
 
@@ -336,6 +354,14 @@ void nimbleLoop(void* pvParameters) {
         if (ramping && millis() - lastRampStepMs >= 50) {
             lastRampStepMs = millis();
             stepLostConnectionRamp();
+        }
+        if (menuAfterDrawnBrake.load() && !streaming::drawnPatternActive()) {
+            bool deferred = true;
+            {
+                std::lock_guard<std::mutex> guard(motionOwnerLock);
+                deferred = menuAfterDrawnBrake.exchange(false);
+            }
+            if (deferred && ossm) ossm->ble_click("go:menu");
         }
 
         // Check if we should be advertising (no connections)

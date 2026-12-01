@@ -1,3 +1,8 @@
+// The planner and its curve math run for every 2 ms row on a core shared
+// with Wi-Fi and BLE. The project builds at -Og; optimize this hot path.
+#ifdef ESP_PLATFORM
+#pragma GCC optimize("O2")
+#endif
 #include "drawn_waveform.h"
 #include "drawn_modifier_motion.h"
 #include "drawn_phase_rate.h"
@@ -34,7 +39,7 @@ uint32_t patternServiceMicros() {
 }
 
 namespace {
-enum class Stage { Idle, Waiting, Positioning, EntryBraking, Playing, Draining, Paused };
+enum class Stage { Idle, Waiting, Playing, Draining, Paused };
 std::mutex lock;
 // A same-owner Stop or edit waiting on the mailbox takes precedence over
 // optional refill writes. The actual physical guard revokes independently.
@@ -91,18 +96,24 @@ void recordPulseSubmit(const drawn_pattern::FrameResult &result, uint32_t frame,
 drawn_pattern::PulseRefillSchedule refillSchedule;
 PatternSpeedStatus speedStatus;
 double goalRate = 0, stampedGoal = -1;
-uint32_t drainAt = 0, entryStopBudget = 0;
+uint32_t drainAt = 0;
 unsigned stationaryFrames = 0;
 // An ordinary user Stop brakes along the Speed-zero path before it ends.
 // The bound only ends an unusually long brake; it is not a motion deadline.
 bool stopRequested = false;
 uint32_t stopRequestedAt = 0;
+const char *stopReason = "stop";
 constexpr uint32_t stopBrakeLimitMs = 5000;
 
 uint32_t lastServiceEnd = 0;
 bool haveServiceEnd = false;
 uint32_t startedAt = 0, renewedAt = 0, lastFrameAt = 0, lastProgressAt = 0, effectivePeriod = 0;
 int32_t lower = 0, upper = 0, entry = 0;
+// The smooth approach from the resting position to `entry` (see
+// drawn_pattern::Approach). Progress >= 1 means the drawing itself plays.
+int32_t approachFrom = 0;
+double approachProgress = 2;
+drawn_pattern::PhaseLimits approachLimits{};
 float windowRail = 0;
 using frame_plan::Marking;
 using frame_plan::RawFramePlanner;
@@ -186,11 +197,9 @@ void recordRateGoal(uint32_t now, drawn_pattern::FrameTiming timing, double stre
 const char *stageName() {
     switch (stage) {
         case Stage::Waiting: return "waiting";
-        case Stage::Positioning: return "positioning";
-        case Stage::EntryBraking: return "positioning";
         case Stage::Draining:
         case Stage::Paused:
-        case Stage::Playing: return "playing";
+        case Stage::Playing: return approachProgress < 1 ? "positioning" : "playing";
         default: return "idle";
     }
 }
@@ -202,6 +211,7 @@ void stopLocked(const char *reason, uint32_t now, int8_t driverResult = 0) {
     if (stage != Stage::Waiting) pattern_motor::stop(owner);
     stage = Stage::Idle;
     stopRequested = false;
+    stopReason = "stop";
     activeMarkers = nullptr;
     serialMarkers.reset();
     if (rawPlanner) {
@@ -227,21 +237,35 @@ void stopLocked(const char *reason, uint32_t now, int8_t driverResult = 0) {
     speedStatus = {};
 }
 
-bool confirmWindow(int32_t from, int32_t to, bool zeroSpeed, uint32_t now) {
-    if (to <= from) {
-        stopLocked("limits_zero", now);
+// Lost control, an expired lease, a new window or a legacy setting edit
+// brakes along the Speed-zero path like an ordinary Stop, then ends with
+// its own reason. The first reason is kept. A loop that is not moving ends
+// at once. True while the session continues (braking).
+bool brakeLocked(const char *reason, uint32_t now) {
+    if (stage == Stage::Idle) return false;
+    if (stopRequested) return true;
+    const bool moving = stage == Stage::Playing || stage == Stage::Draining;
+    if (!moving) {
+        stopLocked(reason, now);
         return false;
     }
-    if (from == lower && to == upper) return true;
+    stopRequested = true;
+    stopRequestedAt = now;
+    stopReason = reason;
+    return true;
+}
+
+bool confirmWindow(int32_t from, int32_t to, bool zeroSpeed, uint32_t now) {
+    if (to > from && from == lower && to == upper) return true;
     // A still-waiting Play may adopt a valid window at zero Speed.
-    // Once Speed is positive, a different window needs its own Play.
-    if (stage == Stage::Waiting && zeroSpeed) {
+    if (to > from && stage == Stage::Waiting && zeroSpeed) {
         lower = from;
         upper = to;
         return true;
     }
-    stopLocked("window_changed", now);
-    return false;
+    // Once Speed is positive, a different window needs its own Play. A
+    // moving loop finishes its brake on the window it was planned for.
+    return brakeLocked(to <= from ? "limits_zero" : "window_changed", now);
 }
 
 void recordPlan(frame_plan::Frame &frame) {
@@ -260,33 +284,32 @@ void recordPlan(frame_plan::Frame &frame) {
 }
 
 bool mayContinueBurst() {
-    return pendingControl.load() == 0 && (local || pattern_motor::now() - renewedAt < drawn_pattern::leaseMs);
+    return pendingControl.load() == 0 &&
+           (local || stopRequested || pattern_motor::now() - renewedAt < drawn_pattern::leaseMs);
 }
 
 void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
              bool &lowAfterBatch, RawFramePlanner *&assist) {
-    if (!local && now - renewedAt >= drawn_pattern::leaseMs) return stopLocked("lease_expired", now);
+    if (!local && !stopRequested && now - renewedAt >= drawn_pattern::leaseMs &&
+        !brakeLocked("lease_expired", now)) return;
     const uint32_t readStart = patternServiceMicros();
     auto caps = pattern_motor::read(owner, activeMarkers != nullptr);
     if (!activeMarkers) caps.strength = 0;
-    if (caps.ready && (stage == Stage::Positioning || stage == Stage::EntryBraking ||
-                       (stage == Stage::Waiting && caps.fraction > 0))) {
-        pattern_motor::readFiniteState(caps, stage != Stage::Positioning);
-    }
+    if (caps.ready && stage == Stage::Waiting && caps.fraction > 0) pattern_motor::readFiniteState(caps, true);
     work.lastService.readUs = patternServiceMicros() - readStart;
     const auto &markerIndex = activeMarkers ? activeMarkers->index : unmarked;
     if (!caps.ready) return stopLocked("guard", now);
     if (caps.serial != serial) return stopLocked("backend_changed", now);
+    if (!confirmWindow(caps.from, caps.to, caps.fraction == 0, now)) return;
     if (stopRequested) {
-        // An ordinary Stop brakes along the same path as Speed zero, then
-        // ends. Guard, lease, owner and backend checks above stay immediate.
+        // A Stop, lost control or a new window brakes along the same path as
+        // Speed zero, then ends. Guard, owner and backend checks stay immediate.
         if (stage == Stage::Waiting || stage == Stage::Paused || now - stopRequestedAt >= stopBrakeLimitMs)
-            return stopLocked("stop", now);
+            return stopLocked(stopReason, now);
         caps.fraction = 0;
         caps.speed = 0;
     }
     const bool zero = caps.fraction == 0;
-    if (!confirmWindow(caps.from, caps.to, zero, now)) return;
     if (!(caps.fullSpeed > 0 && caps.stepsPerMm > 0 && caps.fraction >= 0 && caps.fraction <= 1 &&
           caps.acceleration >= 0 && (caps.acceleration >= 1 || zero))) {
         if (stage != Stage::Waiting) stopLocked("limits_zero", now);
@@ -339,22 +362,6 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         }
         speedStatus.state = stage == Stage::Paused ? "paused" : "pausing";
     }
-    if (stage == Stage::Positioning && (zero || (caps.speed < 1 && caps.moving))) {
-        if (!pattern_motor::pauseEntry(owner)) return stopLocked("entry_guard", now);
-        stage = Stage::EntryBraking;
-        drainAt = now;
-        entryStopBudget = static_cast<uint32_t>(std::min(double(UINT32_MAX),
-            1000. + std::ceil(1000. * lastSpeed / std::max(1., lastAcceleration))));
-    }
-    if (stage == Stage::EntryBraking) {
-        if (caps.moving) {
-            if (now - drainAt >= entryStopBudget) stopLocked("entry_pause", now);
-            return;
-        }
-        stage = Stage::Waiting;
-        speedStatus.state = "waiting";
-        if (zero || caps.speed < 1) return;
-    }
     if (stage == Stage::Draining || (stage == Stage::Paused && !zero)) {
         const auto parked = pattern_motor::park(owner, committedTarget, true);
         if (parked != pattern_motor::Park::Parked) {
@@ -390,6 +397,15 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     const bool refreshVibration = !handoffPending && (reserve != reserveVibration ||
         (reconfigureAfterFade && vibration.gain.atZero()));
     if (!zero && (stage == Stage::Waiting || refreshVibration || limitsChanged || superseded)) {
+        if (stage == Stage::Waiting) {
+            if (caps.moving || caps.queued) return stopLocked("entry_busy", now);
+            // Start the smooth approach where the shaft rests. No point to
+            // point ramp: the approach is ordinary timed rows (see below).
+            entry = curve.nativeTarget(0, lower, upper);
+            approachFrom = caps.position;
+            approachProgress = approachFrom == entry ? 2 : 0;
+            motionPhase = {};
+        }
         auto boundaryVibration = vibration;
         if (retainEdit) {
             if (!retargetPrepared(boundaryVibration, false)) return;
@@ -413,6 +429,13 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             speedStatus.limit = "backend";
         clockAcceleration = pace.phaseAcceleration;
         clockJerk = pace.phaseJerk;
+        if (approachProgress < 1) {
+            // At 100% the approach is no faster than the drawing's own peak.
+            const uint32_t frameMs = serial ? 20 : drawn_pattern::pulseFrameMs;
+            const auto fastest = curve.pace(span, caps.fullSpeed, caps.acceleration, 1, frameMs);
+            approachLimits = drawn_pattern::Approach::limits(std::abs(double(entry) - approachFrom), caps.fullSpeed,
+                                                             fastest.peak, caps.acceleration, caps.fraction, frameMs);
+        }
         if (nextReserve && !fading) {
             // A gain edit may finish its current ramp before fading to zero.
             // From the last frame that requested positive gain, the base can
@@ -447,31 +470,11 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         lastStrength = caps.strength;
     }
     if (stage == Stage::Waiting) {
-        if (caps.moving || caps.queued) return stopLocked("entry_busy", now);
-        entry = curve.nativeTarget(0, lower, upper);
-        motionPhase = {};
-        // The finite approach API takes whole steps per second. At a
-        // positive sub-Hz setting stay stationary until it can represent
-        // the approach; a curve already at its anchor can run its true rate.
-        if (caps.speed < 1 && caps.position != entry) return;
-        if (!pattern_motor::position(owner, entry, caps, true)) return stopLocked("entry_command", now);
-        stage = Stage::Positioning;
-        lastFrameAt = now;
-        return;
-    }
-    if (stage == Stage::Positioning) {
-        // The finite backend retains its caps. Keep the safety/owner check
-        // each tick but write the driver only for an actual live adjustment,
-        // including one that arrives before the first pulse.
-        if (limitsChanged && !pattern_motor::position(owner, entry, caps, false))
-            return stopLocked("entry_guard", now);
-        if (caps.moving) return;
-        if (std::abs(static_cast<int64_t>(caps.position) - entry) > 1) {
-            // A finite command was accepted, but the backend may not yet
-            // report motion. Allow one backend update without resubmitting it.
-            if (now - lastFrameAt < 20) return;
-            return stopLocked("entry_position", now);
-        }
+        // The approach rows start from rest at the measured position. The
+        // backend's finite limits only govern a one-step re-prime.
+        if (!pattern_motor::configureEntry(owner, caps)) return stopLocked("entry_command", now);
+        committedTarget = approachFrom;
+        committedTargetValid = true;
         stage = Stage::Playing;
         lastProgressAt = lastFrameAt = now;
     }
@@ -491,10 +494,13 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         in.zero = zero;
         in.serial = serial;
         in.vibrationEnabled = requestedVibration && vibrationBudget.matches(caps.speed, caps.acceleration);
+        in.approach = approachLimits;
+        in.approachFrom = approachFrom;
+        in.approachTo = entry;
         return in;
     };
     const auto cursor = [&]() {
-        return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid};
+        return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid, approachProgress};
     };
     if (rawPlanner && !rawPlanner->configured()) rawPlanner->configure(inputs(), cursor());
 
@@ -502,8 +508,10 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     for (unsigned i = 0; i < (serial ? 1u : pulseFramesPerTurn); ++i) {
         if (pendingControl.load()) return;
         const auto beforeWrite = pattern_motor::now();
-        if (!local && beforeWrite - renewedAt >= drawn_pattern::leaseMs)
-            return stopLocked("lease_expired", beforeWrite);
+        if (!local && !stopRequested && beforeWrite - renewedAt >= drawn_pattern::leaseMs) {
+            brakeLocked("lease_expired", beforeWrite); // the next turn plans the brake
+            return;
+        }
         const unsigned issued = acceptedFrames - firstOrdinal;
         if (issued >= allowance) return;
         const unsigned remaining = allowance - issued;
@@ -564,7 +572,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
 
         if (!batch.count) {
             const auto at = pattern_motor::now();
-            if (!local && at - renewedAt >= drawn_pattern::leaseMs) stopLocked("lease_expired", at);
+            if (!local && !stopRequested && at - renewedAt >= drawn_pattern::leaseMs) brakeLocked("lease_expired", at);
             // A wired change could have overtaken our input snapshot while
             // waiting for the motor gate. Sample it again promptly while
             // the peripheral is low; a waiting Stop still gets the mailbox.
@@ -659,6 +667,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
                 // copies. Ordinary steady bursts still copy it once.
                 motionPhase = accepted.phase;
                 vibration = accepted.vibration;
+                approachProgress = accepted.approach;
             }
             if (finalRow) {
                 const bool settled = zero && accepted.phase.clock.secondsToGoal() == 0 &&
@@ -690,7 +699,10 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         }
         if (batch.controlsChanged) {
             const auto at = pattern_motor::now();
-            if (!local && at - renewedAt >= drawn_pattern::leaseMs) return stopLocked("lease_expired", at);
+            if (!local && !stopRequested && at - renewedAt >= drawn_pattern::leaseMs) {
+                brakeLocked("lease_expired", at);
+                return;
+            }
             lowAfterBatch = rawClockStarted && !pendingControl.load() &&
                             work.lastQueuedUs < drawn_pattern::refillBelowUs;
             return;
@@ -825,6 +837,9 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
     softwareEntry = false;
     entryClock.reset();
     committedTargetValid = false;
+    approachProgress = 2;
+    approachFrom = 0;
+    approachLimits = {};
     vibration = {};
     vibrationBudget = {};
     reserveVibration = reconfigureAfterFade = false;
@@ -895,7 +910,7 @@ bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
     if (local || link.owner() != connection)
-        stopLocked("stop", pattern_motor::now());
+        brakeLocked("stop", pattern_motor::now());
     writeBleSpeed(value, selectBleSource);
     link.onMotionCommand(connection);
     return true;
@@ -905,7 +920,7 @@ bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint
     if (connection == motion_link::kNoConnection || value > 100) return false;
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
-    if (local || link.owner() != connection) stopLocked("stop", pattern_motor::now());
+    if (local || link.owner() != connection) brakeLocked("stop", pattern_motor::now());
     pattern_motor::setSensation(value);
     link.onMotionCommand(connection);
     return true;
@@ -921,20 +936,25 @@ void requestDrawnPatternStop() {
     std::lock_guard<std::mutex> guard(lock);
     // Only motion that can follow the pause path brakes. A second Stop, a
     // waiting or parked loop, or any other stage ends playback now.
-    const bool brakes = !stopRequested && (stage == Stage::Playing || stage == Stage::Positioning ||
-                                           stage == Stage::EntryBraking || stage == Stage::Draining);
+    const bool brakes = !stopRequested && (stage == Stage::Playing || stage == Stage::Draining);
     if (!brakes) return stopLocked("stop", pattern_motor::now());
     stopRequested = true;
     stopRequestedAt = pattern_motor::now();
+    stopReason = "stop";
 }
-void cancelRemoteDrawnPattern() {
+void brakeDrawnPattern(const char *reason) {
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
-    if (local || stage == Stage::Idle) return;
-    stopLocked("remote_release", pattern_motor::now());
+    brakeLocked(reason, pattern_motor::now());
+}
+bool cancelRemoteDrawnPattern() {
+    ControlRequest request;
+    std::lock_guard<std::mutex> guard(lock);
+    if (local || stage == Stage::Idle) return false;
     // The lost controller's Speed must not survive into the menu or the
     // next session. A new controller starts from an explicit zero.
     writeBleSpeed(0, true);
+    return brakeLocked("remote_release", pattern_motor::now());
 }
 bool drawnPatternActive() {
     std::lock_guard<std::mutex> guard(lock);

@@ -6,6 +6,10 @@
 
 namespace drawn_pattern {
 
+struct PhaseLimits {
+    double rate, acceleration, jerk;
+};
+
 // Phase is the integral of the cycle rate. Each segment has constant phase
 // jerk, so phase rate and phase acceleration remain continuous on retargeting.
 class PhaseClock {
@@ -145,6 +149,41 @@ unsigned predictedStepCrossing(unsigned guess, const BeforeEdge &beforeEdge) {
         if (nearby > 0) {
             if (beforeEdge(nearby)) low = nearby;
             else high = nearby;
+        }
+    }
+    return bisectStepCrossing(low, high, beforeEdge);
+}
+
+// Bracket the edge outward from an estimate in doubling steps, then bisect
+// only that bracket. beforeEdge(0) holds by definition. On a monotone
+// interval the result equals a bisection of the whole grid; an estimate on
+// or next to the edge needs two predicate calls instead of eleven.
+template <class BeforeEdge>
+unsigned gallopingStepCrossing(unsigned guess, const BeforeEdge &beforeEdge) {
+    unsigned low = 0, high = crossingGrid;
+    guess = std::min(guess, crossingGrid - 1);
+    // Steps 1, 1, 2, 4, ...: an estimate one point short of the edge
+    // still finishes without a bisection.
+    unsigned step = 1;
+    if (guess == 0 || beforeEdge(guess)) {
+        low = guess;
+        for (unsigned probes = 0; low + step < high; ++probes) {
+            if (!beforeEdge(low + step)) {
+                high = low + step;
+                break;
+            }
+            low += step;
+            if (probes) step *= 2;
+        }
+    } else {
+        high = guess;
+        for (unsigned probes = 0; step < high; ++probes) {
+            if (beforeEdge(high - step)) {
+                low = high - step;
+                break;
+            }
+            high -= step;
+            if (probes) step *= 2;
         }
     }
     return bisectStepCrossing(low, high, beforeEdge);

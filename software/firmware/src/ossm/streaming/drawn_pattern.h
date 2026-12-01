@@ -39,14 +39,19 @@ bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
 bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
-// Immediate end: ownership transfer, mode exit, OTA and storage paths.
+// Immediate end: mode exit, legacy streaming, OTA and storage paths.
 void cancelDrawnPattern();
 // An ordinary user Stop (BLE pattern.stop, wired double-click). Moving
 // playback brakes along the Speed-zero path, then ends with reason "stop".
-// A second request, the guard, lease loss and disconnect end it at once.
+// A second request, the guard and leaving Streaming end it at once.
 void requestDrawnPatternStop();
-// Controller loss: ends a remote loop at once and resets the BLE Speed to 0.
-void cancelRemoteDrawnPattern();
+// Brakes moving playback like a Stop, then ends with `reason` (a legacy
+// setting edit or a control handover). A stationary loop ends at once.
+void brakeDrawnPattern(const char *reason);
+// Controller loss: resets the BLE Speed to 0 and brakes a remote loop like a
+// Stop, ending with "remote_release". True while that loop is still braking;
+// the caller returns to the menu only after it ends.
+bool cancelRemoteDrawnPattern();
 bool drawnPatternActive();
 // Never blocks (for timer callbacks): true while a pattern plays or while the
 // controller is busy, for example starting a pattern's planner worker.

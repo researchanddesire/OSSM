@@ -69,12 +69,10 @@ void readFiniteState(State &state, bool checkQueue) {
     if (checkQueue) state.queued = !targetQueue.empty();
 }
 
-bool position(uint64_t revision, int32_t target, const State &caps, bool starting) {
+bool configureEntry(uint64_t revision, const State &caps) {
     return runMotorPatternCommand(revision, [&] {
         stepper->setSpeedInHz(static_cast<uint32_t>(std::max(1., caps.speed)));
         stepper->setAcceleration(static_cast<int32_t>(caps.acceleration));
-        if (starting) return stepper->moveToForOwner(target, revision, motorSafetyEventCurrent, false) == 0;
-        stepper->applySpeedAcceleration();
         return true;
     });
 }
@@ -131,12 +129,6 @@ void submitPrepared(drawn_pattern::PulseBatch &batch, drawn_pattern::PreparedPul
 bool pulseClockRunning() {
     auto *pulse = getMotorPulseStepper();
     return pulse && pulse->isQueueRunning();
-}
-bool pauseEntry(uint64_t revision) {
-    return runMotorPatternCommand(revision, [&] {
-        stepper->stopMoveForOwner(revision, motorSafetyEventCurrent);
-        return true;
-    });
 }
 Park park(uint64_t revision, int32_t target, bool draining) {
     Park result = Park::Failed;

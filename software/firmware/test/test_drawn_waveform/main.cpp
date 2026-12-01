@@ -837,6 +837,32 @@ void test_timed_edges_follow_subframe_crossings_in_both_directions_and_floor_tic
     }
 }
 
+void test_galloping_crossing_matches_bisection_for_every_edge_and_guess() {
+    using namespace drawn_pattern;
+    unsigned worstNear = 0;
+    for (unsigned boundary = 1; boundary <= crossingGrid; ++boundary) {
+        const unsigned expected = boundary - 1;
+        const auto beforeEdge = [boundary](unsigned index) { return index < boundary; };
+        for (unsigned guess = 0; guess < crossingGrid; guess += (guess % 61 == 0 ? 1 : 37)) {
+            TEST_ASSERT_EQUAL_UINT32(expected, gallopingStepCrossing(guess, beforeEdge));
+        }
+        TEST_ASSERT_EQUAL_UINT32(expected, gallopingStepCrossing(crossingGrid + 5, beforeEdge));
+        for (int offset : {-1, 0, 1}) {
+            const int guess = int(expected) + offset;
+            if (guess < 0 || guess >= int(crossingGrid)) continue;
+            unsigned calls = 0;
+            TEST_ASSERT_EQUAL_UINT32(expected, gallopingStepCrossing(unsigned(guess), [&](unsigned index) {
+                ++calls;
+                return beforeEdge(index);
+            }));
+            worstNear = std::max(worstNear, calls);
+        }
+    }
+    // An estimate within one grid point of the edge needs at most three
+    // predicate calls (bisection of the whole grid needs eleven).
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(3, worstNear);
+}
+
 void test_crossing_prediction_only_changes_how_the_original_grid_is_searched() {
     using namespace drawn_pattern;
     for (unsigned boundary = 1; boundary <= crossingGrid; ++boundary) {
@@ -1364,5 +1390,6 @@ int main() {
     RUN_TEST(test_phase_starts_at_a_resting_extremum_and_loops_without_a_jump);
     RUN_TEST(test_time_stretch_bounds_entire_curve_at_speed_and_acceleration_caps);
     RUN_TEST(test_step_frames_track_multiple_periods_without_waypoint_stops_or_drift);
+    RUN_TEST(test_galloping_crossing_matches_bisection_for_every_edge_and_guess);
     return UNITY_END();
 }

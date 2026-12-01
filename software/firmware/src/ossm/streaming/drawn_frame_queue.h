@@ -53,6 +53,10 @@ struct Cursor {
     drawn_pattern::VibrationClock vibration;
     int32_t target = 0;
     bool targetKnown = false;
+    // Progress of the smooth approach to the drawing's first point, in
+    // [0, 1). Any value >= 1 means the drawing itself is playing; while
+    // approaching, phase.clock is the approach's progress clock.
+    double approach = 2;
 };
 
 struct Frame : Cursor {
@@ -239,7 +243,9 @@ private:
     static_assert(alignof(drawn_pattern::MarkedPhase) >= alignof(uint32_t) &&
                   alignof(drawn_pattern::VibrationClock) >= alignof(uint32_t), "word-aligned clock storage");
     static constexpr unsigned phaseWords = sizeof(drawn_pattern::MarkedPhase) / sizeof(uint32_t);
-    static constexpr unsigned cursorWords = phaseWords + sizeof(drawn_pattern::VibrationClock) / sizeof(uint32_t);
+    static constexpr unsigned vibrationWords = sizeof(drawn_pattern::VibrationClock) / sizeof(uint32_t);
+    static constexpr unsigned approachWords = sizeof(double) / sizeof(uint32_t);
+    static constexpr unsigned cursorWords = phaseWords + vibrationWords + approachWords;
     static constexpr unsigned maskWords = (cursorWords + 31) / 32;
     static constexpr unsigned headerWords = 4 + maskWords;
     static constexpr unsigned maxRecordWords = headerWords + cursorWords;
@@ -281,7 +287,10 @@ private:
     static Byte *clockWord(State &cursor, unsigned index) {
         Byte *word = index < phaseWords
                          ? reinterpret_cast<Byte *>(&cursor.phase) + index * sizeof(uint32_t)
-                         : reinterpret_cast<Byte *>(&cursor.vibration) + (index - phaseWords) * sizeof(uint32_t);
+                     : index < phaseWords + vibrationWords
+                         ? reinterpret_cast<Byte *>(&cursor.vibration) + (index - phaseWords) * sizeof(uint32_t)
+                         : reinterpret_cast<Byte *>(&cursor.approach) +
+                               (index - phaseWords - vibrationWords) * sizeof(uint32_t);
         // The members and each four-byte offset are aligned. Tell Xtensa's
         // optimizer so memcpy emits one word load/store without type punning.
         return static_cast<Byte *>(__builtin_assume_aligned(word, alignof(uint32_t)));
