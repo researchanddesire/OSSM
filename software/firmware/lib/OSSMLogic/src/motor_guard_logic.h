@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "motor_feedback_logic.h"
+#include "motor_supply.h"
 
 // Pure safety decisions. The caller owns the independent task, UART snapshot,
 // verified hardware stop, persistent fault latch and all output-enable gates.
@@ -42,7 +43,7 @@ inline const char *reason(Fault fault) {
         case Fault::ObserverDelayed: return "Independent motor safety task missed its deadline";
         case Fault::ContinuityChanged: return "Motor encoder continuity changed; re-home after review";
         case Fault::Alarm: return "Motor reported a fatal alarm";
-        case Fault::SupplyVoltage: return "Motor supply is outside 20..36 V";
+        case Fault::SupplyVoltage: return "Motor supply is outside 18..36 V";
         case Fault::OverCurrent: return "Motor current exceeds the configured safety limit";
         case Fault::UnexpectedLoad: return "Unexpected loaded stationary motor";
         case Fault::HomingSpeed: return "Measured homing speed exceeds 30 mm/s";
@@ -59,8 +60,8 @@ inline const char *reason(Fault fault) {
 
 struct Config {
     double countsPerMm = 32768.0 / 40.0;
-    float minimumVoltage = 20.0f;
-    float maximumVoltage = 36.0f;
+    float minimumVoltage = motor_supply::minimumVolts;
+    float maximumVoltage = motor_supply::maximumVolts;
     // Conservative initial bench policy, not a statement of motor rated current.
     float maximumCurrent = 2.2f;
     float loadedCurrent = 1.5f;

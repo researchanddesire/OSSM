@@ -39,6 +39,10 @@ struct OssmHatStatus {
     bool detected = false;
     bool fresh = false;
     bool passive = false;
+    // Latched at detection: this board is the only RS-485 master and the
+    // drive reported STEP/DIR control (register 0 == 0). Motion then stays on
+    // STEP/DIR with this board's own polling as the feedback monitor.
+    bool stepDirDrive = false;
     bool discoveryComplete = false;
     uint32_t baudRate = 0;
     uint32_t ageMs = UINT32_MAX;
@@ -57,6 +61,9 @@ struct OssmHatStopStatus {
     bool complete = false;
     bool verified = false;
     bool passiveBlocked = false;
+    // Not sent: the drive was in STEP/DIR control, where it ignores the
+    // serial output-off. GPIO ENA is the stop for STEP/DIR motion.
+    bool stepDirControl = false;
     uint16_t modbusEnable = UINT16_MAX;
     uint16_t driveOutputEnable = UINT16_MAX;
     uint32_t requestedAtMs = 0;
@@ -86,7 +93,10 @@ struct OssmHatDriveConfig {
 
 #if OSSM_HAT_SERIAL_BACKEND
 namespace shared_bus { struct Observation; }
-enum class OssmHatBusMode : uint8_t { Undetected, Master, ReceiveOnly };
+// Master: this board owns the bus and the drive is in serial control.
+// StepDir: this board owns the bus but the drive is in STEP/DIR control.
+// ReceiveOnly: another master (the Test Rig's PC guard) owns the bus.
+enum class OssmHatBusMode : uint8_t { Undetected, Master, StepDir, ReceiveOnly };
 OssmHatBusMode getOssmHatBusMode();
 inline bool ossmHatCanSelectSerial() {
     return getOssmHatBusMode() == OssmHatBusMode::Master;

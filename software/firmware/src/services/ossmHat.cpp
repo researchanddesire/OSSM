@@ -19,6 +19,7 @@
 #include "ossmHatEmergencyInternal.h"
 #include "ossmHatEmergencyLogic.hpp"
 #include "shared_bus_logic.h"
+#include "motor_supply.h"
 
 namespace {
 
@@ -83,7 +84,7 @@ bool positionConditions(uint64_t session, bool motion, bool requireEnabled,
         !ossm_hat::controlsFresh(controls, sample, now) || controls.modbusEnable != 1 ||
         !std::isfinite(sample.currentAmps) || sample.currentAmps < 0 ||
         !std::isfinite(sample.voltageVolts) ||
-        sample.voltageVolts < 20 || sample.voltageVolts > 36 ||
+        !motor_supply::healthy(sample.voltageVolts) ||
         (sample.alarm != 0 && sample.alarm != 0x10)) return false;
     if (requireEnabled && (controls.outputEnable & 1U) == 0) return false;
     if (!motion && ((controls.outputEnable & 1U) != 0 || sample.currentAmps >= 0.5f))
@@ -233,11 +234,14 @@ bool stopExchange(const uint8_t *request, size_t length, uint8_t function,
             const uint8_t observed = observer.push(static_cast<uint8_t>(byte), millis());
             const auto partial = AimFrame::parseReply(
                 response, received, ossm_hat::motorId, function, replyLength);
-            // FC06 replies echo their request. Only the exact CRC-validated
-            // echo currently expected by this exchange is our own reply.
+            // FC06 replies echo their request's address, function and
+            // register. The AIM answers a write it does not apply (register 1
+            // while in STEP/DIR mode) with the register's current value, so
+            // only those four bytes identify our own reply in this window.
+            // Whether the write took effect is checked separately below.
             const bool ownEcho = function == AimFrame::fcWriteSingle &&
                 partial.status == AimFrame::Status::Ok &&
-                std::memcmp(response + partial.offset, request, 6) == 0;
+                std::memcmp(response + partial.offset, request, 4) == 0;
             if ((observed & ossm_hat::Decoder::ExternalRequest) && !ownEcho && !lateOwn) {
                 externalMaster = true;
                 return false;
@@ -559,10 +563,22 @@ void reader(void *) {
         if (performStop) { pendingStop = false; stopInFlight = true; }
         portEXIT_CRITICAL(&stateMux);
         if (performStop) {
+            const bool stepDirNow = status.stepDirDrive &&
+                ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), now) &&
+                decoder.controls().modbusEnable == 0;
             decoder.invalidateControls();
             OssmHatStopStatus stopped = stopRequest;
             if (stopped.attempts != UINT16_MAX) ++stopped.attempts;
-            if (status.passive || !uartReady || !lockedBaud || !status.detected) {
+            if (stepDirNow && !status.passive) {
+                // The drive answers register1=0 with its unchanged value in
+                // STEP/DIR control, so the write can never verify. ENA is
+                // already HIGH; that is the stop for STEP/DIR motion.
+                stopped.stepDirControl = true;
+                stopped.modbusEnable = 0;
+                stopped.complete = true;
+                stopped.completedAtMs = millis();
+                ESP_LOGW(tag, "Drive in STEP/DIR control; RS485 output-off not sent, GPIO stop applies");
+            } else if (status.passive || !uartReady || !lockedBaud || !status.detected) {
                 stopped.passiveBlocked = status.passive;
                 stopped.complete = true;
                 stopped.completedAtMs = millis();
@@ -576,7 +592,7 @@ void reader(void *) {
                     ESP_LOGE(tag, "External/ambiguous RS485 master during stop; receive only");
                 }
             }
-            if (!stopped.verified && !stopped.hadFailure) {
+            if (!stopped.verified && !stopped.stepDirControl && !stopped.hadFailure) {
                 stopped.hadFailure = true;
                 stopped.firstFailureAtMs = stopped.completedAtMs;
                 stopped.firstFailureMode = stopped.modbusEnable;
@@ -648,9 +664,15 @@ void reader(void *) {
             }
             if (events & ossm_hat::Decoder::Telemetry) {
                 if (!status.detected) {
-                    ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)",
+                    // Polled discovery reads registers 0..25, so the reply
+                    // that detects the HAT also carries the control mode.
+                    status.stepDirDrive = !status.passive &&
+                        (events & ossm_hat::Decoder::Controls) &&
+                        decoder.controls().modbusEnable == 0;
+                    ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)%s",
                              static_cast<unsigned long>(status.baudRate),
-                             status.passive ? "passive" : "polled");
+                             status.passive ? "passive" : "polled",
+                             status.stepDirDrive ? "; drive in STEP/DIR control" : "");
                 }
                 status.detected = true;
                 status.discoveryComplete = true;
@@ -824,9 +846,11 @@ OssmHatBusMode getOssmHatBusMode() {
     portENTER_CRITICAL(&stateMux);
     const bool detected = publishedStatus.detected;
     const bool passive = publishedStatus.passive;
+    const bool stepDir = publishedStatus.stepDirDrive;
     portEXIT_CRITICAL(&stateMux);
     if (!detected) return OssmHatBusMode::Undetected;
-    return passive ? OssmHatBusMode::ReceiveOnly : OssmHatBusMode::Master;
+    if (passive) return OssmHatBusMode::ReceiveOnly;
+    return stepDir ? OssmHatBusMode::StepDir : OssmHatBusMode::Master;
 }
 
 shared_bus::Observation getOssmHatSharedBusObservation() {
@@ -834,6 +858,7 @@ shared_bus::Observation getOssmHatSharedBusObservation() {
     portENTER_CRITICAL(&stateMux);
     seen.hatDetected = publishedStatus.detected;
     seen.receiveOnly = publishedStatus.passive;
+    seen.stepDirDrive = publishedStatus.stepDirDrive;
     const auto sample = publishedSample;
     const auto control = publishedControls;
     portEXIT_CRITICAL(&stateMux);

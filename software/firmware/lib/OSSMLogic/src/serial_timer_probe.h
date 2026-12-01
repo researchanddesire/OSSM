@@ -251,7 +251,7 @@ private:
         if (s.observedHz < 45 || s.observedHz > 65) return fail(Failure::SampleRate);
         if (distance(s.encoderCounts, state_.originCounts) > envelopeCounts) return fail(Failure::Envelope);
         if (s.currentAmps > .25f) return fail(Failure::Current);
-        if (s.voltageVolts < 20 || s.voltageVolts > 36) return fail(Failure::Voltage);
+        if (!motor_supply::healthy(s.voltageVolts)) return fail(Failure::Voltage);
         // No intentional contact is part of this finite commissioning probe.
         if (s.alarm != 0) return fail(Failure::Alarm);
         return true;

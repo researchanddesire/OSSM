@@ -3,6 +3,7 @@
 #include "Strings.h"
 #include "homing_logic.h"
 #include "motor_feedback_logic.h"
+#include "motor_supply.h"
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "constants/UserConfig.h"
@@ -45,6 +46,8 @@ SemaphoreHandle_t mqttMutex = nullptr;
 std::atomic_bool taskCreationFailed{false};
 
 void failHoming(const HomingTaskContext &context, const char *message) {
+    ESP_LOGE("Homing", "Pass %u failed (%s): %s", context.pass,
+             context.useHat ? "HAT" : "current sensor", message);
     if (!commitMotorHomingState(context.ticket, [&] {
         digitalWrite(Pins::Driver::motorEnablePin, HIGH);
         calibration.isHomed = false;
@@ -67,7 +70,7 @@ void failHoming(const HomingTaskContext &context, const char *message) {
 bool hatSampleReady(OssmHatTelemetry &sample) {
     return readOssmHatTelemetry(sample) &&
            static_cast<uint32_t>(millis() - sample.updatedAtMs) <= 100 &&
-           sample.voltageVolts >= Config::Hat::minimumSupplyVolts &&
+           sample.voltageVolts >= motor_supply::minimumVolts &&
            (sample.alarm == 0 || sample.alarm == 0x10);
 }
 
