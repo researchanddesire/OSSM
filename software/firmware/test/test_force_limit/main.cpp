@@ -52,7 +52,17 @@ void test_three_readings_over_the_ceiling_yield_and_ease_off() {
     TEST_ASSERT_FALSE(limiter.sample(2, 5, 1.2f, 1.0f));
     TEST_ASSERT_TRUE(limiter.sample(3, 10, 1.2f, 1.0f));
     TEST_ASSERT_EQUAL_UINT32(1, limiter.trips());
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.73f, limiter.speedScale());
+    // Just over the ceiling eases a little: at most a tenth, plus the step.
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.88f, limiter.speedScale());
+}
+
+void test_a_reading_far_over_the_ceiling_eases_more_but_not_without_limit() {
+    Limiter twice;
+    for (uint32_t i = 1; i <= 3; ++i) twice.sample(i, i * 5, 2.0f, 1.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.6871f, twice.speedScale());  // sqrt(1/2) - 0.02
+    Limiter tenfold;
+    for (uint32_t i = 1; i <= 3; ++i) tenfold.sample(i, i * 5, 10.0f, 1.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.58f, tenfold.speedScale());
 }
 
 void test_the_same_reading_is_counted_once() {
@@ -67,22 +77,30 @@ void test_braking_current_does_not_yield_again_at_once() {
     bool yielded = false;
     for (int i = 0; i < 3; ++i, now += 5) yielded = limiter.sample(++sequence, now, 2.0f, 1.0f);
     TEST_ASSERT_TRUE(yielded);
-    // Still over while the brake and the reversal run: held off for 150 ms.
-    for (; now < 150; now += 5) TEST_ASSERT_FALSE(limiter.sample(++sequence, now, 2.0f, 1.0f));
+    const float once = limiter.speedScale();
+    // Still over while the reading catches up with the brake: held off 400 ms.
+    for (; now < 400; now += 5) TEST_ASSERT_FALSE(limiter.sample(++sequence, now, 2.0f, 1.0f));
     TEST_ASSERT_EQUAL_UINT32(1, limiter.trips());
     // Still over after that: yield again, slower still.
     bool again = false;
     for (int i = 0; i < 8 && !again; ++i, now += 5) again = limiter.sample(++sequence, now, 2.0f, 1.0f);
     TEST_ASSERT_TRUE(again);
     TEST_ASSERT_EQUAL_UINT32(2, limiter.trips());
-    TEST_ASSERT_TRUE(limiter.speedScale() < 0.73f);
+    TEST_ASSERT_TRUE(limiter.speedScale() < once);
 }
 
 void test_a_ceiling_that_is_never_met_stops_the_machine() {
     Limiter limiter;
     uint32_t sequence = 0;
-    for (uint32_t now = 0; now < 5000; now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
+    for (uint32_t now = 0; now < 8000; now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, limiter.speedScale());
+}
+
+static void quiet(Limiter &limiter, uint32_t &sequence, uint32_t &now, uint32_t until, float ceiling = 1.0f) {
+    for (; now < until; now += 5) {
+        limiter.sample(++sequence, now, 0.3f * ceiling, ceiling);
+        limiter.tick(now, ceiling);
+    }
 }
 
 void test_speed_recovers_after_clean_strokes() {
@@ -91,32 +109,18 @@ void test_speed_recovers_after_clean_strokes() {
     for (int i = 0; i < 3; ++i, now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
     const float eased = limiter.speedScale();
     // Nothing recovers for the first two seconds.
-    for (; now < 1900; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.0f);
-        limiter.tick(now, 1.0f);
-    }
+    quiet(limiter, sequence, now, 1900);
     TEST_ASSERT_EQUAL_FLOAT(eased, limiter.speedScale());
-    for (; now < 3000; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.0f);
-        limiter.tick(now, 1.0f);
-    }
-    TEST_ASSERT_TRUE(limiter.speedScale() > eased);
-    // Quick up to 90 % of the speed that passed the ceiling (1.0 here)...
-    for (; now < 5000; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.0f);
-        limiter.tick(now, 1.0f);
-    }
-    TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.91f, limiter.speedScale());
-    // ...then a creep, so the pattern does not run straight back into it.
-    for (; now < 9000; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.0f);
-        limiter.tick(now, 1.0f);
-    }
-    TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.95f, limiter.speedScale());
-    for (; now < 20000; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.0f);
-        limiter.tick(now, 1.0f);
-    }
+    // Quick up to nine tenths of the speed that passed the ceiling (1.0)...
+    quiet(limiter, sequence, now, 4300);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.90f, limiter.speedScale());
+    // ...a creep to 97 % of it...
+    quiet(limiter, sequence, now, 11500);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.97f, limiter.speedScale());
+    // ...and a crawl above that, so the pattern does not run straight back.
+    quiet(limiter, sequence, now, 15500);
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.98f, limiter.speedScale());
+    quiet(limiter, sequence, now, 30000);
     TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
 }
 
@@ -124,16 +128,10 @@ void test_raising_the_ceiling_recovers_at_the_quick_rate() {
     Limiter limiter;
     uint32_t sequence = 0, now = 0;
     for (int i = 0; i < 3; ++i, now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
-    for (; now < 5000; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.0f);
-        limiter.tick(now, 1.0f);
-    }
+    quiet(limiter, sequence, now, 5000);
     TEST_ASSERT_TRUE(limiter.speedScale() < 0.93f);
     // The user raises the limit: the remembered speed no longer applies.
-    for (; now < 6500; now += 5) {
-        limiter.sample(++sequence, now, 0.3f, 1.5f);
-        limiter.tick(now, 1.5f);
-    }
+    quiet(limiter, sequence, now, 6500, 1.5f);
     TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
 }
 
@@ -167,13 +165,15 @@ void test_switching_the_ceiling_off_restores_full_speed() {
     TEST_ASSERT_FALSE(limiter.stale());
 }
 
-void test_brake_stops_within_the_distance_but_never_gentler_than_the_stroke() {
-    // 100 mm/s at 20 steps/mm, 2 mm to stop: v^2 / 2d.
+void test_brake_stops_within_the_time_but_never_gentler_than_the_stroke() {
+    // 100 mm/s at 20 steps/mm, stopped in 40 ms: 2 mm of travel.
     TEST_ASSERT_EQUAL_UINT32(50000, brakeAcceleration(2000, 1000, 40, 1000000));
+    // 660 mm/s: 16.5 m/s2, about what the pattern's own turn-around uses.
+    TEST_ASSERT_EQUAL_UINT32(330000, brakeAcceleration(13200, 1000, 40, 1000000));
     // The stroke's own ramp already stops sooner.
     TEST_ASSERT_EQUAL_UINT32(90000, brakeAcceleration(2000, 90000, 40, 1000000));
     // Never above the machine's limit.
-    TEST_ASSERT_EQUAL_UINT32(1000000, brakeAcceleration(20000, 1000, 40, 1000000));
+    TEST_ASSERT_EQUAL_UINT32(1000000, brakeAcceleration(60000, 1000, 40, 1000000));
     TEST_ASSERT_EQUAL_UINT32(1, brakeAcceleration(0, 0, 0, 1000000));
 }
 
@@ -203,7 +203,7 @@ struct FakeAxis {
 void test_end_stroke_brakes_then_restores_the_ramp() {
     FakeAxis axis;
     int waits = 0;
-    endStroke(axis, 40, 1000000, 1, nullptr, [&] {
+    endStroke(axis, 1000000, 1, nullptr, [&] {
         if (++waits == 3) axis.running = false;
         return true;
     });
@@ -217,12 +217,12 @@ void test_end_stroke_brakes_then_restores_the_ramp() {
 void test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told() {
     FakeAxis stopped;
     stopped.running = false;
-    endStroke(stopped, 40, 1000000, 1, nullptr, [] { return true; });
+    endStroke(stopped, 1000000, 1, nullptr, [] { return true; });
     TEST_ASSERT_EQUAL(0, stopped.stops);
 
     FakeAxis stuck;
     int waits = 0;
-    endStroke(stuck, 40, 1000000, 1, nullptr, [&] { return ++waits < 5; });
+    endStroke(stuck, 1000000, 1, nullptr, [&] { return ++waits < 5; });
     TEST_ASSERT_EQUAL(5, waits);
     TEST_ASSERT_EQUAL_UINT32(4000, stuck.acceleration);
 }
@@ -275,6 +275,7 @@ int main() {
     RUN_TEST(test_ceiling_scales_between_the_two_currents);
     RUN_TEST(test_brief_spike_does_not_yield);
     RUN_TEST(test_three_readings_over_the_ceiling_yield_and_ease_off);
+    RUN_TEST(test_a_reading_far_over_the_ceiling_eases_more_but_not_without_limit);
     RUN_TEST(test_the_same_reading_is_counted_once);
     RUN_TEST(test_braking_current_does_not_yield_again_at_once);
     RUN_TEST(test_a_ceiling_that_is_never_met_stops_the_machine);
@@ -282,7 +283,7 @@ int main() {
     RUN_TEST(test_raising_the_ceiling_recovers_at_the_quick_rate);
     RUN_TEST(test_no_readings_with_a_ceiling_set_stops_the_machine);
     RUN_TEST(test_switching_the_ceiling_off_restores_full_speed);
-    RUN_TEST(test_brake_stops_within_the_distance_but_never_gentler_than_the_stroke);
+    RUN_TEST(test_brake_stops_within_the_time_but_never_gentler_than_the_stroke);
     RUN_TEST(test_a_yield_nobody_took_in_time_is_dropped);
     RUN_TEST(test_end_stroke_brakes_then_restores_the_ramp);
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);

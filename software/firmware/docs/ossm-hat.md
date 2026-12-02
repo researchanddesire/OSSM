@@ -443,18 +443,21 @@ the ceiling in two ways
 (`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Yield.** Three consecutive readings above the ceiling end the stroke that
-  is running. The mode brakes within about 2 mm without losing steps and
-  carries on with its next stroke, which moves the other way. Simple
-  Penetration and Stroke Engine turn around; a streamed position stops and
-  waits for the next streamed point; a drawn or saved pattern brakes as it
-  does on Stop, with the reason `force_limit`.
+  is running. The mode brakes within 40 ms without losing steps (a millimetre
+  or two at warm-up speeds; no harder than a pattern's own turn-around at high
+  speed) and carries on with its next stroke, which moves the other way.
+  Simple Penetration and Stroke Engine turn around; a streamed position stops
+  and waits for the next streamed point; a drawn or saved pattern brakes as it
+  does on Stop, with the reason `force_limit`. The reading lags the motor by
+  about a tenth of a second, so the next yield waits at least 0.4 s.
 - **Ease off.** Every yield lowers a scale applied to the requested speed in
-  every mode, so a pattern too fast for the ceiling slows until its own
-  acceleration fits under it. Two seconds after the last yield the scale
-  recovers at 10 % a second up to nine tenths of the speed that passed the
-  ceiling, then creeps at 1 % a second, so a pattern settles just under the
-  ceiling. Raising the setting recovers at the quick rate. A ceiling too low
-  for the machine to move at all brings it to a stop.
+  every mode, so a pattern too fast for the ceiling slows until it fits under
+  it. The cut follows how far over the reading was (10 to 40 %). Two seconds
+  after the last yield the scale recovers at 10 % a second up to nine tenths
+  of the speed that passed the ceiling, creeps at 1 % a second to 97 % of it,
+  and crawls above that, so a pattern settles just under the ceiling. Raising
+  the setting recovers at the quick rate. A ceiling too low for the machine
+  to move at all brings it to a stop.
 
 If the readings stop while a ceiling is set, the speed scale is zero until
 they return: a ceiling that cannot be measured is treated as reached.

@@ -24,8 +24,9 @@ float speedScale();
 // brakes its drawn pattern.
 bool takeYield();
 
-// Brake the move that is running within about 2 mm. Blocks until stopped
-// (at most 400 ms). Call from the task that commands the motor.
+// Brake the move that is running within 40 ms (a millimetre or two at
+// warm-up speeds). Blocks until stopped, at most 400 ms. Call from the task
+// that commands the motor.
 void endStroke(uint64_t owner, bool (*validator)(uint64_t));
 
 // A new play session: forget earlier yields and the eased speed.

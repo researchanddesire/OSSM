@@ -61,28 +61,31 @@ inline bool yieldCurrent(uint32_t yieldAtMs, uint32_t nowMs) {
     return nowMs - yieldAtMs <= yieldLifetimeMs;
 }
 
-// Deceleration that stops within brakeSteps from speedHz, never gentler than
-// the stroke's own ramp and never above the machine's limit.
+// Deceleration that stops from speedHz within brakeMs, never gentler than the
+// stroke's own ramp and never above the machine's limit. A fixed time rather
+// than a fixed distance: a slow push stops within a millimetre or two, and a
+// fast stroke is not slammed harder than its own turn-around.
 inline uint32_t brakeAcceleration(uint32_t speedHz, uint32_t currentAcceleration,
-                                  uint32_t brakeSteps, uint32_t maximumAcceleration) {
-    if (brakeSteps == 0) brakeSteps = 1;
-    uint64_t needed = uint64_t{speedHz} * speedHz / (2ULL * brakeSteps);
+                                  uint32_t brakeMs, uint32_t maximumAcceleration) {
+    if (brakeMs == 0) brakeMs = 1;
+    uint64_t needed = uint64_t{speedHz} * 1000ULL / brakeMs;
     if (needed < currentAcceleration) needed = currentAcceleration;
     if (maximumAcceleration != 0 && needed > maximumAcceleration) needed = maximumAcceleration;
     if (needed == 0) needed = 1;
     return static_cast<uint32_t>(needed);
 }
 
-// Ends the move that is running with a short, step-accurate ramp and puts
+// Ends the move that is running with a short (brakeMs), step-accurate ramp and puts
 // the axis's own acceleration back. `keepWaiting` sleeps one tick and returns
 // false to give up. The caller then issues its next move.
+constexpr uint32_t brakeMs = 40;
 template <class Axis, class KeepWaiting>
-void endStroke(Axis &axis, uint32_t brakeSteps, uint32_t maximumAcceleration, uint64_t owner,
+void endStroke(Axis &axis, uint32_t maximumAcceleration, uint64_t owner,
                bool (*validator)(uint64_t), KeepWaiting keepWaiting) {
     if (!axis.isRunning()) return;
     const uint32_t ramp = axis.getAcceleration();
     axis.setAcceleration(static_cast<int32_t>(brakeAcceleration(
-        axis.getSpeedInMilliHz() / 1000, ramp, brakeSteps, maximumAcceleration)));
+        axis.getSpeedInMilliHz() / 1000, ramp, brakeMs, maximumAcceleration)));
     axis.applySpeedAcceleration();
     axis.stopMoveForOwner(owner, validator);
     while (axis.isRunning() && keepWaiting()) {}
@@ -102,19 +105,26 @@ inline int nextStrokeEngineControl(int current, bool force) {
 struct Tuning {
     // Consecutive fresh readings above the ceiling before a yield.
     uint8_t tripSamples = 3;
-    // Braking and the reversal that follows draw current of their own.
-    uint32_t holdOffMs = 150;
-    // Speed scale after a yield: scale * easeFactor - easeStep, floor 0.
-    float easeFactor = 0.75f;
+    // The reading lags the motor by about a tenth of a second, and braking
+    // and the reversal draw power of their own: wait before yielding again.
+    uint32_t holdOffMs = 400;
+    // Speed scale after a yield: multiplied by sqrt(ceiling / reading), kept
+    // between these two, then lowered by easeStep (floor 0). A reading just
+    // over the ceiling eases a little; one far over eases a lot.
+    float easeMost = 0.6f;
+    float easeLeast = 0.9f;
     float easeStep = 0.02f;
     // Recovery starts after this long without a yield.
     uint32_t recoverAfterMs = 2000;
     float recoverPerSecond = 0.10f;
     // The speed that last passed the ceiling will pass it again. Recovery is
-    // quick up to holdRatio of that speed and creeps above it, so a pattern
-    // settles just under the ceiling instead of bouncing off it.
+    // quick up to holdRatio of that speed, creeps to nearRatio of it, and
+    // crawls above that, so a pattern settles just under the ceiling instead
+    // of bouncing off it.
     float holdRatio = 0.9f;
     float creepPerSecond = 0.01f;
+    float nearRatio = 0.97f;
+    float crawlPerSecond = 0.0025f;
     // No fresh reading for this long while a ceiling is set: stop.
     uint32_t staleMs = 250;
 };
@@ -128,6 +138,7 @@ class Limiter {
         over_ = 0;
         scale_ = 1.0f;
         hold_ = 1.0f;
+        near_ = 1.0f;
         lastCeiling_ = 0;
         tripped_ = false;
         haveSample_ = false;
@@ -160,7 +171,11 @@ class Limiter {
         lastTripAtMs_ = lastRecoverAtMs_ = nowMs;
         ++trips_;
         hold_ = scale_ * tuning_.holdRatio;
-        const float eased = scale_ * tuning_.easeFactor - tuning_.easeStep;
+        near_ = scale_ * tuning_.nearRatio;
+        float factor = std::sqrt(ceiling / amps);
+        if (factor < tuning_.easeMost) factor = tuning_.easeMost;
+        if (factor > tuning_.easeLeast) factor = tuning_.easeLeast;
+        const float eased = scale_ * factor - tuning_.easeStep;
         scale_ = eased > 0 ? eased : 0;
         return true;
     }
@@ -181,7 +196,8 @@ class Limiter {
         }
         const uint32_t elapsed = nowMs - lastRecoverAtMs_;
         lastRecoverAtMs_ = nowMs;
-        const float rate = scale_ < hold_ ? tuning_.recoverPerSecond : tuning_.creepPerSecond;
+        const float rate = scale_ < hold_ ? tuning_.recoverPerSecond
+                         : scale_ < near_ ? tuning_.creepPerSecond : tuning_.crawlPerSecond;
         scale_ += rate * elapsed / 1000.0f;
         if (scale_ > 1.0f) scale_ = 1.0f;
     }
@@ -194,7 +210,7 @@ class Limiter {
   private:
     // A raised ceiling makes the remembered speed out of date.
     void raised(float ceiling) {
-        if (ceiling > lastCeiling_ * 1.02f) hold_ = 1.0f;
+        if (ceiling > lastCeiling_ * 1.02f) hold_ = near_ = 1.0f;
         lastCeiling_ = ceiling;
     }
 
@@ -202,6 +218,7 @@ class Limiter {
     uint8_t over_ = 0;
     float scale_ = 1.0f;
     float hold_ = 1.0f;
+    float near_ = 1.0f;
     float lastCeiling_ = 0;
     bool tripped_ = false;
     bool haveSample_ = false;

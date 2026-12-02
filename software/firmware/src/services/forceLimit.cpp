@@ -116,7 +116,7 @@ bool takeYield() {
 void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
     if (stepper == nullptr) return;
     const uint32_t start = millis();
-    force_limit::endStroke(*stepper, static_cast<uint32_t>(2_mm),
+    force_limit::endStroke(*stepper,
         static_cast<uint32_t>(Config::Driver::maxAcceleration * (1_mm)), owner, validator, [&] {
             vTaskDelay(1);
             return millis() - start < 400 && (validator == nullptr || validator(owner));
