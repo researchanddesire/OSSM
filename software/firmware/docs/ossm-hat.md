@@ -46,6 +46,13 @@ position register block from motor address 1. It remains true after an outage;
 `readOssmHatTelemetry()` separately rejects samples older than 250 ms. An absent,
 unpowered, incorrectly wired or differently addressed motor cannot be detected.
 
+`getOssmHatPresence()` reports this as installed `yes`, `no` (discovery
+finished without an answer), `checking` or `off` (`hat off`), with the bus mode
+of a detected HAT. The USB console prints it as one readable `OSSM HAT:` line
+when it is first known and again if a HAT answers later; the `hat` record and
+the BLE `motor.hat` reading carry it as `installed` and `busMode` (see
+`docs/serial-identity.md` in the repository root).
+
 Discovery listens at 115200, 19200, 9600 and 38400 baud before attempting any
 read-only FC03 probe. Successful operation locks the baud. Reconnection searches
 again without changing motor baud or identity. The main state machine waits up

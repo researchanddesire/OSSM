@@ -14,6 +14,7 @@
 #define OSSM_HAT_SERIAL_BACKEND 0
 #endif
 #include "ossmHatEmergency.h"
+#include "ossmHatPresence.h"
 
 // A single CRC-checked AIM read of 0x0E..0x17 (or a larger encompassing
 // block). Encoder counts are 32768/revolution; STEP/DIR gear is unrelated.
@@ -120,6 +121,9 @@ constexpr uint32_t ossmHatFreshnessMs = 250;
 // priority output disable. No EEPROM writes are sent. Call after pin setup.
 void initOssmHat();
 bool ossmHatDetected();
+// Read-only: whether a HAT is installed, for the serial console and BLE.
+// Available on every board, including the ALT.
+ossm_hat_presence::Report getOssmHatPresence();
 bool readOssmHatTelemetry(OssmHatTelemetry &out);
 OssmHatStatus getOssmHatStatus();
 // Read-only register 0/1 snapshot, refreshed once a second by the active UART
