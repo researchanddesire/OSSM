@@ -412,13 +412,34 @@ behavior needs review.
 
 A machine whose HAT answers can limit how hard it pushes. The setting is a
 percentage, `settings.force`: 100 is off, and 0 to 99 set a ceiling on the
-servo's measured current between `Config::Hat::forceLimitMinimumAmps` and
-`forceLimitMaximumAmps` (current is proportional to the force the motor makes).
-A board without a HAT, or with `hat off`, ignores the setting and does not
-offer Warm Up Mode.
+current the HAT reads from the drive (AIM register 0x0F). A board without a
+HAT, or with `hat off`, ignores the setting and does not offer Warm Up Mode.
+
+What that reading is matters. Measured on the Test Rig (57AIM30, 23 V,
+2026-12-02) it is the drive's supply current, so it follows electrical power,
+not force:
+
+| Condition | Reading |
+| --- | --- |
+| At rest | 0.004 A |
+| Bare carriage accelerating at 12 m/s2 near zero speed | 0.004 to 0.02 A |
+| Bare carriage at 550 mm/s | 0.13 A |
+| Bare carriage at 850 mm/s | 0.5 A |
+| Stalled against a hard stop | 2.8 A within 0.2 s |
+
+A push shows up as mechanical power (push x speed) plus winding heat, which
+grows with the square of the push. So the ceiling bounds the push at any given
+speed, and it also bounds how fast a pattern may run: at a low setting the
+machine is both gentle and slow. The ceiling runs from
+`Config::Hat::forceLimitMinimumAmps` (0.03 A) at 0 % to
+`forceLimitMaximumAmps` (2.8 A, the stalled reading) with the square of the
+setting, so the percentage is roughly the share of the motor's strongest
+standstill push. The push itself has not been measured with a force gauge;
+the percentage is not newtons.
 
 The firmware never writes a torque limit to the drive. `services/forceLimit`
-watches the HAT's current readings and enforces the ceiling in two ways
+takes a reading every 5 ms (a timer callback; no task of its own) and enforces
+the ceiling in two ways
 (`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Yield.** Three consecutive readings above the ceiling end the stroke that
@@ -429,15 +450,17 @@ watches the HAT's current readings and enforces the ceiling in two ways
   does on Stop, with the reason `force_limit`.
 - **Ease off.** Every yield lowers a scale applied to the requested speed in
   every mode, so a pattern too fast for the ceiling slows until its own
-  acceleration fits under it. The scale recovers at 10 % a second once two
-  seconds pass without a yield. A ceiling too low for the machine to move at
-  all brings it to a stop.
+  acceleration fits under it. Two seconds after the last yield the scale
+  recovers at 10 % a second up to nine tenths of the speed that passed the
+  ceiling, then creeps at 1 % a second, so a pattern settles just under the
+  ceiling. Raising the setting recovers at the quick rate. A ceiling too low
+  for the machine to move at all brings it to a stop.
 
 If the readings stop while a ceiling is set, the speed scale is zero until
 they return: a ceiling that cannot be measured is treated as reached.
 
-Readings are about 5 ms apart and braking takes distance, so the force passes
-the ceiling briefly before it drops. It is a ceiling the machine backs away
+Readings are 5 to 10 ms apart, the drive filters them, and braking takes
+distance, so the push passes the ceiling briefly before it drops. It is a ceiling the machine backs away
 from, not a mechanical limit, and it is not a substitute for the emergency
 stop. It does not apply during homing.
 

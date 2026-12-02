@@ -5,9 +5,16 @@
 
 // Force Limit ("Warm Up Mode"): pure logic, no hardware.
 //
-// An OSSM HAT reports the servo's current, which is proportional to the force
-// the motor makes. The firmware never writes a torque limit to the drive, so
-// the ceiling is enforced here from those readings:
+// An OSSM HAT reports the drive's current (AIM register 0x0F). Measured on the
+// Test Rig it is the supply current, so it follows the electrical power the
+// motor draws rather than its force: it stays near zero while a bare carriage
+// accelerates hard at low speed, rises with speed cubed, and jumps to the
+// drive's limit when the carriage is stalled. A push shows up in it as
+// mechanical power (push x speed) plus winding heat (which grows with the
+// square of the push), so a ceiling on it bounds the push at any given speed
+// and also bounds how fast a pattern may run. It is the only load reading the
+// drive offers. The firmware never writes a torque limit to the drive, so the
+// ceiling is enforced here from those readings:
 //
 //  1. Yield. A few consecutive readings above the ceiling end the stroke that
 //     is running: the mode brakes and carries on with its next stroke, which
@@ -17,9 +24,9 @@
 //     until its own acceleration fits under it. The scale recovers once
 //     strokes complete without a yield.
 //
-// Readings are a few milliseconds apart and braking takes distance, so the
-// force passes the ceiling briefly before it drops. It is a ceiling the
-// machine backs away from, not a hard mechanical limit.
+// Readings are a few milliseconds apart, the drive filters them, and braking
+// takes distance, so the push passes the ceiling briefly before it drops. It
+// is a ceiling the machine backs away from, not a hard mechanical limit.
 namespace force_limit {
 
 constexpr int offPercent = 100;      // No ceiling.
@@ -34,12 +41,17 @@ inline int clampPercent(float percent) {
 
 inline bool enabled(float percent) { return clampPercent(percent) < offPercent; }
 
-// Motor current ceiling for a setting: linear from minimumAmps at 0 % to
-// maximumAmps at 100 %. NAN when the setting is off or the range is invalid.
+// Supply current ceiling for a setting, from minimumAmps at 0 % to
+// maximumAmps (the stalled reading) at 100 %. It grows with the square of the
+// setting: at a standstill the reading is winding heat, which grows with the
+// square of the push, so the percentage is roughly the share of the motor's
+// strongest standstill push. NAN when the setting is off or the range is
+// invalid.
 inline float ceilingAmps(float percent, float minimumAmps, float maximumAmps) {
     if (!enabled(percent) || !std::isfinite(minimumAmps) || !std::isfinite(maximumAmps) ||
         minimumAmps <= 0 || maximumAmps <= minimumAmps) return NAN;
-    return minimumAmps + (maximumAmps - minimumAmps) * clampPercent(percent) / 100.0f;
+    const float share = clampPercent(percent) / 100.0f;
+    return minimumAmps + (maximumAmps - minimumAmps) * share * share;
 }
 
 // A yield is acted on by the mode's own task a few milliseconds later. One
@@ -98,6 +110,11 @@ struct Tuning {
     // Recovery starts after this long without a yield.
     uint32_t recoverAfterMs = 2000;
     float recoverPerSecond = 0.10f;
+    // The speed that last passed the ceiling will pass it again. Recovery is
+    // quick up to holdRatio of that speed and creeps above it, so a pattern
+    // settles just under the ceiling instead of bouncing off it.
+    float holdRatio = 0.9f;
+    float creepPerSecond = 0.01f;
     // No fresh reading for this long while a ceiling is set: stop.
     uint32_t staleMs = 250;
 };
@@ -110,6 +127,8 @@ class Limiter {
     void reset() {
         over_ = 0;
         scale_ = 1.0f;
+        hold_ = 1.0f;
+        lastCeiling_ = 0;
         tripped_ = false;
         haveSample_ = false;
         stale_ = false;
@@ -123,6 +142,7 @@ class Limiter {
             reset();
             return false;
         }
+        raised(ceiling);
         if (haveSample_ && sequence == lastSequence_) return false;
         haveSample_ = true;
         lastSequence_ = sequence;
@@ -139,6 +159,7 @@ class Limiter {
         tripped_ = true;
         lastTripAtMs_ = lastRecoverAtMs_ = nowMs;
         ++trips_;
+        hold_ = scale_ * tuning_.holdRatio;
         const float eased = scale_ * tuning_.easeFactor - tuning_.easeStep;
         scale_ = eased > 0 ? eased : 0;
         return true;
@@ -150,6 +171,7 @@ class Limiter {
             reset();
             return;
         }
+        raised(ceiling);
         // A ceiling that cannot be measured is not a ceiling: stop.
         stale_ = !haveSample_ || nowMs - lastSampleAtMs_ > tuning_.staleMs;
         if (scale_ >= 1.0f) return;
@@ -159,7 +181,8 @@ class Limiter {
         }
         const uint32_t elapsed = nowMs - lastRecoverAtMs_;
         lastRecoverAtMs_ = nowMs;
-        scale_ += tuning_.recoverPerSecond * elapsed / 1000.0f;
+        const float rate = scale_ < hold_ ? tuning_.recoverPerSecond : tuning_.creepPerSecond;
+        scale_ += rate * elapsed / 1000.0f;
         if (scale_ > 1.0f) scale_ = 1.0f;
     }
 
@@ -169,9 +192,17 @@ class Limiter {
     uint32_t trips() const { return trips_; }
 
   private:
+    // A raised ceiling makes the remembered speed out of date.
+    void raised(float ceiling) {
+        if (ceiling > lastCeiling_ * 1.02f) hold_ = 1.0f;
+        lastCeiling_ = ceiling;
+    }
+
     Tuning tuning_;
     uint8_t over_ = 0;
     float scale_ = 1.0f;
+    float hold_ = 1.0f;
+    float lastCeiling_ = 0;
     bool tripped_ = false;
     bool haveSample_ = false;
     bool stale_ = false;

@@ -22,9 +22,13 @@ void test_setting_is_clamped_and_100_is_off() {
 }
 
 void test_ceiling_scales_between_the_two_currents() {
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.5f, ceilingAmps(0, 0.5f, 4.0f));
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 2.25f, ceilingAmps(50, 0.5f, 4.0f));
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 3.965f, ceilingAmps(99, 0.5f, 4.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 0.03f, ceilingAmps(0, 0.03f, 2.8f));
+    // Squared: half the setting is a quarter of the way up the range.
+    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 0.2793f, ceilingAmps(30, 0.03f, 2.8f));
+    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 0.7225f, ceilingAmps(50, 0.03f, 2.8f));
+    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 2.7449f, ceilingAmps(99, 0.03f, 2.8f));
+    for (int percent = 1; percent < 100; ++percent)
+        TEST_ASSERT_TRUE(ceilingAmps(percent, 0.03f, 2.8f) > ceilingAmps(percent - 1, 0.03f, 2.8f));
     // Off, or a range that makes no sense: no ceiling at all.
     TEST_ASSERT_TRUE(std::isnan(ceilingAmps(100, 0.5f, 4.0f)));
     TEST_ASSERT_TRUE(std::isnan(ceilingAmps(50, 4.0f, 0.5f)));
@@ -97,9 +101,38 @@ void test_speed_recovers_after_clean_strokes() {
         limiter.tick(now, 1.0f);
     }
     TEST_ASSERT_TRUE(limiter.speedScale() > eased);
-    for (; now < 8000; now += 5) {
+    // Quick up to 90 % of the speed that passed the ceiling (1.0 here)...
+    for (; now < 5000; now += 5) {
         limiter.sample(++sequence, now, 0.3f, 1.0f);
         limiter.tick(now, 1.0f);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.91f, limiter.speedScale());
+    // ...then a creep, so the pattern does not run straight back into it.
+    for (; now < 9000; now += 5) {
+        limiter.sample(++sequence, now, 0.3f, 1.0f);
+        limiter.tick(now, 1.0f);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.95f, limiter.speedScale());
+    for (; now < 20000; now += 5) {
+        limiter.sample(++sequence, now, 0.3f, 1.0f);
+        limiter.tick(now, 1.0f);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
+}
+
+void test_raising_the_ceiling_recovers_at_the_quick_rate() {
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    for (int i = 0; i < 3; ++i, now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
+    for (; now < 5000; now += 5) {
+        limiter.sample(++sequence, now, 0.3f, 1.0f);
+        limiter.tick(now, 1.0f);
+    }
+    TEST_ASSERT_TRUE(limiter.speedScale() < 0.93f);
+    // The user raises the limit: the remembered speed no longer applies.
+    for (; now < 6500; now += 5) {
+        limiter.sample(++sequence, now, 0.3f, 1.5f);
+        limiter.tick(now, 1.5f);
     }
     TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
 }
@@ -246,6 +279,7 @@ int main() {
     RUN_TEST(test_braking_current_does_not_yield_again_at_once);
     RUN_TEST(test_a_ceiling_that_is_never_met_stops_the_machine);
     RUN_TEST(test_speed_recovers_after_clean_strokes);
+    RUN_TEST(test_raising_the_ceiling_recovers_at_the_quick_rate);
     RUN_TEST(test_no_readings_with_a_ceiling_set_stops_the_machine);
     RUN_TEST(test_switching_the_ceiling_off_restores_full_speed);
     RUN_TEST(test_brake_stops_within_the_distance_but_never_gentler_than_the_stroke);
