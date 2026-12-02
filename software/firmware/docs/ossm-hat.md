@@ -442,8 +442,9 @@ takes a reading every 5 ms (a timer callback; no task of its own) and enforces
 the ceiling in two ways
 (`lib/OSSMLogic/src/force_limit_logic.h`):
 
-- **Yield.** Three consecutive readings above the ceiling end the stroke that
-  is running. The mode brakes within 40 ms without losing steps (a millimetre
+- **Yield.** Three consecutive readings more than 15 % above the ceiling end
+  the stroke that is running (readings only just above it trim the speed by
+  5 % and let the stroke finish). The mode brakes within 40 ms without losing steps (a millimetre
   or two at warm-up speeds; no harder than a pattern's own turn-around at high
   speed) and carries on with its next stroke, which moves the other way.
   Simple Penetration and Stroke Engine turn around; a streamed position stops

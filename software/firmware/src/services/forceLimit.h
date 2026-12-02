@@ -39,6 +39,7 @@ struct Status {
     float amps = 0;          // last reading
     float speedScale = 1;
     uint32_t yields = 0;
+    uint32_t trims = 0;      // speed trims that let the stroke finish
     bool stale = false;
 };
 Status status();

@@ -56,6 +56,25 @@ void test_three_readings_over_the_ceiling_yield_and_ease_off() {
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.88f, limiter.speedScale());
 }
 
+void test_a_reading_just_over_the_ceiling_trims_speed_and_lets_the_stroke_finish() {
+    Limiter limiter;
+    bool yielded = false;
+    for (uint32_t i = 1; i <= 3; ++i) yielded |= limiter.sample(i, i * 5, 1.1f, 1.0f);
+    TEST_ASSERT_FALSE(yielded);
+    TEST_ASSERT_EQUAL_UINT32(0, limiter.trips());
+    TEST_ASSERT_EQUAL_UINT32(1, limiter.trims());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.95f, limiter.speedScale());
+    // It keeps trimming while the reading stays there, one step per 0.4 s.
+    uint32_t sequence = 3;
+    for (uint32_t now = 20; now < 1300; now += 5) yielded |= limiter.sample(++sequence, now, 1.1f, 1.0f);
+    TEST_ASSERT_FALSE(yielded);
+    TEST_ASSERT_EQUAL_UINT32(4, limiter.trims());
+    // Past the margin the stroke ends.
+    Limiter over;
+    for (uint32_t i = 1; i <= 3; ++i) yielded = over.sample(i, i * 5, 1.16f, 1.0f);
+    TEST_ASSERT_TRUE(yielded);
+}
+
 void test_a_reading_far_over_the_ceiling_eases_more_but_not_without_limit() {
     Limiter twice;
     for (uint32_t i = 1; i <= 3; ++i) twice.sample(i, i * 5, 2.0f, 1.0f);
@@ -275,6 +294,7 @@ int main() {
     RUN_TEST(test_ceiling_scales_between_the_two_currents);
     RUN_TEST(test_brief_spike_does_not_yield);
     RUN_TEST(test_three_readings_over_the_ceiling_yield_and_ease_off);
+    RUN_TEST(test_a_reading_just_over_the_ceiling_trims_speed_and_lets_the_stroke_finish);
     RUN_TEST(test_a_reading_far_over_the_ceiling_eases_more_but_not_without_limit);
     RUN_TEST(test_the_same_reading_is_counted_once);
     RUN_TEST(test_braking_current_does_not_yield_again_at_once);

@@ -139,6 +139,7 @@ Status status() {
     out.speedScale = speedScale();
     portENTER_CRITICAL(&mux);
     out.yields = limiter.trips();
+    out.trims = limiter.trims();
     out.stale = limiter.stale();
     portEXIT_CRITICAL(&mux);
     return out;

@@ -16,9 +16,10 @@
 // drive offers. The firmware never writes a torque limit to the drive, so the
 // ceiling is enforced here from those readings:
 //
-//  1. Yield. A few consecutive readings above the ceiling end the stroke that
-//     is running: the mode brakes and carries on with its next stroke, which
-//     moves the other way.
+//  1. Yield. A few consecutive readings well above the ceiling end the stroke
+//     that is running: the mode brakes and carries on with its next stroke,
+//     which moves the other way. Readings only just above it trim the speed
+//     and let the stroke finish.
 //  2. Ease off. Every yield also lowers a speed scale that all modes apply to
 //     the requested speed, so a pattern too fast for the ceiling slows down
 //     until its own acceleration fits under it. The scale recovers once
@@ -114,6 +115,12 @@ struct Tuning {
     float easeMost = 0.6f;
     float easeLeast = 0.9f;
     float easeStep = 0.02f;
+    // A reading only just over the ceiling (up to this ratio) trims the speed
+    // by trimFactor and lets the stroke finish. Stroke-to-stroke scatter in
+    // the reading is about a tenth, so without this a pattern running at the
+    // ceiling would have a stroke cut short every few seconds.
+    float yieldRatio = 1.15f;
+    float trimFactor = 0.95f;
     // Recovery starts after this long without a yield.
     uint32_t recoverAfterMs = 2000;
     float recoverPerSecond = 0.10f;
@@ -169,9 +176,14 @@ class Limiter {
         over_ = 0;
         tripped_ = true;
         lastTripAtMs_ = lastRecoverAtMs_ = nowMs;
-        ++trips_;
         hold_ = scale_ * tuning_.holdRatio;
         near_ = scale_ * tuning_.nearRatio;
+        if (amps <= ceiling * tuning_.yieldRatio) {
+            ++trims_;
+            scale_ *= tuning_.trimFactor;
+            return false;
+        }
+        ++trips_;
         float factor = std::sqrt(ceiling / amps);
         if (factor < tuning_.easeMost) factor = tuning_.easeMost;
         if (factor > tuning_.easeLeast) factor = tuning_.easeLeast;
@@ -205,7 +217,9 @@ class Limiter {
     // Multiply the requested speed by this.
     float speedScale() const { return stale_ ? 0.0f : scale_; }
     bool stale() const { return stale_; }
+    // Yields, and the smaller trims that let the stroke finish.
     uint32_t trips() const { return trips_; }
+    uint32_t trims() const { return trims_; }
 
   private:
     // A raised ceiling makes the remembered speed out of date.
@@ -228,6 +242,7 @@ class Limiter {
     uint32_t lastTripAtMs_ = 0;
     uint32_t lastRecoverAtMs_ = 0;
     uint32_t trips_ = 0;
+    uint32_t trims_ = 0;
 };
 
 }  // namespace force_limit
