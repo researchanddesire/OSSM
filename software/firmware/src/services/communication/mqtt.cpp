@@ -7,6 +7,7 @@
 #include "FirmwareProvenance.h"
 #include "constants/Version.h"
 #include "ossm/streaming/drawn_pattern.h"
+#include "services/feedbackTiming.h"
 #include "services/ossmHealth.h"
 
 // Define the global variables here
@@ -47,6 +48,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
     ESP_LOGD("MQTT", "Connected to MQTT broker");
     mqttConnected = true;
+    feedbackTimingMilestone(feedback_timing::Milestone::MqttConnected);
     ossmHealthMqttConnected(MQTT_SERVER);
     const auto token = firmware::provenance::currentToken();
     JsonDocument document;
@@ -115,6 +117,7 @@ void initMQTT() {
     mqttClient = esp_mqtt_client_init(&mqtt_cfg);
     ESP_LOGD("MQTT", "Starting MQTT client");
     esp_mqtt_client_start(mqttClient);
+    feedbackTimingMilestone(feedback_timing::Milestone::MqttStarted);
     ESP_LOGD("MQTT", "MQTT client started");
     esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_CONNECTED,
                                    event_connected_handler, nullptr);

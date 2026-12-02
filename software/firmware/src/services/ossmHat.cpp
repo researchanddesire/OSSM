@@ -12,12 +12,14 @@
 #include <soc/uart_struct.h>
 
 #include "constants/Pins.h"
+#include "feedbackTiming.h"
 #include "tasks.h"
 #include "ossmHatMode.h"
 #include "ossmHatProtocol.hpp"
 #include "ossmHatPositionProtocol.hpp"
 #include "ossmHatTxAudit.hpp"
 #include "ossmHatEmergencyInternal.h"
+#include "uart_drain.h"
 #include "ossmHatEmergencyLogic.hpp"
 #include "shared_bus_logic.h"
 #include "motor_supply.h"
@@ -344,6 +346,9 @@ bool startUart(uint32_t baud) {
 }
 
 void reader(void *) {
+    using feedback_timing::ReaderPoint;
+    using feedback_timing::Stage;
+    feedbackTimingReaderStarted();
     // Install both raw IRQs on this pinned core, with UART1 clean before the
     // ordinary UART2 driver is initialized. No UART1 default pins are attached.
     ossm_hat_emergency::installHardware();
@@ -404,6 +409,7 @@ void reader(void *) {
     uint32_t procedureAt = 0, backupRequestAt = 0, backupPollAt = 0;
     uint8_t echoWindow[8] = {};
     size_t echoUsed = 0;
+    uint32_t publishedSequence = 0;
 
     auto publishDecoder = [&]() {
         const uint32_t at = millis();
@@ -419,6 +425,10 @@ void reader(void *) {
             publishedDriveConfig = driveConfig;
         }
         portEXIT_CRITICAL(&stateMux);
+        if (decoder.sample().sequence != publishedSequence) {
+            publishedSequence = decoder.sample().sequence;
+            if (publishedSequence != 0) feedbackTimingMark(Stage::Published, at);
+        }
         rxBytesSinceSample.store(bytesSinceSample, std::memory_order_relaxed);
         rxCrcSinceSample.store(decoder.crcErrors() - crcAtSample, std::memory_order_relaxed);
         rxPublishAt.store(at, std::memory_order_relaxed);
@@ -560,8 +570,16 @@ void reader(void *) {
     };
 
     for (;;) {
-        rxPollAt.store(millis(), std::memory_order_relaxed);
-        if (emergencyService()) { vTaskDelay(pdMS_TO_TICKS(1)); continue; }
+        const uint32_t loopAt = millis();
+        feedbackTimingMark(Stage::ReaderLoop, loopAt);
+        rxPollAt.store(loopAt, std::memory_order_relaxed);
+        feedbackTimingPoint(ReaderPoint::Emergency);
+        if (emergencyService()) {
+            feedbackTimingPoint(ReaderPoint::Sleeping);
+            vTaskDelay(pdMS_TO_TICKS(1));
+            continue;
+        }
+        feedbackTimingPoint(ReaderPoint::StopService);
         uint32_t now = millis();
         portENTER_CRITICAL(&stateMux);
         const OssmHatStopStatus stopRequest = publishedStop;
@@ -620,33 +638,65 @@ void reader(void *) {
             lastByteAt = millis();
         }
 
+        feedbackTimingPoint(ReaderPoint::Reading);
         // A truncated/noisy frame cannot poison the next transaction forever.
         // The AIM's normal request/reply turnaround is far below 20 ms.
         if (static_cast<uint32_t>(now - lastByteAt) > 20 &&
             !awaiting && Serial2.available()) {
             decoder.reset();
         }
-        // Serial2.read(buffer, n) is nonblocking. After detecting an external
-        // master, drain buffered input in bursts on the core that feeds STEP.
+        // Whole chunks, never one byte per call: with the driver's ring full,
+        // each read call can wait a tick (see uart_drain.h). One bounded pass.
         // Each byte still reaches the same parser and interlocks in order.
-        uint8_t bytes[32];
-        size_t next = 0, count = 0;
-        while (uartReady) {
-            if (next == count) {
-                if (!Serial2.available()) break;
-                count = Serial2.read(bytes, status.passive ? sizeof(bytes) : 1);
-                if (count == 0) break;
-                next = 0;
-            }
-            const uint8_t byte = bytes[next++];
+        uint8_t received[uart_drain::kChunkBytes];
+        auto consume = [&](const uint8_t *chunk, size_t count) {
             now = millis();
             lastByteAt = now;
-            const bool lateOwn = latePositionReply.push(byte, now);
-            const uint8_t events = decoder.push(byte, now);
-            ++bytesSinceSample;
-            if (events & ossm_hat::Decoder::Telemetry) {
-                bytesSinceSample = 0;
-                crcAtSample = decoder.crcErrors();
+            for (size_t i = 0; i < count; ++i) {
+                const uint8_t byte = chunk[i];
+                const bool lateOwn = latePositionReply.push(byte, now);
+                const uint8_t events = decoder.push(byte, now);
+                ++bytesSinceSample;
+                if (events & ossm_hat::Decoder::Telemetry) {
+                    bytesSinceSample = 0;
+                    crcAtSample = decoder.crcErrors();
+                }
+                if (events & ossm_hat::Decoder::ExternalRequest)
+                    feedbackTimingMark(Stage::RequestSeen, now);
+                if ((events & ossm_hat::Decoder::ExternalRequest) && !lateOwn) {
+                    if (!status.passive) {
+                        ESP_LOGI(tag, "External RS485 master detected; receive only until reboot");
+                    }
+                    status.passive = true;
+                    lockedBaud = true;
+                    lastFrameAt = now;
+                    portENTER_CRITICAL(&stateMux);
+                    const auto motion = positionQueue.status();
+                    const bool hadPositionOwner = motion.requested && !motion.faulted;
+                    if (hadPositionOwner) positionQueue.cancel(OssmHatPositionFault::SharedBus);
+                    portEXIT_CRITICAL(&stateMux);
+                    if (hadPositionOwner) requestOssmHatEmergencyStop();
+                }
+                if (events & ossm_hat::Decoder::Telemetry) {
+                    feedbackTimingMark(Stage::FrameAccepted, now);
+                    if (!status.detected) {
+                        // Polled discovery reads registers 0..25, so the reply
+                        // that detects the HAT also carries the control mode.
+                        status.stepDirDrive = !status.passive &&
+                            (events & ossm_hat::Decoder::Controls) &&
+                            decoder.controls().modbusEnable == 0;
+                        ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)%s",
+                                 static_cast<unsigned long>(status.baudRate),
+                                 status.passive ? "passive" : "polled",
+                                 status.stepDirDrive ? "; drive in STEP/DIR control" : "");
+                    }
+                    status.detected = true;
+                    status.discoveryComplete = true;
+                    lockedBaud = true;
+                    lastFrameAt = now;
+                    awaiting = false;
+                    sampleRate.accepted(now);
+                }
             }
             // At most once per millisecond, including inside a long drain.
             if (now != lastRxStamp) {
@@ -655,41 +705,17 @@ void reader(void *) {
                 rxBytesSinceSample.store(bytesSinceSample, std::memory_order_relaxed);
                 rxCrcSinceSample.store(decoder.crcErrors() - crcAtSample, std::memory_order_relaxed);
             }
-            if ((events & ossm_hat::Decoder::ExternalRequest) && !lateOwn) {
-                if (!status.passive) {
-                    ESP_LOGI(tag, "External RS485 master detected; receive only until reboot");
-                }
-                status.passive = true;
-                lockedBaud = true;
-                lastFrameAt = now;
-                portENTER_CRITICAL(&stateMux);
-                const auto motion = positionQueue.status();
-                const bool hadPositionOwner = motion.requested && !motion.faulted;
-                if (hadPositionOwner) positionQueue.cancel(OssmHatPositionFault::SharedBus);
-                portEXIT_CRITICAL(&stateMux);
-                if (hadPositionOwner) requestOssmHatEmergencyStop();
-            }
-            if (events & ossm_hat::Decoder::Telemetry) {
-                if (!status.detected) {
-                    // Polled discovery reads registers 0..25, so the reply
-                    // that detects the HAT also carries the control mode.
-                    status.stepDirDrive = !status.passive &&
-                        (events & ossm_hat::Decoder::Controls) &&
-                        decoder.controls().modbusEnable == 0;
-                    ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)%s",
-                             static_cast<unsigned long>(status.baudRate),
-                             status.passive ? "passive" : "polled",
-                             status.stepDirDrive ? "; drive in STEP/DIR control" : "");
-                }
-                status.detected = true;
-                status.discoveryComplete = true;
-                lockedBaud = true;
-                lastFrameAt = now;
-                awaiting = false;
-                sampleRate.accepted(now);
-            }
+        };
+        const size_t drained = !uartReady ? 0 : uart_drain::pass(
+            [] { return Serial2.available(); },
+            [](uint8_t *buffer, size_t capacity) { return Serial2.read(buffer, capacity); },
+            consume, received);
+        if (drained != 0) {
+            feedbackTimingMark(Stage::UartBytes, lastByteAt);
+            feedbackTimingDrained(drained);
         }
 
+        feedbackTimingPoint(ReaderPoint::Reconnecting);
         now = millis();
         // A boot stop can fail before power/link is restored. Only the safe
         // output-off/readback sequence may reassert automatically, at most
@@ -732,6 +758,7 @@ void reader(void *) {
             }
         }
 
+        feedbackTimingPoint(ReaderPoint::Polling);
         now = millis();
         // Full physical telemetry has priority over every ordinary position
         // transaction. Setup/enable are split into individual operations so
@@ -806,9 +833,13 @@ void reader(void *) {
             lastPollAt = now;
             ownerWrite(request, length);
             Serial2.flush();
+            // As bus master the request is this reader's own.
+            feedbackTimingMark(Stage::RequestSeen, millis());
         }
 
+        feedbackTimingPoint(ReaderPoint::Publishing);
         publishDecoder();
+        feedbackTimingPoint(ReaderPoint::Sleeping);
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
