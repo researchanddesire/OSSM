@@ -66,6 +66,12 @@ void announce() {
     }
 }
 
+[[gnu::noinline]] void appendHatPresence(JsonDocument &doc) {
+    const auto report = getOssmHatPresence();
+    doc["installed"] = ossm_hat_presence::installedName(report.presence);
+    if (const char *bus = ossm_hat_presence::busName(report.bus)) doc["busMode"] = bus;
+}
+
 [[gnu::noinline]] void appendHatSafety(JsonDocument &doc) {
     const auto safety = getMotorSafetyStatus();
     doc["guardReady"] = safety.ready;
@@ -87,6 +93,7 @@ void announce() {
 
 [[gnu::noinline]] void announceHat() {
     JsonDocument doc;
+    appendHatPresence(doc);
     appendHatTelemetry(doc);
     appendHatSafety(doc);
     writeHatFrame(doc);
@@ -254,6 +261,21 @@ void announcePatternFeel(uint32_t sequence) {
                   static_cast<unsigned long>(work.submitOver2ms), static_cast<unsigned long>(work.rawStartSequence));
 }
 
+// One readable line whenever the board finishes looking for a HAT, or later
+// finds one, so the boot log (and the web flasher's Logs & Console) says
+// whether a HAT is installed without sending a command.
+[[gnu::noinline]] void announceHatPresenceChange(ossm_hat_presence::Presence &announced) {
+    using ossm_hat_presence::Presence;
+    // Detection is latched and off is fixed for the boot: nothing left to say.
+    if (announced == Presence::Installed || announced == Presence::Off) return;
+    const auto report = getOssmHatPresence();
+    if (report.presence == announced) return;
+    announced = report.presence;
+    char line[128];
+    const size_t size = ossm_hat_presence::formatLine(line, sizeof(line), report);
+    if (size) Serial.write(reinterpret_cast<const uint8_t *>(line), size);
+}
+
 // `hat off` / `hat auto`: stored for the next boot, answered with one line.
 void setHatMode(ossm_hat_mode::Mode mode) {
     const char* error = nullptr;
@@ -274,6 +296,7 @@ void console(void*) {
     uint32_t lastAnnouncement = millis();
     serialIdentity::CommandBuffer parser;
     ossm_hat_mode::Mode hatMode = ossm_hat_mode::Mode::Auto;
+    auto hatPresence = ossm_hat_presence::Presence::Checking;
     for (;;) {
         // Bound serial flood work so application tasks still get scheduled.
         for (int count = 0; count < 128 && Serial.available(); ++count) {
@@ -322,6 +345,7 @@ void console(void*) {
         if (const auto poll = developmentPoll.load()) poll();
 #endif
         ossmHealthHeartbeat();
+        announceHatPresenceChange(hatPresence);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
