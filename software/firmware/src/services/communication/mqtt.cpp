@@ -6,6 +6,7 @@
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
 #include "constants/Version.h"
+#include "ossm/pages/pairing.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "services/ossmHealth.h"
 
@@ -78,6 +79,24 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 // homing and OTA end playback before they stop MQTT.
 void event_before_connect_handler(void* handler_args, esp_event_base_t base,
                                   int32_t event_id, void* event_data) {
+    // The first connection after boot waits for the first pairing-status
+    // round. Both start within a second of each other once homing is over,
+    // and internal RAM cannot hold the round's 15 KB worker stack and a TLS
+    // handshake together. Whichever came first decided the outcome: with the
+    // round first MQTT failed to allocate and retried 17 s later; with MQTT
+    // first its session split the largest free block and no later round
+    // could ever start its worker (both seen on the Test Rig, 2026-12-02).
+    // Round first, then MQTT, leaves room for both. Capped, so MQTT still
+    // comes up when a round cannot run.
+    static bool firstConnection = true;
+    if (firstConnection) {
+        firstConnection = false;
+        const uint32_t start = millis();
+        while (!pages::pairingStatusFirstRoundSettled() && millis() - start < 20000)
+            vTaskDelay(pdMS_TO_TICKS(100));
+        // The worker's stack is returned by the idle task after it exits.
+        vTaskDelay(pdMS_TO_TICKS(300));
+    }
     if (!streaming::drawnPatternBusy()) return;
     ESP_LOGW("MQTT", "Reconnect deferred while a drawn pattern plays");
     while (streaming::drawnPatternBusy()) vTaskDelay(pdMS_TO_TICKS(250));
@@ -113,13 +132,15 @@ void initMQTT() {
     // Initialize and start new client with updated credentials
     ESP_LOGD("MQTT", "Initializing MQTT client");
     mqttClient = esp_mqtt_client_init(&mqtt_cfg);
-    ESP_LOGD("MQTT", "Starting MQTT client");
-    esp_mqtt_client_start(mqttClient);
-    ESP_LOGD("MQTT", "MQTT client started");
+    // Registered before the client starts: its task raises BEFORE_CONNECT
+    // for the first connection as soon as it runs.
     esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_CONNECTED,
                                    event_connected_handler, nullptr);
     esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_DISCONNECTED,
                                    event_disconnected_handler, nullptr);
     esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
+    ESP_LOGD("MQTT", "Starting MQTT client");
+    esp_mqtt_client_start(mqttClient);
+    ESP_LOGD("MQTT", "MQTT client started");
 }
