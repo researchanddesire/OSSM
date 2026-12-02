@@ -11,6 +11,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "services/communication/mqtt.h"
+#include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
 #include "services/tasks.h"
@@ -65,6 +66,7 @@ static void startStrokeEngineTask(void *pvParameters) {
         stepperTranslateFrame(StepperFrame::StrokeEngine);
     }
 
+    Stroker.setStrokeYield(forceLimit::takeYield);
     Stroker.begin(&strokingMachine, &servoMotor, stepper);
     Stroker.thisIsHome(5.0f, atHome);
 

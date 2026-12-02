@@ -5,7 +5,7 @@
 
 namespace ui {
 
-enum class PlayControl { STROKE, DEPTH, SENSATION, BUFFER };
+enum class PlayControl { STROKE, DEPTH, SENSATION, BUFFER, FORCE };
 
 struct PlayControlsData {
     float speed;
@@ -25,6 +25,9 @@ struct PlayControlsData {
     const char* strokeLabel;
     const char* distanceStr;
     const char* timeStr;
+    // Force Limit (OSSM HAT): a fourth Stroke Engine bar, 100 = off.
+    bool showForce = false;
+    float force = 100;
 };
 
 struct MenuData {

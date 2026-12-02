@@ -11,6 +11,7 @@
 #include "ossm/streaming/saved_pattern.h"
 #include "services/display.h"
 #include "services/encoder.h"
+#include "services/forceLimit.h"
 #include "services/radHil.h"
 #include "services/tasks.h"
 #include "ui.h"
@@ -45,8 +46,14 @@ void drawMenuTask(void *context) {
     char labels[streaming::patternSlotCount][streaming::maxPatternNameBytes + 5]{};
     const char *rows[streaming::patternSlotCount + 1]{};
     int slotForRow[streaming::patternSlotCount + 1]{};
-    int row = menuState.currentOption;
-    int count = Menu::NUM_OPTIONS;
+    // Main menu rows: Warm Up Mode appears once an OSSM HAT answers.
+    Menu options[Menu::NUM_OPTIONS]{};
+    const char *optionRows[Menu::NUM_OPTIONS]{};
+    bool warmUp = !chooser && forceLimit::available();
+    int count = visibleMenuOptions(warmUp, options);
+    for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
+    int row = menuRowOf(menuState.currentOption, options, count);
+    if (!chooser) menuState.currentOption = options[row];
     if (chooser) {
         const auto catalog = streaming::getPatternCatalog();
         count = 0;
@@ -84,6 +91,18 @@ void drawMenuTask(void *context) {
         if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
         firstPass = false;
         const auto click = encoderClick.snapshot();
+        if (!chooser && warmUp != forceLimit::available() && encoderClick.unchangedAndIdle(click)) {
+            // The HAT answered (or stopped answering) while the menu is open.
+            const Menu selected = options[row];
+            warmUp = !warmUp;
+            count = visibleMenuOptions(warmUp, options);
+            for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
+            row = menuRowOf(selected, options, count);
+            menuState.currentOption = options[row];
+            encoder.setBoundaries(0, clicksPerRow * count - 1, true);
+            encoder.setEncoderValue(row * clicksPerRow);
+            redraw = true;
+        }
         const auto currentWifi = WiFiClass::status();
         redraw |= wifi != currentWifi;
         wifi = currentWifi;
@@ -97,7 +116,7 @@ void drawMenuTask(void *context) {
                 encoderClick.unchangedAndIdle(click) && ownsMenu(chooser, task)) {
                 row = candidate;
                 redraw = true;
-                if (!chooser) menuState.currentOption = static_cast<Menu>(row);
+                if (!chooser) menuState.currentOption = options[row];
                 writeFailed = false;
             }
         }
@@ -106,7 +125,7 @@ void drawMenuTask(void *context) {
         if (redraw && xSemaphoreTake(displayMutex, 100) == pdTRUE) {
             if (ownsMenu(chooser, task)) {
                 if (chooser) highlightedSlot = slotForRow[row];
-                const char *const *items = chooser ? rows : menuStrings;
+                const char *const *items = chooser ? rows : optionRows;
                 const char *retry[] = {"Save failed - retry"};
                 showedFailure = failed;
                 ui::MenuData data{failed ? retry : items, failed ? 1 : count, failed ? 0 : row};

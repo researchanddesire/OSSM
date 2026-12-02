@@ -87,6 +87,8 @@ struct OSSMStateMachine {
             "menu.idle"_s + event<streaming::SavePattern> / [](const streaming::SavePattern &request) { streaming::storePatternInMenu(request); },
             "menu.idle"_s + buttonPress[(isOption(Menu::SimplePenetration))] = "simplePenetration"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::StrokeEngine))] = "strokeEngine"_s,
+            // Warm Up Mode is Stroke Engine with a force ceiling: same states.
+            "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,

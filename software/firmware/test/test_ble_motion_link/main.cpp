@@ -16,12 +16,15 @@ void test_motion_commands() {
     const char *motion[] = {"go:strokeEngine", "go:simplePenetration",
                             "go:streaming",    "set:speed:10",
                             "set:pattern:2",   "set:stroke:0",
-                            "stream:50:100"};
+                            "stream:50:100",   "go:warmUp"};
     for (const char *command : motion) {
         TEST_ASSERT_TRUE_MESSAGE(isMotionCommand(command), command);
     }
+    // The force limit only caps motion: setting it takes no ownership, so
+    // it never brakes a drawn pattern another link is playing.
     const char *notMotion[] = {"go:menu",  "go:restart", "go:update",
-                               "go:pairing", "set:wifi:a|b", "", "garbage"};
+                               "go:pairing", "set:wifi:a|b", "", "garbage",
+                               "set:force:30", "set:force:100"};
     for (const char *command : notMotion) {
         TEST_ASSERT_FALSE_MESSAGE(isMotionCommand(command), command);
     }

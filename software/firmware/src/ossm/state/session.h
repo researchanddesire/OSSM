@@ -13,6 +13,8 @@ struct SessionState {
     int strokeCount = 0;
     double distanceMeters = 0;
     PlayControls playControl = PlayControls::STROKE;
+    // Stroke Engine was entered as Warm Up Mode. Cleared in the menu.
+    bool warmUp = false;
 };
 
 extern SessionState session;

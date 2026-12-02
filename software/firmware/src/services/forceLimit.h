@@ -1,0 +1,40 @@
+#pragma once
+
+#include <cstdint>
+
+// Force Limit ("Warm Up Mode") for machines with an OSSM HAT. The setting is
+// settings.force (0-100 %, 100 = off). See lib/OSSMLogic/src/force_limit_logic.h
+// for how the ceiling is enforced and what it can and cannot promise.
+namespace forceLimit {
+
+// An OSSM HAT answered, so the motor's force can be read. Without one the
+// setting does nothing and Warm Up Mode is not offered. The first true
+// answer starts the watcher task.
+bool available();
+
+// Multiply the requested speed by this (1 when off or unavailable).
+float speedScale();
+
+// True once after the ceiling was passed: the mode that owns the motor ends
+// its running stroke (see endStroke) and carries on with the next one.
+bool takeYield();
+
+// Brake the move that is running within about 2 mm. Blocks until stopped
+// (at most 400 ms). Call from the task that commands the motor.
+void endStroke(uint64_t owner, bool (*validator)(uint64_t));
+
+// A new play session: forget earlier yields and the eased speed.
+void restart();
+
+struct Status {
+    bool available = false;
+    int percent = 100;
+    float ceilingAmps = 0;   // 0 when off
+    float amps = 0;          // last reading
+    float speedScale = 1;
+    uint32_t yields = 0;
+    bool stale = false;
+};
+Status status();
+
+}  // namespace forceLimit

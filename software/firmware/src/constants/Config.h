@@ -83,6 +83,12 @@ namespace Config {
             32768.0 / Driver::motorStepPerRevolution;
         // Servo current while pushing a hard stop during homing.
         constexpr float homingCurrentAmps = 1.2f;
+        // Force Limit: the servo current ceiling at a 0 % and a 100 % setting
+        // (100 % itself switches the ceiling off). Current is proportional to
+        // the force the motor makes; the low end sits just above what a bare
+        // carriage needs to move at all.
+        constexpr float forceLimitMinimumAmps = 0.5f;
+        constexpr float forceLimitMaximumAmps = 4.0f;
     }
 
     /**

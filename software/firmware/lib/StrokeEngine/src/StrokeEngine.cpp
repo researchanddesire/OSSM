@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include "force_limit_logic.h"
 #include "pattern.h"
 
 #ifdef DEBUG_TALKATIVE
@@ -814,6 +815,21 @@ void StrokeEngine::_stroking() {
         // Take mutex to ensure no interference / race condition with
         // communication threat on other core
         if (xSemaphoreTake(_patternMutex, 0) == pdTRUE) {
+            if (_strokeYield != nullptr && _strokeYield() && _servo->isRunning()) {
+                // End this stroke here: stop within about 2 mm, without
+                // losing steps. The stopped motor then takes the next stroke
+                // below, which moves the other way.
+                const TickType_t start = xTaskGetTickCount();
+                force_limit::endStroke(*_servo,
+                    static_cast<uint32_t>(2 * _motor->stepsPerMillimeter),
+                    static_cast<uint32_t>(_maxStepAcceleration), owner.revision, owner.validator, [&] {
+                        vTaskDelay(1);
+                        return _ownerCurrent(owner) &&
+                               xTaskGetTickCount() - start < pdMS_TO_TICKS(400);
+                    });
+                // A pending live update belonged to the stroke that just ended.
+                _applyUpdate = false;
+            }
             if (_applyUpdate == true) {
                 // Ask pattern for update on motion parameters
                 currentMotion = pattern->nextTarget(_index);

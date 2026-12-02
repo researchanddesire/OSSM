@@ -6,6 +6,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "services/display.h"
+#include "services/forceLimit.h"
 #include "services/encoder.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
@@ -58,6 +59,7 @@ static void drawPatternControlsTask(void *pvParameters) {
             speed = settings.speedBLE.value_or(100);
         }
 
+        speed *= forceLimit::speedScale();
         if (speed != settings.speed) {
             shouldUpdateDisplay = true;
             settings.speed = speed;

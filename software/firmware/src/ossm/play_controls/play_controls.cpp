@@ -16,6 +16,8 @@
 #include "ossm/state/state.h"
 #include "services/display.h"
 #include "services/encoder.h"
+#include "services/forceLimit.h"
+#include "force_limit_logic.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -34,6 +36,7 @@ static ui::PlayControl toUiPlayControl(PlayControls pc) {
         case PlayControls::SENSATION: return ui::PlayControl::SENSATION;
         case PlayControls::DEPTH:     return ui::PlayControl::DEPTH;
         case PlayControls::BUFFER:    return ui::PlayControl::BUFFER;
+        case PlayControls::FORCE:     return ui::PlayControl::FORCE;
     }
     return ui::PlayControl::STROKE;
 }
@@ -44,6 +47,7 @@ static float &controlSetting(PlayControls pc) {
         case PlayControls::SENSATION: return settings.sensation;
         case PlayControls::DEPTH:     return settings.depth;
         case PlayControls::BUFFER:    return settings.buffer;
+        case PlayControls::FORCE:     return settings.force;
     }
     return settings.stroke;
 }
@@ -70,6 +74,14 @@ void setRemoteControl(PlayControls control, float value) {
     session.playControl = control;
     if (edit) setWindow(*edit, control, value);
     else controlSetting(control) = value;
+    ++remoteControlRevision;
+}
+
+void setRemoteForce(float value) {
+    // Unlike the other settings this never moves the knob onto Force: only
+    // Stroke Engine's screen can show it and click away from it again.
+    std::lock_guard<std::mutex> lock(remoteControlMutex);
+    settings.force = force_limit::clampPercent(value);
     ++remoteControlRevision;
 }
 
@@ -100,6 +112,9 @@ static void drawPlayControlsTask(void *pvParameters) {
     }
 
     SettingPercents next = {0, 0, 0, 0, 0};
+    // What the knob and BLE ask for, before the force ceiling eases it off.
+    float requestedSpeed = settings.speed;
+    char forceHeader[24];
     unsigned long displayLastUpdated = 0;
 
     bool isStrokeEngine = stateMachine->is("strokeEngine"_s) ||
@@ -124,7 +139,7 @@ static void drawPlayControlsTask(void *pvParameters) {
         next.speedKnob = readSpeedKnobPercent();
 #endif
         if (abs(next.speedKnob - settings.speedKnob) > 2 &&
-            next.speedKnob < settings.speed) {
+            next.speedKnob < requestedSpeed) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
@@ -136,6 +151,10 @@ static void drawPlayControlsTask(void *pvParameters) {
                 next.speed = settings.speedBLE.value();
             }
         }
+
+        requestedSpeed = next.speed;
+        // After passing the force ceiling every mode runs slower for a while.
+        next.speed *= forceLimit::speedScale();
 
         if (next.speed != settings.speed) {
             shouldUpdateDisplay = true;
@@ -193,8 +212,17 @@ static void drawPlayControlsTask(void *pvParameters) {
         displayLastUpdated = millis();
 
         if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+            const bool showForce = isStrokeEngine && forceLimit::available() &&
+                (session.warmUp || loopControl == PlayControls::FORCE ||
+                 force_limit::enabled(settings.force));
             const char *headerText;
-            if (isStrokeEngine) {
+            if (showForce && loopControl == PlayControls::FORCE) {
+                if (force_limit::enabled(settings.force))
+                    snprintf(forceHeader, sizeof(forceHeader), "Force limit: %d%%",
+                             force_limit::clampPercent(settings.force));
+                else snprintf(forceHeader, sizeof(forceHeader), "Force limit: off");
+                headerText = forceHeader;
+            } else if (isStrokeEngine) {
                 headerText =
                     ui::strings::strokeEngineNames[(int)settings.pattern];
             } else if (isStreaming) {
@@ -222,6 +250,8 @@ static void drawPlayControlsTask(void *pvParameters) {
             data.sensation = settings.sensation;
             data.depth = settings.depth;
             data.buffer = settings.buffer;
+            data.showForce = showForce;
+            data.force = settings.force;
             data.activeControl = toUiPlayControl(loopControl);
             data.strokeCount = session.strokeCount;
             data.distanceMeters = session.distanceMeters;

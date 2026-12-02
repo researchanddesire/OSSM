@@ -22,6 +22,8 @@ struct SettingPercents {
     StrokePatterns pattern;
     float speedKnob;
     std::optional<float> speedBLE = std::nullopt;
+    // Force Limit, 0-100 %; 100 is off. Needs an OSSM HAT (services/forceLimit.h).
+    float force = 100.0f;
 };
 
 #endif  // SOFTWARE_SETTINGPERCENTS_H

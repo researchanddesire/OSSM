@@ -17,6 +17,8 @@ void ossmDrawPatternControls();
 void ossmDrawPreflight();
 void ossmResetSettingsStrokeEngine();
 void ossmResetSettingsSimplePen();
+void ossmArmWarmUp();
+bool ossmHasForceLimit();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -56,6 +58,10 @@ namespace actions {
     constexpr auto backwardHomeDone = [](const HomingPassDone &event) { return event.pass == 2 && ossmHomingTicketCurrent(event.ticket); };
     constexpr auto setHomingError = [](const HomingFailed &event) { ossmSetHomingError(event); };
     constexpr auto currentHomeFailure = [](const HomingFailed &event) { return ossmHomingTicketCurrent(event.ticket); };
+
+    // Warm Up Mode: Stroke Engine entered with a force ceiling (OSSM HAT).
+    constexpr auto armWarmUp = []() { ossmArmWarmUp(); };
+    constexpr auto hasForceLimit = []() { return ossmHasForceLimit(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

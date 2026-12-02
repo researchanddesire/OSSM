@@ -9,8 +9,8 @@
 // std::regex allocates on every match, and a failed allocation aborts the
 // firmware when internal RAM runs low.
 //
-//   go:(simplePenetration|strokeEngine|streaming|menu|restart|update|pairing)
-//   set:(speed|stroke|depth|sensation|buffer|pattern):<digits>
+//   go:(simplePenetration|strokeEngine|streaming|warmUp|menu|restart|update|pairing)
+//   set:(speed|stroke|depth|sensation|buffer|pattern|force):<digits>
 //   set:wifi:<ssid without |>|<password>
 //   stream:<digits>:<digits>
 namespace ble_command {
@@ -33,9 +33,10 @@ inline bool isValidBleCommand(const std::string& command) {
     using namespace ble_command;
     static const char* const goTargets[] = {
         "simplePenetration", "strokeEngine", "streaming", "menu",
-        "restart",           "update",       "pairing"};
+        "restart",           "update",       "pairing",   "warmUp"};
     static const char* const settings[] = {"speed",     "stroke", "depth",
-                                           "sensation", "buffer", "pattern"};
+                                           "sensation", "buffer", "pattern",
+                                           "force"};
 
     if (startsWith(command, "go:")) {
         for (const char* target : goTargets) {

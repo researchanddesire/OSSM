@@ -21,6 +21,8 @@
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
 #include "services/encoder.h"
+#include "services/forceLimit.h"
+#include "force_limit_logic.h"
 #include "ossm/state/error.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
@@ -78,12 +80,22 @@ void ossmResetSettingsStrokeEngine() {
     settings.depth = 10;
     settings.sensation = 50;
     session.playControl = PlayControls::DEPTH;
+    // Warm Up Mode is Stroke Engine with a gentle force ceiling already set
+    // and the knob on it. Every other entry starts with the ceiling off.
+    session.warmUp = session.warmUp && forceLimit::available();
+    settings.force = session.warmUp ? force_limit::warmUpPercent : force_limit::offPercent;
+    if (session.warmUp) session.playControl = PlayControls::FORCE;
+    forceLimit::restart();
 
     // Prepare the encoder
     encoder.setBoundaries(0, 100, false);
     encoder.setAcceleration(10);
-    encoder.setEncoderValue(settings.depth);
+    encoder.setEncoderValue(session.warmUp ? settings.force : settings.depth);
 }
+
+void ossmArmWarmUp() { session.warmUp = true; }
+
+bool ossmHasForceLimit() { return forceLimit::available(); }
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
@@ -93,6 +105,8 @@ void ossmResetSettingsSimplePen() {
     settings.stroke = 0;
     settings.depth = 50;
     settings.sensation = 50;
+    settings.force = force_limit::offPercent;
+    forceLimit::restart();
     session.playControl = PlayControls::STROKE;
 
     // Prepare the encoder
@@ -115,6 +129,8 @@ void ossmResetSettingsStreaming() {
     settings.depth = 50;
     settings.sensation = 50;
     settings.buffer = 100;
+    settings.force = force_limit::offPercent;
+    forceLimit::restart();
     session.playControl = PlayControls::DEPTH;
 
     // Prepare the encoder
@@ -124,8 +140,15 @@ void ossmResetSettingsStreaming() {
 }
 
 void ossmIncrementControlStrokeEngine() {
-    session.playControl = static_cast<PlayControls>((session.playControl + 1) % 3);
+    // Force joins the cycle in Warm Up Mode, and whenever a ceiling is set.
+    const bool force = forceLimit::available() &&
+                       (session.warmUp || force_limit::enabled(settings.force));
+    session.playControl = static_cast<PlayControls>(
+        force_limit::nextStrokeEngineControl(session.playControl, force));
     switch (session.playControl) {
+        case PlayControls::FORCE:
+            encoder.setEncoderValue(settings.force);
+            break;
         case PlayControls::STROKE:
             encoder.setEncoderValue(settings.stroke);
             break;
@@ -154,6 +177,8 @@ void ossmIncrementControlStreaming() {
             break;
         case PlayControls::BUFFER:
             encoder.setEncoderValue(settings.buffer);
+            break;
+        default:
             break;
     }
 };
@@ -216,6 +241,7 @@ void ossmDrawPairingFailed() {
 
 void ossmClearRemoteMenuAction() {
     bleState.remoteMenuAction = false;
+    session.warmUp = false;
     // Back in the menu: the last network job's result is no longer current,
     // and the RADR must not read stale pairing/error fields for the next one.
     networkStatus.clearError();
