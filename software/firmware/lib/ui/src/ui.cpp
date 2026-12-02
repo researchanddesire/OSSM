@@ -384,7 +384,9 @@ namespace ui {
 
         if (!data.isStreaming && data.timeStr) {
             int sw = u8g2_GetUTF8Width(u8g2, data.timeStr);
-            u8g2_DrawUTF8(u8g2, 104 - sw, lh4, data.timeStr);
+            // The fourth bar starts five pixels further left.
+            const int right = (data.isStrokeEngine && data.showForce) ? 99 : 104;
+            u8g2_DrawUTF8(u8g2, right - sw, lh4, data.timeStr);
         }
     }
 
