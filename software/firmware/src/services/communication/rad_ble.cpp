@@ -32,6 +32,7 @@
 #include "services/motorFeedback.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatEmergency.h"
+#include "services/ossmHatMode.h"
 #include "services/serialStopDiagnostics.h"
 #include "services/motorSafety.h"
 
@@ -478,6 +479,12 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();
             document["detected"] = motor::hasHat();
+            // yes / no / checking / off, as the serial `hat` record reports it.
+            const auto presence = getOssmHatPresence();
+            document["installed"] = ossm_hat_presence::installedName(presence.presence);
+            if (const char *bus = ossm_hat_presence::busName(presence.bus))
+                document["busMode"] = bus;
+            document["mode"] = ossm_hat_mode::name(ossmHatBootMode());
             document["serialCapable"] = bool(OSSM_HAT_SERIAL_BACKEND);
 #if OSSM_HAT_SERIAL_BACKEND
             const auto hat = getOssmHatStatus();

@@ -49,6 +49,9 @@ bool initialized = false;
 // `hat off` keeps TX/RX/DE away from the expansion-pin users (BLE GPIO writes
 // could otherwise raise DE) while the transmitter stays off.
 bool reservedWhileOff = false;
+// Initialization returned without looking for a HAT (off, disabled build or
+// a conflicting display pinout). Written and read under stateMux.
+bool lookupSkipped = false;
 ossm_hat::PositionQueue positionQueue;
 OssmHatPositionValidator positionValidator = nullptr;
 ossm_hat::LatePositionReply latePositionReply;
@@ -815,7 +818,10 @@ void reader(void *) {
 void initOssmHat() {
     if (initialized) return;
 #ifdef OSSM_HAT_DISABLED
+    portENTER_CRITICAL(&stateMux);
     publishedStatus.discoveryComplete = true;
+    lookupSkipped = true;
+    portEXIT_CRITICAL(&stateMux);
     return;
 #endif
     if (ossmHatOff()) {
@@ -827,6 +833,7 @@ void initOssmHat() {
         reservedWhileOff = true;
         portENTER_CRITICAL(&stateMux);
         publishedStatus.discoveryComplete = true;
+        lookupSkipped = true;
         portEXIT_CRITICAL(&stateMux);
         ESP_LOGW(tag, "HAT off (serial setting): RS485 unused; send hat auto to restore");
         return;
@@ -836,6 +843,7 @@ void initOssmHat() {
         ESP_LOGW(tag, "HAT UART conflicts with this development display pinout");
         portENTER_CRITICAL(&stateMux);
         publishedStatus.discoveryComplete = true;
+        lookupSkipped = true;
         portEXIT_CRITICAL(&stateMux);
         return;
     }
@@ -857,6 +865,25 @@ bool ossmHatDetected() {
     const bool detected = publishedStatus.detected;
     portEXIT_CRITICAL(&stateMux);
     return detected;
+}
+
+ossm_hat_presence::Report getOssmHatPresence() {
+    using namespace ossm_hat_presence;
+    portENTER_CRITICAL(&stateMux);
+    const bool skipped = lookupSkipped;
+    const bool checked = publishedStatus.discoveryComplete;
+    const bool detected = publishedStatus.detected;
+    const bool passive = publishedStatus.passive;
+    const bool stepDir = publishedStatus.stepDirDrive;
+    const uint32_t baudRate = publishedStatus.baudRate;
+    portEXIT_CRITICAL(&stateMux);
+    Report report;
+    report.presence = classify(skipped || ossmHatOff(), checked, detected);
+    if (report.presence == Presence::Installed) {
+        report.bus = passive ? Bus::ReceiveOnly : stepDir ? Bus::StepDir : Bus::Serial;
+        report.baudRate = baudRate;
+    }
+    return report;
 }
 
 OssmHatBusMode getOssmHatBusMode() {
