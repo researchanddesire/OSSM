@@ -16,6 +16,12 @@ are ignored and replies are rate-limited to four per second. There is one input
 reader for identity and the existing development-only screen commands. Identity
 does not wait for a host, change saved settings or control actuators.
 
+The read-only `identitystack` command returns
+`RAD_ID_STACK <allocatedBytes> <minimumFreeBytes>`. The second value is the
+lowest free stack space observed for the serial console task since it started.
+Read it after HAT polling or development screen capture to check the headroom
+those operations left.
+
 Lab reads identity after its existing ROM hardware inspection, verifies the MAC
 and measured flash against that inspection, and labels the board with the
 reported model/version. Old firmware without this protocol remains usable.
@@ -26,3 +32,60 @@ changing VID/PID or the serial number. Espressif's hardware USB Serial/JTAG name
 is fixed; CP210x UART bridge strings belong to the separate bridge and require
 host-side vendor configuration, not ESP firmware. Do not switch USB transports
 or rewrite identities merely to change a display name.
+
+## OSSM HAT presence
+
+Once the OSSM has looked for an RS-485 HAT, it prints one readable line on the
+same port, and prints it again if a HAT answers later:
+
+```text
+OSSM HAT: installed (19200 baud, drive in STEP/DIR control)
+OSSM HAT: not found (no HAT, or its motor is unpowered or unplugged)
+OSSM HAT: not checked (HAT off; send "hat auto" and restart to look for one)
+```
+
+The read-only `hat` command returns the `RAD_HAT` status record. Its
+`installed` field is `yes`, `no`, `checking` (the board is still looking) or
+`off` (the `hat off` setting below is in effect, so the board does not look).
+With a HAT installed, `busMode` says how it uses the bus: `serial` (the board
+drives the motor over RS-485), `stepdir` (the drive follows STEP/DIR and the
+HAT reads it) or `receive_only` (another master, such as the Test Rig's guard,
+owns the bus). Over BLE, the `motor.hat` reading carries the same `installed`
+and `busMode`, plus `mode` (`auto` or `off`).
+
+There is no presence pin: a HAT counts as installed once its motor answers, so
+a HAT whose motor is unpowered or unplugged reads as `no`. A board that found
+nothing keeps looking and reports `yes` once a HAT answers.
+
+In the web flasher, connect and open Logs & Console: Reset Device shows the
+line during boot, and typing `hat` into the console returns the record.
+
+## OSSM HAT setting
+
+The OSSM also accepts `hat off` and `hat auto` on the same port. The setting is
+stored on the device and applies from the next boot; `auto` is the default. The
+reply is one line, for example `RAD_HAT {"mode":"off","applies":"next_boot"}`.
+If the setting cannot be stored, the reply adds `"error"` (`motor_armed` while
+the onboard motor guard is armed, or `storage`) and `mode` is the unchanged
+stored value. The `hat` status record reports the `mode` in effect for this
+boot.
+
+With `off`, the OSSM boots as if no HAT were fitted: it never starts the HAT
+reader, holds the RS-485 transmitter off so it never sends on the bus, and homes
+on the board's own current sensor. The HAT pins stay reserved. `hat auto`
+restores HAT detection on the next boot. There is no BLE or app equivalent.
+
+## OSSM health record
+
+Every OSSM build, production included, prints `OSSM_HEALTH` followed by one JSON
+object per line, for release hardware validation. It carries no tokens, Wi-Fi
+passwords or MQTT credentials.
+
+- `boot`, once per boot: `boot_id` (random per boot), `uptime_ms`, `build_sha`,
+  `track`, `variant` (`4mb` for V1, `16mb` for V2), `device_id` (as in
+  `RAD_ID`), `image_sha256` (the running image), `reset_reason` and `hat_mode`.
+- `wifi_connected`, on every Wi-Fi connection, with the `ip` address.
+- `mqtt_connected`, on every MQTT connection, with the configured `broker`.
+- `heartbeat`, every 5 seconds: `main_menu` (at the idle main menu, with its
+  task still running), `menu_age_ms` (since the menu task last ran), `hat` (HAT
+  detected) and `homed`.

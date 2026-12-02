@@ -2,6 +2,7 @@
 #include "OneButton.h"
 #include "components/HeaderBar.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "ossm/Events.h"
 #include "ossm/menu/menu.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -17,6 +18,7 @@
 #include "services/led.h"
 #include "services/stepper.h"
 #include "services/ossmHat.h"
+#include "services/ossmHealth.h"
 #include "services/wm.h"
 #include "utils/firmware_md5.h"
 #include "utils/update.h"
@@ -57,7 +59,9 @@ void __attribute__((weak)) setup() {
     initBoard();
     radHilStart();
 
-    ESP_LOGD("MAIN", "Starting OSSM");
+    // Why the previous run ended (panic, task watchdog, brownout, ...), so an
+    // unexpected restart leaves a cause in the USB log. See esp_reset_reason_t.
+    ESP_LOGW("MAIN", "Starting OSSM; reset reason %d", static_cast<int>(esp_reset_reason()));
 
     // Display
     initDisplay();
@@ -81,6 +85,11 @@ void __attribute__((weak)) setup() {
     // outside IRAM, including the OSSM HAT readings homing stops on.
     cacheSketchMd5();
     streaming::loadSavedPattern();
+
+    // The production health boot record hashes the running image too, so it
+    // belongs here, before homing. It registers its Wi-Fi hook before the
+    // communication task below starts Wi-Fi.
+    ossmHealthBoot();
 
     // Initialize state machine after global state is set up
     initStateMachine();

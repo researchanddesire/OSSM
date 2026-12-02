@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "services/ossmHealth.h"
 
 #include <atomic>
 #include <cstdio>
@@ -75,8 +76,13 @@ void drawMenuTask(void *context) {
     uint32_t lastClick = encoderClick.snapshot();
     wl_status_t wifi = WL_IDLE_STATUS;
 
+    bool firstPass = true;
     while (ownsMenu(chooser, task)) {
         if (!chooser) radHilProgress(stateMachine->is("menu.idle"_s));
+        // Report this loop's own progress: a heartbeat from another task
+        // alone must not hide a frozen menu task.
+        if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
+        firstPass = false;
         const auto click = encoderClick.snapshot();
         const auto currentWifi = WiFiClass::status();
         redraw |= wifi != currentWifi;

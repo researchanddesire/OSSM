@@ -14,6 +14,7 @@
 #define OSSM_HAT_SERIAL_BACKEND 0
 #endif
 #include "ossmHatEmergency.h"
+#include "ossmHatPresence.h"
 
 // A single CRC-checked AIM read of 0x0E..0x17 (or a larger encompassing
 // block). Encoder counts are 32768/revolution; STEP/DIR gear is unrelated.
@@ -39,6 +40,10 @@ struct OssmHatStatus {
     bool detected = false;
     bool fresh = false;
     bool passive = false;
+    // Latched at detection: this board is the only RS-485 master and the
+    // drive reported STEP/DIR control (register 0 == 0). Motion then stays on
+    // STEP/DIR with this board's own polling as the feedback monitor.
+    bool stepDirDrive = false;
     bool discoveryComplete = false;
     uint32_t baudRate = 0;
     uint32_t ageMs = UINT32_MAX;
@@ -57,6 +62,9 @@ struct OssmHatStopStatus {
     bool complete = false;
     bool verified = false;
     bool passiveBlocked = false;
+    // Not sent: the drive was in STEP/DIR control, where it ignores the
+    // serial output-off. GPIO ENA is the stop for STEP/DIR motion.
+    bool stepDirControl = false;
     uint16_t modbusEnable = UINT16_MAX;
     uint16_t driveOutputEnable = UINT16_MAX;
     uint32_t requestedAtMs = 0;
@@ -85,7 +93,25 @@ struct OssmHatDriveConfig {
 };
 
 #if OSSM_HAT_SERIAL_BACKEND
+namespace shared_bus { struct Observation; }
+// Master: this board owns the bus and the drive is in serial control.
+// StepDir: this board owns the bus but the drive is in STEP/DIR control.
+// ReceiveOnly: another master (the Test Rig's PC guard) owns the bus.
+enum class OssmHatBusMode : uint8_t { Undetected, Master, StepDir, ReceiveOnly };
+OssmHatBusMode getOssmHatBusMode();
+inline bool ossmHatCanSelectSerial() {
+    return getOssmHatBusMode() == OssmHatBusMode::Master;
+}
+// Capture mode, telemetry and control from the same UART publication state.
+// The caller supplies the motion backend's separate serial-selection latch.
+shared_bus::Observation getOssmHatSharedBusObservation();
 bool readOssmHatDriveConfig(OssmHatDriveConfig &out);
+// Device processing timestamps, independently sampled for fault diagnosis.
+// They do not assert when a byte reached the UART pins.
+struct OssmHatRxProgress {
+    uint32_t pollAtMs, byteAtMs, publishAtMs, bytesSinceSample, crcSinceSample;
+};
+OssmHatRxProgress getOssmHatRxProgress();
 #endif
 
 constexpr uint32_t ossmHatFreshnessMs = 250;
@@ -95,6 +121,9 @@ constexpr uint32_t ossmHatFreshnessMs = 250;
 // priority output disable. No EEPROM writes are sent. Call after pin setup.
 void initOssmHat();
 bool ossmHatDetected();
+// Read-only: whether a HAT is installed, for the serial console and BLE.
+// Available on every board, including the ALT.
+ossm_hat_presence::Report getOssmHatPresence();
 bool readOssmHatTelemetry(OssmHatTelemetry &out);
 OssmHatStatus getOssmHatStatus();
 // Read-only register 0/1 snapshot, refreshed once a second by the active UART

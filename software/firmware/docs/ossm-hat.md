@@ -5,9 +5,10 @@ position, current, supply voltage and alarm through UART2. A detected HAT that
 owns its bus selects absolute RS485 position commands for homing, Simple
 Penetration, Streaming and StrokeEngine. Boards without a detected/remembered HAT
 retain STEP/DIR, and so does a HAT that shares its bus with another master (see
-[Shared PC safety bus](#shared-pc-safety-bus)). Discovery is read-only; serial
-motion requires an explicitly armed session and a proven independent GPIO or UART
-timer stop. A HAT that selected serial motion never silently falls back to pulses.
+[Shared PC safety bus](#shared-pc-safety-bus)) or whose drive is in STEP/DIR
+control (see [STEP/DIR drive on an owned bus](#stepdir-drive-on-an-owned-bus)).
+Discovery is read-only; serial motion requires an explicitly armed session and a
+proven independent GPIO or UART timer stop. A HAT that selected serial motion never silently falls back to pulses.
 
 This serial motion backend applies to classic ESP32 V2 boards. The ESP32-S3
 OSSM ALT build retains its existing read-only HAT telemetry and STEP/DIR motion;
@@ -45,6 +46,13 @@ position register block from motor address 1. It remains true after an outage;
 `readOssmHatTelemetry()` separately rejects samples older than 250 ms. An absent,
 unpowered, incorrectly wired or differently addressed motor cannot be detected.
 
+`getOssmHatPresence()` reports this as installed `yes`, `no` (discovery
+finished without an answer), `checking` or `off` (`hat off`), with the bus mode
+of a detected HAT. The USB console prints it as one readable `OSSM HAT:` line
+when it is first known and again if a HAT answers later; the `hat` record and
+the BLE `motor.hat` reading carry it as `installed` and `busMode` (see
+`docs/serial-identity.md` in the repository root).
+
 Discovery listens at 115200, 19200, 9600 and 38400 baud before attempting any
 read-only FC03 probe. Successful operation locks the baud. Reconnection searches
 again without changing motor baud or identity. The main state machine waits up
@@ -55,6 +63,18 @@ answers. Both BLE GPIO interfaces reject writes to these pins, and ADC surface
 reads skip them because `analogRead()` can change UART pin modes. The alternate
 `AJ_DEVELOPMENT_HARDWARE` display uses GPIO22; HAT initialization is disabled for
 that conflicting pinout.
+
+## Turning the HAT off
+
+The serial command `hat off` (see `docs/serial-identity.md` in the repository
+root) makes the next boot run as a board without a HAT, as an
+`OSSM_HAT_DISABLED` build does: no reader task or discovery, DE held LOW so
+nothing is sent on the bus, and homing on the board's analog current sensor.
+GPIO2/22/33 stay reserved. The HAT requirement remembered from earlier boots is
+not applied while the HAT is off, and it is kept for when `hat auto` turns
+detection back on. Builds with `OSSM_HAT_REQUIRE_SAFETY` still require the HAT,
+so they refuse to home with it off. The ALT board skips its HAT probe the same
+way.
 
 ## Shared PC safety bus
 
@@ -79,6 +99,24 @@ monitor (`lib/OSSMLogic/src/shared_bus_logic.h`):
   reset accepts the same stopped STEP/DIR evidence.
 - A board whose HAT selected the serial backend before another master appeared
   never returns to pulses.
+
+### STEP/DIR drive on an owned bus
+
+Polled discovery reads registers 0 through 25, so the reply that detects the HAT
+also carries register 0. If this board is the only master and the drive reports
+STEP/DIR control (`0x00 = 0`), the board latches that classification until reboot.
+Motion stays on STEP/DIR with this board's own polling as the monitor, under the
+same interlock as a shared bus: ENA is lowered only while its reads supply fresh
+telemetry and a fresh register 0 showing STEP/DIR control. Homing uses the HAT's
+current and encoder, and the serial guard and its per-boot qualification are
+not required. A drive reporting serial control (`0x00 = 1`) selects the serial
+backend as before.
+
+A drive in STEP/DIR control answers the register1=0 output-off with register 1
+unchanged, so that write can never verify. In this mode the stop is not sent:
+ENA is the stop for STEP/DIR motion. In any mode, an FC06 reply in this board's
+own reply window is matched on address, function and register, not value, so a
+write the drive declined is never mistaken for another master's request.
 
 `motor.driveSafety` reports `stopMethod: external-guard` and the USB `hat` record
 reports `externalGuard: true` in this arrangement. The PR hardware workflow
@@ -213,7 +251,7 @@ fresh readback and physical quiet is never reported as a verified stop.
 A high-priority FreeRTOS task runs every 5 ms, independently of the UART reader and
 motion tasks. It accepts only coherent physical encoder/current/voltage/alarm
 samples. Before arming, it requires at least 30 Hz observed over 500 ms, samples no
-older than 100 ms, healthy 20..36 V supply/alarm data, GPIO26 HIGH readback, and at
+older than 100 ms, healthy 18..36 V supply/alarm data, GPIO26 HIGH readback, and at
 least 100 ms of measured stationary position with current below0.5A. HAT motion
 requires mode1 and a per-boot GPIO or UART timer stop proof, followed by a disabled,
 verified hold before enabling serial output. Register readback and actual GPIO
@@ -242,6 +280,16 @@ overspeed. Instantaneous estimates remain conservative inputs to bounds and
 stopped/contact checks. `motor.guardFault` and USB fault logs freeze the last
 accepted sample, interval and both speed estimates at a live fault. A fault
 restored from NVS can lack that in-memory sample detail.
+
+On the classic board, a stale shared-bus trip also freezes the UART reader's
+progress. The stopped fault reporter prints `RAD_GUARD_RX`. Its uptime fields
+`tripAt`, `pollAt`, `byteAt` and `publishAt` give the monitor's fault time,
+the reader's last loop entry, its latest software byte read and its most
+recent snapshot publication, in milliseconds. `bytesSinceSample` and
+`crcSinceSample` count decoded bytes and CRC rejections since the most recent
+accepted telemetry frame. The counters are sampled during draining and at
+publication. Physical byte arrival and UART hardware overruns require
+separate measurements.
 
 Each commanded homing approach and retreat also starts an encoder-progress
 watchdog. Under-threshold current cannot hide a stalled axis: absent directional
@@ -277,12 +325,31 @@ or enabling motion. None of these operations claims physical power removal.
   and StrokeEngine coordinate frames without changing the motor's absolute
   encoder. An outage invalidates the reference even if it occurred between
   telemetry consumers' reads; another home is needed to restore measured position.
+- `getMotorPositionMm()` is in millimetres in the shared counter's current frame
+  (`services/stepper.h`). Native reads 0 at the homed rest position and counts
+  extension negative; StrokeEngine reads extension minus the 6 mm keepout. The
+  frame is set at mode entry and by homing and is kept in the menu, so the
+  value's sign and origin follow the last mode used.
+- The RAD BLE Motion sample, the payload of a `motion.position` sensor stream,
+  reports `positionMm` in that frame with two values that do not depend on it.
+  `extensionMm` is the distance from the homed rest position: 0 at home and
+  positive toward the far end of travel in every mode
+  (`position_telemetry_logic::extensionMm`). `travelMm` is the travel measured
+  by homing, `calibration.measuredStrokeSteps` at 20 steps per mm; it is 0 until
+  a home has measured it. `100 * extensionMm / travelMm` is the position as a
+  percentage of travel. `extensionMm` has the same source as `positionMm`,
+  named by `positionSource`.
 
 Homing selects RS-485 current when the HAT is detected. Its separate
 `Config::Hat::sensorlessCurrentLimitAmps` is initially 1.5 A; the legacy threshold
 is six ADC percentage points and is not interchangeable. Contact requires three
 distinct loaded samples over at least 30 ms with less than 0.25 mm encoder travel.
-Homing requires samples no older than 100 ms, supply at least 20 V, and no fatal
+At the backed-off zero, homing waits for at least three fresh encoder readings
+spanning 60 ms with less than half a native step of shaft movement before
+recording the physical origin. Stroke and Depth use this origin. A failed
+final zero reference requires a new home.
+
+Homing requires samples no older than 100 ms, supply at least 18 V, and no fatal
 alarm (AIM battery warning `0x10` is permitted). Lost feedback stops pulses and
 disables output, including during retreat and final reposition. The independent
 guard still enforces the two deliberate contacts and their current/duration limits.

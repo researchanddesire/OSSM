@@ -97,7 +97,7 @@ void all_electrical_and_envelope_limits_survive_off() {
     for (int n=0;n<5;++n) {
         Gate gate; off(gate); auto s=sample(8,1140,120);
         if(n==0)s.currentAmps=.251f;
-        if(n==1)s.voltageVolts=19.9f;
+        if(n==1)s.voltageVolts=17.9f;
         if(n==2)s.alarm=1;
         if(n==3)s.encoderCounts=-148491+615;
         if(n==4)s.observedHz=29;

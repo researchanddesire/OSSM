@@ -14,6 +14,7 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/pages/update.h"
+#include "ossm/streaming/drawn_pattern.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
@@ -294,19 +295,20 @@ bool isOssmPaired() { return paired; }
 static void startPairingStatusRound(void *) {
     using worker_start_retry::Decision;
     const unsigned round = pairingStatusRounds + 1;
-    const Decision decision = worker_start_retry::decide(paired, mqttPausedForTls());
+    const bool tlsJob = mqttPausedForTls();
+    const Decision decision =
+        worker_start_retry::decide(paired, tlsJob, streaming::drawnPatternBusy());
     if (decision == Decision::NotNeeded) {
         ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
         return;
     }
     if (decision == Decision::Defer) {
         // A foreground TLS job (pairing page, update) paused MQTT and needs
-        // the heap itself: take nothing from it.
+        // the heap itself, or a drawn pattern is playing: take nothing.
         const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
-        ESP_LOGI("PAIRING",
-                 "Pairing status round %u deferred: a TLS job has MQTT paused; "
-                 "retry in %u ms",
-                 round, (unsigned)delayMs);
+        ESP_LOGI("PAIRING", "Pairing status round %u deferred: %s; retry in %u ms", round,
+                 tlsJob ? "a TLS job has MQTT paused" : "a drawn pattern is playing",
+                 (unsigned)delayMs);
         schedulePairingStatusRound(delayMs);
         return;
     }

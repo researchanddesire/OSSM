@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,9 +15,10 @@ from unittest.mock import patch, MagicMock
 from write import write_verified
 
 from bundle import validate, package, merge, partition_rows, validate_partitions
-from catalog import PRODUCTS, REPOSITORIES, policy, regions, OSSM_4MB, physical_flash_allowed
+from catalog import (PRODUCTS, REPOSITORIES, policy, regions, DTT_V1, OSSM_4MB, OSSM_16MB,
+                     installed_layout_allowed, physical_flash_allowed)
 from monitor import HAT_PREFIX, Monitor, EvidenceError, PREFIX
-from run import find_port, load_fixture, rig_lock, safe_line, test_device, main
+from run import RadarHold, find_port, load_fixture, probe, rig_lock, safe_line, test_device, main
 
 SHA = 'a'*40
 MAC = 'AABBCCDDEEFF'
@@ -213,6 +215,111 @@ class HostTests(unittest.TestCase):
         self.assertTrue(physical_flash_allowed(spec, 16777216, True))
         self.assertFalse(physical_flash_allowed(spec, 8388608, True))
         self.assertFalse(physical_flash_allowed(policy('researchanddesire/OSSM', '4mb'), 16777216, True))
+
+    def test_only_the_16mb_ossm_may_also_serve_the_smaller_lane(self):
+        self.assertTrue(physical_flash_allowed(policy('researchanddesire/OSSM', '16mb'), 16777216))
+        self.assertTrue(physical_flash_allowed(policy('researchanddesire/OSSM', '16mb'), 16777216, True))
+        self.assertFalse(physical_flash_allowed(policy('researchanddesire/OSSM', '16mb'), 16777216, 'yes'))
+        self.assertFalse(physical_flash_allowed(policy('researchanddesire/OSSM', '16mb'), 4194304, True))
+        self.assertFalse(physical_flash_allowed(policy('researchanddesire/dtt', 'v2'), 16777216, True))
+        self.assertFalse(physical_flash_allowed(policy('researchanddesire/lkbx', 'r2'), 16777216, True))
+        self.assertFalse(physical_flash_allowed(policy('researchanddesire/radr', 'r8'), 16777216, True))
+
+    def test_dual_lane_ossm_enrolls_as_one_16mb_board(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)/'fixture.json'
+            device = dict(product='ossm', chip='esp32', flash_bytes=16777216, psram=None, enrolled=True,
+                          device_id=MAC, usb_vid=4292, usb_pid=60000, usb_location='1-4.3.4.2',
+                          allow_larger_flash=True)
+            fixture.write_text(json.dumps(dict(schema=1, products=dict(ossm={'16mb': device}))))
+            self.assertEqual(list(load_fixture(fixture, 'researchanddesire/OSSM')), ['16mb'])
+            # The flag never relabels the board as a 4 MB fixture or adds a second capacity.
+            fixture.write_text(json.dumps(dict(schema=1, products=dict(ossm={'4mb': device}))))
+            with self.assertRaises(ValueError): load_fixture(fixture, 'researchanddesire/OSSM')
+            fixture.write_text(json.dumps(dict(schema=1, products=dict(ossm={'4mb': device, '16mb': device}))))
+            with self.assertRaises(ValueError): load_fixture(fixture, 'researchanddesire/OSSM')
+
+    def test_dual_lane_ossm_may_restore_its_layout_after_a_v1_release(self):
+        spec = policy('researchanddesire/OSSM', '16mb')
+        self.assertTrue(installed_layout_allowed(spec, OSSM_16MB))
+        self.assertTrue(installed_layout_allowed(spec, OSSM_4MB, True))
+        self.assertFalse(installed_layout_allowed(spec, OSSM_4MB))
+        self.assertFalse(installed_layout_allowed(spec, DTT_V1, True))
+        self.assertFalse(installed_layout_allowed(policy('researchanddesire/OSSM', '4mb'), OSSM_16MB, True))
+        self.assertFalse(installed_layout_allowed(policy('researchanddesire/dtt', 'v2'), DTT_V1, True))
+        # Both reviewed OSSM layouts keep NVS in place, so the write's NVS check still holds.
+        self.assertEqual([r for r in OSSM_4MB if r[0] == 'nvs'], [r for r in OSSM_16MB if r[0] == 'nvs'])
+
+    def test_write_replaces_the_v1_layout_only_on_the_dual_lane_ossm(self):
+        spec = policy('researchanddesire/OSSM', '16mb')
+        table = b''.join(struct.pack('<HBBII16sI', 0x50aa, row[1], row[2], row[3], row[4], row[0].encode(), 0)
+                         for row in OSSM_4MB)+b'\xff'*32
+        def connected_board():
+            connected = MagicMock()
+            connected.run_stub.return_value = connected
+            connected.CHIP_NAME = 'ESP32'
+            connected.read_mac.return_value = bytes.fromhex(MAC)
+            connected.flash_id.return_value = 24 << 16
+            connected.read_flash.side_effect = lambda offset, size: table if offset == 0x8000 else b'nvs'
+            return connected
+        for allowed in (True, False):
+            with self.subTest(allowed=allowed), patch('write.esptool.detect_chip', return_value=connected_board()), \
+                 patch('write.esptool.main') as writer:
+                if allowed:
+                    write_verified('COM99', spec, MAC, Path('bundle'), 16777216, True)
+                    offsets = writer.call_args.args[0]
+                    self.assertIn('0x8000', offsets)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'installed partitions changed'):
+                        write_verified('COM99', spec, MAC, Path('bundle'), 16777216, False)
+                    writer.assert_not_called()
+
+    def test_probe_accepts_the_v1_layout_only_on_the_dual_lane_ossm(self):
+        spec = policy('researchanddesire/OSSM', '16mb')
+        table = b''.join(struct.pack('<HBBII16sI', 0x50aa, row[1], row[2], row[3], row[4], row[0].encode(), 0)
+                         for row in OSSM_4MB)+b'\xff'*32
+        def esptool(port, spec, args, log, timeout=90):
+            if args[0] == 'read_flash':
+                Path(args[3]).write_bytes(table)
+                return ''
+            return 'MAC: aa:bb:cc:dd:ee:ff\nDetected flash size: 16MB\n'
+        device = dict(device_id=MAC, flash_bytes=16777216)
+        with patch('run.esptool', side_effect=esptool):
+            probe('COM99', spec, dict(device, allow_larger_flash=True), None)
+            with self.assertRaisesRegex(RuntimeError, 'installed partition layout differs'):
+                probe('COM99', spec, device, None)
+
+    def test_production_and_main_track_health_lines_are_kept(self):
+        boot = {'event': 'boot', 'boot_id': 7, 'uptime_ms': 812, 'build_sha': 'a'*40, 'track': 'main',
+                'variant': '4mb', 'device_id': MAC, 'image_sha256': 'b'*64, 'reset_reason': 1, 'hat_mode': 'off'}
+        heartbeat = {'event': 'heartbeat', 'boot_id': 7, 'uptime_ms': 5000, 'main_menu': True,
+                     'menu_age_ms': 12, 'hat': False, 'homed': True}
+        for prefix in ('LKBX_HEALTH ', 'OSSM_HEALTH ', 'DTT_HEALTH ', 'RADR_HEALTH '):
+            for record in (boot, heartbeat, {'event': 'wifi_connected', 'boot_id': 7, 'uptime_ms': 9, 'ip': '10.0.0.4'},
+                           {'event': 'cloud_ok', 'boot_id': 7, 'uptime_ms': 9},
+                           {'event': 'heartbeat', 'boot_id': 7, 'uptime_ms': 9, 'ram_free': 4, 'ram_largest': 2}):
+                line = prefix+json.dumps(record)
+                self.assertEqual(json.loads(safe_line('I (12) x: '+line).split(prefix, 1)[1]), record)
+        broker = {'event': 'mqtt_connected', 'boot_id': 7, 'uptime_ms': 9,
+                  'broker': 'mqtts://te9acc16.ala.us-east-1.emqxsl.com'}
+        self.assertIn('emqxsl.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
+        for unsafe in ({**broker, 'broker': 'mqtts://user:secret-value@host'}, {**boot, 'password': 'secret-value'},
+                       {**boot, 'track': 'secret-value'}, {**heartbeat, 'hat': 'secret-value'}):
+            self.assertNotIn('secret-value', safe_line('OSSM_HEALTH '+json.dumps(unsafe)))
+        self.assertNotIn('secret-value', safe_line('OSSM_HEALTH {"event":"boot","note":"secret-value"'))
+        staging = {'event': 'boot', 'boot_id': 1, 'uptime_ms': 2, 'track': 'main', 'product': 'ossm'}
+        self.assertEqual(json.loads(safe_line(PREFIX+json.dumps(staging))[len(PREFIX):]), staging)
+
+    def test_hat_switch_reply_and_mode_are_kept(self):
+        reply = {'mode': 'off', 'applies': 'next_boot'}
+        self.assertEqual(json.loads(safe_line(HAT_PREFIX+json.dumps(reply))[len(HAT_PREFIX):]), reply)
+        self.assertNotIn('secret-value', safe_line(HAT_PREFIX+json.dumps({**reply, 'x': 'secret-value'})))
+        self.assertNotIn('secret-value', safe_line(HAT_PREFIX+json.dumps({'mode': 'secret-value', 'applies': 'next_boot'})))
+        status = dict(detected=True, fresh=True, passive=True, guardReady=True, guardArmed=False,
+                      guardLatched=False, outputDisabled=True, guardFault=0)
+        kept = json.loads(safe_line(HAT_PREFIX+json.dumps({**status, 'mode': 'auto', 'ageMs': 3}))[len(HAT_PREFIX):])
+        self.assertEqual(kept, {**status, 'mode': 'auto'})
+
     def test_swapped_device_cannot_reach_write_flash(self):
         spec = policy('researchanddesire/dtt', 'v1')
         connected = MagicMock()
@@ -370,6 +477,172 @@ class HostTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('another process owns', result.stderr)
             self.assertFalse((Path(directory)/'ossm.lock.preempt').exists())
+
+
+
+RADAR_DEVICE = dict(product='radr', enrolled=True, chip='esp32s3', flash_bytes=16777216, psram='r8',
+                    device_id='A4CB8FC2DCB8', usb_vid=4292, usb_pid=60000, usb_serial='0001')
+OSSM_DEVICE = dict(product='ossm', enrolled=True, chip='esp32', flash_bytes=16777216, psram=None,
+                   device_id='4CC3821011DC', usb_vid=4292, usb_pid=60000, usb_location='1-4.3.4.2')
+
+
+class RadarIsolationTests(unittest.TestCase):
+    """OSSM PR runs keep the rig's Radar in its ROM loader, then park the OSSM before releasing it."""
+    def setUp(self):
+        self.calls, self.failing, self.macs = [], set(), {}
+
+    def esptool(self, port, spec, args, log, timeout=90, after='no_reset'):
+        self.calls.append((port, args[0], after))
+        if port in self.failing:
+            raise RuntimeError('esptool failed: '+args[0])
+        mac = self.macs.get(port, {'COM4': RADAR_DEVICE, 'COM6': OSSM_DEVICE}[port]['device_id'])
+        return 'MAC: ' + ':'.join(mac[i:i+2] for i in range(0, 12, 2)).lower() + '\n'
+
+    def port(self, device):
+        return 'COM4' if device['product'] == 'radr' else 'COM6'
+
+    def hold(self, directory, events):
+        return RadarHold(RADAR_DEVICE, {'16mb': OSSM_DEVICE}, 'researchanddesire/OSSM', Path(directory),
+                         lambda variant, name: events.append((variant, name)))
+
+    def test_the_ossm_is_parked_before_the_radar_is_released(self):
+        events = []
+        with tempfile.TemporaryDirectory() as directory, patch('run.esptool', side_effect=self.esptool), \
+             patch('run.find_port', side_effect=self.port):
+            hold = self.hold(directory, events)
+            hold.hold()
+            hold.release()
+            hold.release()  # idempotent
+            self.assertTrue(Path(directory, 'radar-hold.log').exists())
+        self.assertEqual(self.calls, [('COM4', 'read_mac', 'no_reset'), ('COM6', 'read_mac', 'no_reset'),
+                                      ('COM4', 'read_mac', 'hard_reset')])
+        self.assertEqual(hold.record, dict(enrolled=True, held=True, ossm_parked=True, released=True, errors=[]))
+        self.assertEqual([variant for variant, _ in events], ['radr', '16mb', 'radr'])
+
+    def test_the_radar_stays_held_when_the_ossm_cannot_be_parked(self):
+        events = []
+        self.failing.add('COM6')
+        with tempfile.TemporaryDirectory() as directory, patch('run.esptool', side_effect=self.esptool), \
+             patch('run.find_port', side_effect=self.port):
+            hold = self.hold(directory, events)
+            hold.hold()
+            hold.release()
+        self.assertNotIn(('COM4', 'read_mac', 'hard_reset'), self.calls)
+        self.assertFalse(hold.record['released'])
+        self.assertIn('the Radar stays held', hold.record['errors'][0])
+        self.assertEqual(events[-1], ('radr', 'left in its ROM loader: the OSSM could not be parked'))
+
+    def test_a_wrong_board_on_either_port_is_not_accepted(self):
+        self.macs['COM4'] = 'AABBCCDDEEFF'
+        with tempfile.TemporaryDirectory() as directory, patch('run.esptool', side_effect=self.esptool), \
+             patch('run.find_port', side_effect=self.port):
+            with self.assertRaisesRegex(RuntimeError, 'factory MAC'):
+                self.hold(directory, []).hold()
+            untouched = self.hold(directory, [])
+            untouched.release()  # never held: nothing to park or release
+        self.assertEqual(self.calls, [('COM4', 'read_mac', 'no_reset')])
+
+    def run_main(self, repository='researchanddesire/OSSM', radar_enrolled=True):
+        product = REPOSITORIES[repository]
+        devices = {'16mb': OSSM_DEVICE} if product == 'ossm' else {'v1': {'port': 'COM7'}, 'v2': {'port': 'COM8'}}
+        self.timeline, self.locks, self.fixtures = [], [], []
+        def fixtures(path, repo):
+            self.fixtures.append(repo)
+            if repo == 'researchanddesire/radr':
+                if not radar_enrolled:
+                    raise ValueError('fixture does not cover every required variant')
+                return {'r8': RADAR_DEVICE}
+            return devices
+        def lock(path, **kwargs):
+            self.locks.append(Path(path).name)
+            return MagicMock()
+        def esptool(port, spec, args, log, timeout=90, after='no_reset'):
+            self.timeline.append(f'esptool {port} {after}')
+            return self.esptool(port, spec, args, log, timeout, after)
+        class Recorder:
+            def __init__(rec, *args): pass
+            def start(rec): pass
+            def stop(rec): pass
+            def event(rec, variant, name): self.timeline.append(f'event {variant}: {name}')
+        class Guard:
+            def __init__(guard, *args): pass
+            def require(guard, quiet=None): self.timeline.append('guard')
+            def close(guard): pass
+        def device(variant, *args):
+            self.timeline.append('test_device')
+            return dict(variant=variant, status='passed')
+        manifest = dict(repository=repository, product=product)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            argv = ['run.py', '--repository', repository, '--build-sha', SHA, '--run-id', '42', '--run-attempt', '1',
+                    '--bundle', str(root/'bundle'), '--fixture', str(root/'fixture.json'),
+                    '--output', str(root/'output'), '--lock-directory', str(root/'locks')]
+            with patch('sys.argv', argv), patch('run.validate', return_value=manifest), \
+                 patch('run.load_fixture', side_effect=fixtures), patch('run.rig_lock', side_effect=lock), \
+                 patch('run.find_port', side_effect=lambda d: d.get('port') or self.port(d)), \
+                 patch('run.esptool', side_effect=esptool), patch('run.Recorder', Recorder), \
+                 patch('run.GuardWatch', Guard), patch('run.test_device', side_effect=device):
+                code = main()
+            report = json.loads((root/'output'/'results.json').read_text())
+        return code, report
+
+    def test_an_ossm_pr_run_holds_the_radar_for_the_whole_run(self):
+        code, report = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.locks, ['ossm.lock', 'radr.lock'])
+        line = self.timeline
+        self.assertLess(line.index('esptool COM4 no_reset'), line.index('guard'))
+        self.assertLess(line.index('guard'), line.index('test_device'))
+        self.assertLess(line.index('test_device'), line.index('esptool COM6 no_reset'))
+        self.assertLess(line.index('esptool COM6 no_reset'), line.index('esptool COM4 hard_reset'))
+        self.assertEqual(report['radar'], dict(enrolled=True, held=True, ossm_parked=True, released=True, errors=[]))
+        self.assertIn('event radr: held in its ROM loader so it cannot connect to the OSSM', line)
+
+    def test_a_rig_without_a_radar_runs_the_ossm_and_says_so(self):
+        out = io.StringIO()
+        with patch('sys.stdout', out):
+            code, report = self.run_main(radar_enrolled=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.locks, ['ossm.lock'])
+        self.assertFalse(any('COM4' in step for step in self.timeline))
+        self.assertEqual(report['radar'], dict(enrolled=False))
+        self.assertIn('radar: not enrolled on this rig', out.getvalue())
+
+    def test_a_radar_that_cannot_be_held_stops_the_ossm_run_before_any_write(self):
+        self.failing.add('COM4')
+        code, report = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertEqual(report['devices'][0]['variant'], 'preflight')
+        self.assertIn('refusing to run the OSSM beside it', report['devices'][0]['error'])
+        self.assertNotIn('guard', self.timeline)
+        self.assertNotIn('test_device', self.timeline)
+        self.assertFalse(report['radar']['held'])
+
+    def test_an_ossm_pr_run_boots_only_after_the_guard_session_clears(self):
+        steps = []
+        guard = MagicMock()
+        guard.wait_session_clear.side_effect = lambda: steps.append('wait clear')
+        manifest = dict(repository='researchanddesire/OSSM', build_sha=SHA,
+                        variants={'16mb': dict(image_sha256='b'*64)})
+        with tempfile.TemporaryDirectory() as directory, patch('run.find_port', return_value='COM6'), \
+             patch('run.probe', side_effect=lambda *a: steps.append('probe')), \
+             patch('run.flash', side_effect=lambda *a: steps.append('flash')), \
+             patch('run.observe', side_effect=lambda *a: steps.append('observe')):
+            test_device('16mb', OSSM_DEVICE, manifest, Path(directory), Path(directory), None, guard)
+            self.assertEqual(steps, ['probe', 'flash', 'wait clear', 'observe'])
+            steps.clear()
+            guard.wait_session_clear.side_effect = RuntimeError('RS-485 safety guard: its homing session did not clear')
+            result = test_device('16mb', OSSM_DEVICE, manifest, Path(directory), Path(directory), None, guard)
+        self.assertEqual(steps, ['probe', 'flash'])
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn('did not clear', result['error'])
+
+    def test_other_products_never_touch_the_radar(self):
+        code, report = self.run_main('researchanddesire/dtt')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fixtures, ['researchanddesire/dtt'])
+        self.assertNotIn('radr.lock', self.locks)
+        self.assertNotIn('radar', report)
 
 
 if __name__ == '__main__':

@@ -7,11 +7,13 @@
 #include <soc/soc_caps.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include "AimFrame.h"
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "hat_logic.h"
+#include "services/ossmHatMode.h"
 #include "services/stepper.h"
 #include "services/motorMotion.h"
 #include "services/tasks.h"
@@ -50,6 +52,11 @@ int32_t samplePulses = 0;   // pulse total when `latest` was read
 int32_t pulses = 0;         // STEP pulses since the counter was attached
 int16_t lastCount = 0;
 bool beginAttempted = false;
+// For getOssmHatPresence() on other tasks: whether begin() has decided, and
+// whether it looked for a HAT at all.
+enum ProbeState : uint8_t { NotProbed, Skipped, Probed };
+std::atomic<uint8_t> probeState{NotProbed};
+std::atomic<uint32_t> foundBaud{0};
 FastAccelStepper *pulseStepper = nullptr;
 
 // ── One request on the bus at a time ────────────────────────────────────
@@ -175,16 +182,30 @@ bool begin() {
     beginAttempted = true;
 #if defined(OSSM_HAT_DISABLED) || defined(AJ_DEVELOPMENT_HARDWARE)
     // Build without HAT support (or a board that uses IO22 for its display).
+    probeState.store(Skipped);
     return false;
 #else
+    if (ossmHatOff()) {
+        // Serial `hat off`: no probe is sent and the transceiver's driver
+        // stays off; motion and homing use the board alone.
+        digitalWrite(Pins::Hat::de, LOW);
+        pinMode(Pins::Hat::de, OUTPUT);
+        ESP_LOGW("HAT", "HAT off (serial setting): RS-485 unused; send hat auto to restore");
+        probeState.store(Skipped);
+        return false;
+    }
     pulseStepper = getMotorPulseStepper();
-    if (pulseStepper == nullptr) return false;
+    if (pulseStepper == nullptr) {
+        probeState.store(Probed);
+        return false;
+    }
     // A motor powered up with the board may need a moment before it answers.
     prepareRead(telemetryRegister, telemetryCount);
     for (int attempt = 0; attempt < 3 && !present; attempt++) {
         for (uint32_t baud : {115200u, 19200u}) {
             if (openAt(baud) && exchange()) {
                 present = true;
+                foundBaud.store(baud);
                 ESP_LOGI("HAT", "OSSM HAT found at %u baud", baud);
                 break;
             }
@@ -195,6 +216,7 @@ bool begin() {
         ESP_LOGE("HAT", "OSSM HAT answered but no pulse counter is free");
         present = false;
     }
+    probeState.store(Probed);
     if (!present) {
         uart.end();
         ESP_LOGI("HAT", "No OSSM HAT: STEP/DIR only");
@@ -251,6 +273,21 @@ int32_t followingErrorPulses() {
 // The ALT telemetry API above remains available to motor:: and STEP/DIR modes.
 void initOssmHat() { ossm_hat::begin(); }
 bool ossmHatDetected() { return false; }
+
+ossm_hat_presence::Report getOssmHatPresence() {
+    using namespace ossm_hat_presence;
+    const uint8_t state = ossm_hat::probeState.load();
+    Report report;
+    report.presence = classify(state == ossm_hat::Skipped || ossmHatOff(),
+                               state == ossm_hat::Probed, state == ossm_hat::Probed && ossm_hat::present);
+    if (report.presence == Presence::Installed) {
+        // The ALT HAT only reads the drive; motion stays on STEP/DIR.
+        report.bus = Bus::StepDir;
+        report.baudRate = ossm_hat::foundBaud.load();
+    }
+    return report;
+}
+
 bool readOssmHatTelemetry(OssmHatTelemetry &) { return false; }
 OssmHatStatus getOssmHatStatus() {
     OssmHatStatus status;

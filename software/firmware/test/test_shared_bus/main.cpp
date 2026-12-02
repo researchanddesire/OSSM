@@ -52,6 +52,26 @@ void test_guarded_step_dir_drive_allows_pulses(void) {
     TEST_ASSERT_TRUE(shared_bus::pulsesAllowed(seen));
 }
 
+void test_owned_bus_with_step_dir_drive_allows_pulses(void) {
+    auto seen = guardedStepDir();
+    seen.receiveOnly = false;
+    seen.stepDirDrive = true;
+    TEST_ASSERT_TRUE(shared_bus::active(seen));
+    TEST_ASSERT_TRUE(shared_bus::pulsesAllowed(seen));
+    TEST_ASSERT_EQUAL_STRING("OSSM HAT monitors the motor; moving on STEP/DIR",
+                             shared_bus::reason(shared_bus::interlock(seen), false));
+}
+
+void test_owned_bus_drive_leaving_step_dir_blocks_pulses(void) {
+    auto seen = guardedStepDir();
+    seen.receiveOnly = false;
+    seen.stepDirDrive = true;
+    seen.modbusEnable = 1;
+    TEST_ASSERT_EQUAL(static_cast<int>(Interlock::DriveNotStepDir),
+                      static_cast<int>(shared_bus::interlock(seen)));
+    TEST_ASSERT_FALSE(shared_bus::pulsesAllowed(seen));
+}
+
 void test_selected_serial_backend_never_returns_to_pulses(void) {
     auto seen = guardedStepDir();
     seen.serialSelected = true;
@@ -113,6 +133,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_hat_that_owns_the_bus_is_not_shared);
     RUN_TEST(test_other_master_before_detection_is_not_shared);
     RUN_TEST(test_guarded_step_dir_drive_allows_pulses);
+    RUN_TEST(test_owned_bus_with_step_dir_drive_allows_pulses);
+    RUN_TEST(test_owned_bus_drive_leaving_step_dir_blocks_pulses);
     RUN_TEST(test_selected_serial_backend_never_returns_to_pulses);
     RUN_TEST(test_silent_telemetry_blocks_pulses);
     RUN_TEST(test_missing_control_reads_block_pulses);

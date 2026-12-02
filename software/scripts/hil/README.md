@@ -25,6 +25,10 @@ OSSM's 4 MB profiles use the standard 4 MB min_spiffs layout and size optimizati
 Measured capacity alone does not authorize a partition migration. A 16 MB fixture
 still carrying the older 4 MB table fails preflight until a separately reviewed,
 storage-preserving migration has been completed. Never relabel it as a 4 MB board.
+The one exception is the dual-lane OSSM below: release V1 jobs leave the reviewed
+4 MB OSSM table on it, and the next 16 MB write puts its own table back. Both
+tables keep NVS, otadata and app0 at the same offsets, the write verifies NVS
+byte for byte, and the OSSM stores nothing in its filesystem or coredump partitions.
 
 ## Interfaces and trust boundary
 
@@ -68,7 +72,10 @@ reading its factory MAC/chip/flash, and verifying PSRAM where relevant. The owne
 has authorized a 16 MB Trainer to exercise the 4 MB V1 image/partition profile.
 That V1 fixture must retain `flash_bytes: 16777216` and explicitly set
 `allow_larger_flash: true`; boot evidence still verifies the actual 16 MB chip.
-This is profile coverage, not evidence of testing a physically 4 MB chip. The
+This is profile coverage, not evidence of testing a physically 4 MB chip.
+The single enrolled 16 MB OSSM may set `allow_larger_flash: true` too. It stays
+the one `16mb` OSSM fixture (one capacity, one guard) and then serves both
+release lanes, `ossm:v1` and `ossm:v2`; PR runs still flash it as `16mb`. The
 exception is refused for every other product/variant or capacity. Missing, duplicate, ambiguous,
 or incompatible fixtures fail before writes. Every write rechecks chip, MAC,
 flash and PSRAM and reads the installed partition table. A different table
@@ -146,6 +153,25 @@ which lets the firmware home within the guard's hard-stop contact limits. The
 harness watches the guard throughout the run and fails it on any guard fault,
 latch or stale status. The guard's before/after state is
 `results/rs485-guard.json`, and the comment shows motor stills from camera 2.
+
+The rig's Radar is held in its ROM loader for the whole OSSM run. A running
+Radar connects to a booting OSSM over BLE and asks for a mode, which starts a
+second homing that the guard latches on. The run takes `radr.lock` with the
+usual PR precedence and holds the enrolled Radar before any OSSM is flashed or
+reset, checking its factory MAC; a Radar that cannot be held fails the run
+before any write. At the end, on every path, each OSSM is parked in its ROM
+loader first and the Radar is then reset into its application; if an OSSM cannot
+be parked, the Radar stays held. The timeline and `results.json` (`radar`) record
+each step, and `results/radar-hold.log` keeps the esptool output. A rig without
+an enrolled Radar skips the hold and says so in the log.
+
+The guard allows one homing (two hard-stop contacts, lower and upper) per homing
+session, and ends a session only after 10 seconds without motion. Two homings
+inside one session trip "Unexpected repeated hard-stop contact". Flashing leaves
+the OSSM in its loader; before its observed boot the run waits, for 30 seconds
+at most, until the guard reports no contacts and the carriage has been still for
+longer than that. The boot's homing is then the only one in its session. If the
+session never clears, the run fails before the reset.
 
 The enrolled OSSM carries an RS-485 HAT on the motor bus the guard polls. The
 guard's polling keeps that HAT receive-only, so the firmware homes on STEP/DIR

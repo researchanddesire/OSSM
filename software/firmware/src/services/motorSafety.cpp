@@ -13,6 +13,7 @@
 
 #include "constants/Config.h"
 #include "motor_guard_logic.h"
+#include "motor_supply.h"
 #include "shared_bus_logic.h"
 #include "ossm/Events.h"
 #include "ossm/state/calibration.h"
@@ -25,6 +26,7 @@
 #include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatEmergency.h"
+#include "services/ossmHatMode.h"
 #include "services/stepper.h"
 
 namespace {
@@ -37,6 +39,8 @@ motor_guard::Config guardConfig() {
 motor_guard::Guard guard(guardConfig());
 portMUX_TYPE guardMux = portMUX_INITIALIZER_UNLOCKED;
 MotorSafetyStatus published;
+uint32_t sharedRxTripAt = 0;
+OssmHatRxProgress sharedRxAtTrip{};
 std::atomic_bool initialized{false};
 std::atomic_bool rememberedHat{false};
 std::atomic_bool savedFault{false};
@@ -113,16 +117,8 @@ void revokeHomingLocked() {
 // stays on STEP/DIR with that master as the independent monitor; see
 // shared_bus_logic.h.
 shared_bus::Observation sharedBusObservation() {
-    const auto hat = getOssmHatStatus();
-    OssmHatTelemetry sample;
-    OssmHatControlSnapshot control;
-    shared_bus::Observation seen;
-    seen.hatDetected = hat.detected;
-    seen.receiveOnly = hat.passive;
+    auto seen = getOssmHatSharedBusObservation();
     seen.serialSelected = motorMotionSerialLatched();
-    seen.telemetryFresh = readOssmHatTelemetry(sample);
-    seen.controlsFresh = readOssmHatControlSnapshot(control);
-    seen.modbusEnable = control.modbusEnable;
     return seen;
 }
 
@@ -131,8 +127,15 @@ bool required() {
     return true;
 #else
     // The serial guard protects serial motion. A receive-only HAT cannot send
-    // any, so the shared-bus interlock below applies instead.
-    if (shared_bus::active(sharedBusObservation())) return false;
+    // any, and a drive in STEP/DIR control cannot run it, so the STEP/DIR
+    // interlock in shared_bus_logic.h applies instead.
+    const auto busMode = getOssmHatBusMode();
+    if ((busMode == OssmHatBusMode::ReceiveOnly || busMode == OssmHatBusMode::StepDir) &&
+        !motorMotionSerialLatched())
+        return false;
+    // A serial `hat off` boot deliberately runs without the HAT, so the HAT
+    // remembered from earlier boots is not required; `hat auto` restores it.
+    if (ossmHatOff()) return false;
     return rememberedHat || ossmHatDetected();
 #endif
 }
@@ -312,7 +315,7 @@ bool prepareSerialDisabled(const MotorHomingTicket *ticket,
     const bool fresh = readOssmHatTelemetry(sample) &&
         static_cast<uint32_t>(millis() - sample.updatedAtMs) <= 100 &&
         sample.currentAmps >= 0 && sample.currentAmps < 0.5f &&
-        sample.voltageVolts >= 20.0f && sample.voltageVolts <= 36.0f &&
+        motor_supply::healthy(sample.voltageVolts) &&
         (sample.alarm == 0 || sample.alarm == 0x10) &&
         sample.continuity == proof.continuity &&
         std::abs(static_cast<double>(motor_feedback_logic::encoderDelta(
@@ -402,7 +405,7 @@ bool freshStopForPersistence(const OssmHatTelemetry *quietProof = nullptr) {
         controls.continuity != physical.continuity || physical.continuity == 0 ||
         controls.modbusEnable != 1 || (controls.outputEnable & 1U) != 0 ||
         !(physical.currentAmps >= 0 && physical.currentAmps < 0.5f) ||
-        !(physical.voltageVolts >= 20 && physical.voltageVolts <= 36) ||
+        !motor_supply::healthy(physical.voltageVolts) ||
         (physical.alarm != 0 && physical.alarm != 0x10) ||
         digitalRead(Pins::Driver::motorEnablePin) != HIGH) return false;
     return quietProof == nullptr ||
@@ -475,8 +478,7 @@ bool stoppedForReview(const SafetyControlOwner &owner, OssmHatTelemetry *proof) 
         const uint32_t now = millis();
         if (hat.startupReady && readOssmHatTelemetry(sample) &&
             static_cast<uint32_t>(now - sample.updatedAtMs) <= 100 &&
-            sample.currentAmps < 0.5f && sample.voltageVolts >= 20.0f &&
-            sample.voltageVolts <= 36.0f &&
+            sample.currentAmps < 0.5f && motor_supply::healthy(sample.voltageVolts) &&
             (sample.alarm == 0 || sample.alarm == 0x10) &&
             digitalRead(Pins::Driver::motorEnablePin) == HIGH &&
             (!ossmHatDetected() || serialOutputOff() ||
@@ -595,7 +597,7 @@ void monitor(void *) {
             // may have no sample, but any fresh unhealthy/enabled frame fails.
             if (serialProbeCancelled.load() || emergency.failed ||
                 (fresh && (!(sample.currentAmps >= 0 && sample.currentAmps <= .25f) ||
-                           !(sample.voltageVolts >= 20 && sample.voltageVolts <= 36) ||
+                           !motor_supply::healthy(sample.voltageVolts) ||
                            sample.alarm != 0)) ||
                 (freshSerialControl && (serialControl.modbusEnable != 1 ||
                                        (serialControl.outputEnable & 1U) != 0)))
@@ -644,7 +646,7 @@ void monitor(void *) {
                 // may still be rebuilding rate; no such frame advances proof.
                 if (!(sample.currentAmps >= 0 && sample.currentAmps <= .25f))
                     serialTimerProbe.abort(serial_timer_probe::Failure::Current);
-                else if (!(sample.voltageVolts >= 20 && sample.voltageVolts <= 36))
+                else if (!motor_supply::healthy(sample.voltageVolts))
                     serialTimerProbe.abort(serial_timer_probe::Failure::Voltage);
                 else if (sample.alarm != 0)
                     serialTimerProbe.abort(serial_timer_probe::Failure::Alarm);
@@ -743,10 +745,15 @@ void monitor(void *) {
         // drive executes STEP/DIR. Without that word pulses must stop; a
         // drive in serial control would store them for a later handback.
         if (shared && digitalRead(Pins::Driver::motorEnablePin) == LOW) {
-            if (sharedInterlock == shared_bus::Interlock::MonitorSilent)
+            if (sharedInterlock == shared_bus::Interlock::MonitorSilent) {
+                if (guard.fault() == motor_guard::Fault::None) {
+                    sharedRxTripAt = now;
+                    sharedRxAtTrip = getOssmHatRxProgress();
+                }
                 guard.tripFault(motor_guard::Fault::TelemetryStale);
-            else if (sharedInterlock == shared_bus::Interlock::DriveNotStepDir)
+            } else if (sharedInterlock == shared_bus::Interlock::DriveNotStepDir) {
                 guard.tripFault(motor_guard::Fault::StopPathUnverified);
+            }
         }
         guard.tick(now);
         armed = guard.armed();
@@ -779,7 +786,7 @@ void monitor(void *) {
             (!hat.detected || serialOutputOff() || serialGpioStopVerified.load());
         if (needed && !armed && !fault && disabled && fresh &&
             exclusive && sample.currentAmps < 0.5f &&
-            sample.voltageVolts >= 20.0f && sample.voltageVolts <= 36.0f &&
+            motor_supply::healthy(sample.voltageVolts) &&
             (sample.alarm == 0 || sample.alarm == 0x10)) {
             const auto delta = motor_feedback_logic::encoderDelta(
                 sample.positionCounts, stationaryOrigin);
@@ -875,6 +882,14 @@ void report(void *) {
                                   detail.sequence, detail.sampleAtMs, detail.decisionAtMs,
                                   static_cast<long long>(detail.deltaCounts), detail.gapMs,
                                   detail.instantaneousMmS, detail.windowMmS, detail.windowMs);
+                portENTER_CRITICAL(&guardMux);
+                const uint32_t tripAt = sharedRxTripAt;
+                const auto rx = sharedRxAtTrip;
+                portEXIT_CRITICAL(&guardMux);
+                if (tripAt && currentState.fault == static_cast<uint8_t>(motor_guard::Fault::TelemetryStale))
+                    Serial.printf("RAD_GUARD_RX tripAt=%u pollAt=%u byteAt=%u publishAt=%u bytesSinceSample=%u crcSinceSample=%u\n",
+                                  tripAt, rx.pollAtMs, rx.byteAtMs, rx.publishAtMs,
+                                  rx.bytesSinceSample, rx.crcSinceSample);
                 if (stateMachine != nullptr)
                     stateMachine->process_event(MotorSafetyFault{currentState.controlRevision});
                 else reported = UINT8_MAX;
@@ -995,7 +1010,7 @@ const char *motorSafetyReason() {
     if (status.latched) return motor_guard::reason(static_cast<motor_guard::Fault>(status.fault));
     const auto sharedInterlock = shared_bus::interlock(sharedBusObservation());
     if (sharedInterlock != shared_bus::Interlock::NotShared)
-        return shared_bus::reason(sharedInterlock);
+        return shared_bus::reason(sharedInterlock, sharedBusObservation().receiveOnly);
     if (!status.required) return "Legacy board without a detected HAT";
     if (ossmHatDetected() && !independentSerialStopVerified())
         return "Serial motion needs reviewed UART-timer preflights and a finite stop qualification after each boot";
@@ -1006,8 +1021,10 @@ const char *motorSafetyReason() {
 
 bool motorSafetyCanEnableOutputs() {
     const bool needed = required();
-    const auto hat = getOssmHatStatus();
-    const bool controls = controlsReady();
+    // Serial readiness only participates in the serial guard. A shared bus
+    // gets its own fresh mode, telemetry and control check below on every call.
+    const auto hat = needed ? getOssmHatStatus() : OssmHatStatus{};
+    const bool controls = needed && controlsReady();
     portENTER_CRITICAL(&guardMux);
     const bool fault = guard.fault() != motor_guard::Fault::None;
     const bool armed = guard.armed();
@@ -1015,7 +1032,12 @@ bool motorSafetyCanEnableOutputs() {
     if (fault || deadlineTripped || serialProbeClaimed.load()) return false;
     const auto sharedSeen = sharedBusObservation();
     if (shared_bus::active(sharedSeen)) return shared_bus::pulsesAllowed(sharedSeen);
-    if (!needed) return true;
+    // Discovery or serial selection can race the initial classification.
+    // Only the legacy board can proceed without either interlock; a serial
+    // `hat off` boot is one, even with a HAT remembered from earlier boots.
+    if (!needed)
+        return !sharedSeen.hatDetected && !sharedSeen.serialSelected &&
+               (!rememberedHat.load() || ossmHatOff());
     return initialized.load() && armed && deadlineArmed &&
            hat.ageMs <= 100 && hat.sampleRateHz >= 30 &&
            (!localExclusive.load() || !hat.passive) && controls;
@@ -1041,8 +1063,9 @@ bool motorSafetySerialCanMove(uint64_t session) {
 MotorSerialSafetyStatus getMotorSerialSafetyStatus() {
     const auto position = getOssmHatPositionStatus();
     MotorSerialSafetyStatus result;
-    result.externalGuard = shared_bus::active(sharedBusObservation());
-    result.selected = ossmHatDetected() && !result.externalGuard;
+    const auto sharedSeen = sharedBusObservation();
+    result.externalGuard = shared_bus::active(sharedSeen) && sharedSeen.receiveOnly;
+    result.selected = ossmHatDetected() && !shared_bus::active(sharedSeen);
     portENTER_CRITICAL(&guardMux);
     const bool gpioProof = serialGpioStopVerified.load();
     const bool timerProof = serialTimerStopVerified.load();
@@ -1295,6 +1318,7 @@ bool motorSafetyBeginHomingPass(uint8_t pass, MotorHomingTicket ticket) {
     if (ticketCurrentLocked(ticket) && pass == 1 &&
         guard.fault() == motor_guard::Fault::None) {
         guard.resetAfterReview();
+        sharedRxTripAt = 0;
         deadlineArmed = false;
         published.ready = false;
         publishCoreLocked(millis());
@@ -1586,6 +1610,7 @@ bool resetMotorSafetyAfterReview() {
         !guard.armed() && !serialProbeClaimed.load();
     if (cleared) {
         guard.resetAfterReview();
+        sharedRxTripAt = 0;
         deadlineTripped = false;
         deadlineArmed = false;
         ++safetyControlRevision;
@@ -1744,7 +1769,7 @@ void serialInterlockProbeWorker(void *) {
                 hat.startupReady && !hat.passive && hat.baudRate == 115200 &&
                 hat.sampleRateHz >= 45 && hat.sampleRateHz <= 65 &&
                 cleanupSample.currentAmps >= 0 && cleanupSample.currentAmps <= 0.25f &&
-                cleanupSample.voltageVolts >= 20 && cleanupSample.voltageVolts <= 36 &&
+                motor_supply::healthy(cleanupSample.voltageVolts) &&
                 (cleanupSample.alarm == 0 || cleanupSample.alarm == 0x10) &&
                 digitalRead(Pins::Driver::motorEnablePin) == HIGH) {
                 cleanupVerified = true;
@@ -1810,7 +1835,7 @@ void serialInterlockProbeWorker(void *) {
         finalHat.sampleRateHz >= 45 && finalHat.sampleRateHz <= 65 &&
         finalSample.continuity == initialContinuity && initialContinuity != 0 &&
         finalSample.currentAmps >= 0 && finalSample.currentAmps <= 0.25f &&
-        finalSample.voltageVolts >= 20 && finalSample.voltageVolts <= 36 &&
+        motor_supply::healthy(finalSample.voltageVolts) &&
         (finalSample.alarm == 0 || finalSample.alarm == 0x10) &&
         std::abs(static_cast<int64_t>(finalSample.positionCounts) -
                  cleanupSample.positionCounts) <= serial_interlock_probe::Gate::quietRangeCounts &&
@@ -1883,7 +1908,7 @@ bool timerOffSnapshot(OssmHatTelemetry &sample) {
         control.updatedAtMs == sample.updatedAtMs && control.continuity == sample.continuity &&
         control.modbusEnable == 1 && (control.outputEnable & 1U) == 0 &&
         sample.currentAmps >= 0 && sample.currentAmps <= .25f &&
-        sample.voltageVolts >= 20 && sample.voltageVolts <= 36 &&
+        motor_supply::healthy(sample.voltageVolts) &&
         sample.alarm == 0 &&
         digitalRead(Pins::Driver::motorEnablePin) == HIGH;
 }

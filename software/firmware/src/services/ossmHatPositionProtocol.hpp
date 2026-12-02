@@ -38,7 +38,7 @@ inline bool serialOutputDisabled(uint16_t mode, uint16_t output) {
 inline bool retrySerialStopNeeded(const OssmHatStopStatus &stop, uint32_t now,
                                   bool activeFreshSoleMaster) {
     return stop.requested && stop.complete && !stop.verified &&
-        !stop.passiveBlocked && activeFreshSoleMaster &&
+        !stop.passiveBlocked && !stop.stepDirControl && activeFreshSoleMaster &&
         static_cast<uint32_t>(now - stop.completedAtMs) >= 1000;
 }
 
