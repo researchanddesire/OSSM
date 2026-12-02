@@ -9,14 +9,15 @@ namespace forceLimit {
 
 // An OSSM HAT answered, so the motor's force can be read. Without one the
 // setting does nothing and Warm Up Mode is not offered. The first true
-// answer starts the watcher task.
+// answer starts the 5 ms readings (a timer callback, no task of its own).
 bool available();
 
 // Multiply the requested speed by this (1 when off or unavailable).
 float speedScale();
 
 // True once after the ceiling was passed: the mode that owns the motor ends
-// its running stroke (see endStroke) and carries on with the next one.
+// its running stroke (see endStroke) and carries on with the next one, or
+// brakes its drawn pattern.
 bool takeYield();
 
 // Brake the move that is running within about 2 mm. Blocks until stopped

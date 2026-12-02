@@ -3,11 +3,11 @@
 #include <Arduino.h>
 #include <atomic>
 #include <cmath>
+#include <esp_timer.h>
 
 #include "constants/Config.h"
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
-#include "ossm/streaming/drawn_pattern.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
@@ -49,49 +49,50 @@ float ceilingNow() {
                                     Config::Hat::forceLimitMaximumAmps);
 }
 
+// One reading every 5 ms, from the shared esp_timer task: no task or stack of
+// its own, because internal RAM is what this firmware runs short of. Nothing
+// here blocks or allocates.
 void watch(void *) {
-    TickType_t wake = xTaskGetTickCount();
-    for (;;) {
-        if (!motor::hasHat()) {
-            scale = 1.0f;
-            yieldAtMs = 0;
-            vTaskDelay(pdMS_TO_TICKS(250));
-            wake = xTaskGetTickCount();
-            continue;
-        }
-        const float ceiling = ceilingNow();
-        const uint32_t now = millis();
-        Reading reading;
-        const bool fresh = readHat(reading);
-        bool yield = false;
-        portENTER_CRITICAL(&mux);
-        if (restartPending.exchange(false)) limiter.reset();
-        if (fresh) yield = limiter.sample(reading.sequence, now, reading.amps, ceiling);
-        limiter.tick(now, ceiling);
-        const float next = limiter.speedScale();
-        portEXIT_CRITICAL(&mux);
-        scale = next;
-        if (fresh) lastAmps = reading.amps;
-        if (yield) {
-            // A drawn pattern is a timed pulse stream with no stroke to end:
-            // brake it the way a Stop does. Other modes end their stroke.
-            if (streaming::drawnPatternActive()) streaming::brakeDrawnPattern("force_limit");
-            else yieldAtMs = now ? now : 1;
-        }
-        vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
+    if (!motor::hasHat()) {
+        scale = 1.0f;
+        yieldAtMs = 0;
+        return;
     }
+    const float ceiling = ceilingNow();
+    const uint32_t now = millis();
+    Reading reading;
+    const bool fresh = readHat(reading);
+    bool yield = false;
+    portENTER_CRITICAL(&mux);
+    if (restartPending.exchange(false)) limiter.reset();
+    if (fresh) yield = limiter.sample(reading.sequence, now, reading.amps, ceiling);
+    limiter.tick(now, ceiling);
+    const float next = limiter.speedScale();
+    portEXIT_CRITICAL(&mux);
+    scale = next;
+    if (fresh) lastAmps = reading.amps;
+    // The mode that owns the motor takes the yield from its own task.
+    if (yield) yieldAtMs = now ? now : 1;
 }
 
 }  // namespace
 
 bool available() {
     if (!motor::hasHat()) return false;
-    // The watcher starts the first time a HAT answers, so a machine without
-    // one never spends the stack. Internal RAM is what TLS runs short of.
-    if (!started.exchange(true) &&
-        xTaskCreatePinnedToCore(watch, "forceLimit", 4096, nullptr, 5, nullptr, 0) != pdPASS) {
-        started = false;
-        ESP_LOGE("ForceLimit", "Could not start the force limit watcher");
+    // The readings start the first time a HAT answers, so a machine without
+    // one never runs the timer.
+    if (!started.exchange(true)) {
+        esp_timer_create_args_t arguments = {};
+        arguments.callback = watch;
+        arguments.dispatch_method = ESP_TIMER_TASK;
+        arguments.name = "forceLimit";
+        esp_timer_handle_t timer = nullptr;
+        if (esp_timer_create(&arguments, &timer) != ESP_OK ||
+            esp_timer_start_periodic(timer, 5000) != ESP_OK) {
+            if (timer != nullptr) esp_timer_delete(timer);
+            started = false;
+            ESP_LOGE("ForceLimit", "Could not start the force limit readings");
+        }
     }
     return started.load();
 }
