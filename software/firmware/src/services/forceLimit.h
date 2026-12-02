@@ -7,7 +7,11 @@
 // for how the ceiling is enforced and what it can and cannot promise.
 namespace forceLimit {
 
-// An OSSM HAT answered, so the motor's force can be read. Without one the
+// Call once at boot, after motor::begin(). Allocates the reading timer; it
+// does not run until a HAT answers.
+void begin();
+
+// An OSSM HAT answered, so the motor's load can be read. Without one the
 // setting does nothing and Warm Up Mode is not offered. The first true
 // answer starts the 5 ms readings (a timer callback, no task of its own).
 bool available();

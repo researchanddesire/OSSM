@@ -24,6 +24,7 @@ std::atomic<bool> restartPending{false};
 std::atomic<float> scale{1.0f};
 std::atomic<float> lastAmps{0.0f};
 std::atomic<bool> started{false};
+esp_timer_handle_t timer = nullptr;
 
 struct Reading {
     uint32_t sequence = 0;
@@ -77,22 +78,28 @@ void watch(void *) {
 
 }  // namespace
 
+void begin() {
+    // Created at boot, while the heap is still unfragmented: a small block
+    // allocated later can split the large one that TLS and the pairing
+    // worker need. It only runs once a HAT answers.
+    if (timer != nullptr) return;
+    esp_timer_create_args_t arguments = {};
+    arguments.callback = watch;
+    arguments.dispatch_method = ESP_TIMER_TASK;
+    arguments.name = "forceLimit";
+    if (esp_timer_create(&arguments, &timer) != ESP_OK) {
+        timer = nullptr;
+        ESP_LOGE("ForceLimit", "Could not create the force limit timer");
+    }
+}
+
 bool available() {
-    if (!motor::hasHat()) return false;
+    if (timer == nullptr || !motor::hasHat()) return false;
     // The readings start the first time a HAT answers, so a machine without
     // one never runs the timer.
-    if (!started.exchange(true)) {
-        esp_timer_create_args_t arguments = {};
-        arguments.callback = watch;
-        arguments.dispatch_method = ESP_TIMER_TASK;
-        arguments.name = "forceLimit";
-        esp_timer_handle_t timer = nullptr;
-        if (esp_timer_create(&arguments, &timer) != ESP_OK ||
-            esp_timer_start_periodic(timer, 5000) != ESP_OK) {
-            if (timer != nullptr) esp_timer_delete(timer);
-            started = false;
-            ESP_LOGE("ForceLimit", "Could not start the force limit readings");
-        }
+    if (!started.exchange(true) && esp_timer_start_periodic(timer, 5000) != ESP_OK) {
+        started = false;
+        ESP_LOGE("ForceLimit", "Could not start the force limit readings");
     }
     return started.load();
 }
