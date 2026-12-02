@@ -16,26 +16,25 @@ void *operator new[](size_t size, const std::nothrow_t &) noexcept {
 }
 
 namespace {
-void test_startup_buffers_fail_without_changing_old_markers_or_a_new_queue() {
+void test_startup_buffers_fail_cleanly_and_succeed_on_retry() {
     Modifiers marks;
-    TEST_ASSERT_TRUE(marks.reserve(Modifiers::capacity));
-    for (uint16_t i = 0; i < Modifiers::capacity; ++i) marks.entries[marks.count++] = {i, i, uint16_t(i + 1)};
+    TEST_ASSERT_TRUE(marks.reserve(11));
+    for (uint16_t i = 0; i < 10; ++i) marks.entries[marks.count++] = {uint16_t(i * 50), uint16_t(i * 50), uint16_t(i + 1)};
+    marks.entries[marks.count++] = {600, 700, 0};
+    TEST_ASSERT_TRUE(marks.valid());
     MarkerIndex index;
-    TEST_ASSERT_TRUE(index.reset(marks, 0.));
-    refuseArraySize = 2000;
-    TEST_ASSERT_FALSE(index.tryCompactFullPauseGrid(marks, .25));
-    uint16_t duration = 0;
-    TEST_ASSERT_EQUAL_DOUBLE(.999, index.upcoming(.9985, duration));
-    TEST_ASSERT_EQUAL_UINT16(1000, duration);
+    refuseArraySize = 10 * sizeof(uint16_t); // the pause table beside a vibration
+    TEST_ASSERT_FALSE(index.reset(marks, .25));
     refuseArraySize = 3840;
     FrameQueue refused;
     TEST_ASSERT_FALSE(refused.hasStorage());
     refuseArraySize = 0;
     FrameQueue retry;
     TEST_ASSERT_TRUE(retry.hasStorage());
-    TEST_ASSERT_TRUE(index.tryCompactFullPauseGrid(marks, .25));
-    TEST_ASSERT_DOUBLE_WITHIN(1e-12, .749, index.upcoming(.7485, duration));
-    TEST_ASSERT_EQUAL_UINT16(1000, duration);
+    TEST_ASSERT_TRUE(index.reset(marks, .25));
+    uint16_t duration = 0;
+    TEST_ASSERT_DOUBLE_WITHIN(1e-12, .05, index.upcoming(.01, duration)); // authored 300
+    TEST_ASSERT_EQUAL_UINT16(7, duration);
 }
 
 void equalCursor(const Cursor &expected, const Cursor &actual) {
@@ -290,7 +289,7 @@ void test_kept_ring_storage_is_reused_until_released() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_kept_ring_storage_is_reused_until_released);
-    RUN_TEST(test_startup_buffers_fail_without_changing_old_markers_or_a_new_queue);
+    RUN_TEST(test_startup_buffers_fail_cleanly_and_succeed_on_retry);
     RUN_TEST(test_retries_wrap_marks_and_retained_boundary_match_uncompressed_rows);
     RUN_TEST(test_fade_end_and_speed_park_limit_only_the_required_prepared_prefix);
     RUN_TEST(test_complete_literal_rows_and_full_queue_refusal_are_lossless);

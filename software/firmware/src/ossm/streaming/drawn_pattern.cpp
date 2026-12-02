@@ -203,6 +203,14 @@ const char *stageName() {
         default: return "idle";
     }
 }
+// What the shaft is doing now. A brake outranks the stage it brakes from,
+// and a Play waiting or parked at zero Speed is paused.
+const char *liveStageName() {
+    if (stage == Stage::Idle) return nullptr;
+    if (stopRequested) return "braking";
+    if (stage != Stage::Playing) return "paused";
+    return approachProgress < 1 ? "positioning" : "playing";
+}
 void stopLocked(const char *reason, uint32_t now, int8_t driverResult = 0) {
     if (stage == Stage::Idle) return; // preserve the first stop until the next accepted Play
     if (feedGap.frame) feedGap.elapsedUs = patternServiceMicros() - lastAppendUs;
@@ -786,6 +794,7 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
                                  const drawn_pattern::Modifiers &modifiers, drawn_pattern::Modifiers *owned) {
     drawn_pattern::Waveform incoming;
     if (!modifiers.valid() || !incoming.decode(hex, length, periodMs, format)) return PatternStart::Invalid;
+    if (!drawn_pattern::effectsSpaced(modifiers)) return PatternStart::TooDense;
     std::lock_guard<std::mutex> guard(lock);
     pattern_motor::State caps;
     const auto status = startStatusLocked(revision, caps);
@@ -794,19 +803,9 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
     if (modifiers.count) {
         marks.reset(new (std::nothrow) Marking);
         if (!marks) return PatternStart::MarkerMemory;
-        if (marks->index.tryCompactFullPauseGrid(modifiers, incoming.authoredStart())) {
-            if (owned) {
-                // Release the decoded slot's pages before allocating the planner.
-                drawn_pattern::Modifiers released;
-                released.takeFrom(*owned);
-            }
-        } else {
-            // A serial backend can still play the already-owned pages even
-            // if a contiguous compact duration table did not fit.
-            if (owned) marks->authored.takeFrom(*owned);
-            else if (!marks->authored.assign(modifiers)) return PatternStart::MarkerMemory;
-            if (!marks->index.reset(marks->authored, incoming.authoredStart(), &incoming)) return PatternStart::MarkerMemory;
-        }
+        if (owned) marks->authored.takeFrom(*owned);
+        else if (!marks->authored.assign(modifiers)) return PatternStart::MarkerMemory;
+        if (!marks->index.reset(marks->authored, incoming.authoredStart(), &incoming)) return PatternStart::MarkerMemory;
     }
     if (caps.serial) {
         pending.reset(new (std::nothrow) frame_plan::Frame);
@@ -976,7 +975,8 @@ bool drawnPatternRateStamp(uint32_t sequence, PatternRateStamp &out) {
 PatternStatus drawnPatternStatus() {
     std::lock_guard<std::mutex> guard(lock);
     const auto &applied = rawPlanner && rawPlanner->positivePending() ? rawPlanner->previousSpeed : speedStatus;
-    return {stage != Stage::Idle, applied.periodMs, lastStop, applied};
+    return {stage != Stage::Idle, applied.periodMs, lastStop, applied,
+            liveStageName(), stopRequested ? stopReason : nullptr};
 }
 void setDrawnPatternReady(uint64_t revision, bool enabled, const char *exitReason) {
     ControlRequest request;

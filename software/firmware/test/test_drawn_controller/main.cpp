@@ -1583,22 +1583,21 @@ void test_marked_plateau_streams_six_hz_through_both_backends_and_hard_stop() {
         TEST_ASSERT_EQUAL_STRING("guard", drawnPatternStatus().lastStop.reason);
     }
 }
-void test_high_ordinal_markers_survive_controller_copy_and_give_exact_pause() {
+void test_paged_markers_survive_controller_copy_and_give_exact_pause() {
     using namespace drawn_pattern;
     Modifiers list;
-    TEST_ASSERT_TRUE(list.reserve(500));
-    list.count = 500;
-    for (uint16_t i = 0; i < 498; ++i) list.entries[i] = {i, i, 20};
-    list.entries[498] = {600, 700, 0};
-    list.entries[499] = {900, 900, 1234};
-    TEST_ASSERT_TRUE(list.valid());
+    TEST_ASSERT_TRUE(list.reserve(17));
+    for (uint16_t i = 0; i < 15; ++i) list.entries[list.count++] = {uint16_t(i * 40), uint16_t(i * 40), 20};
+    list.entries[list.count++] = {600, 700, 0};
+    list.entries[list.count++] = {900, 900, 1234};
+    TEST_ASSERT_TRUE(list.valid() && effectsSpaced(list));
     motor.strength = 1;
     motor.speed = 2000;
     motor.stepsPerMm = 20;
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
                           int(startDrawnPattern(samples, 32, 2000, revision, true, SampleFormat::Q8, list)));
     // The mailbox owns this data independently of the upload's lifetime.
-    list.entries[499] = {910, 910, 999};
+    list.entries[16] = {910, 910, 999};
     uint16_t duration = 0;
     TEST_ASSERT_DOUBLE_WITHIN(1e-12, .9, activeMarkers->index.upcoming(.8, duration));
     TEST_ASSERT_EQUAL_UINT16(1234, duration);
@@ -1609,41 +1608,31 @@ void test_high_ordinal_markers_survive_controller_copy_and_give_exact_pause() {
     TEST_ASSERT_FALSE(activeMarkers);
 }
 
-void test_full_pause_grid_releases_decoded_pages_and_survives_zero_on_both_backends() {
+void test_effects_closer_than_the_minimum_gap_are_refused_before_playback() {
     using namespace drawn_pattern;
-    for (bool serial : {false, true}) {
-        motor.serial = serial;
-        motor.speed = 0;
-        motor.stepsPerMm = 20;
-        motor.strength = 1.;
-        auto effects = std::make_unique<Modifiers>();
-        TEST_ASSERT_TRUE(effects->reserve(1000));
-        effects->count = 1000;
-        for (uint16_t i = 0; i < 1000; ++i) effects->entries[i] = {i, i, uint16_t(i + 1)};
+    motor.speed = 450;
+    motor.stepsPerMm = 20;
+    motor.strength = 1.;
+    auto grid = std::make_unique<Modifiers>();
+    TEST_ASSERT_TRUE(grid->reserve(Modifiers::capacity));
+    for (uint16_t i = 0; i < Modifiers::capacity; ++i) grid->entries[grid->count++] = {i, i, uint16_t(i + 1)};
+    TEST_ASSERT_TRUE(grid->valid());
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::TooDense),
+                          int(startOwnedDrawnPattern(samples, 32, 2000, revision, true,
+                                                     SampleFormat::Q8, std::move(grid))));
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_FALSE(activeMarkers);
 
-        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
-                              int(startOwnedDrawnPattern(samples, 32, 2000, revision, true,
-                                                         SampleFormat::Q8, std::move(effects))));
-        TEST_ASSERT_NULL(effects.get());
-        TEST_ASSERT_EQUAL_UINT(0, activeMarkers->authored.count);
-        TEST_ASSERT_EQUAL_UINT(4, activeMarkers->authored.entries.allocated());
-        uint16_t duration;
-        TEST_ASSERT_DOUBLE_WITHIN(1e-10, .999, activeMarkers->index.upcoming(.9985, duration));
-        TEST_ASSERT_EQUAL_UINT16(1000, duration);
-        TEST_ASSERT_DOUBLE_WITHIN(1e-10, 1., activeMarkers->index.upcoming(.9995, duration));
-        TEST_ASSERT_EQUAL_UINT16(1, duration);
-        const auto sent = frames.size();
-        const auto entries = entrySubmissions;
-        tick(6000);
-        TEST_ASSERT_EQUAL_UINT(sent, frames.size());
-        TEST_ASSERT_EQUAL_INT(entries, entrySubmissions);
-        motor.speed = 450;
-        tick(100);
-        TEST_ASSERT_GREATER_THAN_UINT(sent, frames.size());
-        TEST_ASSERT_TRUE(drawnPatternActive());
-        cancelDrawnPattern();
-        TEST_ASSERT_FALSE(drawnPatternActive());
-    }
+    Modifiers close;
+    close.count = 2;
+    close.entries[0] = {500, 500, 100};
+    close.entries[1] = {uint16_t(500 + minEffectGap - 1), uint16_t(500 + minEffectGap - 1), 100};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::TooDense),
+                          int(startDrawnPattern(samples, 32, 2000, revision, true, SampleFormat::Q8, close)));
+    close.entries[1] = {uint16_t(500 + minEffectGap), uint16_t(500 + minEffectGap), 100};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
+                          int(startDrawnPattern(samples, 32, 2000, revision, true, SampleFormat::Q8, close)));
+    cancelDrawnPattern();
 }
 
 void test_remote_long_hold_keeps_lease_stop_and_guard_live_on_both_backends() {
@@ -2461,6 +2450,89 @@ void test_approach_reaches_the_first_point_smoothly_then_plays() {
     motor.serial = false;
 }
 
+// Speed flipping between 20% and 100% while the shaft approaches its first
+// point retimes the approach on its own curve: no row jumps by more than the
+// distance full speed covers in two rows, the path stays monotone, and the
+// drawing still starts from its first point.
+void test_approach_follows_live_speed_flips_without_a_jump() {
+    restAtEntry = false;
+    timedPulses = true;
+    motor.position = -100;
+    motor.acceleration = 500000;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    frames.clear();
+    nextPulseAt = 0;
+    const int32_t entry = -1000;
+    for (unsigned period : {6u, 10u, 24u, 50u}) {
+        motor.speed = 4000;
+        motor.position = -100;
+        frames.clear();
+        nextPulseAt = 0;
+        TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+        for (unsigned ms = 1; ms <= 20000 && (frames.empty() || frames.back() != entry); ++ms) {
+            if (ms % period == 0) motor.speed = motor.speed == 4000 ? 20000 : 4000;
+            tick();
+            if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+            TEST_ASSERT_TRUE(drawnPatternActive());
+        }
+        TEST_ASSERT_EQUAL_INT32(entry, frames.back());
+        const double fullRow = 20000 * drawn_pattern::pulseFrameMs * .001;
+        int32_t previous = -100;
+        for (const auto row : frames) {
+            TEST_ASSERT_TRUE(row <= previous);                                   // monotone toward the entry
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(2 * fullRow, double(previous - row)); // never past two rows of full speed
+            previous = row;
+        }
+        cancelDrawnPattern();
+    }
+}
+
+// Each planner lane calculates into one reused row buffer. The assist lane
+// can last have calculated a row early in the approach, then a drawing row
+// much later. That drawing row must not keep the old approach progress: the
+// following row would restart the approach from that point, a jump of
+// thousands of steps back toward where the shaft rested.
+void test_a_drawing_row_never_inherits_a_previous_rows_approach_progress() {
+    restAtEntry = false;
+    timedPulses = true;
+    motor.position = -100;
+    motor.speed = 16000;
+    motor.acceleration = 500000;
+    frames.clear();
+    nextPulseAt = 0;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick();
+    frame_plan::Inputs in;
+    in.limits = {goalRate, clockAcceleration, clockJerk};
+    in.dt = drawn_pattern::pulseFrameMs * .001;
+    in.lower = lower;
+    in.upper = upper;
+    in.approach = approachLimits;
+    in.approachFrom = approachFrom;
+    in.approachTo = entry;
+
+    frame_plan::Cursor approaching{};
+    approaching.target = approachFrom;
+    approaching.targetKnown = true;
+    approaching.approach = .39;
+    frame_plan::Frame lane;
+    frame_plan::calculate(in, approaching, lane, curve, nullptr);
+    TEST_ASSERT_TRUE(lane.approach < 1);
+
+    frame_plan::Cursor playing{};
+    playing.target = entry;
+    playing.targetKnown = true;
+    frame_plan::Frame fresh;
+    frame_plan::calculate(in, playing, lane, curve, nullptr);
+    frame_plan::calculate(in, playing, fresh, curve, nullptr);
+    TEST_ASSERT_EQUAL_DOUBLE(playing.approach, lane.approach);
+    TEST_ASSERT_EQUAL_INT32(fresh.target, lane.target);
+    TEST_ASSERT_EQUAL_INT32(fresh.from, lane.from);
+    TEST_ASSERT_EQUAL_UINT16(fresh.crossing, lane.crossing);
+    cancelDrawnPattern();
+}
+
 // A pause to zero brakes the approach along its own curve and resumes from
 // the same point; Stop and a lapsed lease brake it and end; the guard is
 // immediate. A loop already resting on its first point has no approach.
@@ -2487,9 +2559,12 @@ void test_approach_pauses_resumes_brakes_and_stays_guarded() {
 
     begin();
     run(midway);
+    TEST_ASSERT_EQUAL_STRING("positioning", drawnPatternStatus().stage);
+    TEST_ASSERT_NULL(drawnPatternStatus().stopReason);
     motor.speed = 0;
     run([] { return std::string(drawnPatternStatus().speed.state) == "paused"; });
     TEST_ASSERT_EQUAL_STRING("paused", drawnPatternStatus().speed.state);
+    TEST_ASSERT_EQUAL_STRING("paused", drawnPatternStatus().stage);
     TEST_ASSERT_EQUAL_STRING("positioning", stageName());
     const int32_t held = frames.back();
     TEST_ASSERT_TRUE(held < -400 && held > -1000);
@@ -2502,7 +2577,11 @@ void test_approach_pauses_resumes_brakes_and_stays_guarded() {
     run(midway);
     requestDrawnPatternStop();
     TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("braking", drawnPatternStatus().stage);
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().stopReason);
     run([] { return !drawnPatternActive(); });
+    TEST_ASSERT_NULL(drawnPatternStatus().stage);
+    TEST_ASSERT_NULL(drawnPatternStatus().stopReason);
     TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
     TEST_ASSERT_EQUAL_STRING("positioning", drawnPatternStatus().lastStop.stage);
     TEST_ASSERT_TRUE(frames.back() > -1000 && frames.back() < -400);
@@ -2532,12 +2611,15 @@ void test_approach_pauses_resumes_brakes_and_stays_guarded() {
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
     tick();
     TEST_ASSERT_EQUAL_STRING("playing", stageName());
+    TEST_ASSERT_EQUAL_STRING("playing", drawnPatternStatus().stage);
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_approach_reaches_the_first_point_smoothly_then_plays);
     RUN_TEST(test_approach_pauses_resumes_brakes_and_stays_guarded);
+    RUN_TEST(test_approach_follows_live_speed_flips_without_a_jump);
+    RUN_TEST(test_a_drawing_row_never_inherits_a_previous_rows_approach_progress);
     RUN_TEST(test_marked_rows_find_the_same_edge_as_whole_grid_bisection);
     RUN_TEST(test_planner_lifecycle_ends_every_play_and_reuses_its_blocks);
     RUN_TEST(test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it);
@@ -2577,8 +2659,8 @@ int main() {
     RUN_TEST(test_retry_reuses_frame_but_replans_for_live_inputs_and_safety);
     RUN_TEST(test_refill_turn_is_bounded_and_retains_work_only_after_stop);
     RUN_TEST(test_remote_long_hold_keeps_lease_stop_and_guard_live_on_both_backends);
-    RUN_TEST(test_full_pause_grid_releases_decoded_pages_and_survives_zero_on_both_backends);
-    RUN_TEST(test_high_ordinal_markers_survive_controller_copy_and_give_exact_pause);
+    RUN_TEST(test_effects_closer_than_the_minimum_gap_are_refused_before_playback);
+    RUN_TEST(test_paged_markers_survive_controller_copy_and_give_exact_pause);
     RUN_TEST(test_modifier_zero_reproduces_each_original_target_and_strength_writes_obey_ownership);
     RUN_TEST(test_sensation_preserves_plain_commands_including_live_edits_and_speed_zero);
     RUN_TEST(test_whole_sine_range_has_an_effect_at_low_speed_without_retiming_the_base);
