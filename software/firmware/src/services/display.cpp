@@ -1,5 +1,6 @@
 #include "display.h"
 #include "capturedDisplay.h"
+#include "radPerf.h"
 
 #include <esp_log.h>
 
@@ -75,6 +76,9 @@ void refreshHeader() {
 }
 
 void refreshPage(bool includeFooter, bool includeHeader) {
+    // Test Rig builds count one frame per page redraw, with its header and
+    // footer, and time the transfer to the panel. Empty in every other build.
+    RadPerfDraw frame;
     display.setMaxClipWindow();
 
     if (includeFooter) {
