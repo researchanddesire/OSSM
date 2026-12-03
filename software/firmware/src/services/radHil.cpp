@@ -104,6 +104,7 @@ uint32_t bootId = 0;
 uint32_t lastNetworkMs = 0;
 bool internet = false;
 staging_probe::Gate probeGate;
+staging_probe::Overlap tlsJobs;
 
 #if defined(RAD_HIL_ARDUINO_HTTP)
 #if defined(RAD_HIL_CERTIFICATE_DATE_CLIENT)
@@ -192,20 +193,41 @@ void observeTask(void*) {
     // Start at the normal cadence so the first heartbeat proves advancing time.
     vTaskDelay(pdMS_TO_TICKS(5000));
     uint32_t previousProbe = 0;
+    uint32_t previousJobs = 0;
     for (;;) {
         const uint32_t now = millis();
         const bool wifi = WiFi.status() == WL_CONNECTED;
         if (!wifi) internet = false;
         bool deferred = false;
+        // A job that ended since the last tick may not have returned its
+        // stack yet; give it one tick.
+        const uint32_t jobs = tlsJobs.mark();
+        const bool crowded = staging_probe::crowded(previousJobs, jobs);
+        previousJobs = jobs;
         if (wifi && staging_probe::due(previousProbe, now)) {
             const uint32_t ticket = probeGate.ticket();
-            if (ticket != 0) {
+            if (ticket != 0 && crowded) {
+                // The firmware's own TLS job has the heap, or has only just
+                // let go of it: wait for the next tick. The last verdict
+                // stands and keeps ageing.
+            } else if (ticket != 0) {
                 previousProbe = now;
                 const bool verified = checkInternet(ticket);
                 deferred = !probeGate.current(ticket);
-                if (deferred) previousProbe = 0;
-                internet = verified && !deferred;
-                if (internet) lastNetworkMs = millis();
+                switch (staging_probe::verdict(verified, deferred, tlsJobs.since(jobs))) {
+                    case staging_probe::Verdict::Online:
+                        internet = true;
+                        lastNetworkMs = millis();
+                        break;
+                    case staging_probe::Verdict::Retry:
+                        // Lost the heap to that job mid-handshake: try again.
+                        previousProbe = 0;
+                        break;
+                    case staging_probe::Verdict::Offline:
+                        if (deferred) previousProbe = 0;
+                        internet = false;
+                        break;
+                }
             } else {
                 // The previous observation has aged out. Continue reporting
                 // its actual age and try again on the first eligible tick.
@@ -254,6 +276,7 @@ void radHilStateChanged(const char* state) {
     probeGate.menuIdle(std::strcmp(state, "menu.idle") == 0);
 }
 void radHilBleConnected(bool connected) { probeGate.bleConnected(connected); }
+void radHilTlsJob(bool running) { running ? tlsJobs.begin() : tlsJobs.end(); }
 
 void radHilStart() {
     if (bootId != 0) return;
