@@ -816,9 +816,11 @@ void StrokeEngine::_stroking() {
         // communication threat on other core
         if (xSemaphoreTake(_patternMutex, 0) == pdTRUE) {
             if (_strokeYield != nullptr && _strokeYield() && _servo->isRunning()) {
-                // End this stroke here: a short brake that loses no steps.
-                // The stopped motor then takes the next stroke below, which
-                // moves the other way.
+                // The force ceiling was reached on an extending stroke.
+                // End it here with a short brake that loses no steps. The
+                // stopped motor then takes the pattern's next stroke below,
+                // its retraction, at the pattern's own speed: the stroke is
+                // shorter, the speed setting is untouched.
                 const TickType_t start = xTaskGetTickCount();
                 force_limit::endStroke(*_servo,
                     static_cast<uint32_t>(_maxStepAcceleration), owner.revision, owner.validator, [&] {

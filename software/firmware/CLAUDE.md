@@ -249,6 +249,7 @@ Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
 - A state-machine action that shows a page calls `claimScreen()` (or `beginPage()`/`endPage()` for a one-shot page); a page task checks `ownsScreen()` under the display mutex before it draws, so a task whose page was replaced cannot draw over the new one
 - Screen loops run every 8 ms (`ScreenPacer`), read the speed knob with `pollSpeedKnobPercent()` (never the 50 ms blocking `readSpeedKnobPercent()`), and redraw only when what they show changed. Development builds print `DISPLAY_RATE` once a second (`src/services/displayStats.h`): measured on the Test Rig 2026-12-03, the play screen went from 3-4 to 30+ updates a second and the menu from 12 to 43
 - Homing calibration must complete before any operation mode can start
+- The Force Limit (OSSM HAT) ends an extending stroke early and goes on to the retraction; it must never scale, clamp or ease the speed the user set (`docs/ossm-hat.md`, "Force Limit and Warm Up Mode"). The speed knob is a potentiometer: the user cannot wind back a speed the firmware lowered
 - Speed knob preflight check is a safety requirement — don't bypass it
 - BLE disconnect must always trigger gradual ramp-down, never instant stop
 - StrokeEngine keepout boundaries are safety-critical — respect them

@@ -96,8 +96,9 @@ static void startSimplePenetrationTask(void *pvParameters) {
             stepper->setSpeedInHz(speed);
         }
 
-        // Past the force ceiling: this stroke ends here. Brake, then let the
-        // loop turn around as if the stroke had reached its end.
+        // Past the force ceiling on the way out: this stroke ends here.
+        // Brake, then let the loop turn around as if the stroke had reached
+        // its end, and retract at the speed that is set.
         if (forceLimit::takeYield() && !isAtTarget) {
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
             if (!isInCorrectState()) break;

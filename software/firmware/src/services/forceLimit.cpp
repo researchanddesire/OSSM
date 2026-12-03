@@ -9,6 +9,7 @@
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
 #include "services/motor.h"
+#include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
 
@@ -23,6 +24,10 @@ std::atomic<uint32_t> yieldAtMs{0};
 std::atomic<bool> restartPending{false};
 std::atomic<float> scale{1.0f};
 std::atomic<float> lastAmps{0.0f};
+// Highest reading since the play screen last asked (see takePeakPercent).
+std::atomic<float> peakAmps{0.0f};
+std::atomic<bool> extendingNow{false};
+force_limit::TravelDirection travel;
 std::atomic<bool> started{false};
 esp_timer_handle_t timer = nullptr;
 
@@ -45,6 +50,22 @@ bool readHat(Reading &out) {
     return true;
 }
 
+// The shared step counter, read without side effects: this runs in the
+// esp_timer task. The motion axis's own getCurrentPosition() may select the
+// serial backend on its first call, so it is used only once that selection
+// has been made; a STEP/DIR machine reads the pulse generator directly.
+bool carriageCounter(int32_t &position) {
+    if (motorMotionSerialLatched()) {
+        if (stepper == nullptr) return false;
+        position = stepper->getCurrentPosition();
+        return true;
+    }
+    FastAccelStepper *pulse = getMotorPulseStepper();
+    if (pulse == nullptr) return false;
+    position = pulse->getCurrentPosition();
+    return true;
+}
+
 float ceilingNow() {
     return force_limit::ceilingAmps(settings.force, Config::Hat::forceLimitMinimumAmps,
                                     Config::Hat::forceLimitMaximumAmps);
@@ -61,17 +82,28 @@ void watch(void *) {
     }
     const float ceiling = ceilingNow();
     const uint32_t now = millis();
+    // Only an extending stroke is cut short. The step counter says which way
+    // the carriage is going; extension counts up in the Stroke Engine frame.
+    int32_t position = 0;
+    const bool counted = carriageCounter(position);
+    if (counted) travel.sample(position, stepperFrame == StepperFrame::StrokeEngine, now);
+    const bool extending = counted && travel.extending();
+    extendingNow = extending;
     Reading reading;
     const bool fresh = readHat(reading);
     bool yield = false;
     portENTER_CRITICAL(&mux);
     if (restartPending.exchange(false)) limiter.reset();
-    if (fresh) yield = limiter.sample(reading.sequence, now, reading.amps, ceiling);
+    if (fresh) yield = limiter.sample(reading.sequence, now, reading.amps, ceiling, extending);
     limiter.tick(now, ceiling);
     const float next = limiter.speedScale();
     portEXIT_CRITICAL(&mux);
     scale = next;
-    if (fresh) lastAmps = reading.amps;
+    if (fresh) {
+        lastAmps = reading.amps;
+        const float size = std::fabs(reading.amps);
+        if (std::isfinite(size) && size > peakAmps.load()) peakAmps = size;
+    }
     // The mode that owns the motor takes the yield from its own task.
     if (yield) yieldAtMs = now ? now : 1;
 }
@@ -110,7 +142,16 @@ bool takeYield() {
     // A yield belongs to the stroke that was running when the ceiling was
     // passed. A mode that was paused then must not end a later stroke with it.
     const uint32_t at = yieldAtMs.exchange(0);
-    return at != 0 && force_limit::yieldCurrent(at, millis());
+    // The stroke may have finished between the reading and this call: a
+    // retraction that has already begun is left alone.
+    return at != 0 && force_limit::yieldCurrent(at, millis()) && extendingNow.load();
+}
+
+int takePeakPercent() {
+    if (!available()) return 0;
+    return force_limit::percentOfAmps(peakAmps.exchange(0.0f),
+                                      Config::Hat::forceLimitMinimumAmps,
+                                      Config::Hat::forceLimitMaximumAmps);
 }
 
 void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
@@ -139,7 +180,6 @@ Status status() {
     out.speedScale = speedScale();
     portENTER_CRITICAL(&mux);
     out.yields = limiter.trips();
-    out.trims = limiter.trims();
     out.stale = limiter.stale();
     portEXIT_CRITICAL(&mux);
     return out;

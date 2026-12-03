@@ -235,7 +235,6 @@ radble::Result settingValue(const String& path) {
         document["motorAmps"] = force.amps;
         document["speedScale"] = force.speedScale;
         document["yields"] = force.yields;
-        document["trims"] = force.trims;
     }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);

@@ -2,9 +2,12 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 
 #include "MenuItems.h"
 #include "force_limit_logic.h"
+#include "ui.h"
 
 void setUp() {}
 void tearDown() {}
@@ -35,131 +38,159 @@ void test_ceiling_scales_between_the_two_currents() {
     TEST_ASSERT_TRUE(std::isnan(ceilingAmps(50, 0.0f, 4.0f)));
 }
 
+void test_a_reading_maps_back_onto_the_settings_scale() {
+    // The chart draws readings on the Force Limit's own 0-100 scale: a
+    // reading at a setting's ceiling lands on that setting.
+    for (int percent = 0; percent < 100; percent += 5)
+        TEST_ASSERT_INT_WITHIN(1, percent, percentOfAmps(ceilingAmps(percent, 0.03f, 2.8f), 0.03f, 2.8f));
+    TEST_ASSERT_EQUAL(0, percentOfAmps(0.004f, 0.03f, 2.8f));   // at rest
+    TEST_ASSERT_EQUAL(100, percentOfAmps(3.5f, 0.03f, 2.8f));   // stalled
+    TEST_ASSERT_EQUAL(30, percentOfAmps(-0.2793f, 0.03f, 2.8f)); // sign does not matter
+    TEST_ASSERT_EQUAL(0, percentOfAmps(NAN, 0.03f, 2.8f));
+    TEST_ASSERT_EQUAL(0, percentOfAmps(1.0f, 2.8f, 0.03f));
+}
+
+// Feeds readings 5 ms apart while the carriage keeps going the same way.
+static bool feed(Limiter &limiter, uint32_t &sequence, uint32_t &now, int readings,
+                 float amps, float ceiling, bool extending) {
+    bool yielded = false;
+    for (int i = 0; i < readings; ++i, now += 5)
+        yielded |= limiter.sample(++sequence, now, amps, ceiling, extending);
+    return yielded;
+}
+
 void test_brief_spike_does_not_yield() {
     Limiter limiter;
-    TEST_ASSERT_FALSE(limiter.sample(1, 0, 2.0f, 1.0f));
-    TEST_ASSERT_FALSE(limiter.sample(2, 5, 2.0f, 1.0f));
-    TEST_ASSERT_FALSE(limiter.sample(3, 10, 0.5f, 1.0f));  // back under
-    TEST_ASSERT_FALSE(limiter.sample(4, 15, 2.0f, 1.0f));
-    TEST_ASSERT_FALSE(limiter.sample(5, 20, 2.0f, 1.0f));
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 30, 0.2f, 1.0f, true);  // extending, settled
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 2.0f, 1.0f, true));
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 2.0f, 1.0f, true));
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 0.5f, 1.0f, true));  // back under
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 2.0f, 1.0f, true));
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 2.0f, 1.0f, true));
     TEST_ASSERT_EQUAL_UINT32(0, limiter.trips());
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
 }
 
-void test_three_readings_over_the_ceiling_yield_and_ease_off() {
+void test_three_readings_over_the_ceiling_end_an_extending_stroke() {
     Limiter limiter;
-    TEST_ASSERT_FALSE(limiter.sample(1, 0, 1.2f, 1.0f));
-    TEST_ASSERT_FALSE(limiter.sample(2, 5, 1.2f, 1.0f));
-    TEST_ASSERT_TRUE(limiter.sample(3, 10, 1.2f, 1.0f));
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 30, 0.2f, 1.0f, true);
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 1.05f, 1.0f, true));
+    TEST_ASSERT_FALSE(limiter.sample(++sequence, now += 5, 1.05f, 1.0f, true));
+    // Just over is over: there is no margin in which the speed is trimmed.
+    TEST_ASSERT_TRUE(limiter.sample(++sequence, now += 5, 1.05f, 1.0f, true));
     TEST_ASSERT_EQUAL_UINT32(1, limiter.trips());
-    // Just over the ceiling eases a little: at most a tenth, plus the step.
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.88f, limiter.speedScale());
 }
 
-void test_a_reading_just_over_the_ceiling_trims_speed_and_lets_the_stroke_finish() {
+void test_reaching_the_ceiling_never_reduces_the_speed() {
+    // The old limiter multiplied the requested speed by a scale that every
+    // yield lowered. The knob is a potentiometer: the user could not wind
+    // that back, and a low ceiling ran the pattern down to a stop.
     Limiter limiter;
-    bool yielded = false;
-    for (uint32_t i = 1; i <= 3; ++i) yielded |= limiter.sample(i, i * 5, 1.1f, 1.0f);
-    TEST_ASSERT_FALSE(yielded);
-    TEST_ASSERT_EQUAL_UINT32(0, limiter.trips());
-    TEST_ASSERT_EQUAL_UINT32(1, limiter.trims());
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.95f, limiter.speedScale());
-    // It keeps trimming while the reading stays there, one step per 0.4 s.
-    uint32_t sequence = 3;
-    for (uint32_t now = 20; now < 1300; now += 5) yielded |= limiter.sample(++sequence, now, 1.1f, 1.0f);
-    TEST_ASSERT_FALSE(yielded);
-    TEST_ASSERT_EQUAL_UINT32(4, limiter.trims());
-    // Past the margin the stroke ends.
-    Limiter over;
-    for (uint32_t i = 1; i <= 3; ++i) yielded = over.sample(i, i * 5, 1.16f, 1.0f);
-    TEST_ASSERT_TRUE(yielded);
+    uint32_t sequence = 0, now = 0;
+    for (int stroke = 0; stroke < 200; ++stroke) {
+        // Far over the ceiling on every stroke: each one yields, and the
+        // mode turns it around.
+        bool yielded = false;
+        for (int reading = 0; reading < 60 && !yielded; ++reading, now += 5)
+            yielded = limiter.sample(++sequence, now, 5.0f, 1.0f, true);
+        TEST_ASSERT_TRUE(yielded);
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
+        feed(limiter, sequence, now, 60, 5.0f, 1.0f, false);   // retract
+        limiter.tick(now, 1.0f);
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
+    }
+    TEST_ASSERT_EQUAL_UINT32(200, limiter.trips());
+    TEST_ASSERT_FALSE(limiter.stale());
 }
 
-void test_a_reading_far_over_the_ceiling_eases_more_but_not_without_limit() {
-    Limiter twice;
-    for (uint32_t i = 1; i <= 3; ++i) twice.sample(i, i * 5, 2.0f, 1.0f);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.6871f, twice.speedScale());  // sqrt(1/2) - 0.02
-    Limiter tenfold;
-    for (uint32_t i = 1; i <= 3; ++i) tenfold.sample(i, i * 5, 10.0f, 1.0f);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.58f, tenfold.speedScale());
+void test_a_retracting_stroke_is_never_cut_short() {
+    // Ending a retraction early would send the carriage back in.
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 400, 9.0f, 1.0f, false));
+    TEST_ASSERT_EQUAL_UINT32(0, limiter.trips());
+}
+
+void test_a_stopped_carriage_does_not_yield() {
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    // TravelDirection reports a stopped carriage as not extending.
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 400, 9.0f, 1.0f, false));
+}
+
+void test_the_turn_around_before_an_extension_does_not_end_it() {
+    // The first readings of an extension can still show the stroke before it.
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 40, 3.0f, 1.0f, false);          // retracting, drawing power
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 6, 3.0f, 1.0f, true));  // first 30 ms out
+    // Still over once the reading belongs to this stroke: yield.
+    TEST_ASSERT_TRUE(feed(limiter, sequence, now, 4, 3.0f, 1.0f, true));
+}
+
+void test_a_fast_stroke_is_ended_while_there_is_stroke_left_to_save() {
+    // A 170 ms extension at 850 mm/s (the Test Rig's Simple Stroke at 85 %):
+    // the reading passes the ceiling 40 ms in. The yield must come by 80 ms,
+    // leaving time for the 40 ms brake before the stroke would have ended.
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 30, 0.01f, 0.28f, false);        // turn-around, near zero
+    const uint32_t started = now;
+    feed(limiter, sequence, now, 8, 0.03f, 0.28f, true);          // 40 ms: accelerating
+    bool yielded = false;
+    while (!yielded && now - started < 170) {
+        yielded = limiter.sample(++sequence, now, 0.44f, 0.28f, true);
+        now += 5;
+    }
+    TEST_ASSERT_TRUE(yielded);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(80, now - started);
+}
+
+void test_an_extension_yields_once() {
+    // The brake that ends the stroke is still an extension and draws current
+    // of its own. A second yield would be taken by the retraction.
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 30, 0.2f, 1.0f, true);
+    TEST_ASSERT_TRUE(feed(limiter, sequence, now, 3, 2.0f, 1.0f, true));
+    // The 40 ms brake, still extending and far over the ceiling.
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 8, 4.0f, 1.0f, true));
+    TEST_ASSERT_EQUAL_UINT32(1, limiter.trips());
+    // The retraction, then the next extension: it may yield again.
+    feed(limiter, sequence, now, 60, 0.3f, 1.0f, false);
+    feed(limiter, sequence, now, 30, 0.3f, 1.0f, true);
+    TEST_ASSERT_TRUE(feed(limiter, sequence, now, 3, 2.0f, 1.0f, true));
+    TEST_ASSERT_EQUAL_UINT32(2, limiter.trips());
+}
+
+void test_a_yield_nobody_acted_on_is_raised_again() {
+    // The mode did not end the stroke (its task was late): the carriage is
+    // still extending 150 ms later and still over the ceiling.
+    Limiter limiter;
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 30, 0.2f, 1.0f, true);
+    TEST_ASSERT_TRUE(feed(limiter, sequence, now, 3, 2.0f, 1.0f, true));
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 28, 2.0f, 1.0f, true));  // 140 ms
+    TEST_ASSERT_TRUE(feed(limiter, sequence, now, 8, 2.0f, 1.0f, true));
+    TEST_ASSERT_EQUAL_UINT32(2, limiter.trips());
 }
 
 void test_the_same_reading_is_counted_once() {
     Limiter limiter;
-    for (int i = 0; i < 10; ++i) TEST_ASSERT_FALSE(limiter.sample(7, i, 3.0f, 1.0f));
+    uint32_t sequence = 0, now = 0;
+    feed(limiter, sequence, now, 30, 0.2f, 1.0f, true);
+    for (int i = 0; i < 10; ++i) TEST_ASSERT_FALSE(limiter.sample(7777, now + i, 3.0f, 1.0f, true));
     TEST_ASSERT_EQUAL_UINT32(0, limiter.trips());
 }
 
-void test_braking_current_does_not_yield_again_at_once() {
-    Limiter limiter;
-    uint32_t sequence = 0, now = 0;
-    bool yielded = false;
-    for (int i = 0; i < 3; ++i, now += 5) yielded = limiter.sample(++sequence, now, 2.0f, 1.0f);
-    TEST_ASSERT_TRUE(yielded);
-    const float once = limiter.speedScale();
-    // Still over while the reading catches up with the brake: held off 400 ms.
-    for (; now < 400; now += 5) TEST_ASSERT_FALSE(limiter.sample(++sequence, now, 2.0f, 1.0f));
-    TEST_ASSERT_EQUAL_UINT32(1, limiter.trips());
-    // Still over after that: yield again, slower still.
-    bool again = false;
-    for (int i = 0; i < 8 && !again; ++i, now += 5) again = limiter.sample(++sequence, now, 2.0f, 1.0f);
-    TEST_ASSERT_TRUE(again);
-    TEST_ASSERT_EQUAL_UINT32(2, limiter.trips());
-    TEST_ASSERT_TRUE(limiter.speedScale() < once);
-}
-
-void test_a_ceiling_that_is_never_met_stops_the_machine() {
-    Limiter limiter;
-    uint32_t sequence = 0;
-    for (uint32_t now = 0; now < 8000; now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, limiter.speedScale());
-}
-
-static void quiet(Limiter &limiter, uint32_t &sequence, uint32_t &now, uint32_t until, float ceiling = 1.0f) {
-    for (; now < until; now += 5) {
-        limiter.sample(++sequence, now, 0.3f * ceiling, ceiling);
-        limiter.tick(now, ceiling);
-    }
-}
-
-void test_speed_recovers_after_clean_strokes() {
-    Limiter limiter;
-    uint32_t sequence = 0, now = 0;
-    for (int i = 0; i < 3; ++i, now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
-    const float eased = limiter.speedScale();
-    // Nothing recovers for the first two seconds.
-    quiet(limiter, sequence, now, 1900);
-    TEST_ASSERT_EQUAL_FLOAT(eased, limiter.speedScale());
-    // Quick up to nine tenths of the speed that passed the ceiling (1.0)...
-    quiet(limiter, sequence, now, 4300);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.90f, limiter.speedScale());
-    // ...a creep to 97 % of it...
-    quiet(limiter, sequence, now, 11500);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.97f, limiter.speedScale());
-    // ...and a crawl above that, so the pattern does not run straight back.
-    quiet(limiter, sequence, now, 15500);
-    TEST_ASSERT_FLOAT_WITHIN(0.005f, 0.98f, limiter.speedScale());
-    quiet(limiter, sequence, now, 30000);
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
-}
-
-void test_raising_the_ceiling_recovers_at_the_quick_rate() {
-    Limiter limiter;
-    uint32_t sequence = 0, now = 0;
-    for (int i = 0; i < 3; ++i, now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
-    quiet(limiter, sequence, now, 5000);
-    TEST_ASSERT_TRUE(limiter.speedScale() < 0.93f);
-    // The user raises the limit: the remembered speed no longer applies.
-    quiet(limiter, sequence, now, 6500, 1.5f);
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
-}
-
 void test_no_readings_with_a_ceiling_set_stops_the_machine() {
+    // The one case that changes the speed: a ceiling that cannot be measured.
     Limiter limiter;
     limiter.tick(0, 1.0f);
     TEST_ASSERT_TRUE(limiter.stale());
     TEST_ASSERT_EQUAL_FLOAT(0.0f, limiter.speedScale());
-    limiter.sample(1, 10, 0.2f, 1.0f);
+    limiter.sample(1, 10, 0.2f, 1.0f, false);
     limiter.tick(10, 1.0f);
     TEST_ASSERT_FALSE(limiter.stale());
     TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
@@ -171,17 +202,227 @@ void test_no_readings_with_a_ceiling_set_stops_the_machine() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, limiter.speedScale());
 }
 
-void test_switching_the_ceiling_off_restores_full_speed() {
+void test_with_the_ceiling_off_nothing_yields() {
     Limiter limiter;
     uint32_t sequence = 0, now = 0;
-    for (int i = 0; i < 3; ++i, now += 5) limiter.sample(++sequence, now, 2.0f, 1.0f);
-    TEST_ASSERT_TRUE(limiter.speedScale() < 1.0f);
-    limiter.tick(now, NAN);
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
-    // And with no ceiling nothing yields, whatever the motor draws.
-    for (int i = 0; i < 20; ++i, now += 5) TEST_ASSERT_FALSE(limiter.sample(++sequence, now, 9.0f, NAN));
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 200, 9.0f, NAN, true));
     limiter.tick(now + 5000, NAN);
     TEST_ASSERT_FALSE(limiter.stale());
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, limiter.speedScale());
+    // Switching it off mid-stroke forgets a count in progress.
+    feed(limiter, sequence, now, 30, 0.2f, 1.0f, true);
+    feed(limiter, sequence, now, 2, 2.0f, 1.0f, true);
+    limiter.sample(++sequence, now += 5, 2.0f, NAN, true);
+    TEST_ASSERT_FALSE(feed(limiter, sequence, now, 2, 2.0f, 1.0f, true));
+}
+
+void test_direction_follows_the_step_counter_in_either_frame() {
+    // Stroke Engine frame: extension counts up.
+    TravelDirection engine;
+    engine.sample(1000, true, 0);
+    TEST_ASSERT_FALSE(engine.extending());
+    engine.sample(1040, true, 5);
+    TEST_ASSERT_TRUE(engine.extending());
+    engine.sample(1010, true, 10);
+    TEST_ASSERT_TRUE(engine.retracting());
+    TEST_ASSERT_FALSE(engine.extending());
+
+    // Native frame (Simple Penetration, Streaming): extension counts down.
+    TravelDirection native;
+    native.sample(0, false, 0);
+    native.sample(-40, false, 5);
+    TEST_ASSERT_TRUE(native.extending());
+    native.sample(-10, false, 10);
+    TEST_ASSERT_TRUE(native.retracting());
+}
+
+void test_a_slow_stroke_keeps_its_direction_between_steps() {
+    // One step every 20 ms: three samples in four see no movement.
+    TravelDirection slow;
+    slow.sample(0, true, 0);
+    int position = 0;
+    for (uint32_t now = 5; now <= 400; now += 5) {
+        if (now % 20 == 0) ++position;
+        slow.sample(position, true, now);
+        if (now >= 20) TEST_ASSERT_TRUE(slow.extending());
+    }
+    // Stopped: the direction lapses after 60 ms without a step.
+    for (uint32_t now = 405; now <= 460; now += 5) slow.sample(position, true, now);
+    TEST_ASSERT_TRUE(slow.extending());
+    slow.sample(position, true, 470);
+    TEST_ASSERT_FALSE(slow.extending());
+    TEST_ASSERT_FALSE(slow.retracting());
+}
+
+void test_translating_the_counter_into_the_other_frame_is_not_movement() {
+    // Entering Stroke Engine mirrors the counter with the motor stopped.
+    TravelDirection travel;
+    travel.sample(-2000, false, 0);
+    travel.sample(-2000, false, 5);
+    travel.sample(1900, true, 10);  // same place, other frame
+    TEST_ASSERT_FALSE(travel.extending());
+    TEST_ASSERT_FALSE(travel.retracting());
+    travel.sample(1930, true, 15);
+    TEST_ASSERT_TRUE(travel.extending());
+}
+
+void test_chart_adds_one_column_per_interval_holding_the_peak() {
+    Chart chart;
+    TEST_ASSERT_FALSE(chart.add(10, 1000));
+    TEST_ASSERT_FALSE(chart.add(40, 1008));   // the peak of this column
+    TEST_ASSERT_FALSE(chart.add(20, 1016));
+    TEST_ASSERT_EQUAL(0, chart.count());
+    TEST_ASSERT_TRUE(chart.add(5, 1033));
+    TEST_ASSERT_EQUAL(1, chart.count());
+    TEST_ASSERT_EQUAL_UINT8(40, chart.values()[0]);
+    // The next column starts empty.
+    TEST_ASSERT_TRUE(chart.add(7, 1066));
+    TEST_ASSERT_EQUAL_UINT8(7, chart.values()[1]);
+    // Out of range readings are clamped.
+    chart.add(250, 1070);
+    chart.add(-5, 1099);
+    TEST_ASSERT_EQUAL_UINT8(100, chart.values()[2]);
+}
+
+void test_chart_scrolls_when_full_and_keeps_the_newest_at_the_end() {
+    Chart chart;
+    uint32_t now = 0;
+    chart.add(0, now);
+    for (int value = 1; value <= Chart::columns + 10; ++value) {
+        now += Chart::columnMs;
+        chart.add(value > 100 ? 100 : value, now);
+    }
+    TEST_ASSERT_EQUAL(Chart::columns, chart.count());
+    // Columns hold the reading that closed the one before: 11 .. 90.
+    TEST_ASSERT_EQUAL_UINT8(11, chart.values()[0]);
+    TEST_ASSERT_EQUAL_UINT8(90, chart.values()[Chart::columns - 1]);
+}
+
+void test_a_flat_chart_does_not_ask_for_a_redraw() {
+    // At rest the trace scrolls over itself: nothing on screen changes.
+    Chart chart;
+    uint32_t now = 0;
+    chart.add(0, now);
+    for (int i = 0; i < 200; ++i) TEST_ASSERT_FALSE(chart.add(0, now += Chart::columnMs));
+    // A reading appears, then scrolls out again.
+    chart.add(30, now += 5);
+    TEST_ASSERT_TRUE(chart.add(0, now += Chart::columnMs));
+    for (int i = 0; i < Chart::columns - 1; ++i) TEST_ASSERT_TRUE(chart.add(0, now += Chart::columnMs));
+    TEST_ASSERT_TRUE(chart.add(0, now += Chart::columnMs));   // the last trace of it leaves
+    TEST_ASSERT_FALSE(chart.add(0, now += Chart::columnMs));
+    chart.reset();
+    TEST_ASSERT_EQUAL(0, chart.count());
+}
+
+// A buffer-only U8g2 display, as the firmware's 128x64 OLED sets it up.
+static uint8_t noBus(u8x8_t *, uint8_t, uint8_t, void *) { return 1; }
+
+static bool lit(u8g2_t *u8g2, int x, int y) {
+    return (u8g2_GetBufferPtr(u8g2)[(y / 8) * 128 + x] >> (y % 8)) & 1;
+}
+
+static ui::PlayControlsData strokeEnginePage() {
+    ui::PlayControlsData data{};
+    data.speed = 45; data.stroke = 60; data.sensation = 50; data.depth = 80;
+    data.activeControl = ui::PlayControl::STROKE;
+    data.isStrokeEngine = true;
+    data.headerText = "Simple Stroke";
+    data.speedLabel = "Speed"; data.strokeLabel = "Stroke"; data.timeStr = "00:30";
+    return data;
+}
+
+void test_play_screen_draws_the_load_trace_and_the_limit_line() {
+    u8g2_t u8g2;
+    u8g2_Setup_ssd1306_128x64_noname_f(&u8g2, U8G2_R0, noBus, noBus);
+    u8g2_InitDisplay(&u8g2);
+
+    // Newest reading 50 %, the one before it 0 %, a limit at 30 %.
+    Chart chart;
+    uint32_t now = 0;
+    chart.add(0, now);
+    chart.add(0, now += Chart::columnMs);
+    chart.add(50, now += 1);
+    chart.add(0, now += Chart::columnMs);
+    auto data = strokeEnginePage();
+    data.showForce = true;
+    data.force = 30;
+    data.forceTrace = chart.values();
+    data.forceTraceCount = chart.count();
+    ui::drawPlayControls(&u8g2, data);
+
+    const int right = ui::FORCE_CHART_X + ui::FORCE_CHART_W - 1;
+    const int base = ui::FORCE_CHART_Y + ui::FORCE_CHART_H - 1;
+    const int span = ui::FORCE_CHART_H - 2;
+    // The newest column is at the right edge, half the chart high.
+    TEST_ASSERT_TRUE(lit(&u8g2, right, base));
+    TEST_ASSERT_TRUE(lit(&u8g2, right, base - span / 2 + 1));
+    TEST_ASSERT_FALSE(lit(&u8g2, right, base - span / 2 - 2));
+    // The column before it is empty above the baseline.
+    TEST_ASSERT_TRUE(lit(&u8g2, right - 1, base));
+    TEST_ASSERT_FALSE(lit(&u8g2, right - 1, base - 3));
+    // The limit is a dotted line at 30 % of the height, across the chart.
+    const int level = base - (30 * span + 50) / 100;
+    TEST_ASSERT_TRUE(lit(&u8g2, ui::FORCE_CHART_X, level));
+    TEST_ASSERT_FALSE(lit(&u8g2, ui::FORCE_CHART_X + 1, level));
+    TEST_ASSERT_TRUE(lit(&u8g2, ui::FORCE_CHART_X + 3, level));
+    // Where the trace is above the line, the dot shows as a gap in it.
+    int dotted = right - (right - ui::FORCE_CHART_X) % 3;
+    if (dotted == right) TEST_ASSERT_FALSE(lit(&u8g2, right, level));
+
+    // With the limit off there is a trace and no line.
+    data.force = 100;
+    ui::drawPlayControls(&u8g2, data);
+    TEST_ASSERT_TRUE(lit(&u8g2, right, base - span / 2 + 1));
+    TEST_ASSERT_FALSE(lit(&u8g2, ui::FORCE_CHART_X, level));
+}
+
+void test_play_screen_without_a_hat_is_unchanged() {
+    // No trace: the page is exactly the page 1.0.74 drew. (U8g2 keeps one
+    // static buffer per display type, so the first page is copied out.)
+    u8g2_t u8g2;
+    u8g2_Setup_ssd1306_128x64_noname_f(&u8g2, U8G2_R0, noBus, noBus);
+    u8g2_InitDisplay(&u8g2);
+    auto data = strokeEnginePage();
+    ui::drawPlayControls(&u8g2, data);
+    uint8_t without[1024];
+    memcpy(without, u8g2_GetBufferPtr(&u8g2), sizeof(without));
+
+    // The chart fits between the labels and the timer: it touches no pixel
+    // the page already uses, in any of the bar layouts.
+    Chart chart;
+    uint32_t now = 0;
+    chart.add(0, now);
+    for (int i = 0; i < Chart::columns; ++i) chart.add(100, now += Chart::columnMs);
+    for (const auto control : {ui::PlayControl::STROKE, ui::PlayControl::DEPTH,
+                               ui::PlayControl::SENSATION, ui::PlayControl::FORCE}) {
+        for (const bool showForce : {false, true}) {
+            if (control == ui::PlayControl::FORCE && !showForce) continue;
+            data = strokeEnginePage();
+            data.activeControl = control;
+            data.showForce = showForce;
+            data.force = 100;
+            ui::drawPlayControls(&u8g2, data);
+            memcpy(without, u8g2_GetBufferPtr(&u8g2), sizeof(without));
+            data.forceTrace = chart.values();
+            data.forceTraceCount = chart.count();
+            ui::drawPlayControls(&u8g2, data);
+            const uint8_t *with = u8g2_GetBufferPtr(&u8g2);
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 128; ++x) {
+                    const bool inside = x >= ui::FORCE_CHART_X && x < ui::FORCE_CHART_X + ui::FORCE_CHART_W &&
+                                        y >= ui::FORCE_CHART_Y && y < ui::FORCE_CHART_Y + ui::FORCE_CHART_H;
+                    const bool before = (without[(y / 8) * 128 + x] >> (y % 8)) & 1;
+                    const bool after = (with[(y / 8) * 128 + x] >> (y % 8)) & 1;
+                    if (inside ? before : before != after) {
+                        char where[80];
+                        snprintf(where, sizeof(where), "%s at %d,%d (control %d, force bar %d)",
+                                 inside ? "the page already draws inside the chart" : "the chart drew outside its area",
+                                 x, y, static_cast<int>(control), showForce ? 1 : 0);
+                        TEST_FAIL_MESSAGE(where);
+                    }
+                }
+        }
+    }
 }
 
 void test_brake_stops_within_the_time_but_never_gentler_than_the_stroke() {
@@ -292,17 +533,27 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_setting_is_clamped_and_100_is_off);
     RUN_TEST(test_ceiling_scales_between_the_two_currents);
+    RUN_TEST(test_a_reading_maps_back_onto_the_settings_scale);
     RUN_TEST(test_brief_spike_does_not_yield);
-    RUN_TEST(test_three_readings_over_the_ceiling_yield_and_ease_off);
-    RUN_TEST(test_a_reading_just_over_the_ceiling_trims_speed_and_lets_the_stroke_finish);
-    RUN_TEST(test_a_reading_far_over_the_ceiling_eases_more_but_not_without_limit);
+    RUN_TEST(test_three_readings_over_the_ceiling_end_an_extending_stroke);
+    RUN_TEST(test_reaching_the_ceiling_never_reduces_the_speed);
+    RUN_TEST(test_a_retracting_stroke_is_never_cut_short);
+    RUN_TEST(test_a_stopped_carriage_does_not_yield);
+    RUN_TEST(test_the_turn_around_before_an_extension_does_not_end_it);
+    RUN_TEST(test_a_fast_stroke_is_ended_while_there_is_stroke_left_to_save);
+    RUN_TEST(test_an_extension_yields_once);
+    RUN_TEST(test_a_yield_nobody_acted_on_is_raised_again);
     RUN_TEST(test_the_same_reading_is_counted_once);
-    RUN_TEST(test_braking_current_does_not_yield_again_at_once);
-    RUN_TEST(test_a_ceiling_that_is_never_met_stops_the_machine);
-    RUN_TEST(test_speed_recovers_after_clean_strokes);
-    RUN_TEST(test_raising_the_ceiling_recovers_at_the_quick_rate);
     RUN_TEST(test_no_readings_with_a_ceiling_set_stops_the_machine);
-    RUN_TEST(test_switching_the_ceiling_off_restores_full_speed);
+    RUN_TEST(test_with_the_ceiling_off_nothing_yields);
+    RUN_TEST(test_direction_follows_the_step_counter_in_either_frame);
+    RUN_TEST(test_a_slow_stroke_keeps_its_direction_between_steps);
+    RUN_TEST(test_translating_the_counter_into_the_other_frame_is_not_movement);
+    RUN_TEST(test_chart_adds_one_column_per_interval_holding_the_peak);
+    RUN_TEST(test_chart_scrolls_when_full_and_keeps_the_newest_at_the_end);
+    RUN_TEST(test_a_flat_chart_does_not_ask_for_a_redraw);
+    RUN_TEST(test_play_screen_draws_the_load_trace_and_the_limit_line);
+    RUN_TEST(test_play_screen_without_a_hat_is_unchanged);
     RUN_TEST(test_brake_stops_within_the_time_but_never_gentler_than_the_stroke);
     RUN_TEST(test_a_yield_nobody_took_in_time_is_dropped);
     RUN_TEST(test_end_stroke_brakes_then_restores_the_ramp);
