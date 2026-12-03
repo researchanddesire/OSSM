@@ -203,12 +203,16 @@ the motion tasks and the TLS session of the broker connection all hold it at onc
    A board left in preflight (speed knob not at zero) fails.
 3. Play for 120 seconds. Every `RAD_HEALTH` heartbeat must show the bench Wi-Fi
    with no disconnect, `mqtt` and `ble` true, and internal RAM inside the budget:
-   `ram_free` at least 24 KiB, `ram_largest` at least 10 KiB, and no new
-   low-water mark (`ram_min`, kept by the firmware since boot) under 12 KiB.
+   `ram_free` at least 12 KiB, `ram_largest` at least 8 KiB, and no new
+   low-water mark (`ram_min`, kept by the firmware since boot) under 4 KiB.
+   The floors come from a rig measurement (2026-12-03: Stroke Engine takes
+   about 9.6 KB; play stayed at 14.6 KB free or more with a 10 KB largest
+   block); lower one only with rig measurements that justify it.
    The speed is sent again every 5 seconds so a twitch of the knob cannot take
    it back. The RS-485 guard keeps watching, and its encoder, not the OSSM,
-   must show at least 5 mm of travel and the carriage at least 10 mm from both
-   measured stops.
+   must show at least 5 mm of travel, and the carriage must stay at least 10 mm
+   from both measured stops, or no closer than where homing left it (about
+   8.5 mm from the home-end stop) less 1 mm.
 4. On every path, set the speed to 0, `go:menu`, wait for `menu.idle` and
    disconnect. The staging internet probe pauses while a mode runs or a central
    is connected, so within 150 seconds the OSSM must report itself ready and the

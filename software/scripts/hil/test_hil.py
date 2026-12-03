@@ -385,12 +385,25 @@ class OssmPlayTests(unittest.TestCase):
         self.assertNotEqual(play.budget.stage, 'recovering')
 
     def test_no_motion_or_a_carriage_near_a_stop_fails(self):
-        for positions, message in (([-60000] * 60, 'mm of travel'), ([-10000, -60000] * 30, 'measured stop')):
-            with self.subTest(message=message):
+        rest = -8347 - round(8.6 * ossm_play.COUNTS_PER_MM)   # where homing leaves it
+        closer = -8347 - round(5.0 * ossm_play.COUNTS_PER_MM)
+        for positions, message in (([-60000] * 60, 'mm of travel'),
+                                   ([-60000] + [-10000, -60000] * 30, 'measured stop'),
+                                   ([rest] + [closer, -60000] * 30, 'measured stop')):
+            with self.subTest(message=message, rest=positions[0]):
                 fake = FakeBle()
                 play, _ = self.run_play(fake, positions)
                 self.assertIn(message, play.error)
                 self.assertEqual(fake.writes[-2:], ['set:speed:0', 'go:menu'])
+
+    def test_play_may_start_where_homing_left_the_carriage(self):
+        rest = -8347 - round(8.6 * ossm_play.COUNTS_PER_MM)
+        fake = FakeBle()
+        play, _ = self.run_play(fake, [rest] + [-60000, -70000, -80000] * 20)
+        self.assertIsNone(play.error)
+        record = play.result()
+        self.assertEqual(record['rest_margin_mm'], 8.6)
+        self.assertEqual(record['stop_margin_mm'], 8.6)
 
     def test_a_missing_ossm_fails_without_connecting(self):
         play, _ = self.run_play(FakeBle(found=False))

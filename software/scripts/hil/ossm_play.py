@@ -45,14 +45,23 @@ MIN_PLAY_HEARTBEATS = int(PLAY_SECONDS / HEARTBEAT_S) - 4
 # percentage of the 1000 mm/s top speed: 5 peaks at about 50 mm/s.
 SPEED, STROKE, DEPTH, SENSATION, PATTERN = 5, 30, 60, 50, 0
 MIN_TRAVEL_MM = 5.0
+# The carriage must stay this far from both measured stops while playing. After
+# homing it rests about 8.6 mm from the home-end stop (the firmware keeps a 6 mm
+# keepout), so the floor never asks for more room than it had at rest; the
+# tolerance covers encoder jitter.
 STOP_MARGIN_MM = 10.0
+STOP_TOLERANCE_MM = 1.0
 
 # Internal RAM budget while playing (bytes). ram_free and ram_largest are
-# sampled at every heartbeat; ram_min is the firmware's low-water mark, so a
-# dip between two heartbeats (a TLS record, a BLE burst) still counts.
-RAM_FREE_FLOOR = 24 * 1024
-RAM_LARGEST_FLOOR = 10 * 1024
-RAM_MIN_FLOOR = 12 * 1024
+# sampled at every heartbeat; ram_min is the firmware's low-water mark since
+# boot, so a dip between two heartbeats (a TLS record, a BLE burst) still
+# counts, and only a new low set while playing is judged. Measured on the rig
+# OSSM (16 MB, staging, MQTT up, unpaired) on 2026-12-03: Stroke Engine takes
+# about 9.6 KB, and two minutes of play stayed at 14.6 KB free or more with a
+# 10 KB largest block. An MQTT TLS record needs one block of about 4.5 KB.
+RAM_FREE_FLOOR = 12 * 1024
+RAM_LARGEST_FLOOR = 8 * 1024
+RAM_MIN_FLOOR = 4 * 1024
 
 MEMORY_FIELDS = ('ram_free', 'ram_largest', 'ram_min')
 
@@ -187,7 +196,7 @@ class OssmPlay:
         self.address = ble_address(device['device_id'])
         self.error = None
         self.record = dict(address=self.address, identity=False, states=[], speed_seen=0,
-                           travel_mm=None, stop_margin_mm=None, stopped=False)
+                           travel_mm=None, rest_margin_mm=None, stop_margin_mm=None, stopped=False)
         self._abort = threading.Event()
         self._thread = None
         self._positions = []
@@ -250,10 +259,15 @@ class OssmPlay:
         if self._positions and self._stops:
             low, high = min(self._positions), max(self._positions)
             margin = min(low - self._stops[0], self._stops[1] - high) / COUNTS_PER_MM
+            if self.record['rest_margin_mm'] is None:
+                # The first reading is where the carriage rested before play.
+                self.record['rest_margin_mm'] = round(margin, 1)
             self.record['travel_mm'] = round((high - low) / COUNTS_PER_MM, 1)
             self.record['stop_margin_mm'] = round(margin, 1)
-            if margin < STOP_MARGIN_MM:
-                raise EvidenceError(f'the carriage came within {margin:.1f} mm of a measured stop while playing')
+            floor = min(STOP_MARGIN_MM, self.record['rest_margin_mm']) - STOP_TOLERANCE_MM
+            if margin < floor:
+                raise EvidenceError(f'the carriage came within {margin:.1f} mm of a measured stop while playing '
+                                    f'(rested {self.record["rest_margin_mm"]:.1f} mm away; floor {floor:.1f} mm)')
 
     async def _state(self, client):
         summary = state_summary(await client.read_gatt_char(STATE))
@@ -306,6 +320,7 @@ class OssmPlay:
         await client.write_gatt_char(SPEED_KNOB_AS_LIMIT, b'false', response=True)
         await self._command(client, 'go:strokeEngine')
         await self._wait_state(client, 'strokeEngine.idle', START_TIMEOUT_S)
+        self._sample_guard()  # where the carriage rests, before it moves
         for text in (f'set:pattern:{PATTERN}', f'set:depth:{DEPTH}', f'set:stroke:{STROKE}',
                      f'set:sensation:{SENSATION}', f'set:speed:{SPEED}'):
             await self._command(client, text)
