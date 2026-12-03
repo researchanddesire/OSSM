@@ -39,6 +39,48 @@ public:
     }
 };
 
+// The firmware's own background TLS job (the pairing status round) and the
+// probe do not both fit in internal RAM on every board. A probe that failed
+// while such a job ran says nothing about the network: the observer retries
+// it and keeps its last verdict, whose age it still reports.
+class Overlap {
+    std::atomic<uint32_t> edges_{0};  // odd while a job runs
+public:
+    void begin() { if ((edges_.load() & 1) == 0) edges_.fetch_add(1); }
+    void end() { if ((edges_.load() & 1) != 0) edges_.fetch_add(1); }
+    uint32_t mark() const { return edges_.load(); }
+    // True when a job was running at `mark` or has started since.
+    bool since(uint32_t mark) const { return (mark & 1) != 0 || edges_.load() != mark; }
+};
+
+// No probe on a tick when a job is running or one started or ended since the
+// previous tick's mark.
+inline bool crowded(uint32_t previousMark, uint32_t mark) {
+    return (mark & 1) != 0 || mark != previousMark;
+}
+
+// What one probe attempt does to the observer's verdict.
+enum class Verdict { Online, Offline, Retry };
+inline Verdict verdict(bool verified, bool deferred, bool overlapped) {
+    if (verified && !deferred) return Verdict::Online;
+    if (!verified && !deferred && overlapped) return Verdict::Retry;
+    return Verdict::Offline;
+}
+
+// The OSSM's own MQTT session is a verified TLS connection to the cloud
+// broker. While it is up it is the observer's internet evidence, and the
+// observer opens no TLS session of its own beside it: without PSRAM the heap
+// cannot reliably hold a second handshake (2026-12-03 rig runs: the probe's
+// handshake ran out of internal RAM in 3 of 4 boots, and once it took the
+// block the broker's ping needed). The HTTPS probe runs only while the broker
+// is down. Production builds have no probe at all.
+enum class Evidence { None, Broker, Probe };
+inline Evidence evidence(bool wifi, bool brokerConnected, bool probeDue) {
+    if (!wifi) return Evidence::None;
+    if (brokerConnected) return Evidence::Broker;
+    return probeDue ? Evidence::Probe : Evidence::None;
+}
+
 constexpr uint32_t intervalMs = 30000;
 inline bool due(uint32_t previous, uint32_t now) {
     return previous == 0 || now - previous >= intervalMs;

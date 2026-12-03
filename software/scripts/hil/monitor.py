@@ -49,12 +49,17 @@ class Monitor:
         self.disconnects = None
         self.passed = False
         self.ossm_hat = None
+        # An OSSM run's play phase (ossm_play.PlayBudget). It takes over the
+        # heartbeat checks after the soak and must pass as well.
+        self.play = None
 
     def tick(self, now):
         if self.soak_started is None and now-self.started > self.STARTUP_SECONDS:
             raise EvidenceError('startup deadline exceeded')
         if self.last_heartbeat is not None and now-self.last_heartbeat > self.HEARTBEAT_SECONDS:
             raise EvidenceError('missing application heartbeat')
+        if self.play is not None and self.play.active:
+            self.play.tick(now)
 
     def feed(self, line, now):
         self.tick(now)
@@ -116,6 +121,14 @@ class Monitor:
             valid_ip = not (ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.is_link_local or str(ip) == '255.255.255.255')
         except ipaddress.AddressValueError:
             valid_ip = False
+        if self.play is not None:
+            if self.play.active:
+                # Readiness and the probe pause while a mode runs or a central
+                # is connected; the play phase checks the network instead.
+                self.play.heartbeat(record, valid_ip, now)
+                return
+            if not self.play.passed:
+                self.play.idle_heartbeat(record)
         app_age = record.get('app_age_ms')
         network_age = record.get('network_age_ms')
         ready = (record.get('ready') is True and record.get('wifi') is True
@@ -132,7 +145,8 @@ class Monitor:
             self.passed = True
 
     def result(self, now):
-        result = dict(self.expected, status='passed' if self.passed else 'failed',
+        passed = self.passed and (self.play is None or self.play.passed)
+        result = dict(self.expected, status='passed' if passed else 'failed',
                       boot_id=self.boot_id, heartbeats=self.heartbeats,
                       soak_seconds=0 if self.soak_started is None else now-self.soak_started,
                       device_soak_ms=0 if self.soak_uptime is None else self.last_uptime-self.soak_uptime)

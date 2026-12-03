@@ -71,11 +71,67 @@ void test_probe_cadence_uses_last_actual_attempt_and_survives_uptime_wrap() {
     TEST_ASSERT_FALSE(staging_probe::due(last, 9998));
     TEST_ASSERT_TRUE(staging_probe::due(last, 9999));
 }
+void test_probe_stands_aside_from_the_firmwares_own_tls_job() {
+    staging_probe::Overlap jobs;
+    uint32_t previous = jobs.mark();
+    TEST_ASSERT_FALSE(staging_probe::crowded(previous, jobs.mark()));
+
+    jobs.begin();
+    jobs.begin();  // a repeated edge is the same job
+    TEST_ASSERT_TRUE(staging_probe::crowded(previous, jobs.mark()));
+    previous = jobs.mark();
+    TEST_ASSERT_TRUE(staging_probe::crowded(previous, jobs.mark()));  // still running
+
+    jobs.end();
+    jobs.end();
+    // The tick after it ended still waits; the one after that probes.
+    TEST_ASSERT_TRUE(staging_probe::crowded(previous, jobs.mark()));
+    previous = jobs.mark();
+    TEST_ASSERT_FALSE(staging_probe::crowded(previous, jobs.mark()));
+
+    // A whole job between two ticks is seen as well.
+    jobs.begin();
+    jobs.end();
+    TEST_ASSERT_TRUE(staging_probe::crowded(previous, jobs.mark()));
+}
+
+void test_a_probe_that_lost_the_heap_to_a_tls_job_is_retried_not_counted() {
+    using staging_probe::Verdict;
+    staging_probe::Overlap jobs;
+    const uint32_t mark = jobs.mark();
+    TEST_ASSERT_FALSE(jobs.since(mark));
+    // A plain failure is a failure.
+    TEST_ASSERT_TRUE(staging_probe::verdict(false, false, jobs.since(mark)) == Verdict::Offline);
+    jobs.begin();
+    TEST_ASSERT_TRUE(jobs.since(mark));
+    TEST_ASSERT_TRUE(staging_probe::verdict(false, false, jobs.since(mark)) == Verdict::Retry);
+    jobs.end();
+    TEST_ASSERT_TRUE(jobs.since(mark));  // it ran during the probe
+    // A probe that verified anyway counts; a mode change still invalidates.
+    TEST_ASSERT_TRUE(staging_probe::verdict(true, false, true) == Verdict::Online);
+    TEST_ASSERT_TRUE(staging_probe::verdict(true, true, true) == Verdict::Offline);
+    TEST_ASSERT_TRUE(staging_probe::verdict(false, true, true) == Verdict::Offline);
+}
+
+void test_a_connected_broker_is_the_evidence_and_no_probe_runs_beside_it() {
+    using staging_probe::Evidence;
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, true, true) == Evidence::Broker);
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, true, false) == Evidence::Broker);
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, false, true) == Evidence::Probe);
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, false, false) == Evidence::None);
+    // A broker flag left over from before Wi-Fi dropped proves nothing.
+    TEST_ASSERT_TRUE(staging_probe::evidence(false, true, true) == Evidence::None);
+    TEST_ASSERT_TRUE(staging_probe::evidence(false, false, true) == Evidence::None);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_probe_stands_aside_from_the_firmwares_own_tls_job);
+    RUN_TEST(test_a_probe_that_lost_the_heap_to_a_tls_job_is_retried_not_counted);
     RUN_TEST(test_only_disconnected_idle_menu_can_begin_probe);
     RUN_TEST(test_rapid_entry_and_reconnect_cannot_send_or_credit_a_stale_probe);
     RUN_TEST(test_inflight_handshake_drops_on_owner_thread_before_http_can_send);
     RUN_TEST(test_probe_cadence_uses_last_actual_attempt_and_survives_uptime_wrap);
+    RUN_TEST(test_a_connected_broker_is_the_evidence_and_no_probe_runs_beside_it);
     return UNITY_END();
 }
