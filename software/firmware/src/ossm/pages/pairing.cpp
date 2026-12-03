@@ -10,6 +10,7 @@
 
 #include "FirmwareProvenance.h"
 #include "services/feedbackTiming.h"
+#include "services/radHil.h"
 #include "worker_start_retry.h"
 
 #include "constants/Version.h"
@@ -290,6 +291,7 @@ static void runPairingStatusRound() {
 
 static void pairingStatusTask(void *pvParameters) {
     runPairingStatusRound();  // its TLS session and strings are released here
+    radHilTlsJob(false);
     if (!paired) schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
     firstRoundSettled = true;
     vTaskDelete(nullptr);
@@ -326,6 +328,9 @@ static void startPairingStatusRound(void *) {
     const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const size_t largestBefore =
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // The staging observer's internet probe stands aside from here until the
+    // worker has released its TLS session.
+    radHilTlsJob(true);
     if (xTaskCreatePinnedToCore(pairingStatusTask, "pairingStatusTask",
                                 pairingStatusStackBytes, nullptr, 1, nullptr,
                                 0) == pdPASS) {
@@ -342,6 +347,7 @@ static void startPairingStatusRound(void *) {
         return;
     }
 
+    radHilTlsJob(false);
     const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
     ESP_LOGW("PAIRING",
              "Pairing status round %u: attempt %u could not create its task: "
