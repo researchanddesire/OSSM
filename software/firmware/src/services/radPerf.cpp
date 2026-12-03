@@ -2,7 +2,6 @@
 
 #if defined(RAD_HIL_VARIANT) && defined(ARDUINO)
 #include <Arduino.h>
-#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -18,8 +17,9 @@
 // RAD_PERF records, one JSON object per line, all values integers:
 //
 //   memory  every heartbeat. int_* is internal RAM, ext_* is PSRAM (all zero
-//           without it). *_min is the low-water mark since boot. ext_largest
-//           is sent with the task report only: finding it walks the PSRAM heap.
+//           on a board without it). *_min is the low-water mark since boot.
+//           ext_largest is sent with the task report only: finding it walks
+//           the PSRAM heap.
 //   frames  every heartbeat, one per mode that drew. `intervals` frames arrived
 //           less than a second after the one before; `active_ms` is the sum of
 //           those intervals, so intervals / active_ms is the frame rate while
@@ -27,7 +27,11 @@
 //           frame. `timed` frames carry a draw time, summed in `draw_us`.
 //   tasks   every sixth heartbeat. [name, stack bytes, least bytes ever free].
 //
+// Mode and task names go into the JSON as they are: use letters, digits, space
+// and . _ : - only. The harness drops a record with any other name.
+//
 // The Test Rig harness (software/scripts/hil/perf.py) owns every budget.
+// Keep this small: the Trainer's 4 MB image has little room left.
 
 namespace {
 
@@ -40,67 +44,48 @@ constexpr size_t kLine = 640;
 constexpr uint8_t kStackFill = 0xa5;
 constexpr size_t kStackScanLimit = 64 * 1024;
 
-struct ModeSlot {
-    char name[kModeName] = {};
-    std::atomic<uint32_t> frames{0};
-    std::atomic<uint32_t> intervals{0};
-    std::atomic<uint32_t> activeUs{0};
-    std::atomic<uint32_t> gapMaxUs{0};
-    std::atomic<uint32_t> timed{0};
-    std::atomic<uint32_t> drawUs{0};
-    std::atomic<uint32_t> drawMaxUs{0};
-    std::atomic<uint32_t> lastUs{0};  // 0: no earlier frame to measure from
+struct ModeCounts {
+    uint32_t frames;
+    uint32_t intervals;
+    uint32_t activeUs;
+    uint32_t gapMaxUs;
+    uint32_t timed;
+    uint32_t drawUs;
+    uint32_t drawMaxUs;
 };
 
+struct ModeSlot {
+    char name[kModeName];
+    ModeCounts counts;
+    uint32_t lastUs;  // 0: no earlier frame to measure from
+};
+
+// Everything below is read and written under slotLock.
 ModeSlot slots[kModes];
 // The mode named by radPerfMode. It takes a slot only when it first draws, so
 // states that pass through without drawing cost nothing.
 char currentName[kModeName] = "startup";
-std::atomic<int> current{-1};
+int current = -1;
 portMUX_TYPE slotLock = portMUX_INITIALIZER_UNLOCKED;
 
-void raisePeak(std::atomic<uint32_t>& peak, uint32_t value) {
-    uint32_t seen = peak.load(std::memory_order_relaxed);
-    while (value > seen && !peak.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
-    }
-}
-
-// Mode names are printed inside JSON: keep letters, digits and . _ : - only.
-void copyName(char* target, const char* mode) {
-    size_t length = 0;
-    for (; mode[length] != '\0' && length < kModeName - 1; ++length) {
-        const char c = mode[length];
-        const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                           c == '.' || c == '_' || c == ':' || c == '-';
-        target[length] = plain ? c : '_';
-    }
-    target[length] = '\0';
-}
-
-// Caller holds slotLock and passes a name made by copyName. Never fails: with
-// every slot drawing, the last one collects what does not fit.
+// Caller holds slotLock. A slot keeps the first kModeName - 1 characters of a
+// name. Never fails: with every slot drawing, the last one collects what does
+// not fit.
 int slotFor(const char* name) {
-    int unused = -1;
-    int idle = -1;
-    const int held = current.load(std::memory_order_relaxed);
-    for (size_t i = 0; i < kModes; ++i) {
-        if (std::strcmp(slots[i].name, name) == 0) return static_cast<int>(i);
-        if (unused < 0 && slots[i].name[0] == '\0') unused = static_cast<int>(i);
-        if (idle < 0 && static_cast<int>(i) != held && slots[i].frames.load(std::memory_order_relaxed) == 0) {
-            idle = static_cast<int>(i);
+    int chosen = -1;
+    for (int i = 0; i < static_cast<int>(kModes); ++i) {
+        if (std::strncmp(slots[i].name, name, kModeName - 1) == 0) return i;
+        // Prefer an unused slot, then one whose mode has stopped drawing.
+        if (slots[i].name[0] == '\0') {
+            if (chosen < 0 || slots[chosen].name[0] != '\0') chosen = i;
+        } else if (chosen < 0 && i != current && slots[i].counts.frames == 0) {
+            chosen = i;
         }
     }
-    const int chosen = unused >= 0 ? unused : idle;
     if (chosen < 0) return static_cast<int>(kModes) - 1;
-    std::memcpy(slots[chosen].name, name, kModeName);
-    slots[chosen].lastUs.store(0, std::memory_order_relaxed);
+    std::memset(&slots[chosen], 0, sizeof(ModeSlot));
+    strlcpy(slots[chosen].name, name, kModeName);
     return chosen;
-}
-
-// One serial write per record, so another task's log cannot split the JSON.
-// The leading newline separates it from a partial ordinary log line.
-void send(const char* line, size_t length) {
-    Serial.write(reinterpret_cast<const uint8_t*>(line), length);
 }
 
 size_t append(char* line, size_t used, const char* format, ...) {
@@ -118,9 +103,11 @@ size_t begin(char* line, const char* event, uint32_t bootId, unsigned long long 
                   event, static_cast<unsigned long>(bootId), uptime);
 }
 
-void finish(char* line, size_t used) {
-    used = append(line, used, "}\n");
-    if (used < kLine) send(line, used);
+// One serial write per record, so another task's log cannot split the JSON.
+// The leading newline separates it from a partial ordinary log line.
+void finish(char* line, size_t used, const char* tail) {
+    used = append(line, used, "%s", tail);
+    if (used < kLine) Serial.write(reinterpret_cast<const uint8_t*>(line), used);
 }
 
 void reportMemory(char* line, uint32_t bootId, unsigned long long uptime, bool walkPsram) {
@@ -131,97 +118,83 @@ void reportMemory(char* line, uint32_t bootId, unsigned long long uptime, bool w
                   static_cast<unsigned>(heap_caps_get_free_size(internal)),
                   static_cast<unsigned>(heap_caps_get_largest_free_block(internal)),
                   static_cast<unsigned>(heap_caps_get_minimum_free_size(internal)));
-    const size_t external = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+#if defined(BOARD_HAS_PSRAM)
     used = append(line, used, ",\"ext_total\":%u,\"ext_free\":%u,\"ext_min\":%u",
-                  static_cast<unsigned>(external),
-                  static_cast<unsigned>(external ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0),
-                  static_cast<unsigned>(external ? heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) : 0));
-    if (external && walkPsram) {
+                  static_cast<unsigned>(heap_caps_get_total_size(MALLOC_CAP_SPIRAM)),
+                  static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+                  static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)));
+    if (walkPsram) {
         used = append(line, used, ",\"ext_largest\":%u",
                       static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)));
     }
-    finish(line, used);
+    finish(line, used, "}\n");
+#else
+    (void)walkPsram;
+    finish(line, used, ",\"ext_total\":0,\"ext_free\":0,\"ext_min\":0}\n");
+#endif
 }
 
 void reportFrames(char* line, uint32_t bootId, unsigned long long uptime) {
-    for (size_t i = 0; i < kModes; ++i) {
-        ModeSlot& slot = slots[i];
-        if (slot.name[0] == '\0') continue;
-        const uint32_t frames = slot.frames.exchange(0, std::memory_order_relaxed);
-        const uint32_t intervals = slot.intervals.exchange(0, std::memory_order_relaxed);
-        const uint32_t activeUs = slot.activeUs.exchange(0, std::memory_order_relaxed);
-        const uint32_t gapMaxUs = slot.gapMaxUs.exchange(0, std::memory_order_relaxed);
-        const uint32_t timed = slot.timed.exchange(0, std::memory_order_relaxed);
-        const uint32_t drawUs = slot.drawUs.exchange(0, std::memory_order_relaxed);
-        const uint32_t drawMaxUs = slot.drawMaxUs.exchange(0, std::memory_order_relaxed);
-        if (frames == 0) {
-            // Give a mode that stopped drawing its slot back, unless it is current.
-            portENTER_CRITICAL(&slotLock);
-            if (current.load(std::memory_order_relaxed) != static_cast<int>(i) &&
-                slot.frames.load(std::memory_order_relaxed) == 0) {
-                slot.name[0] = '\0';
-            }
-            portEXIT_CRITICAL(&slotLock);
-            continue;
-        }
+    for (int i = 0; i < static_cast<int>(kModes); ++i) {
+        char name[kModeName];
+        portENTER_CRITICAL(&slotLock);
+        const ModeCounts counts = slots[i].counts;
+        std::memcpy(name, slots[i].name, kModeName);
+        std::memset(&slots[i].counts, 0, sizeof(ModeCounts));
+        // Give a mode that stopped drawing its slot back, unless it is current.
+        if (counts.frames == 0 && i != current) slots[i].name[0] = '\0';
+        portEXIT_CRITICAL(&slotLock);
+        if (counts.frames == 0) continue;
         size_t used = begin(line, "frames", bootId, uptime);
         used = append(line, used,
-                      ",\"mode\":\"%.27s\",\"frames\":%lu,\"intervals\":%lu,\"active_ms\":%lu,\"gap_max_us\":%lu,"
+                      ",\"mode\":\"%s\",\"frames\":%lu,\"intervals\":%lu,\"active_ms\":%lu,\"gap_max_us\":%lu,"
                       "\"timed\":%lu,\"draw_us\":%lu,\"draw_max_us\":%lu",
-                      slot.name, static_cast<unsigned long>(frames), static_cast<unsigned long>(intervals),
-                      static_cast<unsigned long>(activeUs / 1000), static_cast<unsigned long>(gapMaxUs),
-                      static_cast<unsigned long>(timed), static_cast<unsigned long>(drawUs),
-                      static_cast<unsigned long>(drawMaxUs));
-        finish(line, used);
+                      name, static_cast<unsigned long>(counts.frames), static_cast<unsigned long>(counts.intervals),
+                      static_cast<unsigned long>(counts.activeUs / 1000),
+                      static_cast<unsigned long>(counts.gapMaxUs), static_cast<unsigned long>(counts.timed),
+                      static_cast<unsigned long>(counts.drawUs), static_cast<unsigned long>(counts.drawMaxUs));
+        finish(line, used, "}\n");
     }
 }
 
-// The bytes of a task's stack it has never used, or -1 when the task ended
-// while it was being read. This is uxTaskGetStackHighWaterMark's own scan with
-// every address checked first: a task can end between the lookup and the read,
-// and its freed control block may then hold anything.
-long unusedStack(const char* name, uint32_t stackBytes) {
+// The bytes of a task's stack it has never used, or -1 when the task is not
+// running or ended while it was being read. This is the scan behind
+// uxTaskGetStackHighWaterMark with every address checked first: a task can end
+// between the lookup and the read, and its freed control block may then hold
+// anything.
+long unusedStack(const RadPerfTask& listed) {
     // FreeRTOS keeps a shorter name than this, and asserts on a longer query.
-    if (std::strlen(name) >= configMAX_TASK_NAME_LEN) return -1;
-    const TaskHandle_t task = xTaskGetHandle(name);
+    if (std::strlen(listed.name) >= configMAX_TASK_NAME_LEN) return -1;
+    const TaskHandle_t task = xTaskGetHandle(listed.name);
     if (task == nullptr) return -1;
     const uint8_t* stack = pxTaskGetStackStart(task);
-    const size_t limit = stackBytes != 0 ? stackBytes : kStackScanLimit;
+    const size_t limit = listed.stackBytes != 0 ? listed.stackBytes : kStackScanLimit;
     size_t unusedBytes = 0;
     while (unusedBytes < limit && esp_ptr_byte_accessible(stack + unusedBytes) &&
            stack[unusedBytes] == kStackFill) {
         ++unusedBytes;
     }
-    // Still the same live task: otherwise the bytes read were not its stack.
-    if (xTaskGetHandle(name) != task || eTaskGetState(task) == eDeleted) return -1;
+    // Still known to the kernel, so its stack was not freed while it was read.
+    if (xTaskGetHandle(listed.name) != task) return -1;
     return static_cast<long>(unusedBytes);
 }
 
 void reportTasks(char* line, uint32_t bootId, unsigned long long uptime, const RadPerfTask* tasks,
                  size_t taskCount) {
     size_t used = 0;
-    size_t listed = 0;
     for (size_t i = 0; i < taskCount; ++i) {
-        const long unusedBytes = unusedStack(tasks[i].name, tasks[i].stackBytes);
+        const long unusedBytes = unusedStack(tasks[i]);
         if (unusedBytes < 0) continue;
-        if (used == 0) {
-            used = begin(line, "tasks", bootId, uptime);
-            used = append(line, used, ",\"tasks\":[");
-            listed = 0;
-        }
-        used = append(line, used, "%s[\"%s\",%lu,%ld]", listed ? "," : "", tasks[i].name,
+        const bool first = used == 0;
+        if (first) used = append(line, begin(line, "tasks", bootId, uptime), ",\"tasks\":[");
+        used = append(line, used, "%s[\"%s\",%lu,%ld]", first ? "" : ",", tasks[i].name,
                       static_cast<unsigned long>(tasks[i].stackBytes), unusedBytes);
-        ++listed;
         if (used > kLine - 96) {
-            used = append(line, used, "]");
-            finish(line, used);
+            finish(line, used, "]}\n");
             used = 0;
         }
     }
-    if (used != 0) {
-        used = append(line, used, "]");
-        finish(line, used);
-    }
+    if (used != 0) finish(line, used, "]}\n");
 }
 
 }  // namespace
@@ -229,47 +202,40 @@ void reportTasks(char* line, uint32_t bootId, unsigned long long uptime, const R
 void radPerfMode(const char* mode) {
     if (mode == nullptr || mode[0] == '\0') return;
     portENTER_CRITICAL(&slotLock);
-    copyName(currentName, mode);
-    current.store(-1, std::memory_order_relaxed);
+    strlcpy(currentName, mode, kModeName);
+    current = -1;
     portEXIT_CRITICAL(&slotLock);
 }
 
 void radPerfFrame(uint32_t drawMicros, const char* mode) {
-    int index;
-    if (mode != nullptr && mode[0] != '\0') {
-        char name[kModeName];
-        copyName(name, mode);
-        portENTER_CRITICAL(&slotLock);
-        index = slotFor(name);
-        portEXIT_CRITICAL(&slotLock);
-    } else {
-        index = current.load(std::memory_order_relaxed);
-        if (index < 0) {
-            portENTER_CRITICAL(&slotLock);
-            index = slotFor(currentName);
-            // The time away from this mode is not a frame interval.
-            slots[index].lastUs.store(0, std::memory_order_relaxed);
-            current.store(index, std::memory_order_relaxed);
-            portEXIT_CRITICAL(&slotLock);
-        }
+    const bool named = mode != nullptr && mode[0] != '\0';
+    const uint32_t now = static_cast<uint32_t>(esp_timer_get_time()) | 1u;
+    portENTER_CRITICAL(&slotLock);
+    int index = named ? slotFor(mode) : current;
+    if (index < 0) {
+        // The current mode's first frame. The time away from a mode is not a
+        // frame interval, so it starts without an earlier frame.
+        index = slotFor(currentName);
+        slots[index].lastUs = 0;
+        current = index;
     }
     ModeSlot& slot = slots[index];
-    const uint32_t now = static_cast<uint32_t>(esp_timer_get_time()) | 1u;
-    const uint32_t previous = slot.lastUs.exchange(now, std::memory_order_relaxed);
-    slot.frames.fetch_add(1, std::memory_order_relaxed);
-    if (previous != 0) {
-        const uint32_t gap = now - previous;
-        if (gap < kPauseMicros) {
-            slot.intervals.fetch_add(1, std::memory_order_relaxed);
-            slot.activeUs.fetch_add(gap, std::memory_order_relaxed);
-            raisePeak(slot.gapMaxUs, gap);
-        }
+    ++slot.counts.frames;
+    // Two tasks drawing in one mode can arrive out of order: that wraps to a
+    // long gap and is left out like any other pause.
+    const uint32_t gap = now - slot.lastUs;
+    if (slot.lastUs != 0 && gap < kPauseMicros) {
+        ++slot.counts.intervals;
+        slot.counts.activeUs += gap;
+        if (gap > slot.counts.gapMaxUs) slot.counts.gapMaxUs = gap;
     }
+    slot.lastUs = now;
     if (drawMicros != 0) {
-        slot.timed.fetch_add(1, std::memory_order_relaxed);
-        slot.drawUs.fetch_add(drawMicros, std::memory_order_relaxed);
-        raisePeak(slot.drawMaxUs, drawMicros);
+        ++slot.counts.timed;
+        slot.counts.drawUs += drawMicros;
+        if (drawMicros > slot.counts.drawMaxUs) slot.counts.drawMaxUs = drawMicros;
     }
+    portEXIT_CRITICAL(&slotLock);
 }
 
 void radPerfReport(uint32_t bootId, const RadPerfTask* tasks, size_t taskCount) {

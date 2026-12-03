@@ -20,7 +20,8 @@ struct RadPerfTask {
 #if defined(RAD_HIL_VARIANT) && defined(ARDUINO)
 
 // The application mode that frames count under until the next call. Pass the
-// state name ("menu.idle", "play", ...). The text is copied.
+// state name ("menu.idle", "play", ...): letters, digits and . _ : - only.
+// The first 27 characters are copied.
 void radPerfMode(const char* mode);
 
 // One frame, or one redrawn region, reached the display. drawMicros is the
