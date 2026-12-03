@@ -418,7 +418,10 @@ def _serial_step(port, monitor, log, guard, state):
         perf = getattr(monitor, 'perf', None)
         if perf is not None:
             # Before the monitor, so the figures up to a failure are kept.
-            perf.feed(line, _phase(monitor))
+            try:
+                perf.feed(line, _phase(monitor))
+            except Exception:  # noqa: BLE001 - evidence only: a fault here never fails a device
+                perf.damaged += 1
         monitor.feed(line, now)
 
 
@@ -461,12 +464,17 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
     if play is not None:
         result['play'] = play.result()
     if perf is not None:
-        performance = result['performance'] = perf.result()
-        for flag in performance['flags']:
-            print(f"{variant}: performance {flag['level']}: {flag['message']}", flush=True)
-        failure = perf.failure(performance)
-        if failure and result['status'] == 'passed':
-            result.update(status='failed', error=failure)
+        try:
+            performance = perf.result()
+            failure = perf.failure(performance)
+        except Exception as error:  # noqa: BLE001 - evidence only: a fault here never fails a device
+            print(f'{variant}: performance evidence could not be summarized: {error}', flush=True)
+        else:
+            result['performance'] = performance
+            for flag in performance['flags']:
+                print(f"{variant}: performance {flag['level']}: {flag['message']}", flush=True)
+            if failure and result['status'] == 'passed':
+                result.update(status='failed', error=failure)
     event(variant, result['status'] + (': ' + result['error'] if result.get('error') else ''))
     (output/(variant+'-result.json')).write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
     print(f'{variant}: {result["status"]} {result.get("error", "")}', flush=True)

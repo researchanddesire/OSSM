@@ -369,6 +369,24 @@ class VerdictTests(unittest.TestCase):
         self.assertNotIn('token', log.getvalue())
         self.assertEqual(log.getvalue().count(PERF_PREFIX), 2)
 
+    def test_a_fault_in_the_performance_log_never_stops_the_observation(self):
+        class Port:
+            in_waiting = 0
+            data = (memory() + '\n').encode()
+
+            def read(self, _):
+                data, self.data = self.data, b''
+                return data
+
+        class Broken(PerfLog):
+            def feed(self, line, phase='observation'):
+                raise KeyError('unexpected')
+
+        monitor = Monitor(dict(product='dtt'), time.monotonic())
+        monitor.perf = Broken('dtt')
+        _serial_step(Port(), monitor, io.StringIO(), None, dict(pending=bytearray(), next_hat_poll=0.0))
+        self.assertEqual(monitor.perf.damaged, 1)
+
 
 @unittest.skipUnless(EVIDENCE.is_file(), 'this checkout has no evidence comment script')
 class CommentTests(unittest.TestCase):

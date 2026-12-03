@@ -357,7 +357,10 @@ def main():
         lines += ['', '<details><summary>Timeline</summary>', '', '| Video time | Device | Event |', '|---|---|---|']
         lines += [f"| {e.get('t', 0):.0f} s | {e.get('variant', '')} | {e.get('event', '')} |" for e in events]
         lines += ['', '</details>']
-    lines += performance_section(devices, {variant: item['label'] for variant, item in media.items()})
+    try:
+        lines += performance_section(devices, {variant: item['label'] for variant, item in media.items()})
+    except Exception as error:  # noqa: BLE001 - the result comment must still post
+        notes.append(f'Could not show the memory and frame-rate figures: {error}')
     lines += guard_section(guard, context)
     if not manifest:
         notes.append('The rig did not record video for this run.')
