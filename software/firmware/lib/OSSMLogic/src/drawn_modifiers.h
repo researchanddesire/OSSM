@@ -183,6 +183,39 @@ struct Modifiers {
     bool valid() const { return valid(entries, count); }
 };
 
+// Effects closer together than this, in thousandths of the drawing, are
+// refused at Play and Save. The gap is measured between consecutive distinct
+// boundaries around the loop: each vibration's start and end and each pause
+// point. Adjacent vibrations share their common boundary. One percent allows
+// up to a hundred effects, and even the fastest loop (about 2.2 Hz) then
+// crosses at most one boundary per 2 ms planner row.
+constexpr uint16_t minEffectGap = 10;
+
+// The closest pair of distinct boundaries around the loop, or 1000 when there
+// are fewer than two. The loop's 1000 is its 0.
+inline uint16_t closestEffectBoundaries(const Modifiers &effects) {
+    uint16_t first = 0, previous = 0, closest = 1000;
+    bool seen = false;
+    const auto visit = [&](uint16_t at) {
+        if (!seen) { first = previous = at; seen = true; return; }
+        if (at == previous) return;
+        closest = std::min<uint16_t>(closest, at - previous);
+        previous = at;
+    };
+    for (unsigned i = 0; i < effects.count; ++i) {
+        const Modifier &effect = effects.entries[i];
+        visit(effect.start);
+        if (effect.geometry() == EffectGeometry::TimeRange) visit(effect.end);
+    }
+    const uint16_t wrap = first + 1000 - previous;
+    if (seen && wrap && wrap < 1000) closest = std::min(closest, wrap);
+    return closest;
+}
+
+inline bool effectsSpaced(const Modifiers &effects) {
+    return closestEffectBoundaries(effects) >= minEffectGap;
+}
+
 inline const Modifiers &noModifiers() {
     static const Modifiers empty{};
     return empty;

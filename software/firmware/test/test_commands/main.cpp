@@ -294,7 +294,7 @@ void test_grammar_rejects_control_characters_and_case() {
 
 void test_every_valid_set_value_round_trips() {
     const char* settings[] = {"speed", "stroke", "depth", "sensation", "buffer",
-                              "pattern"};
+                              "pattern", "force"};
     for (const char* setting : settings) {
         for (int value = 0; value <= 100; value++) {
             const std::string cmd =
@@ -306,6 +306,20 @@ void test_every_valid_set_value_round_trips() {
             TEST_ASSERT_EQUAL(value, result.value);
         }
     }
+}
+
+void test_force_limit_and_warm_up_commands() {
+    auto force = commandFromString(String("set:force:30"));
+    TEST_ASSERT_EQUAL(Commands::setForce, force.command);
+    TEST_ASSERT_EQUAL(30, force.value);
+    // 100 switches the limit off; it is still a valid value.
+    TEST_ASSERT_EQUAL(100, commandFromString(String("set:force:100")).value);
+    TEST_ASSERT_EQUAL(Commands::ignore, commandFromString(String("set:force:101")).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("set:force:0"));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:force:"));
+    TEST_ASSERT_TRUE(isValidBleCommand("go:warmUp"));
+    TEST_ASSERT_FALSE(isValidBleCommand("go:warmup"));
+    TEST_ASSERT_EQUAL(Commands::goToWarmUp, commandFromString(String("go:warmUp")).command);
 }
 
 int main(int argc, char** argv) {
@@ -356,6 +370,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_oversized_commands_are_rejected);
     RUN_TEST(test_grammar_rejects_control_characters_and_case);
     RUN_TEST(test_every_valid_set_value_round_trips);
+    RUN_TEST(test_force_limit_and_warm_up_commands);
 
     return UNITY_END();
 }

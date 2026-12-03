@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "FirmwareProvenance.h"
+#include "constants/Config.h"
 #include "constants/Pins.h"
 #include "pattern_catalog_json.h"
 #include "constants/UserConfig.h"
@@ -23,10 +24,12 @@
 #include "ossm/state/motion.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
+#include "position_telemetry_logic.h"
 #include "services/encoder.h"
 #include "services/board.h"
 #include "services/communication/nimble.h"
 #include "services/led.h"
+#include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 #include "services/motorFeedback.h"
@@ -116,6 +119,9 @@ const radble::Resource RESOURCES[] = {
      "{\"min\":0,\"max\":100}"},
     {"buffer", "motion.buffer", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
+    // Force Limit: 100 is off. Takes effect only with an OSSM HAT.
+    {"force_limit", "motion.forceLimit", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100,\"off\":100}"},
     {"pattern", "motion.pattern", "setting", "int", "index", RWT,
      "{\"min\":0,\"max\":6}"},
     {"speed_ble", "motion.speedBle", "setting", "float", "percent", RW,
@@ -152,6 +158,7 @@ const radble::Resource RESOURCES[] = {
     {"stroke_engine", "target.strokeEngine", "target", "event", "", RWS,
      ""},
     {"streaming", "target.streaming", "target", "event", "", RWS, ""},
+    {"warm_up", "target.warmUp", "target", "event", "", RWS, ""},
     {"pairing", "target.pairing", "target", "event", "", RW, ""},
     {"wifi_setup", "target.wifi", "target", "event", "", RW, ""},
     {"update", "target.update", "target", "event", "", RW, ""},
@@ -220,6 +227,16 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
+    else if (path == "motion.forceLimit") {
+        const auto force = forceLimit::status();
+        document["value"] = force.percent;
+        document["available"] = force.available;
+        document["ceilingAmps"] = force.ceilingAmps;
+        document["motorAmps"] = force.amps;
+        document["speedScale"] = force.speedScale;
+        document["yields"] = force.yields;
+        document["trims"] = force.trims;
+    }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
     else if (path == "motion.speedBle") {
@@ -274,6 +291,10 @@ radble::Result patternStatus() {
     String output;
     serializeJson(status, output);
     return radble::Result::success(output);
+}
+
+radble::Result tooDense() {
+    return radble::Result::failure("too_dense", "Effects are closer together than this OSSM can play");
 }
 
 std::mutex uploadLock;
@@ -354,6 +375,7 @@ radble::Result handlePatternCommand(const String &operation, JsonObjectConst arg
             return radble::Result::failure("invalid_value", "Upload the complete modifier set for this pattern");
     }
     const auto &markers = effects ? *effects : drawn_pattern::noModifiers();
+    if (!drawn_pattern::effectsSpaced(markers)) return tooDense();
     if (save) {
         const auto name = slot == selectedPatternSlot ? JsonString{} : args["name"].as<JsonString>();
         if (slot != selectedPatternSlot && (name.isNull() || !validPatternName(name.c_str(), name.size())))
@@ -380,6 +402,7 @@ radble::Result handlePatternCommand(const String &operation, JsonObjectConst arg
         return radble::Result::failure("resource_exhausted", "Insufficient memory for pattern queue");
     if (started == PatternStart::WorkerMemory)
         return radble::Result::failure("resource_exhausted", "Insufficient memory for pattern worker");
+    if (started == PatternStart::TooDense) return tooDense();
     if (started == PatternStart::Invalid)
         return radble::Result::failure("invalid_value", "Invalid pattern");
     return radble::Result::failure("not_ready", "Enter Streaming with a homed device and a ready motor");
@@ -814,6 +837,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return settingValue(path);
             }
             else if (path == "motion.buffer") command = "set:buffer:" + String(value);
+            else if (path == "motion.forceLimit") command = "set:force:" + String(value);
             else return radble::Result::failure("unknown_path", "Unknown setting path");
         }
         noteBleMotionCommand(radBleServer.currentRequestConnection(),
@@ -882,6 +906,21 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 handled = true;
             } else {
                 handled = selectMenuTarget(target);
+            }
+        } else if (path == "target.warmUp") {
+            // Stroke Engine's states with a force ceiling. Refused without
+            // an OSSM HAT. Always goes through the menu, so a running
+            // Stroke Engine session restarts as Warm Up with its gentle
+            // starting ceiling instead of keeping "off".
+            if (!forceLimit::available())
+                return radble::Result::failure("unavailable", "Warm Up Mode needs an OSSM HAT");
+            noteBleMotionCommand(radBleServer.currentRequestConnection(), "go:warmUp");
+            if (state.startsWith("homing")) {
+                menuState.currentOption = Menu::WarmUp;
+                deferred = true;
+                handled = true;
+            } else {
+                handled = selectMenuTarget(Menu::WarmUp);
             }
         } else if (path == "target.pairing") {
             handled = selectMenuTarget(Menu::Pairing);
@@ -1081,9 +1120,17 @@ String snapshot(radble::Surface surface, void*) {
                 document["hatDetected"] = motor::hasHat();
             }
             break;
-        case radble::Surface::Motion:
+        case radble::Surface::Motion: {
+            const float positionMm = getMotorPositionMm();
             document["homed"] = calibration.isHomed;
-            document["positionMm"] = getMotorPositionMm();
+            document["positionMm"] = positionMm;
+            // positionMm follows the shared counter's current frame, so its
+            // sign and origin change with the mode. These two do not.
+            document["extensionMm"] = position_telemetry_logic::extensionMm(
+                positionMm, stepperFrame == StepperFrame::StrokeEngine,
+                Config::Advanced::strokeZeroOffsetMm);
+            document["travelMm"] = std::fabs(calibration.measuredStrokeSteps) /
+                                   Config::Driver::stepsPerMM;
             document["positionSource"] = motorPositionUsesRs485() ? "rs485" : "stepper";
             document["hat"] = motor::hasHat();
             document["motorCurrentAmps"] = motor::hasHat() ? motor::getCurrent() : NAN;
@@ -1099,6 +1146,7 @@ String snapshot(radble::Surface surface, void*) {
             document["strokeCount"] = session.strokeCount;
             document["distanceMeters"] = session.distanceMeters;
             break;
+        }
         case radble::Surface::Connectivity:
             document["wifi"] = WiFi.status() == WL_CONNECTED;
             document["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;

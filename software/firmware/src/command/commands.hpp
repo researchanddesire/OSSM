@@ -23,6 +23,7 @@ enum class Commands {
     goToRestart,
     goToUpdate,
     goToPairing,
+    goToWarmUp,
 
     // SET VALUES
     setDepth,
@@ -32,6 +33,8 @@ enum class Commands {
     setStroke,
     setWifi,
     setBuffer,
+    // Force Limit, 0-100 %; 100 switches it off. Needs an OSSM HAT.
+    setForce,
 
     // STREAMING
     streamPosition,
@@ -81,6 +84,8 @@ inline CommandValue setCommandValue(const String& str) {
         return {Commands::setStroke, value, 0};
     } else if (command == "buffer") {
         return {Commands::setBuffer, value, 0};
+    } else if (command == "force") {
+        return {Commands::setForce, value, 0};
     } else {
         return {Commands::ignore, 0, 0};
     }
@@ -164,6 +169,7 @@ inline CommandValue commandFromString(const String& str) {
         if (str == "go:restart") return {Commands::goToRestart, 0, 0};
         if (str == "go:update") return {Commands::goToUpdate, 0, 0};
         if (str == "go:pairing") return {Commands::goToPairing, 0, 0};
+        if (str == "go:warmUp") return {Commands::goToWarmUp, 0, 0};
         return {Commands::goToMenu, 0, 0};  // Default
     }
 

@@ -13,6 +13,7 @@
 #include "services/board.h"
 #include "services/communication/nimble.h"
 #include "services/communication/queue.h"
+#include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
 #include "services/tasks.h"
@@ -76,6 +77,9 @@ static void startStreamingTask(void *pvParameters) {
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
         bool refillNow;
         if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
+            // Past the force ceiling: a drawn pattern is a timed pulse stream
+            // with no stroke to end, so it brakes the way it does on Stop.
+            if (forceLimit::takeYield()) brakeDrawnPattern("force_limit");
             haveTarget = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
@@ -84,6 +88,9 @@ static void startStreamingTask(void *pvParameters) {
             if (!refillNow) vTaskDelay(1);
             continue;
         }
+        // Past the force ceiling: stop the streamed move here. The next
+        // streamed point decides where the carriage goes afterwards.
+        if (forceLimit::takeYield()) forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);

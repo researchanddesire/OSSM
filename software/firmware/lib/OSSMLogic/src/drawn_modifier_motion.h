@@ -15,25 +15,6 @@ namespace drawn_pattern {
     // copy only the clock/cursor, never the authored marker list.
     class MarkerIndex {
       public:
-        // A full pause grid has a point at every authored tick. Its tick is its
-        // array index, leaving only the 16-bit duration to own during playback.
-        bool tryCompactFullPauseGrid(const Modifiers &items, double firstMinimum) {
-            if (items.count != Modifiers::capacity) return false;
-            for (unsigned i = 0; i < items.count; ++i) {
-                const auto &m = items.entries[i];
-                if (!m.isPause() || m.start != i) return false;
-            }
-            std::unique_ptr<uint16_t[]> durations(new (std::nothrow) uint16_t[Modifiers::capacity]);
-            if (!durations) return false;
-            for (unsigned i = 0; i < items.count; ++i) durations[i] = items.entries[i].holdMs;
-            pauseData = std::move(durations);
-            holds = items.count;
-            offset = firstMinimum;
-            hasVibration = false;
-            markers = nullptr;
-            return true;
-        }
-
         bool reset(const Modifiers &items, double firstMinimum, const Waveform *curve = nullptr) {
             markers = &items;
             offset = firstMinimum;
@@ -59,7 +40,6 @@ namespace drawn_pattern {
                                           : Waveform::DerivativeUse{255, 255, 255};
             }
             // If every marker is a pause its lookup index is its own ordinal.
-            // A fully occupied pause grid needs no second 2,000-byte allocation.
             if (holds == items.count) {
                 pauseData.reset();
                 return true;
@@ -127,15 +107,6 @@ namespace drawn_pattern {
             const double t = threshold + offset;
             double cycle = std::floor(t);
             const double at = (t - cycle) * 1000;
-            if (!markers) {
-                unsigned tick = static_cast<unsigned>(std::ceil(at - 1e-10));
-                if (tick == Modifiers::capacity) {
-                    tick = 0;
-                    ++cycle;
-                }
-                duration = pauseData[tick];
-                return cycle + tick / 1000.0 - offset;
-            }
             const uint16_t *pauses = nullptr;
             if (holds != markers->count) pauses = pauseData ? pauseData.get() : inlinePauses;
             unsigned lo = 0, hi = holds;

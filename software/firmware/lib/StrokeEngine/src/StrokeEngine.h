@@ -111,6 +111,7 @@ class StrokeEngine {
     void _stopMotion(motion_owner::Ticket owner);
     bool (*_outputGuard)() = nullptr;
     bool (*_outputEnableGuard)() = nullptr;
+    bool (*_strokeYield)() = nullptr;
 
   public:
     // Bind before begin/startPattern. Revocation does not wait for telemetry
@@ -122,6 +123,10 @@ class StrokeEngine {
         _outputGuard = guard;
         _outputEnableGuard = enable;
     }
+    // Polled every 10 ms while a pattern runs. When it returns true the
+    // running stroke ends where it is (a short, step-accurate brake) and the
+    // pattern carries on with its next stroke. Used by the force limit.
+    void setStrokeYield(bool (*yield)()) { _strokeYield = yield; }
     /**************************************************************************/
     /*!
       @brief  Initializes FastAccelStepper and configures all pins and outputs

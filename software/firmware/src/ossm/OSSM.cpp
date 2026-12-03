@@ -12,6 +12,8 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "ossm/state_json.hpp"
+#include "force_limit_logic.h"
+#include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
 #include "services/motor.h"
@@ -89,6 +91,14 @@ void OSSM::ble_click(String commandString) {
                 stateMachine->process_event(ButtonPress{});
             }
             break;
+        case Commands::goToWarmUp:
+            // Without an OSSM HAT there is no force to limit: ignore it
+            // instead of starting an unlimited Stroke Engine.
+            if (stateMachine != nullptr && forceLimit::available()) {
+                menuState.currentOption = Menu::WarmUp;
+                stateMachine->process_event(ButtonPress{});
+            }
+            break;
         case Commands::goToMenu:
             if (stateMachine != nullptr) {
                 stateMachine->process_event(ReturnToMenu{});
@@ -117,6 +127,9 @@ void OSSM::ble_click(String commandString) {
             break;
         case Commands::setBuffer:
             play_controls::setRemoteControl(PlayControls::BUFFER, command.value);
+            break;
+        case Commands::setForce:
+            play_controls::setRemoteForce(command.value);
             break;
         case Commands::setPattern:
             settings.pattern = static_cast<StrokePatterns>(command.value % 7);
@@ -148,7 +161,8 @@ void OSSM::writeStateFingerprint(String &output) {
     writeStateName(output);
     for (int value : {static_cast<int>(settings.speed), static_cast<int>(settings.stroke),
                       static_cast<int>(settings.sensation), static_cast<int>(settings.depth),
-                      static_cast<int>(settings.pattern)}) {
+                      static_cast<int>(settings.pattern), static_cast<int>(settings.force),
+                      forceLimit::available() ? 1 : 0}) {
         output += ':';
         output += value;
     }
@@ -206,6 +220,8 @@ String OSSM::getCurrentState() {
     input.depth = (int)settings.depth;
     input.buffer = (int)settings.buffer;
     input.pattern = static_cast<int>(settings.pattern);
+    input.hat = forceLimit::available();
+    input.force = force_limit::clampPercent(settings.force);
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;

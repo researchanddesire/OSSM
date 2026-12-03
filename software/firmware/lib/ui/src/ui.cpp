@@ -267,7 +267,40 @@ namespace ui {
         const char* strokeLabel =
             data.strokeLabel ? data.strokeLabel : strings::stroke;
 
-        if (data.isStrokeEngine) {
+        if (data.isStrokeEngine && data.showForce) {
+            // Four bars, laid out like Streaming with Force in Buffer's place.
+            switch (data.activeControl) {
+                case PlayControl::FORCE:
+                    drawShape::settingBar(u8g2, strings::force, data.force,
+                                          128, 0, RIGHT_ALIGNED, 15);
+                    drawShape::settingBarSmall(u8g2, data.sensation, 113);
+                    drawShape::settingBarSmall(u8g2, data.depth, 108);
+                    drawShape::settingBarSmall(u8g2, data.stroke, 103);
+                    break;
+                case PlayControl::SENSATION:
+                    drawShape::settingBarSmall(u8g2, data.force, 125);
+                    drawShape::settingBar(u8g2, strings::sensation,
+                                          data.sensation, 123, 0, RIGHT_ALIGNED,
+                                          10);
+                    drawShape::settingBarSmall(u8g2, data.depth, 108);
+                    drawShape::settingBarSmall(u8g2, data.stroke, 103);
+                    break;
+                case PlayControl::DEPTH:
+                    drawShape::settingBarSmall(u8g2, data.force, 125);
+                    drawShape::settingBarSmall(u8g2, data.sensation, 120);
+                    drawShape::settingBar(u8g2, strings::depth, data.depth, 118,
+                                          0, RIGHT_ALIGNED, 5);
+                    drawShape::settingBarSmall(u8g2, data.stroke, 103);
+                    break;
+                default:
+                    drawShape::settingBarSmall(u8g2, data.force, 125);
+                    drawShape::settingBarSmall(u8g2, data.sensation, 120);
+                    drawShape::settingBarSmall(u8g2, data.depth, 115);
+                    drawShape::settingBar(u8g2, strokeLabel, data.stroke, 113,
+                                          0, RIGHT_ALIGNED);
+                    break;
+            }
+        } else if (data.isStrokeEngine) {
             switch (data.activeControl) {
                 case PlayControl::STROKE:
                     drawShape::settingBarSmall(u8g2, data.sensation, 125);
@@ -326,6 +359,8 @@ namespace ui {
                                           0, RIGHT_ALIGNED, 5);
                     drawShape::settingBarSmall(u8g2, data.stroke, 103);
                     break;
+                default:
+                    break;
             }
         } else {
             drawShape::settingBar(u8g2, strokeLabel, data.stroke, 118, 0,
@@ -349,7 +384,9 @@ namespace ui {
 
         if (!data.isStreaming && data.timeStr) {
             int sw = u8g2_GetUTF8Width(u8g2, data.timeStr);
-            u8g2_DrawUTF8(u8g2, 104 - sw, lh4, data.timeStr);
+            // The fourth bar starts five pixels further left.
+            const int right = (data.isStrokeEngine && data.showForce) ? 99 : 104;
+            u8g2_DrawUTF8(u8g2, right - sw, lh4, data.timeStr);
         }
     }
 

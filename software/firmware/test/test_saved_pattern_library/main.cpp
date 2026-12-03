@@ -609,13 +609,35 @@ void test_capabilities_do_not_displace_stop_diagnostics_from_a_full_reply() {
     TEST_ASSERT_EQUAL_UINT(1, reply["modifierVersion"].as<unsigned>());
     TEST_ASSERT_EQUAL_UINT(1000, reply["maxModifiers"].as<unsigned>());
     TEST_ASSERT_EQUAL_UINT(60000, reply["maxPauseMs"].as<unsigned>());
+    TEST_ASSERT_EQUAL_UINT(drawn_pattern::minEffectGap, reply["minEffectGap"].as<unsigned>());
     reply["lastStop"]["reason"] = "scheduler_gap";
     reply["diagnostic"] = std::string(279,'x');
     addModifierCapabilities(reply);
     TEST_ASSERT_TRUE(reply["maxModifiers"].isUnbound());
     TEST_ASSERT_TRUE(reply["maxPauseMs"].isUnbound());
+    TEST_ASSERT_TRUE(reply["minEffectGap"].isUnbound());
     TEST_ASSERT_EQUAL_STRING("scheduler_gap", reply["lastStop"]["reason"].as<const char*>());
     TEST_ASSERT_LESS_OR_EQUAL_UINT(347, measureJson(reply));
+}
+
+void test_effect_spacing_measures_distinct_boundaries_around_the_loop() {
+    using drawn_pattern::Modifier;
+    drawn_pattern::Modifiers effects;
+    const auto closest = [&](std::initializer_list<Modifier> items) {
+        effects.count = 0;
+        for (const auto &item : items) effects.entries[effects.count++] = item;
+        TEST_ASSERT_TRUE(effects.valid());
+        return drawn_pattern::closestEffectBoundaries(effects);
+    };
+    TEST_ASSERT_EQUAL_UINT16(1000, closest({}));
+    TEST_ASSERT_EQUAL_UINT16(1000, closest({{500, 500, 800}}));             // one pause
+    TEST_ASSERT_EQUAL_UINT16(1000, closest({{0, 1000, 0}}));                // the whole loop
+    TEST_ASSERT_EQUAL_UINT16(200, closest({{100, 300, 0}}));                // a vibration's own length
+    TEST_ASSERT_EQUAL_UINT16(100, closest({{100, 300, 0}, {300, 400, 0}})); // shared boundary counts once
+    TEST_ASSERT_EQUAL_UINT16(15, closest({{10, 10, 500}, {500, 995, 0}}));  // across the seam
+    TEST_ASSERT_EQUAL_UINT16(5, closest({{0, 500, 0}, {995, 1000, 0}}));    // 1000 is the loop's 0
+    TEST_ASSERT_EQUAL_UINT16(4, closest({{200, 200, 900}, {204, 204, 900}}));
+    TEST_ASSERT_TRUE(drawn_pattern::effectsSpaced(effects) == (4 >= drawn_pattern::minEffectGap));
 }
 
 void test_modified_slots_round_trip_and_keep_original_on_failure() {
@@ -859,6 +881,7 @@ int main() {
     RUN_TEST(test_dense_24_record_packets_retry_allocation_and_move_without_copying_pages);
     RUN_TEST(test_modifier_upload_accepts_capacity_and_rejects_bad_or_conflicting_input);
     RUN_TEST(test_capabilities_do_not_displace_stop_diagnostics_from_a_full_reply);
+    RUN_TEST(test_effect_spacing_measures_distinct_boundaries_around_the_loop);
     RUN_TEST(test_modified_slots_round_trip_and_keep_original_on_failure);
     RUN_TEST(test_legacy_blob_loads_without_writing_or_starting_and_survives_upgrade);
     RUN_TEST(test_first_slot_default_named_select_and_v1_aliases_survive_reboot);

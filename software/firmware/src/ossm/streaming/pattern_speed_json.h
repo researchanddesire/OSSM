@@ -54,6 +54,8 @@ inline void writePatternStatus(JsonDocument &status, const PatternStatus &playba
     status["hasSpeedKnob"] = hasSpeedKnob;
     status["active"] = playback.active;
     status["periodMs"] = playback.periodMs;
+    if (playback.stage) status["stage"] = playback.stage;
+    if (playback.stopReason) status["stopReason"] = playback.stopReason;
     if (playback.lastStop.reason) {
         auto stop = status["lastStop"].to<JsonObject>();
         stop["reason"] = playback.lastStop.reason;

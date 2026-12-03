@@ -1,3 +1,4 @@
+#include <atomic>
 #include "pairing.h"
 
 #include <NimBLEDevice.h>
@@ -8,6 +9,7 @@
 #include <ArduinoJson.h>
 
 #include "FirmwareProvenance.h"
+#include "services/feedbackTiming.h"
 #include "worker_start_retry.h"
 
 #include "constants/Version.h"
@@ -245,6 +247,9 @@ static esp_timer_handle_t pairingStatusTimer = nullptr;
 static worker_start_retry::Backoff pairingStatusBackoff(OSSM_PAIRING_STATUS_RETRY_MS,
                                                         OSSM_PAIRING_STATUS_INTERVAL_MS);
 static uint32_t pairingStatusRounds = 0;
+// The boot's first round is over (or will not run): see
+// pairingStatusFirstRoundSettled().
+static std::atomic<bool> firstRoundSettled{false};
 
 static void schedulePairingStatusRound(uint32_t delayMs) {
     if (pairingStatusTimer == nullptr ||
@@ -286,10 +291,13 @@ static void runPairingStatusRound() {
 static void pairingStatusTask(void *pvParameters) {
     runPairingStatusRound();  // its TLS session and strings are released here
     if (!paired) schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
+    firstRoundSettled = true;
     vTaskDelete(nullptr);
 }
 
 bool isOssmPaired() { return paired; }
+
+bool pairingStatusFirstRoundSettled() { return firstRoundSettled.load(); }
 
 static void startPairingStatusRound(void *) {
     using worker_start_retry::Decision;
@@ -299,6 +307,7 @@ static void startPairingStatusRound(void *) {
         worker_start_retry::decide(paired, tlsJob, streaming::drawnPatternBusy());
     if (decision == Decision::NotNeeded) {
         ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
+        firstRoundSettled = true;
         return;
     }
     if (decision == Decision::Defer) {
@@ -313,6 +322,7 @@ static void startPairingStatusRound(void *) {
     }
 
     const uint32_t attempt = pairingStatusBackoff.beginAttempt();
+    feedbackTimingMilestone(feedback_timing::Milestone::PairingRound);
     const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const size_t largestBefore =
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -352,6 +362,8 @@ void startPairingStatusCheck() {
         pairingStatusTimer = nullptr;
         ESP_LOGE("PAIRING", "Pairing status check: no timer, trying one round now");
         startPairingStatusRound(nullptr);
+        // Without a timer nothing retries a round that could not start.
+        if (pairingStatusRounds == 0) firstRoundSettled = true;
         return;
     }
     schedulePairingStatusRound(OSSM_PAIRING_STATUS_START_DELAY_MS);
