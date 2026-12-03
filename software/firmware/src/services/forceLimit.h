@@ -32,6 +32,12 @@ void endStroke(uint64_t owner, bool (*validator)(uint64_t));
 // A new play session: forget earlier yields and the eased speed.
 void restart();
 
+// For a remote's force gauge: the highest recent reading on the Force
+// Limit's own 0-100 scale (lib/OSSMLogic/src/force_gauge_logic.h), so it
+// meets the setting where the machine backs off. Reading it changes
+// nothing. 0 without a HAT.
+int loadPercent();
+
 struct Status {
     bool available = false;
     int percent = 100;

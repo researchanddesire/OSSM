@@ -231,6 +231,7 @@ radble::Result settingValue(const String& path) {
         const auto force = forceLimit::status();
         document["value"] = force.percent;
         document["available"] = force.available;
+        document["load"] = forceLimit::loadPercent();
         document["ceilingAmps"] = force.ceilingAmps;
         document["motorAmps"] = force.amps;
         document["speedScale"] = force.speedScale;
@@ -1069,6 +1070,14 @@ String snapshot(radble::Surface surface, void*) {
             document["positionMm"] = motor::getPositionMm();
             document["sessionDistanceMeters"] = session.distanceMeters;
             document["sessionStrokeCount"] = session.strokeCount;
+            // Only with an OSSM HAT, for a remote's force gauge: the live
+            // reading and the Force Limit (100 = off), both 0-100 on one
+            // scale.
+            if (forceLimit::available()) {
+                const auto force = forceLimit::status();
+                document["forceLoad"] = forceLimit::loadPercent();
+                document["forceLimit"] = force.percent;
+            }
             break;
         }
         case radble::Surface::Button:
