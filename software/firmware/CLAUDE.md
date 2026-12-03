@@ -249,6 +249,7 @@ Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
 - Speed knob preflight check is a safety requirement — don't bypass it
 - BLE disconnect must always trigger gradual ramp-down, never instant stop
 - StrokeEngine keepout boundaries are safety-critical — respect them
+- Staging's `RAD_HEALTH` observer (`src/services/radHil.cpp`) counts a connected MQTT session as its internet evidence and opens its own HTTPS probe only while MQTT is down (`staging_probe::evidence`). A second TLS handshake beside MQTT's ran out of internal RAM in 3 of 4 rig boots (2026-12-03) and once dropped the broker; don't add TLS work beside the broker session without measuring `ram_free`/`ram_largest`/`ram_min` on the rig
 
 ## Workflow
 

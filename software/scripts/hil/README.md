@@ -214,12 +214,17 @@ the motion tasks and the TLS session of the broker connection all hold it at onc
    from both measured stops, or no closer than where homing left it (about
    8.5 mm from the home-end stop) less 1 mm.
 4. On every path, set the speed to 0, `go:menu`, wait for `menu.idle` and
-   disconnect. The staging internet probe pauses while a mode runs or a central
-   is connected, so within 150 seconds the OSSM must report itself ready and the
-   internet reachable again.
+   disconnect. Readiness pauses while a mode runs or a central is connected, so
+   within 150 seconds the OSSM must report itself ready and the internet
+   reachable again.
+
+On the OSSM, staging firmware counts its own connected MQTT session (a verified
+TLS connection to the broker) as the `internet` evidence and opens its HTTPS
+probe only while the broker is down: on a board without PSRAM a second TLS
+handshake beside the broker's did not reliably fit in internal RAM.
 
 `results/<variant>-result.json` keeps the play record: identity check, the
-states seen, the encoder's travel and stop margin, and the idle and play lows of
+states seen, the encoder's travel, rest and stop margins, and the idle and play lows of
 each memory figure next to its floor. Speed, window and budget are fixed in the
 installed harness; nothing in a pull request or bundle sets them. The harness
 venv needs `bleak`, which `install.ps1` installs from `requirements.txt`; BLE

@@ -35,9 +35,9 @@ static_assert(CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN == 16384 &&
 #include "mqtt.h"
 #define RAD_HIL_LOCKBOX_MQTT
 #endif
-// The OSSM's own broker session, reported (not required) beside the probe:
-// the Test Rig's play phase checks it stays up while a BLE central drives
-// motion and the probe is paused.
+// The OSSM's own broker session: while it is up it is the internet evidence
+// (staging_probe::evidence), and the Test Rig's play phase checks it stays up
+// while a BLE central drives motion.
 #include "services/communication/mqtt.h"
 #if __has_include("CertificateDateClient.h")
 #include "CertificateDateClient.h"
@@ -214,7 +214,14 @@ void observeTask(void*) {
         const uint32_t jobs = tlsJobs.mark();
         const bool crowded = staging_probe::crowded(previousJobs, jobs);
         previousJobs = jobs;
-        if (wifi && staging_probe::due(previousProbe, now)) {
+        const auto source =
+            staging_probe::evidence(wifi, mqttConnected, staging_probe::due(previousProbe, now));
+        if (source == staging_probe::Evidence::Broker) {
+            // A live broker session proves the network; no second TLS
+            // session is opened beside it.
+            internet = true;
+            lastNetworkMs = millis();
+        } else if (source == staging_probe::Evidence::Probe) {
             const uint32_t ticket = probeGate.ticket();
             if (ticket != 0 && crowded) {
                 // The firmware's own TLS job has the heap, or has only just
