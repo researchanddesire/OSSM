@@ -129,9 +129,11 @@ from `services/radPerf.cpp`, which is the same file in all four firmwares:
   The whole table takes about 30 seconds.
 
 A heartbeat sends one memory record, at most two frames records and one short
-tasks record. Keep it that small: the console also carries the health records,
-and the Lockbox's is a 2 KB USB queue that drops part of a record when a burst
-fills it.
+tasks record. Keep it that small: the console also carries the health records.
+The Lockbox's console is a 2 KB USB queue that loses data when a burst fills
+it, so there each record first waits 20 ms for the queue to drain and is left
+out unless 1 KB would stay free. A record left out loses nothing: frame counts
+keep adding up and the task table resumes where it stopped.
 
 `perf.py` keeps those fields, and each device in `results.json` gains a
 `performance` object: the lows and peak fragmentation of each heap (also by

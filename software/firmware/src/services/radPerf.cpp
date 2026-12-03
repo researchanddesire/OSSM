@@ -31,7 +31,10 @@
 //
 // A heartbeat sends little: one memory record, at most two frames records and
 // one short tasks record. The console is shared with the health records and
-// the application's own logs, and on the Lockbox it is a small USB queue.
+// the application's own logs. Where it is the chip's USB serial port (the
+// Lockbox), it is a short queue that loses data when it fills: there, each
+// record waits for the queue to drain and is left out unless there is room to
+// spare. A record that is left out costs nothing: counts keep adding up.
 //
 // Mode and task names go into the JSON as they are: use letters, digits, space
 // and . _ : - only. The harness drops a record with any other name.
@@ -96,6 +99,19 @@ int slotFor(const char* name) {
     return chosen;
 }
 
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+// Room the console queue keeps for a health record and the application's logs.
+constexpr int kConsoleReserve = 1024;
+
+bool consoleReady() {
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return Serial.availableForWrite() >= static_cast<int>(kLine) + kConsoleReserve;
+}
+#else
+// A UART console blocks the writer at its own pace and loses nothing.
+bool consoleReady() { return true; }
+#endif
+
 size_t append(char* line, size_t used, const char* format, ...) {
     if (used >= kLine) return used;
     va_list arguments;
@@ -149,10 +165,12 @@ void reportFrames(char* line, uint32_t bootId, unsigned long long uptime, uint32
     for (size_t step = 0; step < kModes; ++step) {
         const int i = static_cast<int>((reports + step) % kModes);
         char name[kModeName];
+        // Asked before the counts are taken, so a mode that is not sent loses none.
+        const bool room = sent < kFramesPerReport && slots[i].counts.frames != 0 && consoleReady();
         portENTER_CRITICAL(&slotLock);
         const ModeCounts counts = slots[i].counts;
         std::memcpy(name, slots[i].name, kModeName);
-        const bool send = counts.frames != 0 && sent < kFramesPerReport;
+        const bool send = room && counts.frames != 0;
         if (send) std::memset(&slots[i].counts, 0, sizeof(ModeCounts));
         // Give a mode that stopped drawing its slot back, unless it is current.
         if (counts.frames == 0 && i != current) slots[i].name[0] = '\0';
@@ -257,9 +275,11 @@ void radPerfReport(uint32_t bootId, const RadPerfTask* tasks, size_t taskCount) 
     static uint32_t reports = 0;
     const unsigned long long uptime = static_cast<unsigned long long>(esp_timer_get_time() / 1000);
     char line[kLine];
-    reportMemory(line, bootId, uptime, reports % kPsramEvery == 0);
+    if (consoleReady()) reportMemory(line, bootId, uptime, reports % kPsramEvery == 0);
     reportFrames(line, bootId, uptime, reports);
-    if (tasks != nullptr && taskCount != 0) reportTasks(line, bootId, uptime, tasks, taskCount);
+    if (tasks != nullptr && taskCount != 0 && consoleReady()) {
+        reportTasks(line, bootId, uptime, tasks, taskCount);
+    }
     ++reports;
 }
 
