@@ -18,14 +18,20 @@
 //
 //   memory  every heartbeat. int_* is internal RAM, ext_* is PSRAM (all zero
 //           on a board without it). *_min is the low-water mark since boot.
-//           ext_largest is sent with the task report only: finding it walks
+//           ext_largest is sent every sixth heartbeat only: finding it walks
 //           the PSRAM heap.
-//   frames  every heartbeat, one per mode that drew. `intervals` frames arrived
-//           less than a second after the one before; `active_ms` is the sum of
-//           those intervals, so intervals / active_ms is the frame rate while
-//           the page was drawing. Longer waits are a page at rest, not a slow
-//           frame. `timed` frames carry a draw time, summed in `draw_us`.
-//   tasks   every sixth heartbeat. [name, stack bytes, least bytes ever free].
+//   frames  for each mode that drew since its last record. `intervals` frames
+//           arrived less than a second after the one before; `active_ms` is
+//           the sum of those intervals, so intervals / active_ms is the frame
+//           rate while the page was drawing. Longer waits are a page at rest,
+//           not a slow frame. `timed` frames carry a draw time, summed in
+//           `draw_us`.
+//   tasks   [name, stack bytes, least bytes ever free] for the next few tasks
+//           of the product's table, so the whole table takes about 30 seconds.
+//
+// A heartbeat sends little: one memory record, at most two frames records and
+// one short tasks record. The console is shared with the health records and
+// the application's own logs, and on the Lockbox it is a small USB queue.
 //
 // Mode and task names go into the JSON as they are: use letters, digits, space
 // and . _ : - only. The harness drops a record with any other name.
@@ -37,7 +43,9 @@ namespace {
 
 constexpr size_t kModes = 8;
 constexpr size_t kModeName = 28;
-constexpr uint32_t kTasksEvery = 6;
+constexpr uint32_t kPsramEvery = 6;
+constexpr int kFramesPerReport = 2;
+constexpr size_t kTasksPerReport = 10;
 constexpr uint32_t kPauseMicros = 1000000;
 constexpr size_t kLine = 640;
 // What FreeRTOS fills a new stack with (tskSTACK_FILL_BYTE).
@@ -134,17 +142,23 @@ void reportMemory(char* line, uint32_t bootId, unsigned long long uptime, bool w
 #endif
 }
 
-void reportFrames(char* line, uint32_t bootId, unsigned long long uptime) {
-    for (int i = 0; i < static_cast<int>(kModes); ++i) {
+// At most kFramesPerReport modes a call, starting one slot further each time.
+// A mode that has to wait keeps counting and is sent whole on a later call.
+void reportFrames(char* line, uint32_t bootId, unsigned long long uptime, uint32_t reports) {
+    int sent = 0;
+    for (size_t step = 0; step < kModes; ++step) {
+        const int i = static_cast<int>((reports + step) % kModes);
         char name[kModeName];
         portENTER_CRITICAL(&slotLock);
         const ModeCounts counts = slots[i].counts;
         std::memcpy(name, slots[i].name, kModeName);
-        std::memset(&slots[i].counts, 0, sizeof(ModeCounts));
+        const bool send = counts.frames != 0 && sent < kFramesPerReport;
+        if (send) std::memset(&slots[i].counts, 0, sizeof(ModeCounts));
         // Give a mode that stopped drawing its slot back, unless it is current.
         if (counts.frames == 0 && i != current) slots[i].name[0] = '\0';
         portEXIT_CRITICAL(&slotLock);
-        if (counts.frames == 0) continue;
+        if (!send) continue;
+        ++sent;
         size_t used = begin(line, "frames", bootId, uptime);
         used = append(line, used,
                       ",\"mode\":\"%s\",\"frames\":%lu,\"intervals\":%lu,\"active_ms\":%lu,\"gap_max_us\":%lu,"
@@ -179,20 +193,21 @@ long unusedStack(const RadPerfTask& listed) {
     return static_cast<long>(unusedBytes);
 }
 
+// The next kTasksPerReport entries of the table, in one record. Entries whose
+// task is not running are skipped, so a record can be short or left out.
 void reportTasks(char* line, uint32_t bootId, unsigned long long uptime, const RadPerfTask* tasks,
                  size_t taskCount) {
+    static size_t next = 0;
     size_t used = 0;
-    for (size_t i = 0; i < taskCount; ++i) {
-        const long unusedBytes = unusedStack(tasks[i]);
+    for (size_t step = 0; step < kTasksPerReport && step < taskCount; ++step) {
+        const RadPerfTask& listed = tasks[next];
+        next = (next + 1) % taskCount;
+        const long unusedBytes = unusedStack(listed);
         if (unusedBytes < 0) continue;
         const bool first = used == 0;
         if (first) used = append(line, begin(line, "tasks", bootId, uptime), ",\"tasks\":[");
-        used = append(line, used, "%s[\"%s\",%lu,%ld]", first ? "" : ",", tasks[i].name,
-                      static_cast<unsigned long>(tasks[i].stackBytes), unusedBytes);
-        if (used > kLine - 96) {
-            finish(line, used, "]}\n");
-            used = 0;
-        }
+        used = append(line, used, "%s[\"%s\",%lu,%ld]", first ? "" : ",", listed.name,
+                      static_cast<unsigned long>(listed.stackBytes), unusedBytes);
     }
     if (used != 0) finish(line, used, "]}\n");
 }
@@ -240,12 +255,12 @@ void radPerfFrame(uint32_t drawMicros, const char* mode) {
 
 void radPerfReport(uint32_t bootId, const RadPerfTask* tasks, size_t taskCount) {
     static uint32_t reports = 0;
-    const bool withTasks = reports++ % kTasksEvery == 0;
     const unsigned long long uptime = static_cast<unsigned long long>(esp_timer_get_time() / 1000);
     char line[kLine];
-    reportMemory(line, bootId, uptime, withTasks);
-    reportFrames(line, bootId, uptime);
-    if (withTasks && tasks != nullptr) reportTasks(line, bootId, uptime, tasks, taskCount);
+    reportMemory(line, bootId, uptime, reports % kPsramEvery == 0);
+    reportFrames(line, bootId, uptime, reports);
+    if (tasks != nullptr && taskCount != 0) reportTasks(line, bootId, uptime, tasks, taskCount);
+    ++reports;
 }
 
 RadPerfDraw::RadPerfDraw(const char* mode) : mode_(mode), started_(esp_timer_get_time()) {}

@@ -124,8 +124,14 @@ from `services/radPerf.cpp`, which is the same file in all four firmwares:
 - `frames`, every heartbeat, for each screen mode that drew: the frames, the
   time spent drawing them and the longest gap between two frames. A wait of a
   second or more is a page at rest, not a slow frame.
-- `tasks`, every 30 seconds: each task in the product's
-  `services/radPerfTasks.h`, with its stack size and the bytes never used.
+- `tasks`, every heartbeat: the next few tasks in the product's
+  `services/radPerfTasks.h`, with their stack size and the bytes never used.
+  The whole table takes about 30 seconds.
+
+A heartbeat sends one memory record, at most two frames records and one short
+tasks record. Keep it that small: the console also carries the health records,
+and the Lockbox's is a 2 KB USB queue that drops part of a record when a burst
+fills it.
 
 `perf.py` keeps those fields, and each device in `results.json` gains a
 `performance` object: the lows and peak fragmentation of each heap (also by
