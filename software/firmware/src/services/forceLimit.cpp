@@ -6,6 +6,7 @@
 #include <esp_timer.h>
 
 #include "constants/Config.h"
+#include "force_gauge_logic.h"
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
 #include "services/motor.h"
@@ -25,6 +26,10 @@ std::atomic<float> scale{1.0f};
 std::atomic<float> lastAmps{0.0f};
 std::atomic<bool> started{false};
 esp_timer_handle_t timer = nullptr;
+// The force gauge's level. Only the reading timer touches the meter;
+// everyone else reads gaugeAmps.
+force_gauge::Meter gauge;
+std::atomic<float> gaugeAmps{0.0f};
 
 struct Reading {
     uint32_t sequence = 0;
@@ -57,12 +62,15 @@ void watch(void *) {
     if (!motor::hasHat()) {
         scale = 1.0f;
         yieldAtMs = 0;
+        gauge.reset();
+        gaugeAmps = 0.0f;
         return;
     }
     const float ceiling = ceilingNow();
     const uint32_t now = millis();
     Reading reading;
     const bool fresh = readHat(reading);
+    gaugeAmps = gauge.update(fresh ? reading.amps : NAN, now);
     bool yield = false;
     portENTER_CRITICAL(&mux);
     if (restartPending.exchange(false)) limiter.reset();
@@ -121,6 +129,12 @@ void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
             vTaskDelay(1);
             return millis() - start < 400 && (validator == nullptr || validator(owner));
         });
+}
+
+int loadPercent() {
+    if (!available()) return 0;
+    return force_gauge::percent(gaugeAmps.load(), Config::Hat::forceLimitMinimumAmps,
+                                Config::Hat::forceLimitMaximumAmps);
 }
 
 void restart() {

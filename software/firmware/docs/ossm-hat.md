@@ -530,3 +530,17 @@ Over BLE:
 | state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
 | RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `speedScale` and `yields`. |
 | RAD BLE `target.warmUp` | Same as `go:warmUp`; fails with `unavailable` without a HAT. |
+| RAD BLE status notification (`essential.live`) | With a HAT it also carries `forceLoad` and `forceLimit`, for a remote's force gauge. |
+
+**The force gauge on a remote.** The RAD BLE status notification
+(`essential.live`, characteristic suffix `2010`) is sent when it changes, four
+times a second at most. When a HAT answers it carries `forceLoad`, the live
+reading, and `forceLimit`, the setting (100 = off), both 0 to 100 on one
+scale: the reading is put on the setting's own scale
+(`force_gauge::percent`, the inverse of the ceiling curve), so a reading at
+the ceiling of a 30 % limit reads 30 and the two meet where the machine backs
+off. `forceLoad` is the highest reading of the last 0.3 s, which then falls
+at 2 A a second (`force_gauge::Meter`): a stroke's peak is shorter than the
+time between two notifications. A read of `motion.forceLimit` reports the
+same number as `load`. The RADR draws it as a bar with a tick at the limit.
+It is the supply current described above, not newtons.
