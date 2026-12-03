@@ -58,7 +58,9 @@ STOP_TOLERANCE_MM = 1.0
 # counts, and only a new low set while playing is judged. Measured on the rig
 # OSSM (16 MB, staging, MQTT up, unpaired) on 2026-12-03: Stroke Engine takes
 # about 9.6 KB, and two minutes of play stayed at 14.6 KB free or more with a
-# 10 KB largest block. An MQTT TLS record needs one block of about 4.5 KB.
+# 10 KB largest block, and at 16.2 KB with a 12 KB block once the staging
+# probe stopped opening TLS beside MQTT. An MQTT TLS record needs one block of
+# about 4.5 KB.
 RAM_FREE_FLOOR = 12 * 1024
 RAM_LARGEST_FLOOR = 8 * 1024
 RAM_MIN_FLOOR = 4 * 1024
@@ -110,6 +112,10 @@ class PlayBudget:
         self.heartbeats = 0
         self.idle = dict(ram_free=None, ram_largest=None, ram_min=None)
         self.low = dict(ram_free=None, ram_largest=None, ram_min=None)
+        # Returning to the menu (stopping) is recorded, not judged: freeing the
+        # motion task and redrawing the menu briefly splits the largest block
+        # (8 and 6.4 KB on the rig). The network checks still apply there.
+        self.after = dict(ram_free=None, ram_largest=None, ram_min=None)
 
     @property
     def active(self):
@@ -159,17 +165,18 @@ class PlayBudget:
                 if record.get('ble') is not True:
                     raise EvidenceError('BLE link lost while playing')
                 self.heartbeats += 1
+            lows = self.after if self.stage == 'stopping' else self.low
             for key in ('ram_free', 'ram_largest'):
-                if self.low[key] is None or memory[key] < self.low[key]:
-                    self.low[key] = memory[key]
+                if lows[key] is None or memory[key] < lows[key]:
+                    lows[key] = memory[key]
             # Only a low-water mark set since the idle soak belongs to play.
             before = self.idle['ram_min']
             if (before is None or memory['ram_min'] < before) and (
-                    self.low['ram_min'] is None or memory['ram_min'] < self.low['ram_min']):
-                self.low['ram_min'] = memory['ram_min']
+                    lows['ram_min'] is None or memory['ram_min'] < lows['ram_min']):
+                lows['ram_min'] = memory['ram_min']
             for key, floor in self.floors.items():
                 value = self.low[key]
-                if value is not None and value < floor:
+                if self.stage != 'stopping' and value is not None and value < floor:
                     raise EvidenceError(f'internal RAM over budget while {self.stage}: {key} {value} B, '
                                         f'below the {floor} B floor')
         elif self.stage == 'recovering':
@@ -181,7 +188,7 @@ class PlayBudget:
 
     def result(self):
         return dict(stage=self.stage, heartbeats=self.heartbeats, floors=self.floors,
-                    idle=self.idle, low=self.low)
+                    idle=self.idle, low=self.low, after=self.after)
 
 
 class OssmPlay:

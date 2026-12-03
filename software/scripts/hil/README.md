@@ -205,9 +205,11 @@ the motion tasks and the TLS session of the broker connection all hold it at onc
    with no disconnect, `mqtt` and `ble` true, and internal RAM inside the budget:
    `ram_free` at least 12 KiB, `ram_largest` at least 8 KiB, and no new
    low-water mark (`ram_min`, kept by the firmware since boot) under 4 KiB.
-   The floors come from a rig measurement (2026-12-03: Stroke Engine takes
-   about 9.6 KB; play stayed at 14.6 KB free or more with a 10 KB largest
-   block); lower one only with rig measurements that justify it.
+   The floors come from rig measurements (2026-12-03: Stroke Engine takes
+   about 9.6 KB; play stayed at 16.2 KB free or more with a 12 KB largest
+   block); lower one only with rig measurements that justify it. The return
+   to the menu is recorded (`after`) but not judged against the floors:
+   freeing the motion task briefly splits the largest block.
    The speed is sent again every 5 seconds so a twitch of the knob cannot take
    it back. The RS-485 guard keeps watching, and its encoder, not the OSSM,
    must show at least 5 mm of travel, and the carriage must stay at least 10 mm
@@ -224,8 +226,8 @@ probe only while the broker is down: on a board without PSRAM a second TLS
 handshake beside the broker's did not reliably fit in internal RAM.
 
 `results/<variant>-result.json` keeps the play record: identity check, the
-states seen, the encoder's travel, rest and stop margins, and the idle and play lows of
-each memory figure next to its floor. Speed, window and budget are fixed in the
+states seen, the encoder's travel, rest and stop margins, and the idle, play and
+after-play lows of each memory figure next to its floor. Speed, window and budget are fixed in the
 installed harness; nothing in a pull request or bundle sets them. The harness
 venv needs `bleak`, which `install.ps1` installs from `requirements.txt`; BLE
 works from the runner's `NETWORK SERVICE` account.

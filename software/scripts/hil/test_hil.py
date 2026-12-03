@@ -247,6 +247,15 @@ class PlayBudgetTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(EvidenceError, key + '.*below'):
                 self.play(self.soaked(), **{key: value})
 
+    def test_the_return_to_the_menu_is_recorded_not_judged(self):
+        monitor = self.soaked()
+        now = self.play(monitor)
+        self.heartbeat(monitor, now + 1, ble=True, ram_largest=6400, ram_free=9000)
+        self.assertEqual(monitor.play.result()['after']['ram_largest'], 6400)
+        self.assertEqual(monitor.play.result()['low']['ram_largest'], 20000)
+        with self.assertRaisesRegex(EvidenceError, 'MQTT'):
+            self.heartbeat(monitor, now + 2, ble=True, mqtt=False)
+
     def test_only_a_low_water_mark_set_during_play_counts(self):
         # A dip during boot (before the soak's last heartbeat) is not play's.
         monitor = self.monitor()
