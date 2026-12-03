@@ -111,12 +111,20 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
     return status;
 }
 
-static void drawPairingScreen() {
-    showHeaderIcons = false;
+// The pairing page's claim on the screen, taken when the page is entered.
+// Its task draws after network calls that can outlast the page: by then the
+// menu may own the screen, and must keep it.
+static std::atomic<uint32_t> pairingScreen{0};
 
+static void drawPairingScreen() {
     if (xSemaphoreTake(displayMutex, 200) != pdTRUE) {
         return;
     }
+    if (!ownsScreen(pairingScreen.load())) {
+        xSemaphoreGive(displayMutex);
+        return;
+    }
+    showHeaderIcons = false;
 
     String qrUrl = String(RAD_SERVER) + "?ossm=" + networkStatus.pairingCode;
     ESP_LOGI("PAIRING", "QR URL: %s (len=%d)", qrUrl.c_str(), qrUrl.length());
@@ -149,9 +157,11 @@ static void runPairing() {
     networkStatus.clearPairing();
 
     if (xSemaphoreTake(displayMutex, 200) == pdTRUE) {
-        showHeaderIcons = false;
-        ui::drawTextPage(display.getU8g2(), ui::pages::pairingConnectingPage);
-        refreshPage(true, true);
+        if (ownsScreen(pairingScreen.load())) {
+            showHeaderIcons = false;
+            ui::drawTextPage(display.getU8g2(), ui::pages::pairingConnectingPage);
+            flushDisplay();
+        }
         xSemaphoreGive(displayMutex);
     }
 
@@ -223,6 +233,7 @@ static void pairingTask(void *pvParameters) {
 
 void checkPairing() {
     ESP_LOGI("PAIRING", "checkPairing action triggered");
+    pairingScreen = claimScreen();
     pauseMqttForTls();  // frees MQTT's TLS buffers so the task stack fits
     if (xTaskCreatePinnedToCore(pairingTask, "pairingTask",
                                 20 * configMINIMAL_STACK_SIZE, nullptr, 1,
@@ -378,20 +389,19 @@ void startPairingStatusCheck() {
 void drawPairingSuccess() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 200) != pdTRUE) {
+    if (!beginPage()) {
         return;
     }
 
     ui::drawTextPage(display.getU8g2(), ui::pages::pairingSuccessPage);
 
-    refreshPage(true, true);
-    xSemaphoreGive(displayMutex);
+    endPage();
 }
 
 void drawPairingFailed() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 200) != pdTRUE) {
+    if (!beginPage()) {
         return;
     }
 
@@ -399,8 +409,7 @@ void drawPairingFailed() {
     page.subtitle = networkErrorReason(networkStatus.error);
     ui::drawTextPage(display.getU8g2(), page);
 
-    refreshPage(true, true);
-    xSemaphoreGive(displayMutex);
+    endPage();
 }
 
 }  // namespace pages

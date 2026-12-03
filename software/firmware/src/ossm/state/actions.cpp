@@ -33,6 +33,10 @@ void ossmDrawHello() {
     pages::drawHello();
 }
 
+void ossmDrawHoming() {
+    pages::drawHoming();
+}
+
 void ossmDrawMenu() {
     menu::drawMenu();
 }

@@ -39,6 +39,7 @@ constexpr uint16_t BLE_SMALL = 0xe0b0;
 constexpr uint16_t EXCLAMATION = 0xe0b3;
 }  // namespace IconGlyph
 
+constexpr int HAT_ICON_X = ICON_AREA_X;
 constexpr int WIFI_ICON_X = 104;
 constexpr int BLE_ICON_X = 118;
 constexpr int ICON_Y = 8;

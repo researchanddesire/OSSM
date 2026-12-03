@@ -12,12 +12,11 @@ void drawError() {
     stepper->forceStop();
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::TextPage page = ui::pages::errorPage;
         page.body = errorState.message.c_str();
         ui::drawTextPage(display.getU8g2(), page);
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 
