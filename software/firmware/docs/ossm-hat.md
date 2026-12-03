@@ -454,3 +454,79 @@ guard mode, actual result and recording timebase separately; it cannot satisfy
 the required Test Rig checks. A failed or incomplete home is not a normal-operation
 demonstration. Keep a fault latched and halt further motion when contact or stop
 behavior needs review.
+
+## Force Limit and Warm Up Mode
+
+A machine whose HAT answers can limit how hard it pushes. The setting is a
+percentage, `settings.force`: 100 is off, and 0 to 99 set a ceiling on the
+current the HAT reads from the drive (AIM register 0x0F). A board without a
+HAT, or with `hat off`, ignores the setting and does not offer Warm Up Mode.
+
+What that reading is matters. Measured on the Test Rig (57AIM30, 23 V,
+2026-12-02) it is the drive's supply current, so it follows electrical power,
+not force:
+
+| Condition | Reading |
+| --- | --- |
+| At rest | 0.004 A |
+| Bare carriage accelerating at 12 m/s2 near zero speed | 0.004 to 0.02 A |
+| Bare carriage at 550 mm/s | 0.13 A |
+| Bare carriage at 850 mm/s | 0.5 A |
+| Stalled against a hard stop | 2.8 A within 0.2 s |
+
+A push shows up as mechanical power (push x speed) plus winding heat, which
+grows with the square of the push. So the ceiling bounds the push at any given
+speed, and it also bounds how fast a pattern may run: at a low setting the
+machine is both gentle and slow. The ceiling runs from
+`Config::Hat::forceLimitMinimumAmps` (0.03 A) at 0 % to
+`forceLimitMaximumAmps` (2.8 A, the stalled reading) with the square of the
+setting, so the percentage is roughly the share of the motor's strongest
+standstill push. The push itself has not been measured with a force gauge;
+the percentage is not newtons.
+
+The firmware never writes a torque limit to the drive. `services/forceLimit`
+takes a reading every 5 ms (a timer callback; no task of its own) and enforces
+the ceiling in two ways
+(`lib/OSSMLogic/src/force_limit_logic.h`):
+
+- **Yield.** Three consecutive readings more than 15 % above the ceiling end
+  the stroke that is running (readings only just above it trim the speed by
+  5 % and let the stroke finish). The mode brakes within 40 ms without losing steps (a millimetre
+  or two at warm-up speeds; no harder than a pattern's own turn-around at high
+  speed) and carries on with its next stroke, which moves the other way.
+  Simple Penetration and Stroke Engine turn around; a streamed position stops
+  and waits for the next streamed point; a drawn or saved pattern brakes as it
+  does on Stop, with the reason `force_limit`. The reading lags the motor by
+  about a tenth of a second, so the next yield waits at least 0.4 s.
+- **Ease off.** Every yield lowers a scale applied to the requested speed in
+  every mode, so a pattern too fast for the ceiling slows until it fits under
+  it. The cut follows how far over the reading was (10 to 40 %). Two seconds
+  after the last yield the scale recovers at 10 % a second up to nine tenths
+  of the speed that passed the ceiling, creeps at 1 % a second to 97 % of it,
+  and crawls above that, so a pattern settles just under the ceiling. Raising
+  the setting recovers at the quick rate. A ceiling too low for the machine
+  to move at all brings it to a stop.
+
+If the readings stop while a ceiling is set, the speed scale is zero until
+they return: a ceiling that cannot be measured is treated as reached.
+
+Readings are 5 to 10 ms apart, the drive filters them, and braking takes
+distance, so the push passes the ceiling briefly before it drops. It is a ceiling the machine backs away
+from, not a mechanical limit, and it is not a substitute for the emergency
+stop. It does not apply during homing.
+
+**Warm Up Mode** is the menu entry (listed under Stroke Engine when a HAT
+answers). It is Stroke Engine with the ceiling starting at 30 % and the knob on
+it: same states (`strokeEngine`, `strokeEngine.idle`, ...), same patterns.
+Clicking cycles Stroke, Depth, Sensation and Force. Every other mode entry
+starts with the ceiling off.
+
+Over BLE:
+
+| Command or field | Meaning |
+| --- | --- |
+| `set:force:<0-100>` | Set the ceiling in any play mode; 100 switches it off. Send it after entering the mode. Unlike the other settings it does not take motion ownership or brake a running drawn pattern. |
+| `go:warmUp` | Enter Warm Up Mode from the menu. Ignored without a HAT. |
+| state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
+| RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `speedScale` and `yields`. |
+| RAD BLE `target.warmUp` | Same as `go:warmUp`; fails with `unavailable` without a HAT. |

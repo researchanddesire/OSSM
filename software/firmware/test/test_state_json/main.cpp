@@ -89,6 +89,40 @@ void test_target_version_reported_when_set() {
     TEST_ASSERT_FALSE(doc["targetVersion"].is<JsonVariant>());
 }
 
+void test_force_limit_reported_only_with_a_hat() {
+    StateJsonInput in = baseInput();
+    in.force = 30;
+    JsonDocument doc = parse(buildStateJson(in));
+    // No HAT: the payload is exactly what it was, for every older consumer.
+    TEST_ASSERT_FALSE(doc["hat"].is<JsonVariant>());
+    TEST_ASSERT_FALSE(doc["force"].is<JsonVariant>());
+
+    in.hat = true;
+    doc = parse(buildStateJson(in));
+    TEST_ASSERT_TRUE(doc["hat"].as<bool>());
+    TEST_ASSERT_EQUAL(30, doc["force"].as<int>());
+}
+
+void test_longest_payload_still_fits() {
+    StateJsonInput in = baseInput();
+    in.timestamp = 4294967295UL;
+    in.state = "strokeEngine.preflight";
+    in.speed = in.stroke = in.sensation = in.depth = in.buffer = 100;
+    in.position = -1234.56f;
+    in.firmwareProvenanceId = "0123456789012345678901234567890123456789012";
+    in.error = "update_failed";
+    in.pairingCode = "ABC123";
+    in.isPaired = true;
+    in.targetVersion = "10.20.300";
+    in.hat = true;
+    in.force = 100;
+    const String json = buildStateJson(in);
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, json.c_str()));
+    TEST_ASSERT_EQUAL(100, doc["force"].as<int>());
+    TEST_ASSERT_EQUAL_STRING("10.20.300", doc["targetVersion"].as<const char*>());
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_base_payload_has_exact_keys);
@@ -96,5 +130,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_error_is_reported_when_set);
     RUN_TEST(test_pairing_fields_reported_when_set);
     RUN_TEST(test_target_version_reported_when_set);
+    RUN_TEST(test_force_limit_reported_only_with_a_hat);
+    RUN_TEST(test_longest_payload_still_fits);
     return UNITY_END();
 }

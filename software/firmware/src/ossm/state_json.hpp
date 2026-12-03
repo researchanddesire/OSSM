@@ -30,6 +30,10 @@ struct StateJsonInput {
     String pairingCode;
     bool isPaired = false;
     String targetVersion;
+    // An OSSM HAT answers: the machine can limit force. `force` is the
+    // Force Limit, 0-100 % (100 = off), and is only sent with a HAT.
+    bool hat = false;
+    int force = 100;
 };
 
 inline String buildStateJson(const StateJsonInput& in) {
@@ -49,9 +53,13 @@ inline String buildStateJson(const StateJsonInput& in) {
     if (in.pairingCode.length() > 0) doc["pairingCode"] = in.pairingCode;
     if (in.isPaired) doc["isPaired"] = true;
     if (in.targetVersion.length() > 0) doc["targetVersion"] = in.targetVersion;
+    if (in.hat) {
+        doc["hat"] = true;
+        doc["force"] = in.force;
+    }
     // Fixed buffer: serializing straight into an Arduino String needs
     // Print::write, which the native test harness's String lacks.
-    char out[384];
+    char out[416];
     serializeJson(doc, out, sizeof(out));
     return String(out);
 }

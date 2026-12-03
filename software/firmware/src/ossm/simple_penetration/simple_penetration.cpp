@@ -9,6 +9,7 @@
 #include "ossm/state/state.h"
 #include "services/communication/nimble.h"
 #include "services/communication/queue.h"
+#include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
 #include "services/tasks.h"
@@ -93,6 +94,16 @@ static void startSimplePenetrationTask(void *pvParameters) {
             lastSpeed = speed;
             stepper->setAcceleration(acceleration);
             stepper->setSpeedInHz(speed);
+        }
+
+        // Past the force ceiling: this stroke ends here. Brake, then let the
+        // loop turn around as if the stroke had reached its end.
+        if (forceLimit::takeYield() && !isAtTarget) {
+            forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
+            if (!isInCorrectState()) break;
+            targetPosition = stepper->getCurrentPosition();
+            lastSpeed = 0;
+            continue;
         }
 
         // If the stepper is not at the target, then wait for the next loop

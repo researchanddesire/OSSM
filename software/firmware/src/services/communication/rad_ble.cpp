@@ -29,6 +29,7 @@
 #include "services/board.h"
 #include "services/communication/nimble.h"
 #include "services/led.h"
+#include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 #include "services/motorFeedback.h"
@@ -118,6 +119,9 @@ const radble::Resource RESOURCES[] = {
      "{\"min\":0,\"max\":100}"},
     {"buffer", "motion.buffer", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
+    // Force Limit: 100 is off. Takes effect only with an OSSM HAT.
+    {"force_limit", "motion.forceLimit", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100,\"off\":100}"},
     {"pattern", "motion.pattern", "setting", "int", "index", RWT,
      "{\"min\":0,\"max\":6}"},
     {"speed_ble", "motion.speedBle", "setting", "float", "percent", RW,
@@ -154,6 +158,7 @@ const radble::Resource RESOURCES[] = {
     {"stroke_engine", "target.strokeEngine", "target", "event", "", RWS,
      ""},
     {"streaming", "target.streaming", "target", "event", "", RWS, ""},
+    {"warm_up", "target.warmUp", "target", "event", "", RWS, ""},
     {"pairing", "target.pairing", "target", "event", "", RW, ""},
     {"wifi_setup", "target.wifi", "target", "event", "", RW, ""},
     {"update", "target.update", "target", "event", "", RW, ""},
@@ -222,6 +227,16 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
+    else if (path == "motion.forceLimit") {
+        const auto force = forceLimit::status();
+        document["value"] = force.percent;
+        document["available"] = force.available;
+        document["ceilingAmps"] = force.ceilingAmps;
+        document["motorAmps"] = force.amps;
+        document["speedScale"] = force.speedScale;
+        document["yields"] = force.yields;
+        document["trims"] = force.trims;
+    }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
     else if (path == "motion.speedBle") {
@@ -822,6 +837,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return settingValue(path);
             }
             else if (path == "motion.buffer") command = "set:buffer:" + String(value);
+            else if (path == "motion.forceLimit") command = "set:force:" + String(value);
             else return radble::Result::failure("unknown_path", "Unknown setting path");
         }
         noteBleMotionCommand(radBleServer.currentRequestConnection(),
@@ -890,6 +906,21 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 handled = true;
             } else {
                 handled = selectMenuTarget(target);
+            }
+        } else if (path == "target.warmUp") {
+            // Stroke Engine's states with a force ceiling. Refused without
+            // an OSSM HAT. Always goes through the menu, so a running
+            // Stroke Engine session restarts as Warm Up with its gentle
+            // starting ceiling instead of keeping "off".
+            if (!forceLimit::available())
+                return radble::Result::failure("unavailable", "Warm Up Mode needs an OSSM HAT");
+            noteBleMotionCommand(radBleServer.currentRequestConnection(), "go:warmUp");
+            if (state.startsWith("homing")) {
+                menuState.currentOption = Menu::WarmUp;
+                deferred = true;
+                handled = true;
+            } else {
+                handled = selectMenuTarget(Menu::WarmUp);
             }
         } else if (path == "target.pairing") {
             handled = selectMenuTarget(Menu::Pairing);
