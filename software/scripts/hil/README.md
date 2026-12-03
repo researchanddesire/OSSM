@@ -95,7 +95,8 @@ seconds, followed by 180 continuous seconds measured by both host time and devic
 uptime. A heartbeat gap over 20 seconds, stalled progress, network loss, reset,
 panic, watchdog, brownout or serial error fails permanently. There is no crash
 retry or restarted observation window. Keep Lockboxes unlocked and all devices
-idle before starting. No test issues motion/lock commands.
+idle before starting. No test issues lock commands, and only the OSSM play
+phase below issues motion commands.
 
 ## Provisioning and evidence
 
@@ -185,6 +186,45 @@ using the read-only USB `hat` command. A reported latch fails immediately with
 its fault and bus mode in the evidence. The usual readiness and soak checks
 still apply.
 
+### OSSM play phase and internal RAM budget
+
+An OSSM run does not end with the idle soak. On the same serial console, with no
+reset, `ossm_play.py` connects to the OSSM over BLE from the rig PC as the R+D
+app does and plays a slow pattern while the OSSM keeps its Wi-Fi and its own
+MQTT session up. This is where internal RAM is tightest: the BLE host and link,
+the motion tasks and the TLS session of the broker connection all hold it at once.
+
+1. Find the OSSM advertising at its Bluetooth address (factory MAC + 2) and read
+   its pairing characteristic. Unless that reports the enrolled factory MAC, no
+   command is sent and the run fails.
+2. From `menu.idle`, turn off the knob speed limit for this link only (it is not
+   stored, and the next boot restores it), `go:strokeEngine`, then SimpleStroke,
+   depth 60, stroke 30, sensation 50 and speed 5 (about 50 mm/s at its peak).
+   A board left in preflight (speed knob not at zero) fails.
+3. Play for 120 seconds. Every `RAD_HEALTH` heartbeat must show the bench Wi-Fi
+   with no disconnect, `mqtt` and `ble` true, and internal RAM inside the budget:
+   `ram_free` at least 24 KiB, `ram_largest` at least 10 KiB, and no new
+   low-water mark (`ram_min`, kept by the firmware since boot) under 12 KiB.
+   The speed is sent again every 5 seconds so a twitch of the knob cannot take
+   it back. The RS-485 guard keeps watching, and its encoder, not the OSSM,
+   must show at least 5 mm of travel and the carriage at least 10 mm from both
+   measured stops.
+4. On every path, set the speed to 0, `go:menu`, wait for `menu.idle` and
+   disconnect. The staging internet probe pauses while a mode runs or a central
+   is connected, so within 150 seconds the OSSM must report itself ready and the
+   internet reachable again.
+
+`results/<variant>-result.json` keeps the play record: identity check, the
+states seen, the encoder's travel and stop margin, and the idle and play lows of
+each memory figure next to its floor. Speed, window and budget are fixed in the
+installed harness; nothing in a pull request or bundle sets them. The harness
+venv needs `bleak`, which `install.ps1` installs from `requirements.txt`; BLE
+works from the runner's `NETWORK SERVICE` account.
+
+The firmware reports `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in
+every staging `RAD_HEALTH` heartbeat. An OSSM build without them fails the soak,
+so install this harness only after `main` has that firmware.
+
 ### Shared queue and fixture ownership
 
 The dashboard orders PR and release jobs together. Critical jobs can move ahead
@@ -234,7 +274,7 @@ at low speed, and constrain depth and stroke to the verified range. Compare the
 player's transmitted commands with the independently measured rail position.
 Check that it moves in both directions within the range, holds at the repeat,
 never moves opposite the short target, and returns to rest after disconnect.
-Keep the regular unattended HIL run at idle.
+The regular unattended run moves the OSSM only in its fixed play phase below.
 
 The guard's `status.json` carries the last three seconds of encoder positions at
 50 Hz in `trace`; merge successive snapshots for the independent record, and

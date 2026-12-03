@@ -20,6 +20,7 @@ from bundle import validate, partition_rows
 from catalog import PRODUCTS, REPOSITORIES, installed_layout_allowed, policy, regions, physical_flash_allowed
 from monitor import HAT_PREFIX, Monitor, PREFIX, parse_hat_status
 from ossm_guard import GuardWatch
+from ossm_play import OssmPlay
 from video import Recorder
 
 
@@ -282,8 +283,9 @@ HEALTH_FIELDS = {
         {'event': 'boot|heartbeat', 'product': 'lockbox|dtt|ossm|radr',
          'variant': 'r2|r8|v1|v2|4mb|16mb', 'build_sha': '[0-9a-f]{40}',
          'image_sha256': '[0-9a-f]{64}', 'device_id': '[0-9A-F]{12}', 'track': TRACKS},
-        {'boot_id', 'uptime_ms', 'schema', 'flash_bytes', 'app_age_ms', 'network_age_ms', 'disconnects'},
-        {'ready', 'wifi', 'bench_wifi', 'internet'}),
+        {'boot_id', 'uptime_ms', 'schema', 'flash_bytes', 'app_age_ms', 'network_age_ms', 'disconnects',
+         'ram_free', 'ram_largest', 'ram_min'},
+        {'ready', 'wifi', 'bench_wifi', 'internet', 'network_probe_deferred', 'mqtt', 'ble'}),
     'production': (
         {'event': 'boot|wifi_connected|mqtt_connected|cloud_ok|heartbeat',
          'variant': 'r2|r8|v1|v2|4mb|16mb', 'build_sha': '[0-9a-f]{40}',
@@ -357,7 +359,7 @@ def safe_line(line):
     return '[device log redacted'+(': '+', '.join(hits) if hits else '')+']'
 
 
-def observe(device, port_name, monitor, log, guard=None):
+def observe(device, port_name, monitor, log, guard=None, play=None):
     import serial
     from esptool.reset import HardReset
     port = serial.Serial(port=None, baudrate=115200, timeout=.25, write_timeout=1)
@@ -366,32 +368,47 @@ def observe(device, port_name, monitor, log, guard=None):
     try:
         port.reset_input_buffer()
         HardReset(port, uses_usb=device['usb_vid'] == 0x303a and device['usb_pid'] == 0x1001)()
-        pending = bytearray()
-        next_hat_poll = 0.0
+        state = dict(pending=bytearray(), next_hat_poll=0.0)
         while not monitor.passed:
-            now = time.monotonic()
-            monitor.tick(now)
-            if guard:
-                guard.check()
-            if (monitor.expected['product'] == 'ossm' and monitor.boot_id is not None
-                    and now >= next_hat_poll):
-                port.write(b'\nhat\n')
-                next_hat_poll = now + 5
-            pending.extend(port.read(port.in_waiting or 1))
-            if len(pending) > 65536:
-                raise RuntimeError('serial line exceeded bounded framing')
-            while b'\n' in pending:
-                raw, _, rest = pending.partition(b'\n'); pending = bytearray(rest)
-                line = raw.decode('utf-8', errors='replace').rstrip('\r')
-                now = time.monotonic()
-                log.write(f'{now:.3f} {safe_line(line)}\n'); log.flush()
-                monitor.feed(line, now)
+            _serial_step(port, monitor, log, guard, state)
+        if play is not None:
+            # The OSSM play phase follows the soak on the same console: no reset.
+            play.start()
+            try:
+                while not play.budget.passed:
+                    play.check()
+                    _serial_step(port, monitor, log, guard, state)
+            finally:
+                play.close()
+            play.check()
     finally:
         port.close()
 
 
+def _serial_step(port, monitor, log, guard, state):
+    """Read what the console has, feed whole lines to the monitor, poll the OSSM's HAT."""
+    now = time.monotonic()
+    monitor.tick(now)
+    if guard:
+        guard.check()
+    if (monitor.expected['product'] == 'ossm' and monitor.boot_id is not None
+            and now >= state['next_hat_poll']):
+        port.write(b'\nhat\n')
+        state['next_hat_poll'] = now + 5
+    pending = state['pending']
+    pending.extend(port.read(port.in_waiting or 1))
+    if len(pending) > 65536:
+        raise RuntimeError('serial line exceeded bounded framing')
+    while b'\n' in pending:
+        raw, _, rest = pending.partition(b'\n'); pending = state['pending'] = bytearray(rest)
+        line = raw.decode('utf-8', errors='replace').rstrip('\r')
+        now = time.monotonic()
+        log.write(f'{now:.3f} {safe_line(line)}\n'); log.flush()
+        monitor.feed(line, now)
+
+
 def test_device(variant, device, manifest, bundle, output, recorder=None, guard=None):
-    monitor = None
+    monitor = play = None
     result = dict(variant=variant, device_id=device['device_id'], status='failed')
     event = recorder.event if recorder else (lambda *_: None)
     try:
@@ -407,6 +424,10 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
                         build_sha=manifest['build_sha'], track='staging',
                         image_sha256=manifest['variants'][variant]['image_sha256'])
         monitor = Monitor(expected, time.monotonic())
+        if spec['product'] == 'ossm' and guard:
+            # After the soak: internal RAM during play with Wi-Fi, MQTT and BLE up.
+            play = OssmPlay(dict(device, variant=variant), guard, event)
+            monitor.play = play.budget
         if guard:
             # The OSSM is still in its loader after flashing. Its boot must be the
             # only homing in the guard's session, so wait for an earlier one to end.
@@ -414,12 +435,14 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
             event(variant, 'guard homing session clear')
         event(variant, 'reset and observe')
         with (output/(variant+'-serial.log')).open('w', encoding='utf-8') as log:
-            observe(device, port, monitor, log, guard)
+            observe(device, port, monitor, log, guard, play)
         result = monitor.result(time.monotonic())
     except Exception as error:
         if monitor:
             result = monitor.result(time.monotonic())
         result.update(status='failed', error=str(error))
+    if play is not None:
+        result['play'] = play.result()
     event(variant, result['status'] + (': ' + result['error'] if result.get('error') else ''))
     (output/(variant+'-result.json')).write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
     print(f'{variant}: {result["status"]} {result.get("error", "")}', flush=True)
