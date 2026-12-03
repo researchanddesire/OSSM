@@ -114,6 +114,44 @@ credentials and stays off uploaded logs. Download/setup failure also produces a
 failing JUnit report. Current-run evidence replaces Trainer `test/report.json`
 freshness; do not commit generated reports.
 
+### Memory, task stacks and frame rate
+
+Rig builds also print `RAD_PERF` serial JSON (schema 1) beside `RAD_HEALTH`,
+from `services/radPerf.cpp`, which is the same file in all four firmwares:
+
+- `memory`, every heartbeat: internal RAM and PSRAM totals, free bytes, the
+  largest free block and the low-water mark since boot.
+- `frames`, every heartbeat, for each screen mode that drew: the frames, the
+  time spent drawing them and the longest gap between two frames. A wait of a
+  second or more is a page at rest, not a slow frame.
+- `tasks`, every 30 seconds: each task in the product's
+  `services/radPerfTasks.h`, with its stack size and the bytes never used.
+
+`perf.py` keeps those fields, and each device in `results.json` gains a
+`performance` object: the lows and peak fragmentation of each heap (also by
+phase of the run), a free-RAM series over the run, every task's peak stack use,
+and the average and slowest frame rate of every mode. The PR comment shows them.
+
+Budgets are host policy in `perf.py`, never part of a bundle: internal RAM
+floors (12 KB free, an 8 KB largest block, a 4 KB low-water mark), a PSRAM
+low-water mark of 5 %, stack use (warning at 85 %, red flag at 95 %) and the
+frame rate expected of each product's critical pages (`FRAME_BUDGETS`): 100
+frames per second for the Trainer's play loop, sensor and redraw, 30 for the
+OSSM's motion pages, the Radar's control pages and the Lockbox's lock
+animation, and floors at about half the designed cadence for the Lockbox's
+countdowns and loading animation. Every frame of a budgeted page must fit in
+one frame period, which is all a page that redraws on change can be held to; a
+page that redraws on a schedule must also average its rate. A value within
+25 % of a floor is a warning and a value past it is a red flag. Findings are
+reported. They fail a run only for products named in `ENFORCED`, which is empty
+until each product has been measured on the rig. The comment also names every
+budgeted page the run never reached: the rig holds products idle, so only the
+OSSM play phase reaches a play page today.
+
+A build without the telemetry still passes and says so. An installed harness
+older than this records nothing (it ignores `RAD_PERF`); run `install.ps1` from
+the reviewed checkout to start recording.
+
 ### Video evidence and the PR comment
 
 The harness records the camera that sees the product for the whole run: identity

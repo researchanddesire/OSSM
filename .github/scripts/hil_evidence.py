@@ -123,6 +123,135 @@ def device_detail(device):
     return '; '.join(parts) or '—'
 
 
+FLAG_ICONS = {'red': '🚩', 'warning': '⚠️'}
+SPARKS = '▁▂▃▄▅▆▇█'
+
+
+def size(count):
+    if not isinstance(count, (int, float)):
+        return '—'
+    if count >= 1024 * 1024:
+        return f'{count / (1024 * 1024):.1f} MB'
+    return f'{count / 1024:.1f} KB' if count >= 1024 else f'{count:.0f} B'
+
+
+def number(value, unit='', digits=1):
+    return f'{value:.{digits}f}{unit}' if isinstance(value, (int, float)) else '—'
+
+
+def sparkline(values, width=40):
+    """One character per sample, lowest value lowest; long runs are thinned to fit."""
+    values = [v for v in values if isinstance(v, (int, float))]
+    if len(values) < 2:
+        return ''
+    step = max(1, -(-len(values) // width))
+    values = [min(values[i:i + step]) for i in range(0, len(values), step)]
+    low, high = min(values), max(values)
+    span = (high - low) or 1
+    return ''.join(SPARKS[min(len(SPARKS) - 1, int((v - low) / span * (len(SPARKS) - 1) + 0.5))] for v in values)
+
+
+def memory_rows(memory):
+    rows = []
+    for name, pool in (('Internal RAM', memory.get('internal')), ('PSRAM', memory.get('external'))):
+        if not pool:
+            continue
+        rows.append(f"| {name} ({size(pool.get('total'))}) | {size(pool.get('free_min'))} "
+                    f"| {size(pool.get('largest_min'))} | {size(pool.get('low_water'))} "
+                    f"| {number(pool.get('used_peak_percent'), ' %', 0)} "
+                    f"| {number(pool.get('fragmentation_peak_percent'), ' %', 0)} |")
+    return rows
+
+
+VERDICT_ICONS = {'passed': '✅', 'warning': '⚠️', 'red': '🚩'}
+
+
+def frame_verdict(row):
+    """What a mode is held to and how it did. A page that draws on change is judged on frame time."""
+    expected, verdict = row.get('expected_fps'), row.get('verdict')
+    if expected is None:
+        return 'not judged'
+    basis = f'≥ {expected} fps' if row.get('steady') else f'≤ {1000.0 / expected:.1f} ms a frame'
+    if verdict not in VERDICT_ICONS:
+        return f'{basis} (drew too little to judge)'
+    return f'{basis} {VERDICT_ICONS[verdict]}'
+
+
+def device_performance(label, performance):
+    """The memory, task and frame-rate figures of one device as Markdown lines."""
+    if not performance.get('reported'):
+        return [f'**{label}** — this build prints no performance telemetry, so nothing was measured.']
+    flags = performance.get('flags') or []
+    red = sum(f.get('level') == 'red' for f in flags)
+    warnings = len(flags) - red
+    summary = ', '.join(part for part in (
+        f"🚩 {red} red flag{'s' if red != 1 else ''}" if red else '',
+        f"⚠️ {warnings} warning{'s' if warnings != 1 else ''}" if warnings else '') if part) or '✅ within budget'
+    lines = [f'**{label}** — {summary}']
+    if flags:
+        lines.append('')
+        lines += [f"- {FLAG_ICONS.get(f.get('level'), '⚠️')} {f.get('message', '')}" for f in flags[:20]]
+        if len(flags) > 20:
+            lines.append(f'- and {len(flags) - 20} more in `results.json`')
+    memory = performance.get('memory') or {}
+    rows = memory_rows(memory)
+    if rows:
+        lines += ['', '| Memory | Lowest free | Smallest largest block | Low-water mark | Peak use | Peak fragmentation |',
+                  '|---|---|---|---|---|---|', *rows]
+        series = memory.get('series') or []
+        free = [point[1] for point in series if isinstance(point, list) and len(point) > 1]
+        chart = sparkline(free)
+        if chart:
+            lines += ['', f"Free internal RAM over the run ({len(free)} samples, {size(free[0])} at the start, "
+                          f"{size(free[-1])} at the end): `{chart}`"]
+    frames = performance.get('frames') or []
+    if frames:
+        lines += ['', '| Screen mode | Frames | Drawing for | Average | Slowest 5 s | Longest gap | Draw time, average / longest | Expected |',
+                  '|---|---|---|---|---|---|---|---|']
+        for row in frames[:12]:
+            draw = (f"{number(row.get('draw_average_ms'), ' ms', 2)} / {number(row.get('draw_max_ms'), ' ms', 2)}"
+                    if row.get('draw_average_ms') is not None else '—')
+            lines.append(f"| `{row.get('mode', '?')}` | {row.get('frames', 0)} | {number(row.get('active_seconds'), ' s')} "
+                         f"| {number(row.get('fps_average'), ' fps')} | {number(row.get('fps_slowest_window'), ' fps')} "
+                         f"| {number(row.get('gap_max_ms'), ' ms')} | {draw} | {frame_verdict(row)} |")
+    else:
+        lines += ['', 'No page was redrawn during the run, so there is no frame rate to report.']
+    missing = performance.get('unexercised') or []
+    if missing:
+        lines += ['', 'Not exercised on the rig in this run: ' + ', '.join(
+            f"{item.get('label', '?')} (≥ {item.get('expected_fps', '?')} fps)" for item in missing) + '.']
+    tasks = performance.get('tasks') or []
+    if tasks:
+        lines += ['', f'<details><summary>Task stacks ({len(tasks)})</summary>', '',
+                  '| Task | Stack | Peak use | Never used |', '|---|---|---|---|']
+        lines += [f"| `{t.get('name', '?')}` | {size(t.get('stack'))} | {number(t.get('used_percent'), ' %', 0)} "
+                  f"| {size(t.get('unused_min'))} |" for t in tasks]
+        lines += ['', '</details>']
+    return lines
+
+
+def performance_section(devices, labels=None):
+    """Memory, task stacks and frame rates for every device the rig measured."""
+    labels = labels or {}
+    measured = [d for d in devices if isinstance(d.get('performance'), dict)]
+    lines = ['', '### Memory, task stacks and frame rate', '']
+    if not measured:
+        if not any(d.get('variant') != 'preflight' for d in devices):
+            return []
+        return lines + ['The harness installed on the rig does not record performance evidence yet, '
+                        'so no memory or frame-rate figures were taken in this run.']
+    if any(d['performance'].get('enforced') for d in measured):
+        lines += ['Red flags fail the run for this product.', '']
+    else:
+        lines += ['Recorded for review: these figures do not change the result of the run.', '']
+    for index, device in enumerate(measured):
+        variant = device.get('variant', '?')
+        if index:
+            lines.append('')
+        lines += device_performance(labels.get(variant, variant), device['performance'])
+    return lines
+
+
 def guard_section(guard, media):
     if not guard:
         return []
@@ -228,6 +357,7 @@ def main():
         lines += ['', '<details><summary>Timeline</summary>', '', '| Video time | Device | Event |', '|---|---|---|']
         lines += [f"| {e.get('t', 0):.0f} s | {e.get('variant', '')} | {e.get('event', '')} |" for e in events]
         lines += ['', '</details>']
+    lines += performance_section(devices, {variant: item['label'] for variant, item in media.items()})
     lines += guard_section(guard, context)
     if not manifest:
         notes.append('The rig did not record video for this run.')

@@ -21,6 +21,7 @@ from catalog import PRODUCTS, REPOSITORIES, installed_layout_allowed, policy, re
 from monitor import HAT_PREFIX, Monitor, PREFIX, parse_hat_status
 from ossm_guard import GuardWatch
 from ossm_play import OssmPlay
+from perf import PERF_PREFIX, PerfLog, safe_perf
 from video import Recorder
 
 
@@ -349,6 +350,8 @@ def safe_line(line):
         return '[malformed or unexpected HAT record redacted]'
     # Retain the structured, credential-free health protocols.
     # Normal firmware logs may contain request bodies, Wi-Fi keys or pairing codes.
+    if PERF_PREFIX in line:
+        return safe_perf(line)
     if PREFIX in line:
         return _safe_health(line, PREFIX, HEALTH_FIELDS[PREFIX])
     for prefix in PRODUCTION_PREFIXES:
@@ -385,6 +388,14 @@ def observe(device, port_name, monitor, log, guard=None, play=None):
         port.close()
 
 
+def _phase(monitor):
+    """Where the run is when a performance record arrives: startup, soak or a play stage."""
+    play = getattr(monitor, 'play', None)
+    if play is not None and play.stage != 'pending':
+        return play.stage
+    return 'startup' if monitor.soak_started is None else 'soak'
+
+
 def _serial_step(port, monitor, log, guard, state):
     """Read what the console has, feed whole lines to the monitor, poll the OSSM's HAT."""
     now = time.monotonic()
@@ -404,11 +415,15 @@ def _serial_step(port, monitor, log, guard, state):
         line = raw.decode('utf-8', errors='replace').rstrip('\r')
         now = time.monotonic()
         log.write(f'{now:.3f} {safe_line(line)}\n'); log.flush()
+        perf = getattr(monitor, 'perf', None)
+        if perf is not None:
+            # Before the monitor, so the figures up to a failure are kept.
+            perf.feed(line, _phase(monitor))
         monitor.feed(line, now)
 
 
 def test_device(variant, device, manifest, bundle, output, recorder=None, guard=None):
-    monitor = play = None
+    monitor = play = perf = None
     result = dict(variant=variant, device_id=device['device_id'], status='failed')
     event = recorder.event if recorder else (lambda *_: None)
     try:
@@ -424,6 +439,8 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
                         build_sha=manifest['build_sha'], track='staging',
                         image_sha256=manifest['variants'][variant]['image_sha256'])
         monitor = Monitor(expected, time.monotonic())
+        # Memory, task stacks and frame rates the firmware reports beside its health.
+        perf = monitor.perf = PerfLog(spec['product'])
         if spec['product'] == 'ossm' and guard:
             # After the soak: internal RAM during play with Wi-Fi, MQTT and BLE up.
             play = OssmPlay(dict(device, variant=variant), guard, event)
@@ -443,6 +460,13 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
         result.update(status='failed', error=str(error))
     if play is not None:
         result['play'] = play.result()
+    if perf is not None:
+        performance = result['performance'] = perf.result()
+        for flag in performance['flags']:
+            print(f"{variant}: performance {flag['level']}: {flag['message']}", flush=True)
+        failure = perf.failure(performance)
+        if failure and result['status'] == 'passed':
+            result.update(status='failed', error=failure)
     event(variant, result['status'] + (': ' + result['error'] if result.get('error') else ''))
     (output/(variant+'-result.json')).write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
     print(f'{variant}: {result["status"]} {result.get("error", "")}', flush=True)

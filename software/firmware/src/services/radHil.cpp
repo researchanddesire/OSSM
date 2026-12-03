@@ -2,6 +2,8 @@
 
 #if defined(RAD_HIL_VARIANT) && defined(ARDUINO)
 #include <Arduino.h>
+#include "radPerf.h"
+#include "radPerfTasks.h"
 #include "staging_probe_gate.h"
 #include <WiFi.h>
 #include <atomic>
@@ -279,6 +281,9 @@ void observeTask(void*) {
             static_cast<unsigned>(heap_caps_get_free_size(internalRam)),
             static_cast<unsigned>(heap_caps_get_largest_free_block(internalRam)),
             static_cast<unsigned>(heap_caps_get_minimum_free_size(internalRam)));
+        // After the heartbeat, not inside it: emitHealth has returned its
+        // frame buffer before this call takes its own line buffer.
+        radPerfReport(bootId, radPerfTasks, sizeof(radPerfTasks) / sizeof(radPerfTasks[0]));
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
@@ -296,6 +301,9 @@ extern "C" int __wrap_log_printf(const char* format, ...) {
 
 void radHilStateChanged(const char* state) {
     probeGate.menuIdle(std::strcmp(state, "menu.idle") == 0);
+    // The state just entered ("menu.idle", "strokeEngine.idle", ...): frames
+    // drawn from here on count under it.
+    radPerfMode(state);
 }
 void radHilBleConnected(bool connected) {
     bleLinked.store(connected, std::memory_order_relaxed);
