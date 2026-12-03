@@ -98,6 +98,7 @@
 - Mirror the shared PR harness files in `software/scripts/hil/` across LKBX, DTT, OSSM and RADR. Install the dedicated release queue worker from LKBX with `install-release-queue.ps1`.
 - Keep Wi-Fi credentials, fixture identities, and raw device logs outside the repository.
 - A missing device or incomplete three-minute observation must fail validation.
+- After the soak, an OSSM run plays a fixed slow Stroke Engine pattern over BLE from the rig PC for two minutes and fails if any staging `RAD_HEALTH` heartbeat shows internal RAM below the budget in `software/scripts/hil/ossm_play.py`, or Wi-Fi, MQTT or the BLE link down (software/scripts/hil/README.md). Keep `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in the staging heartbeat. Lower a floor only with rig measurements that justify it.
 
 ## Development display capture
 

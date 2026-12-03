@@ -35,6 +35,10 @@ static_assert(CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN == 16384 &&
 #include "mqtt.h"
 #define RAD_HIL_LOCKBOX_MQTT
 #endif
+// The OSSM's own broker session: while it is up it is the internet evidence
+// (staging_probe::evidence), and the Test Rig's play phase checks it stays up
+// while a BLE central drives motion.
+#include "services/communication/mqtt.h"
 #if __has_include("CertificateDateClient.h")
 #include "CertificateDateClient.h"
 #include <HTTPClient.h>
@@ -100,6 +104,7 @@ void emitHealth(const char* format, ...) {
 std::atomic<uint32_t> progressMs{0};
 std::atomic<bool> ready{false};
 std::atomic<uint32_t> disconnects{0};
+std::atomic<bool> bleLinked{false};
 uint32_t bootId = 0;
 uint32_t lastNetworkMs = 0;
 bool internet = false;
@@ -131,6 +136,11 @@ public:
     }
 };
 #endif
+
+// Internal RAM as task stacks, TLS handshakes and the BLE host need it. The
+// minimum is the low-water mark since boot, so a dip between two heartbeats
+// still shows.
+constexpr uint32_t internalRam = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 unsigned long long uptimeMs() {
     return static_cast<unsigned long long>(esp_timer_get_time() / 1000);
@@ -204,7 +214,14 @@ void observeTask(void*) {
         const uint32_t jobs = tlsJobs.mark();
         const bool crowded = staging_probe::crowded(previousJobs, jobs);
         previousJobs = jobs;
-        if (wifi && staging_probe::due(previousProbe, now)) {
+        const auto source =
+            staging_probe::evidence(wifi, mqttConnected, staging_probe::due(previousProbe, now));
+        if (source == staging_probe::Evidence::Broker) {
+            // A live broker session proves the network; no second TLS
+            // session is opened beside it.
+            internet = true;
+            lastNetworkMs = millis();
+        } else if (source == staging_probe::Evidence::Probe) {
             const uint32_t ticket = probeGate.ticket();
             if (ticket != 0 && crowded) {
                 // The firmware's own TLS job has the heap, or has only just
@@ -249,14 +266,19 @@ void observeTask(void*) {
         emitHealth(
             "RAD_HEALTH {\"event\":\"heartbeat\",\"boot_id\":%lu,\"uptime_ms\":%llu,"
             "\"ready\":%s,\"app_age_ms\":%lu,\"wifi\":%s,\"bench_wifi\":%s,"
-            "\"ip\":\"%s\",\"internet\":%s,\"network_age_ms\":%lu,\"network_probe_deferred\":%s,\"disconnects\":%lu}\n",
+            "\"ip\":\"%s\",\"internet\":%s,\"network_age_ms\":%lu,\"network_probe_deferred\":%s,\"disconnects\":%lu,"
+            "\"mqtt\":%s,\"ble\":%s,\"ram_free\":%u,\"ram_largest\":%u,\"ram_min\":%u}\n",
             static_cast<unsigned long>(bootId), uptimeMs(),
             applicationReady ? "true" : "false",
             static_cast<unsigned long>(sampled-lastProgress),
             WiFi.status() == WL_CONNECTED ? "true" : "false",
             WiFi.SSID() == "IoT_PHB" ? "true" : "false", WiFi.localIP().toString().c_str(),
             internet ? "true" : "false", static_cast<unsigned long>(sampled-lastNetworkMs),
-            deferred ? "true" : "false", static_cast<unsigned long>(disconnects.load(std::memory_order_relaxed)));
+            deferred ? "true" : "false", static_cast<unsigned long>(disconnects.load(std::memory_order_relaxed)),
+            mqttConnected ? "true" : "false", bleLinked.load(std::memory_order_relaxed) ? "true" : "false",
+            static_cast<unsigned>(heap_caps_get_free_size(internalRam)),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(internalRam)),
+            static_cast<unsigned>(heap_caps_get_minimum_free_size(internalRam)));
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
@@ -275,7 +297,10 @@ extern "C" int __wrap_log_printf(const char* format, ...) {
 void radHilStateChanged(const char* state) {
     probeGate.menuIdle(std::strcmp(state, "menu.idle") == 0);
 }
-void radHilBleConnected(bool connected) { probeGate.bleConnected(connected); }
+void radHilBleConnected(bool connected) {
+    bleLinked.store(connected, std::memory_order_relaxed);
+    probeGate.bleConnected(connected);
+}
 void radHilTlsJob(bool running) { running ? tlsJobs.begin() : tlsJobs.end(); }
 
 void radHilStart() {

@@ -113,6 +113,17 @@ void test_a_probe_that_lost_the_heap_to_a_tls_job_is_retried_not_counted() {
     TEST_ASSERT_TRUE(staging_probe::verdict(false, true, true) == Verdict::Offline);
 }
 
+void test_a_connected_broker_is_the_evidence_and_no_probe_runs_beside_it() {
+    using staging_probe::Evidence;
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, true, true) == Evidence::Broker);
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, true, false) == Evidence::Broker);
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, false, true) == Evidence::Probe);
+    TEST_ASSERT_TRUE(staging_probe::evidence(true, false, false) == Evidence::None);
+    // A broker flag left over from before Wi-Fi dropped proves nothing.
+    TEST_ASSERT_TRUE(staging_probe::evidence(false, true, true) == Evidence::None);
+    TEST_ASSERT_TRUE(staging_probe::evidence(false, false, true) == Evidence::None);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_probe_stands_aside_from_the_firmwares_own_tls_job);
@@ -121,5 +132,6 @@ int main() {
     RUN_TEST(test_rapid_entry_and_reconnect_cannot_send_or_credit_a_stale_probe);
     RUN_TEST(test_inflight_handshake_drops_on_owner_thread_before_http_can_send);
     RUN_TEST(test_probe_cadence_uses_last_actual_attempt_and_survives_uptime_wrap);
+    RUN_TEST(test_a_connected_broker_is_the_evidence_and_no_probe_runs_beside_it);
     return UNITY_END();
 }
