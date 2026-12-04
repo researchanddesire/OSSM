@@ -10,12 +10,12 @@ The separate [upper v1.1](pitclamp-upper-v1.1.step) and
 [handle](pitclamp-handle.step) remain available; joining them takes an
 M4 screw and nut that the kit does not include.
 
-## Current actuator clamp
+## Optional integrated PCB enclosure
 
-The [actuator-source variant](actuator-pitclamp/README.md) includes the refreshed
-upper, motor adapter, dogbones and one-piece lever with integral pivot loop.
-It is used by the editable actuator assembly; the Mini/BOM references above
-remain available as their matched earlier set.
+The integrated PitClamp PCB enclosure, its matched actuator-clamp parts and
+combined native stand assembly are maintained in
+[community mods](https://github.com/researchanddesire/community-mods/tree/main/mods/ossm/pitclamp-pcb-enclosure).
+Use the Mini/BOM parts above for the recommended build.
 
 ## Lower pivot
 
