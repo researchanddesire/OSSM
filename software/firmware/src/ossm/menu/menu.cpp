@@ -10,6 +10,8 @@
 #include "ossm/state/state.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "services/display.h"
+#include "services/displayStats.h"
+#include "services/screenPacer.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
 #include "services/radHil.h"
@@ -33,8 +35,16 @@ bool ownsMenu(bool chooser, TaskHandle_t task) {
                    : stateMachine->is("menu"_s) || stateMachine->is("menu.idle"_s);
 }
 
+// The task's parameter: its screen claim, with the chooser flag in bit 0.
+void *menuContext(bool chooser) {
+    return reinterpret_cast<void *>((static_cast<uintptr_t>(claimScreen()) << 1) |
+                                    (chooser ? 1u : 0u));
+}
+
 void drawMenuTask(void *context) {
-    const bool chooser = context != nullptr;
+    const auto packed = reinterpret_cast<uintptr_t>(context);
+    const bool chooser = (packed & 1u) != 0;
+    const uint32_t screen = static_cast<uint32_t>(packed >> 1);
     const auto task = xTaskGetCurrentTaskHandle();
     if (!ownsMenu(chooser, task)) {
         vTaskDelete(nullptr);
@@ -84,7 +94,9 @@ void drawMenuTask(void *context) {
     wl_status_t wifi = WL_IDLE_STATUS;
 
     bool firstPass = true;
+    ScreenPacer pacer;
     while (ownsMenu(chooser, task)) {
+        displayStats::loop();
         if (!chooser) radHilProgress(stateMachine->is("menu.idle"_s));
         // Report this loop's own progress: a heartbeat from another task
         // alone must not hide a frozen menu task.
@@ -123,33 +135,33 @@ void drawMenuTask(void *context) {
         const bool failed = chooser && writeFailed.load();
         redraw |= failed != showedFailure;
         if (redraw && xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            if (ownsMenu(chooser, task)) {
+            if (ownsMenu(chooser, task) && ownsScreen(screen)) {
                 if (chooser) highlightedSlot = slotForRow[row];
                 const char *const *items = chooser ? rows : optionRows;
                 const char *retry[] = {"Save failed - retry"};
                 showedFailure = failed;
                 ui::MenuData data{failed ? retry : items, failed ? 1 : count, failed ? 0 : row};
                 ui::drawMenu(display.getU8g2(), data);
-                refreshPage(true, true);
+                flushDisplay();
                 redraw = false;
             }
             xSemaphoreGive(displayMutex);
         }
-        vTaskDelay(pdMS_TO_TICKS(50));
+        pacer.wait();
     }
     vTaskDelete(nullptr);
 }
 }  // namespace
 
 void drawMenu() {
-    xTaskCreate(drawMenuTask, "drawMenuTask", 5 * configMINIMAL_STACK_SIZE, nullptr,
+    xTaskCreate(drawMenuTask, "drawMenuTask", 5 * configMINIMAL_STACK_SIZE, menuContext(false),
                 1, &Tasks::drawMenuTaskH);
 }
 
 void drawSavedPatterns() {
     highlightedSlot = back;
     writeFailed = false;
-    xTaskCreate(drawMenuTask, "savedPatterns", 5 * configMINIMAL_STACK_SIZE, &highlightedSlot,
+    xTaskCreate(drawMenuTask, "savedPatterns", 5 * configMINIMAL_STACK_SIZE, menuContext(true),
                 1, &Tasks::drawMenuTaskH);
 }
 

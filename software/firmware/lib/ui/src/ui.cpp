@@ -29,8 +29,14 @@ namespace ui {
     }
 
     void clearIcons(u8g2_t* u8g2) {
-        u8g2_SetClipWindow(u8g2, ICON_AREA_X, 0, SCREEN_WIDTH, HEADER_HEIGHT);
-        u8g2_ClearBuffer(u8g2);
+        // u8g2_ClearBuffer ignores the clip window and wipes the whole
+        // picture. The icons are drawn over a finished page, so clear only
+        // their own corner.
+        u8g2_SetMaxClipWindow(u8g2);
+        u8g2_SetDrawColor(u8g2, 0);
+        u8g2_DrawBox(u8g2, ICON_AREA_X, 0, SCREEN_WIDTH - ICON_AREA_X,
+                     HEADER_HEIGHT);
+        u8g2_SetDrawColor(u8g2, 1);
     }
 
     void setHeader(u8g2_t* u8g2, const char* text) {
@@ -459,8 +465,16 @@ namespace ui {
 
     void drawHeaderIcons(u8g2_t* u8g2, const HeaderIconsData& data) {
         clearIcons(u8g2);
-        u8g2_SetMaxClipWindow(u8g2);
+        // Stay inside the icon corner: the page below is already drawn.
+        u8g2_SetClipWindow(u8g2, ICON_AREA_X, 0, SCREEN_WIDTH, HEADER_HEIGHT);
         u8g2_SetFont(u8g2, Font::icons);
+
+        if (data.hat) {
+            // A top hat: an OSSM HAT (RS-485) answered.
+            static const uint8_t hat[] = {0x00, 0x3c, 0x3c, 0x3c,
+                                          0x3c, 0x3c, 0xff, 0x00};
+            u8g2_DrawXBM(u8g2, HAT_ICON_X, 0, 8, 8, hat);
+        }
 
         switch (data.wifi) {
             case WifiStatus::DISCONNECTED:
@@ -519,6 +533,7 @@ namespace ui {
                 break;
             }
         }
+        u8g2_SetMaxClipWindow(u8g2);
     }
 
 }  // namespace ui

@@ -9,10 +9,9 @@ namespace pages {
 void drawHelp() {
     showHeaderIcons = false;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::drawTextPage(display.getU8g2(), ui::pages::helpPage);
-        display.sendBuffer();
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 

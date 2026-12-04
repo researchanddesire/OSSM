@@ -127,7 +127,7 @@ idle → homing → menu → operation modes → error
 | Button polling | High     | 25ms interval input processing            |
 | NimBLE init    | Normal   | Deferred BLE start (waits for menu.idle)  |
 | Motor control  | Normal   | Separate task per operation mode           |
-| Display header | Normal   | Status bar updates                        |
+| Display header | Normal   | Icon status, LED, slow panel re-send      |
 
 ### Motor Control
 
@@ -245,6 +245,9 @@ Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
 - Never commit credentials or WiFi passwords
 - State machine (`OSSM.h`) is the single source of truth for device behavior
 - Display access must use mutex protection
+- A page draws its whole picture into U8g2's buffer and calls `flushDisplay()` (`src/services/display.cpp`), which draws the header icons on top and sends only the 8x8 tiles that changed. Never call `sendBuffer()`/`updateDisplayArea()` from a page, and never use `clearBuffer()` to clear a region: it ignores the clip window and wipes the whole buffer (that left stale and missing regions on the panel before 2026-12-04)
+- A state-machine action that shows a page calls `claimScreen()` (or `beginPage()`/`endPage()` for a one-shot page); a page task checks `ownsScreen()` under the display mutex before it draws, so a task whose page was replaced cannot draw over the new one
+- Screen loops run every 8 ms (`ScreenPacer`), read the speed knob with `pollSpeedKnobPercent()` (never the 50 ms blocking `readSpeedKnobPercent()`), and redraw only when what they show changed. Development builds print `DISPLAY_RATE` once a second (`src/services/displayStats.h`): measured on the Test Rig 2026-12-03, the play screen went from 3-4 to 30+ updates a second and the menu from 12 to 43
 - Homing calibration must complete before any operation mode can start
 - Speed knob preflight check is a safety requirement — don't bypass it
 - BLE disconnect must always trigger gradual ramp-down, never instant stop

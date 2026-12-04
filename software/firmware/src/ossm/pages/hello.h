@@ -9,6 +9,12 @@ namespace pages {
  */
 void drawHello();
 
+/**
+ * The "measuring stroke" page for a homing run after boot. At boot the
+ * animation above is already showing and ends on the same page.
+ */
+void drawHoming();
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_HELLO_H

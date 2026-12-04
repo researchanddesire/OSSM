@@ -6,6 +6,8 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "services/display.h"
+#include "services/displayStats.h"
+#include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
 #include "services/tasks.h"
@@ -27,6 +29,7 @@ static constexpr int numberOfPatterns =
     sizeof(ui::strings::strokeEngineNames) / sizeof(ui::strings::strokeEngineNames[0]);
 
 static void drawPatternControlsTask(void *pvParameters) {
+    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
     const TaskHandle_t screenTask = xTaskGetCurrentTaskHandle();
     auto isInCorrectState = [screenTask]() {
         return screenTask == Tasks::drawPatternControlsTaskH &&
@@ -47,10 +50,12 @@ static void drawPatternControlsTask(void *pvParameters) {
     encoder.setEncoderValue(nextPattern * 3);
 
     showHeaderIcons = true;
+    ScreenPacer pacer;
 
     while (isInCorrectState()) {
         float speed;
-        float speedKnob = readSpeedKnobPercent();
+        displayStats::loop();
+        float speedKnob = pollSpeedKnobPercent();
         settings.speedKnob = speedKnob;
         if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
             speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
@@ -60,14 +65,12 @@ static void drawPatternControlsTask(void *pvParameters) {
         }
 
         speed *= forceLimit::speedScale();
-        if (speed != settings.speed) {
-            shouldUpdateDisplay = true;
-            settings.speed = speed;
-        }
+        // The pattern page does not show the speed: no redraw for it.
+        if (speed != settings.speed) settings.speed = speed;
 
         const uint32_t click = encoderClick.snapshot();
         if (!EncoderClick::isIdle(click) || !isInCorrectState()) {
-            vTaskDelay(100);
+            pacer.wait();
             continue;
         }
 
@@ -83,14 +86,14 @@ static void drawPatternControlsTask(void *pvParameters) {
         const int encoderPattern = constrain(encoderIndex, 0, numberOfPatterns - 1);
         if (!encoderClick.unchangedAndIdle(click) || !isInCorrectState() ||
             settings.pattern != selected) {
-            vTaskDelay(100);
+            pacer.wait();
             continue;
         }
 
         nextPattern = encoderPattern;
         shouldUpdateDisplay |= nextPattern != static_cast<int>(selected);
         if (!shouldUpdateDisplay) {
-            vTaskDelay(100);
+            pacer.wait();
             continue;
         }
         settings.pattern = static_cast<StrokePatterns>(nextPattern);
@@ -99,18 +102,21 @@ static void drawPatternControlsTask(void *pvParameters) {
             ? ui::strings::strokeEngineDescriptions[nextPattern] : ui::strings::noDescription;
 
         if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::TextPage page;
-            page.title = patternName;
-            page.body = patternDescription;
-            page.scrollPercent =
-                ui::scrollPercent(nextPattern, numberOfPatterns);
-            ui::drawTextPage(display.getU8g2(), page);
-            refreshPage(true, true);
+            // A page that replaced this one owns the picture now.
+            if (ownsScreen(screen)) {
+                ui::TextPage page;
+                page.title = patternName;
+                page.body = patternDescription;
+                page.scrollPercent =
+                    ui::scrollPercent(nextPattern, numberOfPatterns);
+                ui::drawTextPage(display.getU8g2(), page);
+                flushDisplay();
+                shouldUpdateDisplay = false;
+            }
             xSemaphoreGive(displayMutex);
-            shouldUpdateDisplay = false;
         }
 
-        vTaskDelay(200);
+        pacer.wait();
     }
 
     vTaskDelete(nullptr);
@@ -118,8 +124,9 @@ static void drawPatternControlsTask(void *pvParameters) {
 
 void drawPatternControls() {
     int stackSize = 3 * configMINIMAL_STACK_SIZE;
+    const uintptr_t screen = claimScreen();
     xTaskCreate(drawPatternControlsTask, "drawPatternControlsTask", stackSize,
-                nullptr, 1, &Tasks::drawPatternControlsTaskH);
+                reinterpret_cast<void *>(screen), 1, &Tasks::drawPatternControlsTaskH);
 }
 
 }  // namespace pattern_controls

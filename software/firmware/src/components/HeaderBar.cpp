@@ -1,22 +1,66 @@
 #include "HeaderBar.h"
 
 #include <WiFi.h>
+#include <atomic>
 #include <esp_log.h>
 #include <services/board.h>
 
 #include "constants/LogTags.h"
 #include "services/communication/nimble.h"
+#include "services/displayStats.h"
 #include "services/led.h"
+#include "services/motor.h"
+#include "ui.h"
 
 TaskHandle_t headerBarTaskHandle = nullptr;
 bool showHeaderIcons = true;
 
-static WifiStatus lastWifiStatus = WifiStatus::DISCONNECTED;
-static BleStatus lastBleStatus = BleStatus::DISCONNECTED;
+namespace {
+// What the icons last showed. The header task refreshes these; the overlay
+// draws from them, so a screen update never calls into the radio stacks.
+std::atomic<WifiStatus> shownWifi{WifiStatus::DISCONNECTED};
+std::atomic<BleStatus> shownBle{BleStatus::DISCONNECTED};
+std::atomic<bool> shownHat{false};
 
-static const int16_t WIFI_ICON_X = 104;
-static const int16_t BLE_ICON_X = 118;
-static const int16_t ICON_Y = 8;
+ui::WifiStatus toUi(WifiStatus status) {
+    switch (status) {
+        case WifiStatus::CONNECTED:  return ui::WifiStatus::CONNECTED;
+        case WifiStatus::CONNECTING: return ui::WifiStatus::CONNECTING;
+        case WifiStatus::ERROR:      return ui::WifiStatus::ERROR;
+        default:                     return ui::WifiStatus::DISCONNECTED;
+    }
+}
+
+ui::BleStatus toUi(BleStatus status) {
+    switch (status) {
+        case BleStatus::CONNECTED:   return ui::BleStatus::CONNECTED;
+        case BleStatus::CONNECTING:  return ui::BleStatus::CONNECTING;
+        case BleStatus::ADVERTISING: return ui::BleStatus::ADVERTISING;
+        case BleStatus::ERROR:       return ui::BleStatus::ERROR;
+        default:                     return ui::BleStatus::DISCONNECTED;
+    }
+}
+
+// Runs inside flushDisplay(), with the display mutex held, after the page
+// has drawn itself.
+void drawIconsOverPage() {
+    if (!showHeaderIcons) return;
+    ui::HeaderIconsData icons{toUi(shownWifi.load()), toUi(shownBle.load()),
+                              shownHat.load()};
+    ui::drawHeaderIcons(display.getU8g2(), icons);
+}
+
+// True when an icon would look different now.
+bool readStatuses() {
+    const WifiStatus wifi = getWifiStatus();
+    const BleStatus ble = getBleStatus();
+    const bool hat = motor::hasHat();
+    const bool changed = shownWifi.exchange(wifi) != wifi;
+    const bool bleChanged = shownBle.exchange(ble) != ble;
+    const bool hatChanged = shownHat.exchange(hat) != hat;
+    return changed || bleChanged || hatChanged;
+}
+}  // namespace
 
 WifiStatus getWifiStatus() {
     wl_status_t wifiStatus = WiFiClass::status();
@@ -31,41 +75,6 @@ WifiStatus getWifiStatus() {
         case WL_DISCONNECTED:
         default:
             return WifiStatus::DISCONNECTED;
-    }
-}
-
-bool shouldDrawWifiIcon() {
-    WifiStatus currentStatus = getWifiStatus();
-    if (currentStatus != lastWifiStatus) {
-        lastWifiStatus = currentStatus;
-        return true;
-    }
-    return false;
-}
-
-void drawWifiIcon() {
-    display.setFont(u8g2_font_siji_t_6x10);
-
-    switch (getWifiStatus()) {
-        case WifiStatus::CONNECTED:
-            display.drawGlyph(WIFI_ICON_X, ICON_Y, GLYPH_WIFI_CONNECTED);
-            break;
-        case WifiStatus::CONNECTING:
-            display.drawGlyph(WIFI_ICON_X, ICON_Y, GLYPH_WIFI_CONNECTING);
-            break;
-        case WifiStatus::ERROR: {
-            display.drawGlyph(WIFI_ICON_X, ICON_Y, GLYPH_WIFI_OFF);
-            constexpr int16_t ex = WIFI_ICON_X + 11;
-            display.drawPixel(ex, ICON_Y - 5);
-            display.drawPixel(ex, ICON_Y - 4);
-            display.drawPixel(ex, ICON_Y - 3);
-            display.drawPixel(ex, ICON_Y - 1);
-            break;
-        }
-        case WifiStatus::DISCONNECTED:
-        default:
-            display.drawGlyph(WIFI_ICON_X, ICON_Y, GLYPH_WIFI_OFF);
-            break;
     }
 }
 
@@ -89,105 +98,39 @@ BleStatus getBleStatus() {
     return BleStatus::DISCONNECTED;
 }
 
-bool shouldDrawBleIcon() {
-    BleStatus currentStatus = getBleStatus();
-    if (currentStatus != lastBleStatus) {
-        lastBleStatus = currentStatus;
-        return true;
-    }
-    return false;
-}
-
-void drawBleIcon() {
-    display.setFont(u8g2_font_siji_t_6x10);
-
-    static constexpr int16_t BLE_SUB_X = BLE_ICON_X - 3;
-    static constexpr int16_t BLE_IND_X = BLE_SUB_X + 7;
-    static constexpr int16_t BLE_Y = ICON_Y - 1;
-    static constexpr int16_t BLE_SUB_Y = ICON_Y - 1;
-
-    BleStatus status = getBleStatus();
-    switch (status) {
-        case BleStatus::CONNECTED:
-            display.drawGlyph(BLE_ICON_X, BLE_Y, GLYPH_BLE_SMALL);
-            break;
-        case BleStatus::DISCONNECTED: {
-            constexpr int16_t cx = BLE_ICON_X + 4;
-            constexpr int16_t cy = ICON_Y - 5;
-            display.drawCircle(cx, cy, 3);
-            break;
-        }
-        case BleStatus::CONNECTING:
-        case BleStatus::ADVERTISING:
-            display.drawGlyph(BLE_SUB_X, BLE_Y, GLYPH_BLE_SMALL);
-            display.drawPixel(BLE_IND_X, BLE_SUB_Y);
-            display.drawPixel(BLE_IND_X + 2, BLE_SUB_Y);
-            display.drawPixel(BLE_IND_X + 4, BLE_SUB_Y);
-            break;
-        case BleStatus::ERROR: {
-            display.drawGlyph(BLE_SUB_X, BLE_Y, GLYPH_BLE_SMALL);
-            constexpr int16_t ex = BLE_ICON_X + 7;
-            display.drawPixel(ex, ICON_Y - 7);
-            display.drawPixel(ex, ICON_Y - 6);
-            display.drawPixel(ex, ICON_Y - 5);
-            display.drawPixel(ex, ICON_Y - 3);
-            break;
-        }
-    }
-}
-
 [[noreturn]] void headerBarTask(void* pvParameters) {
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ESP_LOGI(HEADERBAR_TAG, "Header bar task started");
 
-    if (showHeaderIcons) {
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            clearIcons();
-            drawWifiIcon();
-            drawBleIcon();
-            refreshIcons();
-            xSemaphoreGive(displayMutex);
-        }
-    }
-
-    bool lastShowState = showHeaderIcons;
+    bool lastShowState = !showHeaderIcons;
+    uint32_t scrubbedAt = millis();
 
     while (true) {
-        bool stateChanged = (showHeaderIcons != lastShowState);
-        lastShowState = showHeaderIcons;
-
-        if (!showHeaderIcons) {
-            if (stateChanged) {
-                if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                    clearIcons();
-                    refreshIcons();
-                    xSemaphoreGive(displayMutex);
-                }
-            }
-            updateLEDForMachineStatus();
-            vTaskDelay(100 / portTICK_PERIOD_MS);
-            continue;
-        }
-
-        bool wifiChanged = shouldDrawWifiIcon() || stateChanged;
-        bool bleChanged = shouldDrawBleIcon() || stateChanged;
+        displayStats::report();
+        const bool show = showHeaderIcons;
+        const bool statusChanged = readStatuses();
+        const bool shownChanged = show != lastShowState;
+        lastShowState = show;
 
         updateLEDForMachineStatus();
 
-        if (!wifiChanged && !bleChanged) {
-            vTaskDelay(100 / portTICK_PERIOD_MS);
-            continue;
-        }
-
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            clearIcons();
-            drawWifiIcon();
-            drawBleIcon();
-            refreshIcons();
-            xSemaphoreGive(displayMutex);
-        } else {
-            ESP_LOGW(HEADERBAR_TAG, "Failed to acquire display mutex");
+        // A page that hides the icons redraws the corner itself.
+        const bool redraw = show && (statusChanged || shownChanged);
+        const bool scrub = millis() - scrubbedAt >= 250;
+        if (redraw || scrub) {
+            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+                if (redraw) flushDisplay();
+                if (scrub) {
+                    scrubDisplay();
+                    scrubbedAt = millis();
+                }
+                xSemaphoreGive(displayMutex);
+            } else if (redraw) {
+                // Try again on the next pass.
+                lastShowState = !show;
+                ESP_LOGW(HEADERBAR_TAG, "Failed to acquire display mutex");
+            }
         }
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
@@ -196,6 +139,8 @@ void drawBleIcon() {
 
 void initHeaderBar() {
     ESP_LOGI(HEADERBAR_TAG, "Initializing header bar task");
+
+    setDisplayOverlay(drawIconsOverPage);
 
     BaseType_t result =
         xTaskCreatePinnedToCore(headerBarTask, "headerBar",

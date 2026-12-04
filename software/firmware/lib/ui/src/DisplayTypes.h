@@ -42,6 +42,8 @@ enum class BleStatus { DISCONNECTED, CONNECTING, CONNECTED, ADVERTISING, ERROR }
 struct HeaderIconsData {
     WifiStatus wifi;
     BleStatus ble;
+    // An OSSM HAT (RS-485 motor feedback) answered.
+    bool hat = false;
 };
 
 struct PreflightData {
