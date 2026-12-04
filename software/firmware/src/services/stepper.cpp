@@ -9,20 +9,30 @@ MotionAxis *stepper = nullptr;
 class StrokeEngine Stroker;
 StepperFrame stepperFrame = StepperFrame::Native;
 
+namespace {
+// Mirror map between the two frames. The keepout must match
+// strokingMachine.keepoutBoundary (6 mm) in stroke_engine.cpp.
+int32_t mirrorFrame(int32_t count) {
+    constexpr int32_t keepoutSteps =
+        static_cast<int32_t>(6.0f * Config::Driver::stepsPerMM);
+    return -(count + keepoutSteps);
+}
+}  // namespace
+
 void stepperTranslateFrame(StepperFrame to) {
     if (stepperFrame == to) return;
     if (stepper == nullptr) return;
-    // Mirror map between the two frames. The keepout must match
-    // strokingMachine.keepoutBoundary (6 mm) in stroke_engine.cpp.
-    constexpr int32_t keepoutSteps =
-        static_cast<int32_t>(6.0f * Config::Driver::stepsPerMM);
-    if (motorMotionUsesSerial()) {
-        if (mirrorMotorMotionFrame(keepoutSteps)) stepperFrame = to;
-        return;
-    }
-    stepper->setCurrentPosition(
-        -(stepper->getCurrentPosition() + keepoutSteps));
+    stepper->setCurrentPosition(mirrorFrame(stepper->getCurrentPosition()));
     stepperFrame = to;
+}
+
+int32_t stepperNativePosition() {
+    const int32_t count = stepper->getCurrentPosition();
+    return stepperFrame == StepperFrame::Native ? count : mirrorFrame(count);
+}
+
+void stepperSetNativePosition(int32_t native) {
+    stepper->setCurrentPosition(stepperFrame == StepperFrame::Native ? native : mirrorFrame(native));
 }
 
 void initStepper() {

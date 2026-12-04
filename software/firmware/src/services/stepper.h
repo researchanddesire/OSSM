@@ -28,30 +28,12 @@ extern StepperFrame stepperFrame;
 // Translate the shared counter into `to` (exact math, no motion). No-op
 // when already in that frame. Call only with the motor stopped.
 void stepperTranslateFrame(StepperFrame to);
+// The shared counter read and written as a Native count, in whichever frame
+// is current. Call only with the motor stopped.
+int32_t stepperNativePosition();
+void stepperSetNativePosition(int32_t native);
 
 void initStepper();
 bool enableMotorOutputs();
-
-// Unset callbacks keep serial motion fail-closed. Serial output/mode changes
-// remain owned by the safety service and the sole UART task.
-void registerMotorSerialMotionAuthorization(uint64_t (*session)(),
-                                           bool (*canMove)(uint64_t));
-bool motorMotionUsesSerial();
-int32_t motorMotionCommandedTarget();
-bool mirrorMotorMotionFrame(int32_t keepoutSteps);
-
-struct MotorMotionStatus {
-    bool serial = false;
-    bool frameReady = false;
-    bool moving = false;
-    bool pending = false;
-    uint32_t requestedStepsPerSecond = 0;
-    uint32_t requestedAcceleration = 0;
-    uint16_t maximumSpeedRpm = 0;
-    uint16_t accelerationRpmPerSecond = 0;
-    int32_t commandTarget = 0;
-    float followingLimitMm = 1.0f;
-};
-MotorMotionStatus getMotorMotionStatus();
 
 #endif  // SOFTWARE_STEPPER_H

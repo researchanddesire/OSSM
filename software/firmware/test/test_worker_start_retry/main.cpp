@@ -23,6 +23,7 @@ struct Round {
     bool paired;
     bool foregroundTls;
     bool stackFits;
+    bool brokerConnected = false;
 };
 
 struct Outcome {
@@ -40,7 +41,8 @@ Outcome run(const std::vector<Round> &rounds) {
     Backoff backoff(initialRetryMs, maxRetryMs);
     uint32_t now = firstDelayMs;
     for (const Round &round : rounds) {
-        const Decision decision = decide(round.paired, round.foregroundTls);
+        const Decision decision =
+            decide(round.paired, round.foregroundTls, false, round.brokerConnected);
         if (decision == Decision::NotNeeded) {
             outcome.stopped = true;
             return outcome;
@@ -83,6 +85,26 @@ void test_drawn_pattern_playback_defers_the_allocation() {
     TEST_ASSERT_TRUE(decide(false, false, true) == Decision::Defer);
     TEST_ASSERT_TRUE(decide(false, true, true) == Decision::Defer);
     TEST_ASSERT_TRUE(decide(false, false, false) == Decision::Create);
+}
+
+void test_connected_broker_defers_the_allocation() {
+    // The MQTT session holds its TLS buffers; a second handshake beside it
+    // cannot fit and drains the heap, so the round waits for MQTT to drop.
+    TEST_ASSERT_TRUE(decide(false, false, false, true) == Decision::Defer);
+    TEST_ASSERT_TRUE(decide(true, false, false, true) == Decision::NotNeeded);
+    TEST_ASSERT_TRUE(decide(false, false, false, false) == Decision::Create);
+}
+
+void test_connected_broker_holds_rounds_at_the_poll_interval() {
+    // MQTT stays up for an hour of expiries, then drops: nothing is allocated
+    // meanwhile, the checks settle at one a minute, and the first expiry
+    // after the drop starts the round.
+    std::vector<Round> rounds(60, Round{false, false, true, true});
+    rounds.push_back({false, false, true, false});
+    const Outcome outcome = run(rounds);
+    TEST_ASSERT_TRUE(outcome.started);
+    TEST_ASSERT_EQUAL_UINT32(1, outcome.attempts);
+    TEST_ASSERT_EQUAL_UINT32(maxRetryMs, outcome.delays.back());
 }
 
 void test_retry_delay_doubles_from_the_initial_delay() {
@@ -178,6 +200,8 @@ int main(int, char **) {
     RUN_TEST(test_foreground_tls_job_defers_the_allocation);
     RUN_TEST(test_paired_device_needs_no_worker);
     RUN_TEST(test_drawn_pattern_playback_defers_the_allocation);
+    RUN_TEST(test_connected_broker_defers_the_allocation);
+    RUN_TEST(test_connected_broker_holds_rounds_at_the_poll_interval);
     RUN_TEST(test_retry_delay_doubles_from_the_initial_delay);
     RUN_TEST(test_retry_delay_is_capped_and_never_overflows);
     RUN_TEST(test_retry_delay_edge_inputs);

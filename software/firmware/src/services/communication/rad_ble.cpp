@@ -34,9 +34,7 @@
 #include "services/stepper.h"
 #include "services/motorFeedback.h"
 #include "services/ossmHat.h"
-#include "services/ossmHatEmergency.h"
 #include "services/ossmHatMode.h"
-#include "services/serialStopDiagnostics.h"
 #include "services/motorSafety.h"
 
 #ifndef FIRMWARE_BUILD_SHA
@@ -75,25 +73,8 @@ const radble::Resource RESOURCES[] = {
     {"motor_voltage_volts", "motor.voltageVolts", "motor", "float", "V", RS, ""},
     {"ossm_hat", "motor.hat", "motor", "object", "", RS, ""},
     {"motor_guard", "motor.guard", "motor", "object", "", RS, ""},
-    {"motor_guard_control", "motor.guardControl", "motor", "object", "", RS, ""},
-    {"motor_guard_fault", "motor.guardFault", "motor", "object", "", RS, ""},
-    {"motor_drive_safety", "motor.driveSafety", "motor", "object", "", RS, ""},
-    {"motor_drive", "motor.drive", "motor", "object", "", RS, ""},
-    {"motor_serial", "motor.serial", "motor", "object", "", RS, ""},
-    {"motor_serial_tx", "motor.serialTx", "motor", "object", "", RS, ""},
-    {"motor_serial_probe", "motor.serialProbe", "motor", "object", "", RS, ""},
-    {"motor_serial_timer_probe", "motor.serialTimerProbe", "motor", "object", "", RS, R"({"pages":3})"},
-    {"motor_serial_emergency", "motor.serialEmergency", "motor", "object", "", RS, R"({"pages":5})"},
     {"guard_reviewed_reset", "target.guardReset", "target", "event", "", RWS,
      "{\"requiresReviewed\":true}"},
-    {"guard_external_control", "target.guardPrepare", "target", "event", "", RWS,
-     "{\"requiresReviewed\":true,\"enablesOutput\":false}"},
-    {"guard_serial_probe", "target.guardProbe", "target", "event", "", RWS,
-     "{\"requiresReviewed\":true,\"requiresPositiveCorridorClear\":true,\"maxTravelMm\":0.5,\"oneShot\":true}"},
-    {"guard_timer_preflight", "target.guardTimerPreflight", "target", "event", "", RWS,
-     "{\"requiresReviewed\":true,\"requiresCacheOffBoolean\":true,\"enablesOutput\":false}"},
-    {"guard_timer_probe", "target.guardTimerProbe", "target", "event", "", RWS,
-     "{\"requiresReviewed\":true,\"requiresPositiveCorridorClear\":true,\"maxTravelMm\":0.5,\"oneShot\":true,\"stopMethod\":\"uart-timer\"}"},
     {"emergency_stop", "button.emergencyStop", "button", "bool", "", RS,
      ""},
     {"limit", "button.limit", "button", "bool", "", RS, ""},
@@ -503,8 +484,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (const char *bus = ossm_hat_presence::busName(presence.bus))
                 document["busMode"] = bus;
             document["mode"] = ossm_hat_mode::name(ossmHatBootMode());
-            document["serialCapable"] = bool(OSSM_HAT_SERIAL_BACKEND);
-#if OSSM_HAT_SERIAL_BACKEND
             const auto hat = getOssmHatStatus();
             document["fresh"] = hat.fresh;
             document["passive"] = hat.passive;
@@ -519,149 +498,20 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 document["voltageVolts"] = sample.voltageVolts;
                 document["alarm"] = sample.alarm;
             }
-#else
-            const float volts = motor::getVoltage();
-            document["fresh"] = motor::hasHat() && std::isfinite(volts);
-            document["positionSource"] = motorPositionUsesRs485() ? "rs485" : "stepper";
-            document["currentAmps"] = motor::hasHat() ? motor::getCurrent() : NAN;
-            document["voltageVolts"] = volts;
-            document["alarm"] = motor::getAlarm();
-#endif
         }
         else if (path == "motor.guard") {
             const auto safety = getMotorSafetyStatus();
-            document["required"] = safety.required;
             document["ready"] = safety.ready;
-            document["armed"] = safety.armed;
+            document["armed"] = safety.outputsEnabled;
             document["latched"] = safety.latched;
             document["fault"] = safety.fault;
-            document["outputDisabled"] = safety.outputDisableVerified;
-            document["stoppedVerified"] = safety.stoppedVerified;
-            document["boundsValid"] = safety.boundsValid;
-            document["activeMaster"] = safety.activeMaster;
-            document["contacts"] = safety.contacts;
-            document["observedHz"] = safety.observedHz;
-            document["sampleAgeMs"] = safety.sampleAgeMs;
-        } else if (path == "motor.guardFault") {
-            const auto detail = getMotorSafetyFaultInfo();
-            document["available"] = detail.available;
-            if (detail.available) {
-                document["decisionAtMs"] = detail.decisionAtMs;
-                document["sampleAtMs"] = detail.sampleAtMs;
-                document["sequence"] = detail.sequence;
-                document["gapMs"] = detail.gapMs;
-                document["ageMs"] = detail.ageMs;
-                document["continuity"] = detail.continuity;
-                document["encoderCounts"] = detail.encoderCounts;
-                document["deltaCounts"] = detail.deltaCounts;
-                if (detail.progressFault) {
-                    document["motionExpected"] = detail.motionExpected;
-                    document["dir"] = detail.direction;
-                    document["progressMs"] = detail.progressMs;
-                    document["graceMs"] = detail.graceMs;
-                } else {
-                    document["instantMmS"] = detail.instantaneousMmS;
-                    document["windowMmS"] = detail.windowMmS;
-                    document["windowMs"] = detail.windowMs;
-                }
-            }
-        } else if (path == "motor.guardControl") {
-            const auto safety = getMotorSafetyStatus();
             document["reason"] = motorSafetyReason();
-            document["lowerStopCounts"] = safety.lowerStopCounts;
-            document["upperStopCounts"] = safety.upperStopCounts;
-            document["rs485StopVerified"] = getOssmHatEmergencyStopStatus().verified;
-            const auto position = getOssmHatPositionStatus();
-            document["prepareRequested"] = position.requested;
-            document["prepareComplete"] = position.prepared || position.faulted;
-            document["prepareVerified"] = position.prepared && !position.faulted;
+            document["outputDisabled"] = !safety.outputsEnabled;
+            document["activeMaster"] = !safety.receiveOnly;
+            document["sampleAgeMs"] = getOssmHatStatus().ageMs;
             OssmHatControlSnapshot controls;
-            if (readOssmHatControlSnapshot(controls)) {
+            if (readOssmHatControlSnapshot(controls))
                 document["modbusEnable"] = controls.modbusEnable;
-                document["serialOutputSetting"] = controls.outputEnable;
-            }
-        } else if (path == "motor.driveSafety") {
-            const auto safety = getMotorSerialSafetyStatus();
-            document["serialSelected"] = safety.selected;
-            document["hardwareStopVerified"] = safety.hardwareStopVerified;
-            document["gpioStopVerified"] = safety.gpioStopVerified;
-            document["uartTimerStopVerified"] = safety.uartTimerStopVerified;
-            document["stopMethod"] = safety.externalGuard ? "external-guard" :
-                safety.uartTimerStopVerified ? "uart-timer" :
-                safety.gpioStopVerified ? "gpio-ena" : "unqualified";
-            document["prepared"] = safety.prepared;
-            document["enabled"] = safety.enabled;
-            document["preparing"] = safety.preparing;
-            document["maximumSpeedRpm"] = safety.maximumSpeedRpm;
-            document["accelerationRpmPerSec"] = safety.accelerationRpmPerSec;
-        } else if (path == "motor.drive") {
-            const auto drive = getMotorMotionStatus();
-            document["backend"] = drive.serial ? "rs485-absolute" : "step-dir";
-            document["frameReady"] = drive.frameReady;
-            document["moving"] = drive.moving;
-            document["pending"] = drive.pending;
-            document["requestedStepsPerSecond"] = drive.requestedStepsPerSecond;
-            document["requestedAcceleration"] = drive.requestedAcceleration;
-            document["maximumSpeedRpm"] = drive.maximumSpeedRpm;
-            document["accelerationRpmPerSecond"] = drive.accelerationRpmPerSecond;
-            document["commandTarget"] = drive.commandTarget;
-            document["followingLimitMm"] = drive.followingLimitMm;
-        } else if (path == "motor.serial") {
-            const auto position = getOssmHatPositionStatus();
-            document["session"] = position.session;
-            document["prepared"] = position.prepared;
-            document["enabled"] = position.enabled;
-            document["pending"] = position.pending;
-            document["fault"] = static_cast<uint8_t>(position.fault);
-            document["queuedId"] = position.queuedRequestId;
-            document["acknowledgedId"] = position.acknowledgedRequestId;
-            document["targetCounts"] = position.targetCounts;
-            document["acknowledgedTargetCounts"] = position.acknowledgedTargetCounts;
-            document["acknowledgedAtMs"] = position.acknowledgedAtMs;
-            document["replyAvailable"] = position.vendorReplyAvailable;
-            document["replyValue"] = position.vendorReplyValue;
-            document["replyAtMs"] = position.vendorReplyAtMs;
-        } else if (path == "motor.serialTx") {
-            const auto tx = getOssmHatTxAudit();
-            document["controlWrites"] = tx.controlWrites;
-            document["absoluteTargets"] = tx.absoluteTargets;
-            document["outputEnables"] = tx.outputEnables;
-            document["outputDisables"] = tx.outputDisables;
-            document["setupWrites"] = tx.setupWrites;
-            document["modeWrites"] = tx.modeWrites;
-            document["lastType"] = static_cast<uint8_t>(tx.lastType);
-            document["lastFunction"] = tx.lastFunction;
-            document["lastRegister"] = tx.lastRegister;
-            document["lastValue"] = tx.lastValue;
-            document["lastAtMs"] = tx.lastAtMs;
-            document["lastCompleteFrame"] = tx.lastCompleteFrame;
-        } else if (path == "motor.serialProbe") {
-            const auto probe = getMotorSerialInterlockProbeStatus();
-            document["phase"] = static_cast<uint8_t>(probe.phase);
-            document["failure"] = static_cast<uint8_t>(probe.failure);
-            document["active"] = probe.active;
-            document["finished"] = probe.finished;
-            document["passed"] = probe.passed;
-            document["gpioStopProven"] = probe.gpioStopProven;
-            document["serialDisabled"] = probe.serialDisabled;
-            document["finalQuiet"] = probe.finalQuiet;
-            document["positiveIntervals"] = probe.positiveIntervals;
-            document["gpioQuietSamples"] = probe.gpioQuietSamples;
-            document["finalQuietSamples"] = probe.finalQuietSamples;
-            document["originCounts"] = probe.originCounts;
-            document["targetCounts"] = probe.targetCounts;
-            document["lastCounts"] = probe.lastCounts;
-            document["startedAtMs"] = probe.startedAtMs;
-            document["gpioCutAtMs"] = probe.gpioCutAtMs;
-        } else if (path == "motor.serialTimerProbe" || path == "motor.serialEmergency") {
-            if (!args["page"].isNull() && !args["page"].is<int>())
-                return radble::Result::failure("invalid_value", "An integer sensor page is required");
-            const int page = args["page"] | 0;
-            const bool valid = path == "motor.serialTimerProbe" ?
-                serial_stop_diagnostics::timerProbePage(document, page, getMotorSerialTimerProbeStatus()) :
-                serial_stop_diagnostics::emergencyPage(document, page, getOssmHatEmergencyStatus());
-            if (!valid)
-                return radble::Result::failure("invalid_value", "Unknown sensor page");
         }
         else if (path == "motion.homed")
             document["value"] = calibration.isHomed;
@@ -942,37 +792,10 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!(args["reviewed"] | false))
                 return radble::Result::failure("review_required", "Review the latched fault before resetting");
             if (!resetMotorSafetyAfterReview())
-                return radble::Result::failure("not_ready", "Fresh stopped motor feedback is required");
+                return radble::Result::failure("not_ready", "The motor must stop before the reset");
             calibration.isHomed = false;
             stateMachine->process_event(MotorSafetyReviewed{});
             handled = true;
-        } else if (path == "target.guardPrepare") {
-            if (!(args["reviewed"] | false))
-                return radble::Result::failure("review_required", "Explicit stopped-motor review is required");
-            if (!prepareMotorSafetyExternalControlAfterReview())
-                return radble::Result::failure("not_ready", "Unarmed, stationary, healthy motor feedback is required");
-            return radble::Result::success(R"({"prepared":true,"enablesOutput":false,"backend":"rs485-absolute"})");
-        } else if (path == "target.guardProbe") {
-            if (!(args["reviewed"] | false) || !(args["positiveCorridorClear"] | false))
-                return radble::Result::failure("review_required", "Review the stopped fixture and clear positive travel corridor first");
-            if (!requestMotorSerialInterlockProbe(true))
-                return radble::Result::failure("not_ready", "The one-shot serial stop probe requires fresh stopped feedback and an unarmed healthy guard");
-            return radble::Result::success(R"({"requested":true,"maxTravelMm":0.5,"oneShot":true})");
-        } else if (path == "target.guardTimerPreflight") {
-            if (!(args["reviewed"] | false) || !args["cacheOff"].is<bool>())
-                return radble::Result::failure("review_required", "Reviewed stopped feedback and an explicit cacheOff boolean are required");
-            const bool cacheOff = args["cacheOff"].as<bool>();
-            if (!requestMotorSerialTimerPreflight(true, cacheOff))
-                return radble::Result::failure("not_ready", "The timer preflight requires verified output-off and physical quiet");
-            return radble::Result::success(cacheOff ?
-                R"({"requested":true,"cacheOff":true,"enablesOutput":false,"stopMethod":"uart-timer"})" :
-                R"({"requested":true,"cacheOff":false,"enablesOutput":false,"stopMethod":"uart-timer"})");
-        } else if (path == "target.guardTimerProbe") {
-            if (!(args["reviewed"] | false) || !(args["positiveCorridorClear"] | false))
-                return radble::Result::failure("review_required", "Review the stopped fixture and clear positive travel corridor first");
-            if (!requestMotorSerialTimerProbe(true))
-                return radble::Result::failure("not_ready", "Both timer preflights and fresh stopped feedback are required");
-            return radble::Result::success(R"({"requested":true,"maxTravelMm":0.5,"oneShot":true,"stopMethod":"uart-timer"})");
         } else if (path == "target.emergencyStop") {
             // Always apply the stop, including when already in a menu.
             ossmEmergencyStop();

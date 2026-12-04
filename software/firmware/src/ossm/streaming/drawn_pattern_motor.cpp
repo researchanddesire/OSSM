@@ -6,8 +6,8 @@
 #include "ossm/play_controls/play_controls.h"
 #include "ossm/state/settings.h"
 #include "services/communication/queue.h"
+#include "services/motorFeedback.h"
 #include "services/motorMotion.h"
-#include "services/ossmHat.h"
 #include "services/motorSafety.h"
 #include "services/stepper.h"
 #include "streaming_logic.h"
@@ -24,8 +24,9 @@ void setSensation(uint8_t value) { play_controls::setRemoteControl(PlayControls:
 
 State read(uint64_t revision, bool annotated) {
     State state;
-    if (stepper == nullptr || !calibration.isHomed || stepperFrame != StepperFrame::Native ||
-        !current(revision) || !motorSafetyCanEnableOutputs()) return state;
+    if (stepper == nullptr || !calibration.isHomed || motorAnchorPending() ||
+        stepperFrame != StepperFrame::Native || !current(revision) ||
+        !motorSafetyCanEnableOutputs()) return state;
     const auto s = settings.speed, a = settings.sensation;
     const auto stroke = settings.stroke, depth = settings.depth;
     const auto rail = calibration.measuredStrokeSteps;
@@ -48,15 +49,6 @@ State read(uint64_t revision, bool annotated) {
     state.stepsPerMm = Config::Driver::stepsPerMM;
     state.acceleration =
         baseAcceleration(Config::Driver::maxAcceleration * Config::Driver::stepsPerMM);
-    state.serial = motorMotionUsesSerial();
-    if (state.serial) {
-        const auto caps = getOssmHatPositionStatus();
-        const double stepsPerRpm = Config::Driver::motorStepPerRevolution / 60.0;
-        // Serial samples may move at most one millimetre per 20 ms update.
-        state.fullSpeed = std::min({state.fullSpeed, caps.maximumSpeedRpm * stepsPerRpm,
-                                    state.stepsPerMm * 50.});
-        state.acceleration = std::min(state.acceleration, caps.accelerationRpmPerSec * stepsPerRpm);
-    }
     state.speed = state.fullSpeed * state.fraction;
     state.ready = true;
     return state;
@@ -76,13 +68,13 @@ bool configureEntry(uint64_t revision, const State &caps) {
         return true;
     });
 }
-FrameResult submit(int32_t target, uint64_t revision, bool serial, uint16_t crossing, unsigned followingHolds) {
+FrameResult submit(int32_t target, uint64_t revision, uint16_t crossing, unsigned followingHolds) {
     FrameResult result{Frame::Rejected, "guard"};
     const uint32_t start = micros();
     uint32_t gateUs = 0;
     if (!runMotorPatternCommand(revision, [&] {
         gateUs = micros() - start;
-        result = submitPatternFrame(target, revision, serial, crossing, followingHolds);
+        result = submitPatternFrame(target, revision, crossing, followingHolds);
         return true;
     })) return {Frame::Rejected, "guard", 0, drawn_pattern::FrameTiming::Unknown, micros() - start};
     result.commandGateUs = gateUs;
@@ -107,11 +99,11 @@ void submitPrepared(drawn_pattern::PulseBatch &batch, drawn_pattern::PreparedPul
         // this lock. Revalidate user intent at admission and at every seam.
         if (stillRequested()) {
             batch.submit(first, next, [&](auto target) {
-                // Each write checks the current owner, live guard, backend and
-                // actual remaining peripheral time and queue slots.
+                // Each write checks the current owner, live guard and actual
+                // remaining peripheral time and queue slots.
                 // The burst itself admits the next write. Only combine true
                 // waits within this one hardware command.
-                return submitPatternFrame(target.position, revision, false, target.crossing,
+                return submitPatternFrame(target.position, revision, target.crossing,
                                           target.followingHolds, false);
             }, stillRequested, patternServiceMicros, now);
         } else {
@@ -133,7 +125,7 @@ bool pulseClockRunning() {
 Park park(uint64_t revision, int32_t target, bool draining) {
     Park result = Park::Failed;
     if (!runMotorPatternCommand(revision, [&] {
-        result = parkPatternMotion(revision, target, draining);
+        result = parkPatternMotion(target, draining);
         return true;
     })) return Park::Failed;
     return result;

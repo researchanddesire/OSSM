@@ -11,12 +11,6 @@
 */
 namespace Config {
 
-    namespace Hat {
-        // Independent of the legacy ADC threshold (percentage points).
-        // AIM current register units are 1/2000 A.
-        constexpr float sensorlessCurrentLimitAmps = 1.5f;
-    }
-
     /**
             Motion System Config
     */
@@ -92,6 +86,8 @@ namespace Config {
         // carriage stroke at about 350 mm/s.
         constexpr float forceLimitMinimumAmps = 0.03f;
         constexpr float forceLimitMaximumAmps = 2.8f;
+        // A resting pulse count this close to the encoder's position stands.
+        constexpr float reanchorToleranceMm = 0.5f;
     }
 
     /**

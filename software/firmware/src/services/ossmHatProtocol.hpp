@@ -6,6 +6,7 @@
 
 #include "AimFrame.h"
 #include "ossmHat.h"
+#include "step_dir_interlock.h"
 
 // Register map, CRC and leading-zero handling follow Alex Warner's
 // feature/rs485-hat-aim57-test (KinkyMakers/OSSM-Hardware, faa79768).
@@ -16,6 +17,9 @@ constexpr uint8_t motorId = 1;
 constexpr uint16_t telemetryStart = 0x0E;
 constexpr uint16_t telemetryCount = 10;
 constexpr uint32_t replyTimeoutMs = 100;
+// While the HAT owns the bus it reads register 0 this often. The interlock
+// needs a fresh STEP/DIR mode before outputs are enabled.
+constexpr uint32_t controlPollMs = 100;
 
 inline bool fresh(const OssmHatTelemetry &sample, uint32_t now) {
     return sample.sequence != 0 &&
@@ -27,6 +31,24 @@ inline bool controlsFresh(const OssmHatControlSnapshot &controls,
     return controls.valid && controls.continuity != 0 && fresh(sample, now) &&
            controls.continuity == sample.continuity &&
            static_cast<uint32_t>(now - controls.updatedAtMs) <= 2000;
+}
+
+inline bool controlPollDue(bool polled, uint32_t now, uint32_t lastPollAt) {
+    return !polled || static_cast<uint32_t>(now - lastPollAt) >= controlPollMs;
+}
+
+inline step_dir_interlock::Observation interlockObservation(
+        const OssmHatStatus &status, const OssmHatTelemetry &sample,
+        const OssmHatControlSnapshot &controls, uint32_t now) {
+    step_dir_interlock::Observation seen;
+    seen.hatDetected = status.detected;
+    seen.receiveOnly = status.passive;
+    seen.telemetryFresh = fresh(sample, now);
+    seen.controlsFresh = controlsFresh(controls, sample, now);
+    seen.modbusEnable = controls.modbusEnable;
+    seen.alarm = sample.alarm;
+    seen.supplyVolts = sample.voltageVolts;
+    return seen;
 }
 
 class SampleRate {
@@ -64,9 +86,9 @@ class SampleRate {
     uint32_t last_ = 0;
 };
 
-// A byte-stream parser rather than an RTU master: the independent PC guard
-// remains the sole transmitting master whenever present. Requests are matched
-// to replies so a random FC03 response cannot be assigned the wrong registers.
+// A byte-stream parser for the HAT's own reads and for another master's
+// traffic alike. Requests are matched to replies so a random FC03 response
+// cannot be assigned the wrong registers.
 class Decoder {
   public:
     enum Event : uint8_t { None = 0, ExternalRequest = 1, Telemetry = 2, Controls = 4 };
@@ -84,30 +106,6 @@ class Decoder {
         start_ = start;
         count_ = count;
         requestedAt_ = now;
-    }
-
-    void invalidateControls() {
-        controls_.valid = false;
-        if (driveConfig_) driveConfig_->continuity = 0;
-    }
-
-    // A transport teardown invalidates every previous coordinate reference,
-    // even if its wall-clock gap was shorter than the ordinary freshness limit.
-    void restartContinuity() {
-        reset();
-        sample_.sequence = 0;
-        invalidateControls();
-    }
-
-    // A prioritized owner exchange uses the same read-back cache as regular
-    // polling. Never retain a pre-stop mode0 snapshot after a mode1 takeover.
-    void acceptControlReadback(uint16_t mode, uint16_t output, uint32_t now) {
-        if (driveConfig_) driveConfig_->continuity = 0;
-        controls_.valid = true;
-        controls_.modbusEnable = mode;
-        controls_.outputEnable = output;
-        controls_.updatedAtMs = now;
-        controls_.continuity = sample_.continuity;
     }
 
     uint8_t push(uint8_t byte, uint32_t now) {
@@ -156,7 +154,7 @@ class Decoder {
                                 events |= Telemetry;
                             }
                             if (id == motorId && start_ == 0 && count_ >= 2) {
-                                acceptControlReadback(word(0), word(1), now);
+                                acceptControls(word(0), word(1), now);
                                 if (driveConfig_ && count_ == 26) {
                                     std::memcpy(driveConfig_->frame, buffer_, sizeof(driveConfig_->frame));
                                     driveConfig_->observedAtMs = now;
@@ -178,9 +176,8 @@ class Decoder {
                 discard(1);
                 continue;
             }
-            // Observe the guard's emergency register writes as external bus
-            // ownership too. Explicit owner exchanges validate their own replies
-            // separately; all other matching frames establish external ownership.
+            // The HAT never writes. Any write on the bus, including the PC
+            // guard's emergency takeover, is another master.
             if (fc == AimFrame::fcWriteSingle || fc == AimFrame::fcMove ||
                 fc == AimFrame::fcMoveAbsolute) {
                 if (used_ < 8) break;
@@ -231,6 +228,16 @@ class Decoder {
     uint32_t crcErrors() const { return crcErrors_; }
 
   private:
+    // A shorter control read replaces the drive configuration's snapshot.
+    void acceptControls(uint16_t mode, uint16_t output, uint32_t now) {
+        if (driveConfig_) driveConfig_->continuity = 0;
+        controls_.valid = true;
+        controls_.modbusEnable = mode;
+        controls_.outputEnable = output;
+        controls_.updatedAtMs = now;
+        controls_.continuity = sample_.continuity;
+    }
+
     bool crcOk(size_t length) const {
         const uint16_t crc = AimFrame::crc16(buffer_, length - 2);
         return buffer_[length - 2] == (crc & 0xFF) &&

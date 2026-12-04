@@ -42,13 +42,8 @@ void emit(const char *frame, size_t size) {
     if (size) Serial.write(reinterpret_cast<const uint8_t *>(frame), size);
 }
 
-bool hatDetected() {
-#if OSSM_HAT_SERIAL_BACKEND
-    return ossmHatDetected();
-#else
-    return ossm_hat::isPresent();
-#endif
-}
+// Both boards report their HAT through the shared ossmHat.h API.
+bool hatDetected() { return ossmHatDetected(); }
 
 void wifiConnected(WiFiEvent_t, WiFiEventInfo_t info) {
     char ip[16];

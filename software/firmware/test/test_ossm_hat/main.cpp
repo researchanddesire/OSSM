@@ -133,10 +133,6 @@ void test_drive_config_requires_a_complete_correlated_crc_valid_register_dump() 
     feed(decoder, request(0, 2), 160);
     feed(decoder, reply(0, 2), 170);
     TEST_ASSERT_EQUAL_UINT32(0, config.continuity);
-    feed(decoder, request(0, 26), 180);
-    feed(decoder, frame, 190);
-    decoder.restartContinuity();
-    TEST_ASSERT_EQUAL_UINT32(0, config.continuity);
 }
 
 void test_unsolicited_response_cannot_detect_hat() {
@@ -379,34 +375,32 @@ void test_partial_or_corrupted_control_response_cannot_refresh_snapshot() {
     TEST_ASSERT_EQUAL_UINT32(initial.updatedAtMs, decoder.controls().updatedAtMs);
 }
 
-void test_priority_readback_replaces_old_mode_snapshot_immediately() {
-    Decoder decoder;
-    feed(decoder, request(0, 26), 100);
-    feed(decoder, reply(0, 26), 101);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().modbusEnable);
-    decoder.invalidateControls();
-    TEST_ASSERT_FALSE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 102));
-    decoder.acceptControlReadback(1, 0, 103);
-    TEST_ASSERT_EQUAL_UINT16(1, decoder.controls().modbusEnable);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().outputEnable);
-    TEST_ASSERT_EQUAL_UINT32(103, decoder.controls().updatedAtMs);
-    TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 104));
-    // Reviewed external control changes only mode; output0 remains valid.
-    decoder.acceptControlReadback(0, 0, 105);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().modbusEnable);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().outputEnable);
+void test_control_mode_is_read_every_100_ms_while_the_hat_owns_the_bus() {
+    TEST_ASSERT_TRUE(ossm_hat::controlPollDue(false, 5, 0));
+    TEST_ASSERT_FALSE(ossm_hat::controlPollDue(true, 199, 100));
+    TEST_ASSERT_TRUE(ossm_hat::controlPollDue(true, 200, 100));
+    TEST_ASSERT_TRUE(ossm_hat::controlPollDue(true, 40, UINT32_MAX - 59));
 }
 
-void test_priority_readback_cannot_reuse_a_previous_encoder_epoch() {
+void test_interlock_observation_reports_mode_and_trip_readings_from_one_publication() {
     Decoder decoder;
     feed(decoder, request(0, 26), 100);
     feed(decoder, reply(0, 26), 101);
-    decoder.acceptControlReadback(0, 0, 102);
-    feed(decoder, request(), 500);
-    feed(decoder, reply(), 501);
-    TEST_ASSERT_FALSE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 501));
-    decoder.acceptControlReadback(0, 0, 502);
-    TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 503));
+    OssmHatStatus status;
+    status.detected = true;
+    auto seen = ossm_hat::interlockObservation(status, decoder.sample(), decoder.controls(), 102);
+    TEST_ASSERT_TRUE(seen.hatDetected);
+    TEST_ASSERT_FALSE(seen.receiveOnly);
+    TEST_ASSERT_TRUE(seen.telemetryFresh);
+    TEST_ASSERT_TRUE(seen.controlsFresh);
+    TEST_ASSERT_EQUAL_UINT16(0, seen.modbusEnable);
+    TEST_ASSERT_EQUAL_UINT16(0x10, seen.alarm);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 24.0f, seen.supplyVolts);
+    status.passive = true;
+    seen = ossm_hat::interlockObservation(status, decoder.sample(), decoder.controls(), 400);
+    TEST_ASSERT_TRUE(seen.receiveOnly);
+    TEST_ASSERT_FALSE(seen.telemetryFresh);
+    TEST_ASSERT_FALSE(seen.controlsFresh);
 }
 
 int main(int, char **) {
@@ -438,7 +432,7 @@ int main(int, char **) {
     RUN_TEST(test_controls_require_fresh_telemetry_and_same_continuity);
     RUN_TEST(test_controls_expire_even_when_regular_telemetry_remains_fresh);
     RUN_TEST(test_partial_or_corrupted_control_response_cannot_refresh_snapshot);
-    RUN_TEST(test_priority_readback_replaces_old_mode_snapshot_immediately);
-    RUN_TEST(test_priority_readback_cannot_reuse_a_previous_encoder_epoch);
+    RUN_TEST(test_control_mode_is_read_every_100_ms_while_the_hat_owns_the_bus);
+    RUN_TEST(test_interlock_observation_reports_mode_and_trip_readings_from_one_publication);
     return UNITY_END();
 }

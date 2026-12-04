@@ -40,7 +40,7 @@ All five operations require the connection's RAD BLE control lease. The original
 
 **Approach.** From wherever the shaft rests, the first rows move it to that minimum on a smooth curve: progress follows s(u) = 35u⁴ − 84u⁵ + 70u⁶ − 20u⁷, so speed, acceleration and jerk are all zero at both ends. These are ordinary timed rows on the same bounded-jerk clock as the drawing; no point-to-point (trapezoidal) move is used. At 100% Speed the approach is no faster than the drawing's own peak and uses the drawing's acceleration and jerk budgets, and it scales with Speed. Speed zero pauses it on its curve, a later Speed resumes it, and Stop, lease expiry and lost control brake along it. Status reports the stage `positioning` until the drawing itself begins from rest.
 
-For STEP/DIR, the firmware locates the first half-step crossing within each 2 ms phase frame. Rows with effects search the original 2,048-point grid outward from a linear estimate between the row's two ends: a monotone row gets exactly the bisection result in two or three trials instead of eleven. FastAccelStepper distributes the signed pulses until the next crossing and the controller carries timer rounding forward. A pause preserves direction. The queue preloads up to ten pulse groups and aims for 16 ms of driver-reported time, about 20 ms including the active group. An exhausted queue stops playback. An explicit Stop first brakes along the zero-Speed path; once the shaft is stationary, ending playback drains the finite pulse tail for up to 25 ms. A braking Stop that has not settled within 5 s ends at once. Physical revocation flushes the pulse queue immediately. The serial backend sends bounded absolute targets every 20 ms through the existing acknowledged drive interface. At 20 pulses/mm, one commanded step spans 0.05 mm. These timings describe commands. Actual drive response requires physical measurement. The Dashboard needs a BLE connection for a live session. The wired remote can initiate offline playback of the saved curve.
+For STEP/DIR, the firmware locates the first half-step crossing within each 2 ms phase frame. Rows with effects search the original 2,048-point grid outward from a linear estimate between the row's two ends: a monotone row gets exactly the bisection result in two or three trials instead of eleven. FastAccelStepper distributes the signed pulses until the next crossing and the controller carries timer rounding forward. A pause preserves direction. The queue preloads up to ten pulse groups and aims for 16 ms of driver-reported time, about 20 ms including the active group. An exhausted queue stops playback. An explicit Stop first brakes along the zero-Speed path; once the shaft is stationary, ending playback drains the finite pulse tail for up to 25 ms. A braking Stop that has not settled within 5 s ends at once. Physical revocation flushes the pulse queue immediately. A flush can omit the command in flight from the pulse count: with an RS-485 HAT's home reference the count is re-anchored to the encoder before the next Play, otherwise the OSSM homes again (see [ossm-hat.md](ossm-hat.md#re-anchoring-the-pulse-count)). Every OSSM plays drawn patterns on STEP/DIR; a HAT only reads the drive. At 20 pulses/mm, one commanded step spans 0.05 mm. These timings describe commands. Actual drive response requires physical measurement. The Dashboard needs a BLE connection for a live session. The wired remote can initiate offline playback of the saved curve.
 
 Historical prototypes and design discussions are available in the [original pattern branch](https://github.com/KinkyMakers/OSSM-hardware/pull/261), the [Bézier proof of concept](https://github.com/KinkyMakers/OSSM-hardware/pull/208) and the [streaming planner](https://github.com/KinkyMakers/OSSM-hardware/pull/319).
 
@@ -75,12 +75,12 @@ shaft is stopped to register the two clocks.
 
 `patterntime 0` reads the newest accepted playback rate change.
 `patterntime <sequence>` reads one of the last eight changes by sequence.
-The response is `RAD_PATTERN_TIME sequence uptimeMs periodMs phaseNanoCycles rateMicroHz phaseAccelerationMicroHzPerSec leadBoundMs first serial leadKnown`.
+The response is `RAD_PATTERN_TIME sequence uptimeMs periodMs phaseNanoCycles rateMicroHz phaseAccelerationMicroHzPerSec leadBoundMs first leadKnown`.
 An unavailable sequence returns `RAD_PATTERN_TIME unavailable <sequence>`.
-The three flags are decimal zero or one. Uptime and phase refer to the
+The two flags are decimal zero or one. Uptime and phase refer to the
 producer accepting the first frame at that governed rate. The final
-flag marks a known upper bound on the remaining queue delay. Serial-path
-shaft arrival requires independent measurement. The first flag identifies
+flag marks a known upper bound on the remaining queue delay. Shaft arrival
+requires independent measurement. The first flag identifies
 the first rate in a new Play. Read the records after Stop to measure live
 adjustments without issuing USB commands during playback. A stationary
 software entry followed by timed STEP output also records the first accepted
@@ -125,7 +125,6 @@ Status and timing records report the applied goal and strength when the
 hardware accepts its first frame. A change to the acceleration cap discards the
 prepared prefix. An explicit Stop brakes like zero Speed, then ends. A second
 Stop, guard trips and loss of ownership revoke playback immediately.
-Serial motion continues to submit one acknowledged 20 ms target at a time.
 Play reports busy when the planner or its workspace cannot be allocated. If the planner worker's task stack does not fit in internal RAM at once when the worker is first started, Play retries for about three seconds before it returns `resource_exhausted`. The first STEP/DIR Play after entering Streaming allocates the planner (about 3 KB), its 3,840-byte ring and the worker's 4 KB stack. While Streaming stays open, Stop keeps these blocks and parks the worker, and each later Play reuses them instead of allocating them again from a heap that Bluetooth, Wi-Fi and TLS work fragment between Plays. A Play that starts while the previous worker is still finishing a calculation takes a second set, and only one set is kept afterwards. Leaving Streaming releases them; the parked worker exits within 250 ms. A marked drawing still allocates its marker index for each Play. While a drawn pattern plays, the background pairing-status check of an unpaired OSSM waits and runs after Stop, so its TLS handshake takes neither the worker's RAM nor time on the planner's core. For the same reason a dropped MQTT session reconnects only after playback ends; an established session stays connected.
 
 After Stop, `patternplanner` reports

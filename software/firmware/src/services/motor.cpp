@@ -1,7 +1,7 @@
 #include "motor.h"
 #include "services/ossmHat.h"
 
-#if OSSM_HAT_SERIAL_BACKEND
+#if OSSM_HAT_CLASSIC_DRIVER
 #include <Arduino.h>
 #include <cmath>
 #include "constants/Config.h"
@@ -33,7 +33,7 @@ float getCurrent() {
            calibration.currentSensorOffset;
 }
 float getHomingCurrentLimit() {
-    return hasHat() ? Config::Hat::sensorlessCurrentLimitAmps
+    return hasHat() ? Config::Hat::homingCurrentAmps
                     : Config::Driver::sensorlessCurrentLimit;
 }
 void zeroCurrent() {
@@ -166,4 +166,4 @@ int getAlarm() {
 
 }  // namespace motor
 
-#endif  // OSSM_HAT_SERIAL_BACKEND
+#endif  // OSSM_HAT_CLASSIC_DRIVER

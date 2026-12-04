@@ -73,14 +73,15 @@ void announce() {
     if (const char *bus = ossm_hat_presence::busName(report.bus)) doc["busMode"] = bus;
 }
 
+// The rig parses these field names; "armed" means outputs are enabled.
 [[gnu::noinline]] void appendHatSafety(JsonDocument &doc) {
     const auto safety = getMotorSafetyStatus();
     doc["guardReady"] = safety.ready;
-    doc["guardArmed"] = safety.armed;
+    doc["guardArmed"] = safety.outputsEnabled;
     doc["guardLatched"] = safety.latched;
     doc["guardFault"] = safety.fault;
-    doc["outputDisabled"] = safety.outputDisableVerified;
-    doc["externalGuard"] = getMotorSerialSafetyStatus().externalGuard;
+    doc["outputDisabled"] = !safety.outputsEnabled;
+    doc["externalGuard"] = safety.receiveOnly;
     // The serial setting in effect for this boot.
     doc["mode"] = ossm_hat_mode::name(ossmHatBootMode());
 }
@@ -100,7 +101,7 @@ void announce() {
     writeHatFrame(doc);
 }
 
-#if OSSM_HAT_SERIAL_BACKEND
+#if OSSM_HAT_CLASSIC_DRIVER
 void announceDriveConfig() {
     OssmHatDriveConfig config;
     if (!readOssmHatDriveConfig(config)) {
@@ -133,11 +134,11 @@ void announcePatternTime(uint32_t sequence) {
         Serial.printf("RAD_PATTERN_TIME unavailable %lu\n", static_cast<unsigned long>(sequence));
         return;
     }
-    Serial.printf("RAD_PATTERN_TIME %lu %lu %lu %lld %lld %lld %u %u %u %u\n",
+    Serial.printf("RAD_PATTERN_TIME %lu %lu %lu %lld %lld %lld %u %u %u\n",
                   static_cast<unsigned long>(stamp.sequence), static_cast<unsigned long>(stamp.atMs),
                   static_cast<unsigned long>(stamp.periodMs), std::llround(stamp.phase * 1e9),
                   std::llround(stamp.rateHz * 1e6), std::llround(stamp.phaseAcceleration * 1e6),
-                  unsigned(stamp.leadBoundMs), unsigned(stamp.first), unsigned(stamp.serial), unsigned(stamp.leadKnown));
+                  unsigned(stamp.leadBoundMs), unsigned(stamp.first), unsigned(stamp.leadKnown));
 }
 
 void announcePatternFeel(uint32_t sequence) {
@@ -280,9 +281,9 @@ void announcePatternFeel(uint32_t sequence) {
 // `hat off` / `hat auto`: stored for the next boot, answered with one line.
 void setHatMode(ossm_hat_mode::Mode mode) {
     const char* error = nullptr;
-    // Flash writes stall the armed ESP32 motor guard's observer, so the
-    // setting is not stored while that guard is armed.
-    if (getMotorSafetyStatus().armed) error = "motor_armed";
+    // A flash write stalls both cores, STEP pulse refills included, so the
+    // setting is not stored while the motor's outputs are enabled.
+    if (getMotorSafetyStatus().outputsEnabled) error = "motor_armed";
     else if (!storeOssmHatMode(mode)) error = "storage";
     char frame[96];
     const size_t size = ossm_hat_mode::formatReply(
@@ -335,7 +336,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
-#if OSSM_HAT_SERIAL_BACKEND
+#if OSSM_HAT_CLASSIC_DRIVER
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
 #endif
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);

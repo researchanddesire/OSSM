@@ -29,7 +29,7 @@ struct Inputs {
     drawn_pattern::VibrationBudget budget;
     double strength = 0, dt = 0;
     int32_t lower = 0, upper = 0;
-    bool zero = false, serial = false, vibrationEnabled = false;
+    bool zero = false, vibrationEnabled = false;
     // The smooth approach from the resting position to the first point.
     drawn_pattern::PhaseLimits approach{};
     int32_t approachFrom = 0, approachTo = 0;
@@ -60,7 +60,7 @@ inline void approachRow(const Inputs &in, const Cursor &begin, Frame &frame) {
     frame.targetKnown = true;
     frame.from = begin.targetKnown ? begin.target : at(begin.approach);
     frame.crossing = 32768;
-    if (!in.serial && frame.from != frame.target) {
+    if (frame.from != frame.target) {
         const double opening = span * Approach::position(begin.approach);
         const double end = span * Approach::position(std::min(progress, 1.));
         const double threshold = double(frame.from) - in.approachFrom + (frame.target > frame.from ? .5 : -.5);
@@ -144,7 +144,7 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     frame.targetKnown = true;
     frame.from = begin.targetKnown ? begin.target : target(phase, vibration);
     frame.crossing = 32768;
-    if (!in.serial && frame.from != frame.target) {
+    if (frame.from != frame.target) {
         if (!markers) {
             auto clock = phase.clock;
             clock.setGoal(in.limits.rate, in.limits.acceleration, in.limits.jerk);
