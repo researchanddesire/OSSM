@@ -47,7 +47,7 @@
       "source_instance_best_native_bounds_delta_mm": 0.0
     },
     {
-      "path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/57aim-ring.step",
+      "path": "hardware/cad/stand/actuator-pitclamp/57aim-ring.step",
       "action": "added",
       "source_product_label": "57AIM V1.1",
       "source_original_filename": "OSSM - Extrusion mount - 57AIM V1.1.step",
@@ -415,7 +415,7 @@
       }
     },
     {
-      "path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/dogbone-bolts.step",
+      "path": "hardware/cad/stand/actuator-pitclamp/dogbone-bolts.step",
       "action": "added",
       "source_product_label": "Dogbone Bolts",
       "source_original_filename": "OSSM - Extrusion mount - Dogbone Bolts.step",
@@ -449,7 +449,7 @@
       "variant_note": "Current actuator-source clamp variant. The earlier Mini/BOM reference is retained separately because hinge bores differ."
     },
     {
-      "path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/dogbone-nuts.step",
+      "path": "hardware/cad/stand/actuator-pitclamp/dogbone-nuts.step",
       "action": "added",
       "source_product_label": "Dogbone Nuts",
       "source_original_filename": "OSSM - Extrusion mount - Dogbone Nuts.step",
@@ -513,7 +513,7 @@
       "source_instance_best_native_bounds_delta_mm": 0.0
     },
     {
-      "path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/one-piece-lever.step",
+      "path": "hardware/cad/stand/actuator-pitclamp/one-piece-lever.step",
       "action": "added",
       "source_product_label": "Handle",
       "source_original_filename": "OSSM - Extrusion mount - Handle.step",
@@ -1141,7 +1141,7 @@
       }
     },
     {
-      "path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/upper.step",
+      "path": "hardware/cad/stand/actuator-pitclamp/upper.step",
       "action": "added",
       "source_product_label": "Upper",
       "source_original_filename": "OSSM - Extrusion mount - Upper.step",
@@ -1959,7 +1959,7 @@
       "sha256": "737be676eeca4c6b95444929e32c3ccb701db9a95372d3d11076613d89386094",
       "data_sha256": "be44c687f1843211a6e9847b7451e0efb822d7340998f9644c09906797ed5d8e",
       "size_bytes": 4997745,
-      "canonical_path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/57aim-ring.step",
+      "canonical_path": "hardware/cad/stand/actuator-pitclamp/57aim-ring.step",
       "action": "updated"
     },
     {
@@ -2168,7 +2168,7 @@
       "sha256": "5487616f1d13eb2df12c72802d43e22d009ed0549743a450569dba5fda38f831",
       "data_sha256": "36a7f6853acea26cf18870d562075bb48ba74eebd70ee5fa4d89004069629515",
       "size_bytes": 44562,
-      "canonical_path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/dogbone-bolts.step",
+      "canonical_path": "hardware/cad/stand/actuator-pitclamp/dogbone-bolts.step",
       "action": "updated"
     },
     {
@@ -2177,7 +2177,7 @@
       "sha256": "b0df0c84415dccf05d236e4f7b25738ae09244ab07fd0456aee6cfa9d16281d0",
       "data_sha256": "80f8f0a56c19ebf0a15a1ae3a9b400b908d101ec540fab1e5967500175053411",
       "size_bytes": 80761,
-      "canonical_path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/dogbone-nuts.step",
+      "canonical_path": "hardware/cad/stand/actuator-pitclamp/dogbone-nuts.step",
       "action": "updated"
     },
     {
@@ -2217,7 +2217,7 @@
       "sha256": "6b41110f59d1e5a5367dd07748b46e08ad2e2c73ecbd450f1cb79a9da143504b",
       "data_sha256": "4b382ffc81992c99664dd65d290396793f1646052b888f8631d16f5a19ea0b05",
       "size_bytes": 167210,
-      "canonical_path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/one-piece-lever.step",
+      "canonical_path": "hardware/cad/stand/actuator-pitclamp/one-piece-lever.step",
       "action": "updated"
     },
     {
@@ -2757,7 +2757,7 @@
       "sha256": "97e5384e315b183600e4a3eb0e0f2c73ceeb206daf0f28b47d94e7a93882dab2",
       "data_sha256": "467850147256a260b2ea4c50dc763750128cdf7d77cb58bf1ba3fee769c66820",
       "size_bytes": 3360666,
-      "canonical_path": "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/upper.step",
+      "canonical_path": "hardware/cad/stand/actuator-pitclamp/upper.step",
       "action": "updated"
     }
   ],
@@ -3375,7 +3375,7 @@
         34.55
       ],
       "canonical_candidates": [
-        "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/57aim-ring.step"
+        "hardware/cad/stand/actuator-pitclamp/57aim-ring.step"
       ]
     },
     {
@@ -5430,7 +5430,7 @@
         33.33009767773555
       ],
       "canonical_candidates": [
-        "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/dogbone-nuts.step"
+        "hardware/cad/stand/actuator-pitclamp/dogbone-nuts.step"
       ]
     },
     {
@@ -6255,7 +6255,7 @@
         27.330404703897845
       ],
       "canonical_candidates": [
-        "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/dogbone-bolts.step"
+        "hardware/cad/stand/actuator-pitclamp/dogbone-bolts.step"
       ]
     },
     {
@@ -8427,7 +8427,7 @@
         39.980955011864
       ],
       "canonical_candidates": [
-        "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/one-piece-lever.step"
+        "hardware/cad/stand/actuator-pitclamp/one-piece-lever.step"
       ]
     },
     {
@@ -9762,7 +9762,7 @@
         22.009825491573945
       ],
       "canonical_candidates": [
-        "https://github.com/researchanddesire/community-mods/blob/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/actuator-pitclamp/upper.step"
+        "hardware/cad/stand/actuator-pitclamp/upper.step"
       ]
     },
     {
@@ -12119,8 +12119,6 @@
     ]
   },
   "assembly_integration": {
-    "context": "Historical optional upper PitClamp PCB-enclosure assembly, preserved intact in community-mods; not the current recommended OSSM assembly.",
-    "community_project": "https://github.com/researchanddesire/community-mods/tree/main/mods/ossm/pitclamp-pcb-enclosure",
     "source_registration": {
       "validated": true,
       "registration_method": "Match new Upper unique r40.120038mm collar axis plus unique r7.65mm hinge counterbore axis and axial plane. Ring clock from old nominal source is intentionally not imposed.",
@@ -12412,7 +12410,7 @@
     "internal_instance": {
       "Double_Actuator": "Single_Actuator"
     },
-    "source_geometry_changes": "Historical optional assembly: Motor, carriage and belt source solids repackaged without geometry edits. The integrated lower has an editable 6 mm hinge passage and matching M6 head/nut seats. A generated ISO 4762 M6 x 25 screw replaces source M6 x 20; the M6 nut moves outward 1 mm. Original export filenames and hashes remain recorded.",
+    "source_geometry_changes": "Motor, carriage and belt source solids repackaged without geometry edits. The integrated lower has an editable 6 mm hinge passage and matching M6 head/nut seats. A generated ISO 4762 M6 x 25 screw replaces source M6 x 20; the M6 nut moves outward 1 mm. Original export filenames and hashes remain recorded.",
     "native_body_lower_repair": {
       "repair_placement_p": [
         0.0,
@@ -12467,7 +12465,7 @@
       "revised_M6x25_hinge_screw_integrated_lower": 0.0,
       "revised_M6_hinge_nut_integrated_lower": 6.334842083129995e-05
     },
-    "contact_note": "Historical optional assembly only; these retained checks do not describe the current recommended build. Source closed-clamp and lower/adapter contacts remain open fit checks. The revised M6 head bears on the pivoting upper jaw, guided radially by the lower counterbore, with no volumetric screw interference. Approximately 0.000063 mm3 at the nut floor is sub-micron source-coordinate roundoff. Physical fit and loaded testing are pending.",
+    "contact_note": "Source closed-clamp and lower/adapter contacts remain open fit checks. The revised M6 head bears on the pivoting upper jaw, guided radially by the lower counterbore, with no volumetric screw interference. Approximately 0.000063 mm3 at the nut floor is sub-micron source-coordinate roundoff. Physical fit and loaded testing are pending.",
     "multibody_models": [
       {
         "feature": "Single_Actuator_Motor57AIM30",
@@ -12544,7 +12542,7 @@
         0
       ],
       "screw": "ISO 4762 M6 x 25",
-      "screw_step": "https://media.githubusercontent.com/media/researchanddesire/community-mods/db87f35d98c90a76d35396fbfbe354a51538c2db/mods/ossm/pitclamp-pcb-enclosure/cad/m6x25-hinge-screw.step",
+      "screw_step": "hardware/cad/stand/pitclamp-enclosure/m6x25-hinge-screw.step",
       "screw_generator": "FreeCAD Fasteners workbench",
       "screw_generator_commit": "5f025c3e9976a201aeb2003a06d13fb7883cced9",
       "replaces_source_instance": "Part__Feature062",
@@ -12554,9 +12552,8 @@
       "physical_fit": "Not tested"
     }
   },
-  "clamp_variant_note": "Historical optional community-mod assembly: The source upper and integrated enclosure lower now use a 6 mm hinge passage. The earlier Mini/BOM component files remain unchanged; original raw Onshape hardware exports remain in the source inventory, with the installed M6 x 25 override recorded here. The complete integrated-enclosure assembly is now maintained in community-mods. These source exports and original hashes remain provenance; they do not replace the recommended Mini/BOM component set.",
+  "clamp_variant_note": "The source upper and integrated enclosure lower now use a 6 mm hinge passage. The earlier Mini/BOM component files remain unchanged; original raw Onshape hardware exports remain in the source inventory, with the installed M6 x 25 override recorded here.",
   "validation": {
-    "scope": "Historical optional PCB-enclosure assembly validation; retained as provenance, not a validation claim for the current recommended OSSM build.",
     "date": "2026-10-30",
     "base_pr": 29,
     "base_commit": "eab788d0c22ddfae1efca1d192427b732052499d",

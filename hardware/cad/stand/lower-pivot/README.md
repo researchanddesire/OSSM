@@ -2,8 +2,7 @@
 
 Designed by **Alex - R+D** for OSSM stands using 3030 extrusion.
 
-The current frame references are the [single-hinge assembly](active-passive-assembly.step)
-and [double-hinge assembly](double-arm-assembly.step).
+Both configurations are included in the [OSSM assembly](../../ossm-assembly.FCStd).
 
 ## How a hinge is built
 
@@ -92,6 +91,8 @@ Both assembly STEPs were redrawn on 2026-11-11 with the hardware above and
 the deeper nut trap. Their M6 × 16 and M5 × 20 screws, M5 nuts and washers
 are plain solids, and the clasp is drawn in the upper's earlier, slightly
 over-closed position.
+[`ossm-assembly.FCStd`](../../ossm-assembly.FCStd) still shows the earlier
+layout and screws.
 
 ## Printing and frame parts
 
