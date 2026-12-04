@@ -250,8 +250,9 @@ void checkPairing() {
 // for other TLS work alongside MQTT and BLE). A one-shot esp_timer starts
 // every round: its callbacks run in the long-lived esp_timer task, which
 // outlives the boot initializer and can re-arm the timer when a creation
-// fails. A round never pauses MQTT; when the heap cannot take a TLS handshake
-// alongside MQTT and BLE it skips the request instead of failing (the pairing
+// fails. A round never pauses MQTT and never starts while MQTT is connected,
+// because a second handshake beside the broker's cannot fit; when the heap
+// still cannot take one it skips the request instead of failing (the pairing
 // page, which does pause MQTT, also sets `paired`). Exactly one of the armed
 // timer or a running round owns the schedule at any time.
 static constexpr uint32_t pairingStatusStackBytes = 20 * configMINIMAL_STACK_SIZE;
@@ -316,8 +317,9 @@ static void startPairingStatusRound(void *) {
     using worker_start_retry::Decision;
     const unsigned round = pairingStatusRounds + 1;
     const bool tlsJob = mqttPausedForTls();
+    const bool patternPlaying = streaming::drawnPatternBusy();
     const Decision decision =
-        worker_start_retry::decide(paired, tlsJob, streaming::drawnPatternBusy());
+        worker_start_retry::decide(paired, tlsJob, patternPlaying, mqttConnected);
     if (decision == Decision::NotNeeded) {
         ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
         firstRoundSettled = true;
@@ -325,10 +327,13 @@ static void startPairingStatusRound(void *) {
     }
     if (decision == Decision::Defer) {
         // A foreground TLS job (pairing page, update) paused MQTT and needs
-        // the heap itself, or a drawn pattern is playing: take nothing.
+        // the heap itself, a drawn pattern is playing, or the MQTT session
+        // holds the memory a handshake needs: take nothing.
         const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
         ESP_LOGI("PAIRING", "Pairing status round %u deferred: %s; retry in %u ms", round,
-                 tlsJob ? "a TLS job has MQTT paused" : "a drawn pattern is playing",
+                 tlsJob           ? "a TLS job has MQTT paused"
+                 : patternPlaying ? "a drawn pattern is playing"
+                                  : "MQTT is connected",
                  (unsigned)delayMs);
         schedulePairingStatusRound(delayMs);
         return;

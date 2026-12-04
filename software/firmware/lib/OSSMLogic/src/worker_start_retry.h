@@ -8,8 +8,8 @@
 //
 // The OSSM pairing-status check needs a 15 KB task stack for each round. At
 // boot the initializer asks for it while still holding its own large stack
-// and MQTT is connecting, and later rounds compete with MQTT and BLE, so a
-// creation can fail. Every attempt therefore runs from a one-shot timer, and
+// and MQTT is connecting, and later rounds compete with BLE, so a creation
+// can fail. Every attempt therefore runs from a one-shot timer, and
 // a failed or deferred one retries after a doubling, capped delay, with no
 // attempt limit, until the round starts or its answer is already known.
 namespace worker_start_retry {
@@ -24,9 +24,17 @@ enum class Decision : uint8_t {
 // allocates its own worker when Play is accepted. A background TLS round
 // (15 KB stack plus handshake buffers, Wi-Fi bursts at high priority) can then
 // starve both, so it waits until the pattern ends.
-inline Decision decide(bool answerKnown, bool foregroundTlsActive, bool drawnPatternPlaying = false) {
+//
+// A connected MQTT session holds its own TLS buffers. Beside it the round's
+// stack can still fit, but its handshake cannot: on the Test Rig (2026-12-03)
+// every such round failed, took internal RAM down to 208 bytes and once
+// dropped the broker. So the round also waits while MQTT is connected.
+inline Decision decide(bool answerKnown, bool foregroundTlsActive,
+                       bool drawnPatternPlaying = false, bool brokerConnected = false) {
     if (answerKnown) return Decision::NotNeeded;
-    if (foregroundTlsActive || drawnPatternPlaying) return Decision::Defer;
+    if (foregroundTlsActive || drawnPatternPlaying || brokerConnected) {
+        return Decision::Defer;
+    }
     return Decision::Create;
 }
 
