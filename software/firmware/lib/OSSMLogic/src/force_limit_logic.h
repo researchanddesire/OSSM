@@ -79,6 +79,14 @@ inline bool yieldCurrent(uint32_t yieldAtMs, uint32_t nowMs) {
     return nowMs - yieldAtMs <= yieldLifetimeMs;
 }
 
+// Whether the mode that owns the motor acts on the stored yield (0 for
+// none): it must be recent, and the carriage must still be extending. The
+// stroke may have finished between the reading and the mode's own task; a
+// retraction that has already begun is left alone.
+inline bool yieldUsable(uint32_t yieldAtMs, uint32_t nowMs, bool extendingNow) {
+    return yieldAtMs != 0 && yieldCurrent(yieldAtMs, nowMs) && extendingNow;
+}
+
 // Deceleration that stops from speedHz within brakeMs, never gentler than the
 // stroke's own ramp and never above the machine's limit. A fixed time rather
 // than a fixed distance: a slow push stops within a millimetre or two, and a
@@ -110,6 +118,17 @@ void endStroke(Axis &axis, uint32_t maximumAcceleration, uint64_t owner,
     if (ramp > 0) axis.setAcceleration(static_cast<int32_t>(ramp));
 }
 
+// The stroke a pattern runs after a yield must take the carriage back. A
+// pattern's next stroke is normally its retraction. One that works a zone
+// deeper than where the carriage stopped (Insist on its way in: its "out"
+// position is still ahead) would push on instead; the carriage then goes
+// back to where the extension that was cut short began, and the pattern
+// carries on from there. Stroke Engine frame: extension counts up.
+inline int32_t strokeAfterYield(int32_t patternTarget, int32_t stoppedAt, int32_t extensionStart) {
+    if (patternTarget < stoppedAt) return patternTarget;
+    return extensionStart < stoppedAt ? extensionStart : stoppedAt;
+}
+
 // Stroke Engine's click cycle: Stroke(0) -> Depth(1) -> Sensation(2), plus
 // Force(4) when a ceiling can be set. Buffer(3) belongs to Streaming.
 inline int nextStrokeEngineControl(int current, bool force) {
@@ -127,8 +146,18 @@ inline int nextStrokeEngineControl(int current, bool force) {
 class TravelDirection {
   public:
     // A slow stroke moves less than one step in some samples: the direction
-    // holds for this long without a step before it reads as stopped.
-    explicit TravelDirection(uint32_t holdMs = 60) : holdMs_(holdMs) {}
+    // holds for `holdMs` without a step before it reads as stopped.
+    // `maxStepsPerSecond` is the fastest the carriage can travel. A larger
+    // step between two samples is the counter being set (a frame change, a
+    // new reference), not travel, and gives no direction. 0 skips the check.
+    explicit TravelDirection(uint32_t holdMs = 60, uint32_t maxStepsPerSecond = 0)
+        : holdMs_(holdMs), maxStepsPerSecond_(maxStepsPerSecond) {}
+
+    // Forget the counter: the next sample is only a reference.
+    void reset() {
+        have_ = false;
+        direction_ = 0;
+    }
 
     void sample(int32_t position, bool extensionCountsUp, uint32_t nowMs) {
         if (!have_ || extensionCountsUp != countsUp_) {
@@ -137,14 +166,27 @@ class TravelDirection {
             have_ = true;
             countsUp_ = extensionCountsUp;
             last_ = position;
+            sampledAtMs_ = nowMs;
             direction_ = 0;
             return;
         }
-        const int32_t moved = position - last_;
+        const int64_t moved = static_cast<int64_t>(position) - last_;
+        const uint32_t elapsedMs = nowMs - sampledAtMs_;
         last_ = position;
+        sampledAtMs_ = nowMs;
         if (moved == 0) {
             if (nowMs - movedAtMs_ > holdMs_) direction_ = 0;
             return;
+        }
+        if (maxStepsPerSecond_ > 0) {
+            // Twice the top speed, with one sample period of slack for a
+            // late timer.
+            const uint64_t reach =
+                static_cast<uint64_t>(maxStepsPerSecond_) * (elapsedMs + samplePeriodMs) * 2 / 1000;
+            if (static_cast<uint64_t>(moved < 0 ? -moved : moved) > reach) {
+                direction_ = 0;
+                return;
+            }
         }
         direction_ = ((moved > 0) == extensionCountsUp) ? 1 : -1;
         movedAtMs_ = nowMs;
@@ -154,12 +196,15 @@ class TravelDirection {
     bool retracting() const { return direction_ < 0; }
 
   private:
+    static constexpr uint32_t samplePeriodMs = 5;
     uint32_t holdMs_;
+    uint32_t maxStepsPerSecond_;
     bool have_ = false;
     bool countsUp_ = false;
     int32_t last_ = 0;
     int8_t direction_ = 0;
     uint32_t movedAtMs_ = 0;
+    uint32_t sampledAtMs_ = 0;
 };
 
 struct Tuning {

@@ -16,6 +16,10 @@ void begin();
 // answer starts the 5 ms readings (a timer callback, no task of its own).
 bool available();
 
+// A HAT answered and the setting is not off: reaching the ceiling ends
+// extending strokes.
+bool active();
+
 // Multiply the requested speed by this: 1, or 0 while a ceiling is set and
 // the HAT's readings are missing. Reaching the ceiling never changes it; the
 // speed the user set is kept.
@@ -23,7 +27,8 @@ float speedScale();
 
 // True once after the ceiling was passed on an extending stroke that is
 // still extending: the mode that owns the motor ends that stroke (see
-// endStroke) and carries on with its retraction, or brakes its drawn pattern.
+// endStroke) and carries on with its retraction. A streamed position waits
+// where it stopped until the stream retracts; a drawn pattern brakes.
 bool takeYield();
 
 // The highest reading since the last call, on the setting's 0-100 scale, for

@@ -87,4 +87,32 @@ inline MotionProfile planMotion(int32_t currentPosition,
     return {requiredSpeed, requiredAccel, distance, targetPosition};
 }
 
+/// After the force limit ends a streamed move, the stream may not push the
+/// carriage deeper until it has asked for a retraction. Stroke Engine and
+/// Simple Penetration have a retraction to go on to. A stream only has the
+/// sender's next point, and that point is often deeper still: without this
+/// the carriage would go back into the load at the set speed every time the
+/// limiter re-arms. Native frame: extension is negative counts.
+class ExtensionHold {
+  public:
+    void yielded() { held_ = true; }
+    void clear() { held_ = false; }
+    bool held() const { return held_; }
+
+    /// Whether the move from `current` to `requested` may run. While held,
+    /// only a request at least `releaseSteps` behind the carriage runs: that
+    /// is the retraction, and it ends the hold. Anything deeper, or a nudge
+    /// too small to be a retraction, leaves the carriage where it stopped.
+    bool allows(int32_t current, int32_t requested, int32_t releaseSteps) {
+        if (!held_) return true;
+        const int64_t back = static_cast<int64_t>(requested) - current;
+        if (back < std::max<int32_t>(releaseSteps, 1)) return false;
+        held_ = false;
+        return true;
+    }
+
+  private:
+    bool held_ = false;
+};
+
 }  // namespace streaming_logic

@@ -10,6 +10,7 @@
 #include "ossm/state/settings.h"
 #include "services/motor.h"
 #include "services/motorMotion.h"
+#include "services/motorSafety.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
 
@@ -27,7 +28,10 @@ std::atomic<float> lastAmps{0.0f};
 // Highest reading since the play screen last asked (see takePeakPercent).
 std::atomic<float> peakAmps{0.0f};
 std::atomic<bool> extendingNow{false};
-force_limit::TravelDirection travel;
+// Top speed in steps per second: a larger step between two samples is the
+// counter being set, not travel.
+force_limit::TravelDirection travel{
+    60, static_cast<uint32_t>(Config::Driver::maxSpeedMmPerSecond * Config::Driver::stepsPerMM)};
 std::atomic<bool> started{false};
 esp_timer_handle_t timer = nullptr;
 
@@ -50,10 +54,12 @@ bool readHat(Reading &out) {
     return true;
 }
 
-// The shared step counter, read without side effects: this runs in the
-// esp_timer task. The motion axis's own getCurrentPosition() may select the
-// serial backend on its first call, so it is used only once that selection
-// has been made; a STEP/DIR machine reads the pulse generator directly.
+// The shared step counter, read from the esp_timer task. A STEP/DIR machine
+// reads the pulse generator directly. The motion axis's own
+// getCurrentPosition() may select the serial backend on its first call, so
+// it is used only once that selection has been made. There it also folds the
+// newest HAT sample into the axis's position estimate, as every other caller
+// does; watch() keeps it out of homing, where that estimate is re-referenced.
 bool carriageCounter(int32_t &position) {
     if (motorMotionSerialLatched()) {
         if (stepper == nullptr) return false;
@@ -84,10 +90,17 @@ void watch(void *) {
     const uint32_t now = millis();
     // Only an extending stroke is cut short. The step counter says which way
     // the carriage is going; extension counts up in the Stroke Engine frame.
+    // No direction, and so no yield, while homing owns the counter, or when a
+    // mode entry moved the counter into its other frame during this read.
     int32_t position = 0;
-    const bool counted = carriageCounter(position);
-    if (counted) travel.sample(position, stepperFrame == StepperFrame::StrokeEngine, now);
-    const bool extending = counted && travel.extending();
+    bool extending = false;
+    const StepperFrame frame = stepperFrame;
+    if (motorHomingSessionActive() || !carriageCounter(position) || stepperFrame != frame) {
+        travel.reset();
+    } else {
+        travel.sample(position, frame == StepperFrame::StrokeEngine, now);
+        extending = travel.extending();
+    }
     extendingNow = extending;
     Reading reading;
     const bool fresh = readHat(reading);
@@ -136,6 +149,8 @@ bool available() {
     return started.load();
 }
 
+bool active() { return available() && std::isfinite(ceilingNow()); }
+
 float speedScale() { return available() ? scale.load() : 1.0f; }
 
 bool takeYield() {
@@ -144,7 +159,7 @@ bool takeYield() {
     const uint32_t at = yieldAtMs.exchange(0);
     // The stroke may have finished between the reading and this call: a
     // retraction that has already begun is left alone.
-    return at != 0 && force_limit::yieldCurrent(at, millis()) && extendingNow.load();
+    return force_limit::yieldUsable(at, millis(), extendingNow.load());
 }
 
 int takePeakPercent() {

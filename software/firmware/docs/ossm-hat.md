@@ -491,10 +491,16 @@ the ceiling in one way (`lib/OSSMLogic/src/force_limit_logic.h`):
   carriage is extending end that stroke. The mode brakes within 40 ms without
   losing steps (a millimetre or two at warm-up speeds; no harder than a
   pattern's own turn-around at high speed) and carries on with its next
-  stroke, the retraction. Simple Penetration and Stroke Engine turn around;
-  a streamed position stops and waits for the next streamed point; a drawn or
-  saved pattern still brakes as it does on Stop, with the reason
-  `force_limit` (a timed drawing has no stroke to end early yet).
+  stroke, the retraction. Simple Penetration and Stroke Engine turn around.
+  A streamed position stops where it is and takes no deeper point until the
+  stream asks for a retraction of at least 1 mm; it then follows the stream
+  again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
+  Without that hold a stream that keeps asking for depth would go back into
+  the load each time the limiter re-arms. A drawn or saved pattern still
+  brakes as it does on Stop, with the reason `force_limit` (a timed drawing
+  has no stroke to end early yet).
+- **Not during homing.** The limiter reads no direction, and so ends no
+  stroke, while a homing session owns the step counter.
 - **The speed is the user's.** Reaching the ceiling never lowers the speed:
   the stroke is shorter, and the retraction and every later stroke run at the
   speed that is set. The machine does not pause, stop or report an error. (Up

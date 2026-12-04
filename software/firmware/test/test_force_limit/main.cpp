@@ -266,6 +266,71 @@ void test_translating_the_counter_into_the_other_frame_is_not_movement() {
     TEST_ASSERT_TRUE(travel.extending());
 }
 
+void test_a_counter_jump_is_not_movement() {
+    // Top speed 20,000 steps a second: a 5 ms sample covers 100 steps. The
+    // check allows twice the top speed with one sample of slack, 400 steps.
+    TravelDirection travel(60, 20000);
+    travel.sample(1000, true, 0);
+    travel.sample(1090, true, 5);  // 18,000 steps/s: travel
+    TEST_ASSERT_TRUE(travel.extending());
+    travel.sample(-1210, true, 10);  // the counter was set while it ran
+    TEST_ASSERT_FALSE(travel.extending());
+    TEST_ASSERT_FALSE(travel.retracting());
+    travel.sample(-1150, true, 15);  // travel again, from the new count
+    TEST_ASSERT_TRUE(travel.extending());
+
+    // A late timer sees more ground covered between samples: still travel.
+    TravelDirection late(60, 20000);
+    late.sample(0, true, 0);
+    late.sample(700, true, 40);  // 17,500 steps/s over 40 ms
+    TEST_ASSERT_TRUE(late.extending());
+
+    // Without a top speed every step counts, as before.
+    TravelDirection unchecked;
+    unchecked.sample(0, true, 0);
+    unchecked.sample(50000, true, 5);
+    TEST_ASSERT_TRUE(unchecked.extending());
+}
+
+void test_direction_starts_again_after_a_reset() {
+    // Homing owns the counter: the limiter forgets it. The first sample
+    // afterwards is only a reference, wherever the counter now is.
+    TravelDirection travel(60, 20000);
+    travel.sample(0, false, 0);
+    travel.sample(-50, false, 5);
+    TEST_ASSERT_TRUE(travel.extending());
+    travel.reset();
+    TEST_ASSERT_FALSE(travel.extending());
+    TEST_ASSERT_FALSE(travel.retracting());
+    travel.sample(-90, false, 10);
+    TEST_ASSERT_FALSE(travel.extending());
+    travel.sample(-130, false, 15);
+    TEST_ASSERT_TRUE(travel.extending());
+}
+
+void test_a_yield_is_used_only_while_the_carriage_still_extends() {
+    TEST_ASSERT_TRUE(yieldUsable(1000, 1004, true));
+    // The stroke finished first: the retraction that has begun is left alone.
+    TEST_ASSERT_FALSE(yieldUsable(1000, 1004, false));
+    // No yield stored, and one that waited too long.
+    TEST_ASSERT_FALSE(yieldUsable(0, 4, true));
+    TEST_ASSERT_FALSE(yieldUsable(1000, 1101, true));
+}
+
+void test_the_stroke_after_a_yield_always_takes_the_carriage_back() {
+    // Stroke Engine frame: extension counts up. The extension began at 400
+    // and the limit stopped the carriage at 2000.
+    // The pattern's own next target is behind the carriage: its retraction.
+    TEST_ASSERT_EQUAL_INT32(400, strokeAfterYield(400, 2000, 400));
+    TEST_ASSERT_EQUAL_INT32(1999, strokeAfterYield(1999, 2000, 400));
+    // Its next target is still ahead (Insist on its way in), or exactly
+    // where the carriage is: back to where the extension began.
+    TEST_ASSERT_EQUAL_INT32(400, strokeAfterYield(3500, 2000, 400));
+    TEST_ASSERT_EQUAL_INT32(400, strokeAfterYield(2000, 2000, 400));
+    // Never a push: with no ground behind it the carriage stays put.
+    TEST_ASSERT_EQUAL_INT32(2000, strokeAfterYield(3500, 2000, 2600));
+}
+
 void test_chart_adds_one_column_per_interval_holding_the_peak() {
     Chart chart;
     TEST_ASSERT_FALSE(chart.add(10, 1000));
@@ -549,6 +614,10 @@ int main() {
     RUN_TEST(test_direction_follows_the_step_counter_in_either_frame);
     RUN_TEST(test_a_slow_stroke_keeps_its_direction_between_steps);
     RUN_TEST(test_translating_the_counter_into_the_other_frame_is_not_movement);
+    RUN_TEST(test_a_counter_jump_is_not_movement);
+    RUN_TEST(test_direction_starts_again_after_a_reset);
+    RUN_TEST(test_a_yield_is_used_only_while_the_carriage_still_extends);
+    RUN_TEST(test_the_stroke_after_a_yield_always_takes_the_carriage_back);
     RUN_TEST(test_chart_adds_one_column_per_interval_holding_the_peak);
     RUN_TEST(test_chart_scrolls_when_full_and_keeps_the_newest_at_the_end);
     RUN_TEST(test_a_flat_chart_does_not_ask_for_a_redraw);
