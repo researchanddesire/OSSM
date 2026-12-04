@@ -7,6 +7,10 @@
 #include "services/motorSafety.h"
 #include "utils/analog.h"
 
+#include <mutex>
+
+#include "knob_filter.h"
+
 bool USE_LATENCY_COMPENSATION = false;
 // Without a knob, a BLE speed is absolute rather than capped by the knob.
 bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
@@ -14,6 +18,25 @@ bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 float readSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
     return getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50});
+}
+
+float pollSpeedKnobPercent() {
+    if (!Pins::Remote::hasSpeedKnob) return 0.0f;
+    // One screen loop polls at a time; two overlap for a pass when a page
+    // hands over to the next.
+    static std::mutex knobMutex;
+    static knob_filter::MovingAverage knob;
+    static uint32_t polledAtMs = 0;
+    std::lock_guard<std::mutex> lock(knobMutex);
+    const uint32_t now = millis();
+    // After a pause the old samples say nothing: fill the whole window.
+    const bool fresh = !knob.full() || now - polledAtMs > 100;
+    if (fresh) knob.reset();
+    const int samples = fresh ? knob_filter::MovingAverage::capacity : 4;
+    for (int sample = 0; sample < samples; ++sample)
+        knob.push(static_cast<uint16_t>(analogRead(Pins::Remote::speedPotPin)));
+    polledAtMs = now;
+    return knob.percent();
 }
 
 void initBoard() {

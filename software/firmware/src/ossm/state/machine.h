@@ -56,7 +56,7 @@ struct OSSMStateMachine {
             *"idle"_s + done / drawHello = "homing"_s,
 #endif
 
-            "homing"_s / startHoming = "homing.forward"_s,
+            "homing"_s / (drawHoming, startHoming) = "homing.forward"_s,
             "homing.forward"_s [homingStartupFailed] / emergencyStop = "error"_s,
             "homing.forward"_s + error / emergencyStop = "error"_s,
             "homing.forward"_s + event<HomingFailed>[currentHomeFailure] / (setHomingError, emergencyStop) = "error"_s,

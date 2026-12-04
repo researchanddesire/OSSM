@@ -87,7 +87,7 @@ void startSetupPortal() {
 }  // namespace
 
 void drawWiFi() {
-    if (xSemaphoreTake(displayMutex, 200) == pdTRUE) {
+    if (beginPage()) {
         bool isConnected = WiFiClass::status() == WL_CONNECTED;
 
         if (!isConnected) {
@@ -99,8 +99,7 @@ void drawWiFi() {
             ui::drawTextPage(display.getU8g2(),
                              ui::pages::wifiConnectedPage);
         }
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 
     // Only start portal if not already connected

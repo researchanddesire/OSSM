@@ -1,7 +1,11 @@
 #include "display.h"
 #include "capturedDisplay.h"
+#include "displayStats.h"
 
+#include <atomic>
 #include <esp_log.h>
+
+#include "display_diff.h"
 
 SemaphoreHandle_t displayMutex = nullptr;
 static auto TAG = "DISPLAY";
@@ -12,7 +16,21 @@ U8G2_SSD1306_128X64_NONAME_F_HW_I2C display(ROTATION, Pins::Display::oledReset,
                                             Pins::Remote::displayClock,
                                             Pins::Remote::displayData);
 
-const char EMPTY_STRING[] PROGMEM = "";
+namespace {
+// What the panel holds. Compared with U8g2's buffer on every flush.
+uint8_t shown[display_diff::frameBytes];
+bool shownKnown = false;
+int scrubRow = 0;
+void (*overlay)() = nullptr;
+std::atomic<uint32_t> screenClaim{0};
+
+void sendRow(int row, const display_diff::Span &span) {
+    display.updateDisplayArea(span.column, row, span.count, 1);
+    const int offset = row * display_diff::rowBytes + span.column * display_diff::tileBytes;
+    memcpy(shown + offset, display.getBufferPtr() + offset,
+           span.count * display_diff::tileBytes);
+}
+}  // namespace
 
 void initDisplay() {
     ESP_LOGI(TAG, "Initializing display...");
@@ -28,6 +46,8 @@ void initDisplay() {
     display.setContrast(255);
     display.clearBuffer();
     display.sendBuffer();
+    memset(shown, 0, sizeof(shown));
+    shownKnown = true;
 #ifdef VERSIONDEV
     startScreenCaptureConsole();
 #endif
@@ -39,161 +59,60 @@ void initDisplay() {
 #endif
 }
 
-#define ICON_TILES 4
+void setDisplayOverlay(void (*draw)()) { overlay = draw; }
 
-void clearIcons() {
-    display.setClipWindow(128 - 8 * ICON_TILES, 0, 128, 8);
-    display.clearBuffer();
-}
-
-void clearHeader() {
-    display.setClipWindow(0, 0, 128 - 8 * ICON_TILES, 8);
-    display.clearBuffer();
-}
-
-void clearFooter() {
-    display.setClipWindow(0, 64, 128, 64);
-    display.clearBuffer();
-}
-
-auto clearPage(const bool includeFooter, const bool includeHeader) -> void {
-    const int y1 = includeHeader ? 0 : 8;
-    const int y2 = includeFooter ? 64 : 56;
-
-    display.setClipWindow(0, y1, 128, y2);
-    display.clearBuffer();
-}
-
-void refreshIcons() {
+void flushDisplay() {
+    if (overlay != nullptr) overlay();
     display.setMaxClipWindow();
-    display.updateDisplayArea(16 - ICON_TILES, 0, ICON_TILES, 1);
-}
-
-void refreshHeader() {
-    display.setMaxClipWindow();
-    display.updateDisplayArea(0, 0, 16 - ICON_TILES, 1);
-}
-
-void refreshPage(bool includeFooter, bool includeHeader) {
-    display.setMaxClipWindow();
-
-    if (includeFooter) {
-        refreshFooter();
-    }
-    if (includeHeader) {
-        refreshHeader();
-    }
-
-    display.updateDisplayArea(0, 1, 16, 6);
-}
-
-void refreshFooter() {
-    display.setMaxClipWindow();
-    display.updateDisplayArea(0, 7, 16, 1);
-}
-
-int drawWrappedText(const int x, const int y, const String& text,
-                    const bool center) {
-    const int maxWidth = display.getDisplayWidth() - x;
-    const int lineHeight = display.getMaxCharHeight();
-    const int fontHeight = display.getFontAscent();
-    int cursorY = y + fontHeight;
-    int lineCount = 0;
-
-    String word;
-    String line;
-    const size_t textLen = text.length();
-
-    auto drawLine = [&](const String& l) {
-        int drawX = x;
-        if (center) {
-            const int lineWidth = display.getStrWidth(l.c_str());
-            drawX = (display.getDisplayWidth() - x - lineWidth) / 2 + x;
-        }
-        display.drawStr(drawX, cursorY, l.c_str());
-        cursorY += lineHeight;
-        lineCount++;
-    };
-
-    for (size_t i = 0; i < textLen; ++i) {
-        // Handle literal "\\n" as a line break
-        if (text[i] == '\\' && i + 1 < textLen && text[i + 1] == 'n') {
-            if (word.length() > 0) {
-                if (line.length() > 0) {
-                    line += ' ';
-                }
-                line += word;
-            }
-            drawLine(line);
-            line.clear();
-            word.clear();
-            i++;  // Skip the 'n'
-            continue;
-        }
-        char c = text[i];
-        if (c == ' ' || c == '\n' || i == textLen - 1) {
-            if (i == textLen - 1 && c != ' ' && c != '\n') {
-                word += c;
-            }
-            // Prepare testLine = line + (line empty? "" : " ") + word
-            String testLine = line;
-            if (testLine.length() > 0) {
-                testLine += ' ';
-            }
-            testLine += word;
-            if (const int testWidth = display.getStrWidth(testLine.c_str());
-                testWidth > maxWidth && line.length() > 0) {
-                drawLine(line);
-                line = word;
-            } else {
-                if (line.length() > 0) {
-                    line += ' ';
-                }
-                line += word;
-            }
-            word.clear();
-            if (c == '\n') {
-                drawLine(line);
-                line.clear();
-            }
+    const uint32_t started = micros();
+    const uint8_t *buffer = display.getBufferPtr();
+    uint32_t tiles = 0;
+    for (int row = 0; row < display_diff::tileRows; ++row) {
+        const int offset = row * display_diff::rowBytes;
+        display_diff::Span spans[display_diff::maxSpans];
+        int count = 1;
+        if (shownKnown) {
+            count = display_diff::changedSpans(shown + offset, buffer + offset, spans);
         } else {
-            word += c;
+            spans[0].column = 0;
+            spans[0].count = display_diff::tileColumns;
+        }
+        for (int index = 0; index < count; ++index) {
+            sendRow(row, spans[index]);
+            tiles += spans[index].count;
         }
     }
-    if (line.length() > 0) {
-        drawLine(line);
-    }
-    return lineCount;
+    shownKnown = true;
+    if (tiles > 0) displayStats::draw(micros() - started, tiles);
 }
 
-static String lastHeaderText = EMPTY_STRING;
-static String lastFooterLeftText = EMPTY_STRING;
-static String lastFooterRightText = EMPTY_STRING;
+void refreshPage(bool, bool) { flushDisplay(); }
 
-void setHeader(String& text) {
-    if (text == lastHeaderText) {
-        return;
-    }
-    lastHeaderText = text;
-    text.toUpperCase();
-    clearHeader();
-    display.setFont(u8g2_font_spleen5x8_mu);
-    display.drawStr(0, 8, text.c_str());
-    refreshHeader();
+void scrubDisplay() {
+    if (!shownKnown) return;
+    display.setMaxClipWindow();
+    // The panel's copy, not the buffer: a page may be half drawn.
+    const int offset = scrubRow * display_diff::rowBytes;
+    uint8_t *buffer = display.getBufferPtr();
+    uint8_t held[display_diff::rowBytes];
+    memcpy(held, buffer + offset, sizeof(held));
+    memcpy(buffer + offset, shown + offset, sizeof(held));
+    display.updateDisplayArea(0, scrubRow, display_diff::tileColumns, 1);
+    memcpy(buffer + offset, held, sizeof(held));
+    scrubRow = (scrubRow + 1) % display_diff::tileRows;
 }
 
-void setFooter(String& left, String& right) {
-    if (left == lastFooterLeftText && right == lastFooterRightText) {
-        return;
-    }
-    lastFooterLeftText = left;
-    lastFooterRightText = right;
-    left.toUpperCase();
-    right.toUpperCase();
-    clearFooter();
-    display.setFont(u8g2_font_spleen5x8_mu);
-    display.drawStr(0, 64, left.c_str());
-    display.drawStr(128 - display.getStrWidth(right.c_str()) - 8, 64,
-                    right.c_str());
-    refreshFooter();
+uint32_t claimScreen() { return ++screenClaim; }
+
+bool ownsScreen(uint32_t claim) { return screenClaim.load() == claim; }
+
+bool beginPage(uint32_t waitMs) {
+    claimScreen();
+    return displayMutex != nullptr &&
+           xSemaphoreTake(displayMutex, pdMS_TO_TICKS(waitMs)) == pdTRUE;
+}
+
+void endPage() {
+    flushDisplay();
+    xSemaphoreGive(displayMutex);
 }
