@@ -112,6 +112,70 @@ void test_lower_streaming_position_extends_further(void) {
     TEST_ASSERT_LESS_THAN_INT32(shallow, deep);
 }
 
+// ─── ExtensionHold: the force limit on a streamed position ───
+// Native frame: extension is negative counts. 20 steps to the millimetre.
+
+void test_extension_hold_passes_every_move_until_a_yield(void) {
+    streaming_logic::ExtensionHold hold;
+    TEST_ASSERT_FALSE(hold.held());
+    TEST_ASSERT_TRUE(hold.allows(-1000, -3000, 20));  // deeper
+    TEST_ASSERT_TRUE(hold.allows(-3000, -500, 20));   // back
+    TEST_ASSERT_FALSE(hold.held());
+}
+
+void test_extension_hold_refuses_deeper_points_after_a_yield(void) {
+    streaming_logic::ExtensionHold hold;
+    hold.yielded();
+    // The carriage stopped at -2000 and the stream keeps asking for depth.
+    TEST_ASSERT_FALSE(hold.allows(-2000, -3000, 20));
+    TEST_ASSERT_FALSE(hold.allows(-2000, -2001, 20));
+    TEST_ASSERT_FALSE(hold.allows(-2000, -2000, 20));
+    // A nudge back of less than a millimetre is not a retraction.
+    TEST_ASSERT_FALSE(hold.allows(-2000, -1981, 20));
+    TEST_ASSERT_TRUE(hold.held());
+}
+
+void test_extension_hold_ends_with_the_streams_retraction(void) {
+    streaming_logic::ExtensionHold hold;
+    hold.yielded();
+    TEST_ASSERT_FALSE(hold.allows(-2000, -3000, 20));
+    TEST_ASSERT_TRUE(hold.allows(-2000, -1980, 20));  // 1 mm back
+    TEST_ASSERT_FALSE(hold.held());
+    // The next push is a new extension and may go in.
+    TEST_ASSERT_TRUE(hold.allows(-1980, -3000, 20));
+}
+
+void test_extension_hold_is_dropped_when_the_limit_is_switched_off(void) {
+    streaming_logic::ExtensionHold hold;
+    hold.yielded();
+    hold.clear();
+    TEST_ASSERT_FALSE(hold.held());
+    TEST_ASSERT_TRUE(hold.allows(-2000, -3000, 20));
+}
+
+void test_a_stream_into_a_load_waits_then_rejoins_on_the_way_out(void) {
+    // A script that strokes between 100 (out) and 0 (deep) over the whole
+    // rail. The limit stops the carriage at 40 on the way in.
+    const int32_t maxStroke = streaming_logic::calculateMaxStroke(100.0f, 100.0f, 4000.0f);
+    const int32_t offset = streaming_logic::calculateDepthOffset(4000.0f, maxStroke, 100.0f);
+    auto at = [&](int percent) {
+        return streaming_logic::scaleStreamPosition(percent, maxStroke, offset);
+    };
+    streaming_logic::ExtensionHold hold;
+    int32_t carriage = at(40);
+    hold.yielded();
+    const int points[] = {20, 0, 0, 10, 60, 100, 0};
+    const bool moves[] = {false, false, false, false, true, true, true};
+    for (unsigned i = 0; i < sizeof(points) / sizeof(points[0]); ++i) {
+        const int32_t requested = at(points[i]);
+        const bool allowed = hold.allows(carriage, requested, 20);
+        TEST_ASSERT_EQUAL_MESSAGE(moves[i], allowed, "streamed point after a yield");
+        if (allowed) carriage = requested;
+    }
+    // The push after the retraction reached full depth again.
+    TEST_ASSERT_EQUAL_INT32(at(0), carriage);
+}
+
 // ─── planMotion ───
 
 void test_planMotion_short_distance_plenty_of_time(void) {
@@ -220,6 +284,12 @@ int main(int argc, char **argv) {
     RUN_TEST(test_scaleStreamPosition_50_percent);
     RUN_TEST(test_streaming_targets_stay_inside_the_homed_range);
     RUN_TEST(test_lower_streaming_position_extends_further);
+
+    RUN_TEST(test_extension_hold_passes_every_move_until_a_yield);
+    RUN_TEST(test_extension_hold_refuses_deeper_points_after_a_yield);
+    RUN_TEST(test_extension_hold_ends_with_the_streams_retraction);
+    RUN_TEST(test_extension_hold_is_dropped_when_the_limit_is_switched_off);
+    RUN_TEST(test_a_stream_into_a_load_waits_then_rejoins_on_the_way_out);
 
     RUN_TEST(test_planMotion_short_distance_plenty_of_time);
     RUN_TEST(test_planMotion_distance_exceeds_max);

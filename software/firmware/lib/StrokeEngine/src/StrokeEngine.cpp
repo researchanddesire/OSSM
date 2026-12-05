@@ -780,6 +780,17 @@ void StrokeEngine::_homingProcedure() {
 
 void StrokeEngine::_stroking() {
     motionParameter currentMotion;
+    // Where the running stroke began, and what is owed after the force limit
+    // ended an extension: the stroke that follows must take the carriage
+    // back (force_limit::strokeAfterYield).
+    int32_t strokeStart = 0;
+    struct {
+        bool pending = false;   // a yield happened; the next stroke is owed
+        bool active = false;    // that stroke is the one running
+        unsigned int index = 0;
+        int32_t start = 0;      // where the extension that was cut began
+        int32_t stop = 0;       // where the carriage stopped
+    } afterYield;
 
     while (1) {  // infinite loop
         const auto owner = _ownerSnapshot();
@@ -808,6 +819,9 @@ void StrokeEngine::_stroking() {
 
         // Suspend task, if not in PATTERN state
         if (_state != PATTERN) {
+            // A yield belongs to the session it happened in.
+            afterYield.pending = false;
+            afterYield.active = false;
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue; // Resume always captures a fresh activation snapshot.
         }
@@ -816,9 +830,13 @@ void StrokeEngine::_stroking() {
         // communication threat on other core
         if (xSemaphoreTake(_patternMutex, 0) == pdTRUE) {
             if (_strokeYield != nullptr && _strokeYield() && _servo->isRunning()) {
-                // End this stroke here: a short brake that loses no steps.
-                // The stopped motor then takes the next stroke below, which
-                // moves the other way.
+                // The force ceiling was reached on an extending stroke.
+                // End it here with a short brake that loses no steps. The
+                // stopped motor then takes the pattern's next stroke below at
+                // the pattern's own speed: the stroke is shorter, the speed
+                // setting is untouched. That next stroke is the retraction;
+                // where a pattern's own next target is still ahead of the
+                // carriage, it goes back to where this extension began.
                 const TickType_t start = xTaskGetTickCount();
                 force_limit::endStroke(*_servo,
                     static_cast<uint32_t>(_maxStepAcceleration), owner.revision, owner.validator, [&] {
@@ -828,10 +846,19 @@ void StrokeEngine::_stroking() {
                     });
                 // A pending live update belonged to the stroke that just ended.
                 _applyUpdate = false;
+                afterYield.pending = true;
+                afterYield.active = false;
+                afterYield.start = strokeStart;
             }
             if (_applyUpdate == true) {
                 // Ask pattern for update on motion parameters
                 currentMotion = pattern->nextTarget(_index);
+                // A live update during the stroke that follows a yield must
+                // not turn it back into a push.
+                if (afterYield.active && afterYield.index == _index) {
+                    currentMotion.stroke = force_limit::strokeAfterYield(
+                        currentMotion.stroke, afterYield.stop, afterYield.start);
+                }
 
                 // Increase deceleration if required to avoid crash
                 if (_servo->getAcceleration() > currentMotion.acceleration) {
@@ -863,6 +890,16 @@ void StrokeEngine::_stroking() {
 #ifdef DEBUG_STROKE
                     Serial.println("Stroking Index: " + String(_index));
 #endif
+                    const int32_t here = _servo->getCurrentPosition();
+                    afterYield.active = afterYield.pending;
+                    if (afterYield.pending) {
+                        afterYield.pending = false;
+                        afterYield.index = _index;
+                        afterYield.stop = here;
+                        currentMotion.stroke = force_limit::strokeAfterYield(
+                            currentMotion.stroke, here, afterYield.start);
+                    }
+                    strokeStart = here;
                     // Apply new trapezoidal motion profile to _servo
                     _applyMotionProfile(&currentMotion, owner);
 

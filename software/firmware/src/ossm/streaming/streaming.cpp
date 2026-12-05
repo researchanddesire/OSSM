@@ -65,6 +65,7 @@ static void startStreamingTask(void *pvParameters) {
     setDrawnPatternReady(safetyRevision, true);
     PositionTime targetPositionTime{};
     bool haveTarget = false;
+    streaming_logic::ExtensionHold extensionHold;
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -80,6 +81,7 @@ static void startStreamingTask(void *pvParameters) {
             // Past the force ceiling: a drawn pattern is a timed pulse stream
             // with no stroke to end, so it brakes the way it does on Stop.
             if (forceLimit::takeYield()) brakeDrawnPattern("force_limit");
+            extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
@@ -88,9 +90,16 @@ static void startStreamingTask(void *pvParameters) {
             if (!refillNow) vTaskDelay(1);
             continue;
         }
-        // Past the force ceiling: stop the streamed move here. The next
-        // streamed point decides where the carriage goes afterwards.
-        if (forceLimit::takeYield()) forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
+        // Past the force ceiling: stop the streamed move here and take no
+        // deeper point until the stream asks for a retraction. The carriage
+        // then follows the stream again at the speed that is set.
+        if (forceLimit::takeYield()) {
+            forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
+            extensionHold.yielded();
+        } else if (extensionHold.held() && !forceLimit::active()) {
+            // The limit was switched off while the carriage waited.
+            extensionHold.clear();
+        }
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
@@ -141,6 +150,11 @@ static void startStreamingTask(void *pvParameters) {
         const int32_t requestedPosition = streaming_logic::scaleStreamPosition(
             targetPositionTime.position, maxStroke, depth);
         const int32_t currentPosition = stepper->getCurrentPosition();
+        // The point is consumed either way, so the stream's timing carries on.
+        if (!extensionHold.allows(currentPosition, requestedPosition, static_cast<int32_t>(1_mm))) {
+            vTaskDelay(1);
+            continue;
+        }
         auto move = streaming_logic::planMotion(
             currentPosition, requestedPosition, timeSeconds, speedLimit, accelLimit, 1_mm);
         if (move.distance > 0) {

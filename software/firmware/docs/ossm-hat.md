@@ -476,8 +476,7 @@ not force:
 
 A push shows up as mechanical power (push x speed) plus winding heat, which
 grows with the square of the push. So the ceiling bounds the push at any given
-speed, and it also bounds how fast a pattern may run: at a low setting the
-machine is both gentle and slow. The ceiling runs from
+speed. The ceiling runs from
 `Config::Hat::forceLimitMinimumAmps` (0.03 A) at 0 % to
 `forceLimitMaximumAmps` (2.8 A, the stalled reading) with the square of the
 setting, so the percentage is roughly the share of the motor's strongest
@@ -486,34 +485,50 @@ the percentage is not newtons.
 
 The firmware never writes a torque limit to the drive. `services/forceLimit`
 takes a reading every 5 ms (a timer callback; no task of its own) and enforces
-the ceiling in two ways
-(`lib/OSSMLogic/src/force_limit_logic.h`):
+the ceiling in one way (`lib/OSSMLogic/src/force_limit_logic.h`):
 
-- **Yield.** Three consecutive readings more than 15 % above the ceiling end
-  the stroke that is running (readings only just above it trim the speed by
-  5 % and let the stroke finish). The mode brakes within 40 ms without losing steps (a millimetre
-  or two at warm-up speeds; no harder than a pattern's own turn-around at high
-  speed) and carries on with its next stroke, which moves the other way.
-  Simple Penetration and Stroke Engine turn around; a streamed position stops
-  and waits for the next streamed point; a drawn or saved pattern brakes as it
-  does on Stop, with the reason `force_limit`. The reading lags the motor by
-  about a tenth of a second, so the next yield waits at least 0.4 s.
-- **Ease off.** Every yield lowers a scale applied to the requested speed in
-  every mode, so a pattern too fast for the ceiling slows until it fits under
-  it. The cut follows how far over the reading was (10 to 40 %). Two seconds
-  after the last yield the scale recovers at 10 % a second up to nine tenths
-  of the speed that passed the ceiling, creeps at 1 % a second to 97 % of it,
-  and crawls above that, so a pattern settles just under the ceiling. Raising
-  the setting recovers at the quick rate. A ceiling too low for the machine
-  to move at all brings it to a stop.
+- **Retract early.** Three consecutive readings above the ceiling while the
+  carriage is extending end that stroke. The mode brakes within 40 ms without
+  losing steps (a millimetre or two at warm-up speeds; no harder than a
+  pattern's own turn-around at high speed) and carries on with its next
+  stroke, the retraction. Simple Penetration and Stroke Engine turn around.
+  A streamed position stops where it is and takes no deeper point until the
+  stream asks for a retraction of at least 1 mm; it then follows the stream
+  again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
+  Without that hold a stream that keeps asking for depth would go back into
+  the load each time the limiter re-arms. A drawn or saved pattern still
+  brakes as it does on Stop, with the reason `force_limit` (a timed drawing
+  has no stroke to end early yet).
+- **Not during homing.** The limiter reads no direction, and so ends no
+  stroke, while a homing session owns the step counter.
+- **The speed is the user's.** Reaching the ceiling never lowers the speed:
+  the stroke is shorter, and the retraction and every later stroke run at the
+  speed that is set. The machine does not pause, stop or report an error. (Up
+  to 1.0.74 every yield also lowered a scale on the requested speed. The knob
+  is a potentiometer, so the user could not wind that back, and a low ceiling
+  ran a pattern down to a standstill.)
+- **Only on the way out.** A retracting stroke is never cut short: that would
+  send the carriage back in. The direction comes from the step counter
+  (`TravelDirection`). The first 30 ms of an extension are not judged (the
+  reading can still show the stroke before it), and an extension yields once.
+- **A fast pattern under a low ceiling has short strokes.** The reading
+  follows power, so a bare carriage at 850 mm/s reads 0.5 A, above every
+  ceiling below about 40 %. Each extension is then cut as soon as it gets
+  fast. Raising the ceiling or lowering the speed is the user's choice.
 
-If the readings stop while a ceiling is set, the speed scale is zero until
-they return: a ceiling that cannot be measured is treated as reached.
+If the readings stop while a ceiling is set, the speed is held at zero until
+they return: a ceiling that cannot be measured is treated as reached. That is
+the only case in which the limit changes the speed.
 
 Readings are 5 to 10 ms apart, the drive filters them, and braking takes
 distance, so the push passes the ceiling briefly before it drops. It is a ceiling the machine backs away
 from, not a mechanical limit, and it is not a substitute for the emergency
 stop. It does not apply during homing.
+
+In Stroke Engine the play screen draws the reading as a moving chart under the
+Speed label whenever a HAT answers: one column every 33 ms (about 2.6 s
+across), on the setting's own 0 to 100 scale (`percentOfAmps`), with the
+ceiling as a dotted line. The trace meets the line where a stroke is cut.
 
 **Warm Up Mode** is the menu entry (listed under Stroke Engine when a HAT
 answers). It is Stroke Engine with the ceiling starting at 30 % and the knob on
@@ -528,7 +543,7 @@ Over BLE:
 | `set:force:<0-100>` | Set the ceiling in any play mode; 100 switches it off. Send it after entering the mode. Unlike the other settings it does not take motion ownership or brake a running drawn pattern. |
 | `go:warmUp` | Enter Warm Up Mode from the menu. Ignored without a HAT. |
 | state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
-| RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `speedScale` and `yields`. |
+| RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `yields` (strokes ended early) and `speedScale` (1, or 0 while the readings are missing). |
 | RAD BLE `target.warmUp` | Same as `go:warmUp`; fails with `unavailable` without a HAT. |
 | RAD BLE status notification (`essential.live`) | With a HAT it also carries `forceLoad` and `forceLimit`, for a remote's force gauge. |
 

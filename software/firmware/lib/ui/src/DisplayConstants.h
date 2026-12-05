@@ -39,6 +39,12 @@ constexpr uint16_t BLE_SMALL = 0xe0b0;
 constexpr uint16_t EXCLAMATION = 0xe0b3;
 }  // namespace IconGlyph
 
+// The Stroke Engine play screen's load chart (OSSM HAT).
+constexpr int FORCE_CHART_X = 14;
+constexpr int FORCE_CHART_Y = 27;
+constexpr int FORCE_CHART_W = 84;
+constexpr int FORCE_CHART_H = 26;
+
 constexpr int HAT_ICON_X = ICON_AREA_X;
 constexpr int WIFI_ICON_X = 104;
 constexpr int BLE_ICON_X = 118;
