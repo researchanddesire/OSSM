@@ -143,7 +143,8 @@ static void drawPlayControlsTask(void *pvParameters) {
     }
 
     SettingPercents next = {0, 0, 0, 0, 0};
-    // What the knob and BLE ask for, before the force ceiling eases it off.
+    // What the knob and BLE ask for. Reaching the force ceiling never lowers
+    // it; only missing HAT readings (with a ceiling set) hold the speed at 0.
     float requestedSpeed = settings.speed;
     char forceHeader[24];
 
@@ -165,6 +166,12 @@ static void drawPlayControlsTask(void *pvParameters) {
     static String timeStr;
     uint32_t distanceCheckedAt = 0;
     bool distanceChanged = true;
+    // The load trace under the Speed label (Stroke Engine with an OSSM HAT).
+    static force_limit::Chart forceChart;
+    forceChart.reset();
+    forceLimit::takePeakPercent();
+    bool chartChanged = false;
+    bool chartShown = false;
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
@@ -192,7 +199,7 @@ static void drawPlayControlsTask(void *pvParameters) {
         }
 
         requestedSpeed = next.speed;
-        // After passing the force ceiling every mode runs slower for a while.
+        // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
 
         if (next.speed != settings.speed) settings.speed = next.speed;
@@ -279,7 +286,13 @@ static void drawPlayControlsTask(void *pvParameters) {
             }
         }
 
-        if (wanted == shown && !distanceChanged) {
+        // One chart column every 33 ms, each the highest reading since the
+        // last: the trace moves 30 times a second while the motor works.
+        const bool showChart = isStrokeEngine && forceLimit::available();
+        if (showChart) chartChanged |= forceChart.add(forceLimit::takePeakPercent(), now);
+        chartChanged |= showChart != chartShown;
+
+        if (wanted == shown && !distanceChanged && !chartChanged) {
             pacer.wait();
             continue;
         }
@@ -318,11 +331,17 @@ static void drawPlayControlsTask(void *pvParameters) {
                 data.distanceStr =
                     (!isStrokeEngine && !isStreaming) ? distStr.c_str() : nullptr;
                 data.timeStr = !isStreaming ? timeStr.c_str() : nullptr;
+                if (showChart) {
+                    data.forceTrace = forceChart.values();
+                    data.forceTraceCount = forceChart.count();
+                }
 
                 ui::drawPlayControls(display.getU8g2(), data);
                 flushDisplay();
                 shown = wanted;
                 distanceChanged = false;
+                chartChanged = false;
+                chartShown = showChart;
             }
             xSemaphoreGive(displayMutex);
         }

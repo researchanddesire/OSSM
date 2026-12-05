@@ -16,13 +16,24 @@ void begin();
 // answer starts the 5 ms readings (a timer callback, no task of its own).
 bool available();
 
-// Multiply the requested speed by this (1 when off or unavailable).
+// A HAT answered and the setting is not off: reaching the ceiling ends
+// extending strokes.
+bool active();
+
+// Multiply the requested speed by this: 1, or 0 while a ceiling is set and
+// the HAT's readings are missing. Reaching the ceiling never changes it; the
+// speed the user set is kept.
 float speedScale();
 
-// True once after the ceiling was passed: the mode that owns the motor ends
-// its running stroke (see endStroke) and carries on with the next one, or
-// brakes its drawn pattern.
+// True once after the ceiling was passed on an extending stroke that is
+// still extending: the mode that owns the motor ends that stroke (see
+// endStroke) and carries on with its retraction. A streamed position waits
+// where it stopped until the stream retracts; a drawn pattern brakes.
 bool takeYield();
+
+// The highest reading since the last call, on the setting's 0-100 scale, for
+// the play screen's chart. 0 without a HAT.
+int takePeakPercent();
 
 // Brake the move that is running within 40 ms (a millimetre or two at
 // warm-up speeds). Blocks until stopped, at most 400 ms. Call from the task
@@ -37,9 +48,8 @@ struct Status {
     int percent = 100;
     float ceilingAmps = 0;   // 0 when off
     float amps = 0;          // last reading
-    float speedScale = 1;
-    uint32_t yields = 0;
-    uint32_t trims = 0;      // speed trims that let the stroke finish
+    float speedScale = 1;    // 0 while the readings are missing, else 1
+    uint32_t yields = 0;     // strokes ended early at the ceiling
     bool stale = false;
 };
 Status status();

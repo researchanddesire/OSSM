@@ -373,6 +373,14 @@ namespace ui {
                                   RIGHT_ALIGNED);
         }
 
+        if (data.isStrokeEngine && data.forceTrace) {
+            // Between the Speed label and the bars, above the timer.
+            drawShape::forceChart(u8g2, FORCE_CHART_X, FORCE_CHART_Y,
+                                  FORCE_CHART_W, FORCE_CHART_H,
+                                  data.forceTrace, data.forceTraceCount,
+                                  data.force);
+        }
+
         short lh3 = 56;
         short lh4 = 64;
 
