@@ -496,9 +496,8 @@ the ceiling in one way (`lib/OSSMLogic/src/force_limit_logic.h`):
   stream asks for a retraction of at least 1 mm; it then follows the stream
   again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
   Without that hold a stream that keeps asking for depth would go back into
-  the load each time the limiter re-arms. A drawn or saved pattern still
-  brakes as it does on Stop, with the reason `force_limit` (a timed drawing
-  has no stroke to end early yet).
+  the load each time the limiter re-arms. A drawn or saved pattern goes
+  back to the drawing's next rest point and rejoins it there (below).
 - **Not during homing.** The limiter reads no direction, and so ends no
   stroke, while a homing session owns the step counter.
 - **The speed is the user's.** Reaching the ceiling never lowers the speed:
@@ -559,3 +558,58 @@ at 2 A a second (`force_gauge::Meter`): a stroke's peak is shorter than the
 time between two notifications. A read of `motion.forceLimit` reports the
 same number as `load`. The RADR draws it as a bar with a tick at the limit.
 It is the supply current described above, not newtons.
+
+### Drawn and saved patterns
+
+A drawn or saved pattern is a timed path with no stroke to end, so retracting
+early is a re-plan inside the drawing (`lib/OSSMLogic/src/drawn_force_retreat.h`,
+`streaming::yieldDrawnPattern`). The drawing's own clock never stops; only the
+carriage leaves its path for a while:
+
+1. **The push ends.** The rows already in the pulse queue (at most 16 ms) run
+   out and everything after them is planned again. The carriage brakes with a
+   constant deceleration in 40 ms, longer only if the drawing's acceleration
+   budget (half the machine's) needs it, rounded up to whole rows (2 ms, or
+   20 ms on a serial drive). That is the same brake as the other modes.
+2. **It goes back.** From where it stopped, the carriage moves back to the
+   drawing's next rest point: the first knot ahead where the drawing has zero
+   slope (a low point, a turn or a hold) that is at least 1 mm shallower than
+   the stop. If no such point comes before the drawing's shallowest point,
+   that point is used. The way back (`s(u) = 3u^2 - 2u^3`) leaves and arrives
+   at rest and runs on the drawing's own phase, so it reaches the rest point
+   exactly when the drawing does. There is no pause: the carriage turns round
+   at the end of the brake and moves back for the whole time the drawing
+   would have spent going deeper and coming back.
+3. **It rejoins.** From the rest point on, the carriage follows the drawing
+   again. Every row after that is the row the drawing would have played at
+   that moment: the drawing keeps its timing, its later parts are not
+   skipped and the speed setting is untouched.
+
+Safety of the re-plan:
+
+- The way back never goes deeper than the stop, and is never steeper, more
+  curved or jerkier per unit of drawing phase than the drawing at its
+  steepest (`minimumReturnPhase`). The pace that keeps the drawing within the
+  machine's speed, acceleration and jerk therefore keeps the way back within
+  them, at any Speed and through live Speed edits. A rest point that is too
+  close for that is taken one or more cycles later.
+- If the drawing itself stops extending sooner and shallower than the brake
+  would stop (the push is already turning, or a hold is just ahead), nothing
+  is re-planned: braking would only take the carriage deeper than the drawing
+  goes. A yield while the drawing is not extending at the planning horizon is
+  ignored the same way.
+- Speed zero, Stop and authored holds stop the drawing's phase and with it
+  the way back; it continues when the drawing does. Stop still ends playback.
+- Effects (vibration) fade out while the carriage is away and fade back in
+  after it rejoins. If the limit is reached while only an effect moves the
+  carriage (the drawing rests in a hold, or its clock is paused), the push is
+  the effect's: the carriage goes back from where it is, without a brake.
+- The limiter yields once per extension, and the way back is never an
+  extension, so one push is re-planned at most once. The next push that
+  reaches the limit is cut the same way.
+- The one exception is the positioning move to the drawing's first point
+  before play (its shallowest point). Reaching the limit there means the whole
+  drawing lies in the load, so that move brakes and playback ends with the
+  reason `force_limit`, as before.
+
+USB `patternwork` (after Stop) reports how many pushes were re-planned.

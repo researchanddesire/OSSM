@@ -78,9 +78,10 @@ static void startStreamingTask(void *pvParameters) {
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
         bool refillNow;
         if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
-            // Past the force ceiling: a drawn pattern is a timed pulse stream
-            // with no stroke to end, so it brakes the way it does on Stop.
-            if (forceLimit::takeYield()) brakeDrawnPattern("force_limit");
+            // Past the force ceiling while extending: the drawing ends that
+            // push, goes back to its next rest point and rejoins there, on
+            // its own clock (drawn_force_retreat.h). Play carries on.
+            if (forceLimit::takeYield()) yieldDrawnPattern();
             extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};

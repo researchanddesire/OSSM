@@ -4,6 +4,7 @@
 #pragma GCC optimize("O2")
 #endif
 #include "drawn_waveform.h"
+#include "drawn_force_retreat.h"
 #include "drawn_modifier_motion.h"
 #include "drawn_phase_rate.h"
 #include "drawn_pattern.h"
@@ -114,6 +115,10 @@ int32_t lower = 0, upper = 0, entry = 0;
 int32_t approachFrom = 0;
 double approachProgress = 2;
 drawn_pattern::PhaseLimits approachLimits{};
+// The accepted cursor's retreat: set while the Force Limit has taken the
+// carriage off the drawing (drawn_force_retreat.h).
+drawn_pattern::Retreat retreat;
+double lastStepsPerMm = 0;
 float windowRail = 0;
 using frame_plan::Marking;
 using frame_plan::RawFramePlanner;
@@ -413,6 +418,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             approachFrom = caps.position;
             approachProgress = approachFrom == entry ? 2 : 0;
             motionPhase = {};
+            retreat = {};
         }
         auto boundaryVibration = vibration;
         if (retainEdit) {
@@ -463,6 +469,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         reconfigureAfterFade = fading;
         lastSpeed = caps.speed;
         lastAcceleration = caps.acceleration;
+        lastStepsPerMm = caps.stepsPerMm;
         stationaryFrames = 0;
     }
     if (caps.strength != lastStrength) {
@@ -508,7 +515,8 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         return in;
     };
     const auto cursor = [&]() {
-        return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid, approachProgress};
+        return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid, approachProgress,
+                                  retreat};
     };
     if (rawPlanner && !rawPlanner->configured()) rawPlanner->configure(inputs(), cursor());
 
@@ -676,6 +684,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
                 motionPhase = accepted.phase;
                 vibration = accepted.vibration;
                 approachProgress = accepted.approach;
+                retreat = accepted.retreat;
             }
             if (finalRow) {
                 const bool settled = zero && accepted.phase.clock.secondsToGoal() == 0 &&
@@ -839,6 +848,8 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
     approachProgress = 2;
     approachFrom = 0;
     approachLimits = {};
+    retreat = {};
+    lastStepsPerMm = 0;
     vibration = {};
     vibrationBudget = {};
     reserveVibration = reconfigureAfterFade = false;
@@ -945,6 +956,42 @@ void brakeDrawnPattern(const char *reason) {
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
     brakeLocked(reason, pattern_motor::now());
+}
+DrawnYield yieldDrawnPattern() {
+    ControlRequest request;
+    std::lock_guard<std::mutex> guard(lock);
+    const auto now = pattern_motor::now();
+    // Nothing is extending while the loop waits, parks or drains, or while
+    // the carriage is already away from the drawing.
+    if (stage != Stage::Playing || !committedTargetValid || retreat.active()) return DrawnYield::Ignored;
+    if (approachProgress < 1) {
+        // The move to the drawing's first point (its shallowest point) met
+        // the limit: there is no shallower part of the drawing to go back
+        // to, so playback ends as it did before.
+        brakeLocked("force_limit", now);
+        return DrawnYield::Ended;
+    }
+    // Plan from the last accepted row: the rows already in the pulse queue
+    // (at most 16 ms) still run, everything after them is planned again.
+    const double rowSeconds = (serial ? 20 : drawn_pattern::pulseFrameMs) * .001;
+    const double rate = motionPhase.clock.rate();
+    // An effect still moving the carriage over a resting drawing (a hold)
+    // is the push when the drawing itself is not extending.
+    const bool effectMoving = activeMarkers && !vibration.gain.atZero();
+    const auto plan = drawn_pattern::planRetreat(curve, motionPhase.phase, rate, std::max(rate, goalRate),
+                                                 clockAcceleration, lower, upper, lastAcceleration, rowSeconds,
+                                                 lastStepsPerMm, effectMoving);
+    using Outcome = drawn_pattern::RetreatPlan::Outcome;
+    if (plan.outcome == Outcome::NotExtending || plan.outcome == Outcome::DrawingTurnsFirst)
+        return DrawnYield::Ignored;
+    if (plan.outcome != Outcome::Planned) {
+        brakeLocked("force_limit", now);
+        return DrawnYield::Ended;
+    }
+    retreat = plan.retreat;
+    ++work.forceRetreats;
+    invalidateFrames();
+    return DrawnYield::Retreating;
 }
 bool cancelRemoteDrawnPattern() {
     ControlRequest request;

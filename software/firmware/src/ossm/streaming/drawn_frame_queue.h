@@ -8,6 +8,7 @@
 #include <new>
 #include <type_traits>
 
+#include "drawn_force_retreat.h"
 #include "drawn_modifier_motion.h"
 #include "drawn_prepared_pulses.h"
 
@@ -57,6 +58,10 @@ struct Cursor {
     // [0, 1). Any value >= 1 means the drawing itself is playing; while
     // approaching, phase.clock is the approach's progress clock.
     double approach = 2;
+    // Set while the Force Limit has taken the carriage off the drawing: it
+    // brakes, returns and rejoins (drawn_force_retreat.h). The drawing's
+    // phase keeps running meanwhile.
+    drawn_pattern::Retreat retreat;
 };
 
 struct Frame : Cursor {
@@ -239,13 +244,17 @@ public:
 private:
     static_assert(std::is_trivially_copyable<Cursor>::value, "cursor must be a value-only snapshot");
     static_assert(sizeof(drawn_pattern::MarkedPhase) % sizeof(uint32_t) == 0 &&
-                  sizeof(drawn_pattern::VibrationClock) % sizeof(uint32_t) == 0, "encode complete clock words");
+                  sizeof(drawn_pattern::VibrationClock) % sizeof(uint32_t) == 0 &&
+                  sizeof(drawn_pattern::Retreat) % sizeof(uint32_t) == 0, "encode complete clock words");
     static_assert(alignof(drawn_pattern::MarkedPhase) >= alignof(uint32_t) &&
-                  alignof(drawn_pattern::VibrationClock) >= alignof(uint32_t), "word-aligned clock storage");
+                  alignof(drawn_pattern::VibrationClock) >= alignof(uint32_t) &&
+                  alignof(drawn_pattern::Retreat) >= alignof(uint32_t), "word-aligned clock storage");
+    static_assert(std::is_trivially_copyable<drawn_pattern::Retreat>::value, "retreat is a value-only snapshot");
     static constexpr unsigned phaseWords = sizeof(drawn_pattern::MarkedPhase) / sizeof(uint32_t);
     static constexpr unsigned vibrationWords = sizeof(drawn_pattern::VibrationClock) / sizeof(uint32_t);
     static constexpr unsigned approachWords = sizeof(double) / sizeof(uint32_t);
-    static constexpr unsigned cursorWords = phaseWords + vibrationWords + approachWords;
+    static constexpr unsigned retreatWords = sizeof(drawn_pattern::Retreat) / sizeof(uint32_t);
+    static constexpr unsigned cursorWords = phaseWords + vibrationWords + approachWords + retreatWords;
     static constexpr unsigned maskWords = (cursorWords + 31) / 32;
     static constexpr unsigned headerWords = 4 + maskWords;
     static constexpr unsigned maxRecordWords = headerWords + cursorWords;
@@ -285,12 +294,15 @@ private:
     // padding in its Cursor base, so never patch the base representation.
     template<class Byte, class State>
     static Byte *clockWord(State &cursor, unsigned index) {
+        constexpr unsigned retreatStart = phaseWords + vibrationWords + approachWords;
         Byte *word = index < phaseWords
                          ? reinterpret_cast<Byte *>(&cursor.phase) + index * sizeof(uint32_t)
                      : index < phaseWords + vibrationWords
                          ? reinterpret_cast<Byte *>(&cursor.vibration) + (index - phaseWords) * sizeof(uint32_t)
-                         : reinterpret_cast<Byte *>(&cursor.approach) +
-                               (index - phaseWords - vibrationWords) * sizeof(uint32_t);
+                     : index < retreatStart
+                         ? reinterpret_cast<Byte *>(&cursor.approach) +
+                               (index - phaseWords - vibrationWords) * sizeof(uint32_t)
+                         : reinterpret_cast<Byte *>(&cursor.retreat) + (index - retreatStart) * sizeof(uint32_t);
         // The members and each four-byte offset are aligned. Tell Xtensa's
         // optimizer so memcpy emits one word load/store without type punning.
         return static_cast<Byte *>(__builtin_assume_aligned(word, alignof(uint32_t)));

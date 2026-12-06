@@ -160,10 +160,11 @@ void announcePatternFeel(uint32_t sequence) {
         Serial.println("RAD_PATTERN_WORK unavailable");
         return;
     }
-    Serial.printf("RAD_PATTERN_WORK %lu %lu %lu %lu %lu\n",
+    Serial.printf("RAD_PATTERN_WORK %lu %lu %lu %lu %lu %lu\n",
                   static_cast<unsigned long>(work.frames), static_cast<unsigned long>(work.retries),
                   static_cast<unsigned long>(work.maxPlanUs), static_cast<unsigned long>(work.maxSubmitUs),
-                  static_cast<unsigned long>(work.maxRenewLockUs));
+                  static_cast<unsigned long>(work.maxRenewLockUs),
+                  static_cast<unsigned long>(work.forceRetreats));
 }
 
 [[gnu::noinline]] void announcePatternBuffer() {

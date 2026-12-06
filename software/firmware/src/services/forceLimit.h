@@ -28,7 +28,8 @@ float speedScale();
 // True once after the ceiling was passed on an extending stroke that is
 // still extending: the mode that owns the motor ends that stroke (see
 // endStroke) and carries on with its retraction. A streamed position waits
-// where it stopped until the stream retracts; a drawn pattern brakes.
+// where it stopped until the stream retracts; a drawn pattern goes back to
+// its next rest point and rejoins the drawing there.
 bool takeYield();
 
 // The highest reading since the last call, on the setting's 0-100 scale, for

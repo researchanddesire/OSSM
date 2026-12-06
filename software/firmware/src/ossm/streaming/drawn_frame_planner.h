@@ -109,7 +109,11 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     const auto &vibration = begin.vibration;
     const bool withinEnvelope = phase.clock.secondsToGoal() == 0 &&
                                 phase.clock.rate() <= in.limits.rate + 1e-12;
-    const double amplitude = in.vibrationEnabled && phase.clock.rate() <= in.budget.cruiseRate + 1e-12 &&
+    // While the Force Limit has the carriage off the drawing, effects fade
+    // out; they fade back in from the row after it rejoins.
+    const bool retreating = begin.retreat.active();
+    const double amplitude = !retreating && in.vibrationEnabled &&
+                             phase.clock.rate() <= in.budget.cruiseRate + 1e-12 &&
                              (withinEnvelope || !vibration.gain.atZero())
                                  ? in.strength : 0;
     drawn_pattern::FrameBrake brake;
@@ -137,6 +141,60 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     // reach the ring.
     static_cast<Cursor &>(frame) = begin;
     advance(frame.phase, frame.vibration, in.dt);
+    if (retreating) {
+        const double span = static_cast<double>(in.upper) - in.lower;
+        const double maxSlope = curve.maximumSlope(span), maxCurvature = curve.maximumCurvature(span),
+                     maxThird = curve.maximumThird(span);
+        const auto need = [&](double distance) {
+            return drawn_pattern::minimumReturnPhase(distance, maxSlope, maxCurvature, maxThird);
+        };
+        frame.retreat.advance(in.dt, drawn_pattern::phaseTravel(phase.phase, frame.phase.phase), need);
+        if (frame.retreat.active()) {
+            // The carriage's own path, with any fading effect on top. The
+            // effect's convex blend keeps it inside the window at the
+            // carriage's own depth.
+            const auto awayTarget = [&](const auto &p, const auto &v, const drawn_pattern::Retreat &r) {
+                const double depth = static_cast<double>(in.upper) - r.base();
+                double extension = depth;
+                if (markers && !v.gain.atZero() && span > 0)
+                    extension += v.offset(depth / span, p.phase, index, in.budget, &lookup);
+                const auto t = in.upper - static_cast<int32_t>(std::lround(extension));
+                return std::min(in.upper, std::max(in.lower, t));
+            };
+            frame.target = awayTarget(frame.phase, frame.vibration, frame.retreat);
+            frame.targetKnown = true;
+            frame.from = begin.targetKnown ? begin.target : awayTarget(phase, vibration, begin.retreat);
+            frame.crossing = 32768;
+            if (!in.serial && frame.from != frame.target) {
+                const auto beforeEdge = [&](unsigned grid) {
+                    auto p = phase;
+                    auto v = vibration;
+                    auto r = begin.retreat;
+                    const double seconds = in.dt * (double(grid) / drawn_pattern::crossingGrid);
+                    advance(p, v, seconds);
+                    r.advance(seconds, drawn_pattern::phaseTravel(phase.phase, p.phase), need);
+                    return awayTarget(p, v, r) == frame.from;
+                };
+                const double opening = static_cast<double>(in.upper) - begin.retreat.base();
+                const double end = static_cast<double>(in.upper) - frame.retreat.base();
+                const double threshold = double(in.upper) - frame.from + (frame.target < frame.from ? .5 : -.5);
+                const double estimate = (threshold - opening) / (end - opening);
+                const unsigned guess = std::isfinite(estimate) && estimate > 0
+                    ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
+                    : 0;
+                frame.crossing = drawn_pattern::encodeStepCrossing(
+                    drawn_pattern::gallopingStepCrossing(guess, beforeEdge));
+            }
+            // The next drawing row recomputes its edge estimate.
+            if (carry) carry->phase = -1;
+            frame.valid = true;
+            frame.offered = false;
+            frame.planUs = patternServiceMicros() - start;
+            return;
+        }
+        // Rejoined: the drawing is at the rest point, so this row's end is
+        // the drawing's own.
+    }
     // A marked row keeps its unrounded end for the edge estimate. Without a
     // carrier it is exactly the plain target's span * position.
     const double end = markers ? extension(frame.phase, frame.vibration) : 0;

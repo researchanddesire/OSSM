@@ -48,6 +48,13 @@ void requestDrawnPatternStop();
 // Brakes moving playback like a Stop, then ends with `reason` (a legacy
 // setting edit or a control handover). A stationary loop ends at once.
 void brakeDrawnPattern(const char *reason);
+// The Force Limit was reached while the carriage extends. A playing drawing
+// ends that push: the carriage brakes, goes back to the drawing's next rest
+// point and rejoins it there, while the drawing keeps its own time
+// (drawn_force_retreat.h). Only a limit reached on the way to the drawing's
+// first point still brakes and ends playback, with the reason `force_limit`.
+enum class DrawnYield { Ignored, Retreating, Ended };
+DrawnYield yieldDrawnPattern();
 // Controller loss: resets the BLE Speed to 0 and brakes a remote loop like a
 // Stop, ending with "remote_release". True while that loop is still braking;
 // the caller returns to the menu only after it ends.
@@ -91,6 +98,8 @@ struct PatternWork {
     uint64_t movingPlanTotalUs = 0;
     uint32_t maxMovingPlanUs = 0, immediateTurns = 0, lowWaterYields = 0;
     uint32_t prepared = 0, discarded = 0, emptyTurns = 0, maxPrepared = 0, plannerStackFree = 0;
+    // Pushes ended early by the Force Limit (each a brake, return, rejoin).
+    uint32_t forceRetreats = 0;
     uint32_t pauseComputed = 0, pauseAdopted = 0, pauseChanges = 0, pauseMaxUs = 0;
     uint16_t lastQueuedUs = 0, minRunningUs = UINT16_MAX, maxQueuedUs = 0;
 };

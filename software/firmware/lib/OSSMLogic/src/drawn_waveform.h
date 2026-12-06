@@ -232,6 +232,29 @@ public:
         return {upperFraction(0), upperFraction(1), upperFraction(2)};
     }
 
+    // Knots (the submitted samples) in playback order, for the Force Limit's
+    // rejoin (drawn_force_retreat.h). Visits at most `knots` knots strictly
+    // after `phase`: visit(distance, height, stationary) gets the phase
+    // still to go (it grows past 1 for later cycles), the normalized depth
+    // there, and a callable that says whether the curve has zero slope at
+    // that knot. Cells between knots are monotone, so the drawing turns or
+    // rests only at stationary knots. Stops when visit returns true.
+    template <class Visit>
+    bool visitKnots(double phase, size_t knots, Visit visit) const {
+        if (!count_) return false;
+        const double at = phase - std::floor(phase);
+        const size_t first = std::min(count_ - 1, static_cast<size_t>(at * count_)) + 1;
+        for (size_t w = first; w < first + knots; ++w) {
+            const size_t i = (start_ + w) % count_;
+            if (visit(double(w) / count_ - at, sample(i) / scale(), [&] { return knot(i).m == 0; }))
+                return true;
+        }
+        return false;
+    }
+    size_t knotCount() const { return count_; }
+    // The drawing's shallowest point; playback phase 0 starts there.
+    double minimumHeight() const { return count_ ? sample(start_) / scale() : 0; }
+
     double maximumSlope(double span) const { return slope_ * count_ / scale() * span; }
     double maximumCurvature(double span) const { return curvature_ * count_ * count_ / scale() * span; }
     double maximumThird(double span) const { return third_ * count_ * count_ * count_ / scale() * span; }

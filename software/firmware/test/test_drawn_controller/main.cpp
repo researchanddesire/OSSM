@@ -2614,9 +2614,308 @@ void test_approach_pauses_resumes_brakes_and_stays_guarded() {
     TEST_ASSERT_EQUAL_STRING("playing", drawnPatternStatus().stage);
 }
 
+// Force Limit inside a drawing (rad-app#2970). One run of the `samples`
+// drawing on one backend, optionally with a yield once `yieldAtRow` rows
+// were accepted. Every run starts from the same state, so a run without a
+// yield is the reference the same drawing would have played.
+namespace {
+double forceRunSpeed = 16000;  // effects need headroom below full speed
+struct ForceRun {
+    std::vector<int32_t> rows;
+    DrawnYield result = DrawnYield::Ignored;
+    uint32_t retreats = 0;
+    int stops = 0;
+    bool active = false;
+};
+template <class During>
+ForceRun forceRun(bool serial, size_t yieldAtRow, uint32_t ms, During during,
+                  const char *hex = samples, size_t length = 32, uint32_t periodMs = 2000,
+                  drawn_pattern::SampleFormat format = drawn_pattern::SampleFormat::Q8,
+                  const drawn_pattern::Modifiers &effects = drawn_pattern::noModifiers()) {
+    setUp();
+    motor.serial = serial;
+    timedPulses = !serial;
+    motor.speed = forceRunSpeed;
+    motor.acceleration = 500000;
+    if (&effects != &drawn_pattern::noModifiers()) io::setSensation(100);
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted),
+                          int(startDrawnPattern(hex, length, periodMs, revision, true, format, effects)));
+    ForceRun out;
+    bool yielded = false;
+    for (uint32_t t = 0; t < ms; ++t) {
+        tick();
+        if (!yielded && frames.size() >= yieldAtRow) {
+            yielded = true;
+            out.result = yieldDrawnPattern();
+        }
+        during(t);
+    }
+    out.rows = frames;
+    out.stops = stops;
+    out.active = drawnPatternActive();
+    cancelDrawnPattern();
+    PatternWork work;
+    if (stoppedPatternWork(work)) out.retreats = work.forceRetreats;
+    motor.serial = false;
+    return out;
+}
+ForceRun forceRun(bool serial, size_t yieldAtRow, uint32_t ms) {
+    return forceRun(serial, yieldAtRow, ms, [](uint32_t) {});
+}
+// The first row of the reference's first push that is deeper than `depth`
+// while still extending (deeper is fewer counts).
+size_t pushPast(const std::vector<int32_t> &rows, int32_t depth) {
+    for (size_t i = 1; i < rows.size(); ++i)
+        if (rows[i] < depth && rows[i] < rows[i - 1]) return i;
+    TEST_FAIL_MESSAGE("the reference never passed the depth");
+    return 0;
+}
+int32_t largestStep(const std::vector<int32_t> &rows) {
+    int32_t largest = 0;
+    for (size_t i = 1; i < rows.size(); ++i) largest = std::max(largest, std::abs(rows[i] - rows[i - 1]));
+    return largest;
+}
+}  // namespace
+
+// Reaching the limit mid-push ends that push: the carriage brakes within
+// 40 ms, goes back without ever going deeper than where it stopped, and
+// rejoins the drawing at a rest point, after which every row is exactly the
+// row the drawing would have played at that time. No stop, no pause.
+void test_force_limit_ends_the_push_and_rejoins_the_drawing_on_its_own_time() {
+    for (bool serial : {false, true}) {
+        const uint32_t ms = 7000;
+        const auto reference = forceRun(serial, SIZE_MAX, ms);
+        TEST_ASSERT_TRUE(reference.active);
+        const size_t rowMs = serial ? 20 : drawn_pattern::pulseFrameMs;
+        const size_t at = pushPast(reference.rows, -1400);
+        TEST_ASSERT_TRUE(reference.rows[at] > -1500);  // mid-push, well short of the deep end
+        const auto cut = forceRun(serial, at, ms);
+        TEST_ASSERT_EQUAL_INT(int(DrawnYield::Retreating), int(cut.result));
+        TEST_ASSERT_TRUE(cut.active);
+        TEST_ASSERT_EQUAL_INT(0, cut.stops);
+        TEST_ASSERT_EQUAL_UINT32(1, cut.retreats);
+        TEST_ASSERT_EQUAL_UINT(reference.rows.size(), cut.rows.size());  // the clock never paused
+        for (size_t i = 0; i < at; ++i) TEST_ASSERT_EQUAL_INT32(reference.rows[i], cut.rows[i]);
+        // Rejoined: from some row on, every row is the reference's.
+        size_t rejoin = cut.rows.size();
+        while (rejoin > at && cut.rows[rejoin - 1] == reference.rows[rejoin - 1]) --rejoin;
+        TEST_ASSERT_TRUE(rejoin > at + 40 / rowMs);
+        TEST_ASSERT_TRUE(rejoin + 1000 / rowMs < cut.rows.size());
+        // The brake: deeper for at most 40 ms, then never deeper again.
+        const size_t brakeRows = 40 / rowMs;
+        const auto stopRow = std::min_element(cut.rows.begin() + at - 1, cut.rows.begin() + rejoin) - cut.rows.begin();
+        TEST_ASSERT_TRUE(size_t(stopRow) <= at + brakeRows);
+        const int32_t stop = cut.rows[stopRow];
+        // The reference went on deeper: the push really was shortened.
+        const int32_t deepest = *std::min_element(reference.rows.begin() + at, reference.rows.begin() + rejoin);
+        TEST_ASSERT_TRUE(stop - deepest > 100);
+        for (size_t i = stopRow + 1; i < size_t(rejoin); ++i) {
+            TEST_ASSERT_TRUE(cut.rows[i] >= cut.rows[i - 1]);  // only back, or resting
+            TEST_ASSERT_TRUE(cut.rows[i] >= stop);
+        }
+        // Back at a rest point shallower than the stop, where the drawing is.
+        TEST_ASSERT_TRUE(cut.rows[rejoin - 1] >= stop + 20);
+        TEST_ASSERT_TRUE(std::abs(cut.rows[rejoin] - cut.rows[rejoin - 1]) <= 1);
+        // Never faster than the drawing itself.
+        TEST_ASSERT_TRUE(largestStep(cut.rows) <= largestStep(reference.rows));
+        for (const auto row : cut.rows) TEST_ASSERT_TRUE(row >= -2000 && row <= -1000);
+    }
+}
+
+// Every later push that reaches the limit is cut the same way, and play
+// carries on through all of them.
+void test_force_limit_cuts_every_push_and_play_carries_on() {
+    const uint32_t ms = 12000;
+    const auto reference = forceRun(false, SIZE_MAX, ms);
+    std::vector<int32_t> rows;
+    unsigned retreats = 0;
+    const auto result = forceRun(false, SIZE_MAX, ms, [&](uint32_t) {
+        // A load at -1500: every row deeper than it trips the limit.
+        if (!frames.empty() && frames.back() < -1500 && frames.size() > 1 &&
+            frames.back() < frames[frames.size() - 2] &&
+            yieldDrawnPattern() == DrawnYield::Retreating) ++retreats;
+    });
+    TEST_ASSERT_TRUE(result.active);
+    TEST_ASSERT_EQUAL_INT(0, result.stops);
+    TEST_ASSERT_TRUE(retreats >= 4);
+    TEST_ASSERT_EQUAL_UINT32(retreats, result.retreats);
+    // Each push stops within a brake of the load; the reference goes to -2000.
+    TEST_ASSERT_TRUE(*std::min_element(reference.rows.begin(), reference.rows.end()) < -1950);
+    TEST_ASSERT_TRUE(*std::min_element(result.rows.begin(), result.rows.end()) > -1700);
+    TEST_ASSERT_TRUE(largestStep(result.rows) <= largestStep(reference.rows));
+}
+
+// A drawing already on its way back, or not yet moving, has no push to end;
+// the move to its first point still ends playback as before.
+void test_force_limit_leaves_a_retraction_alone_and_ends_the_approach() {
+    const uint32_t ms = 4000;
+    const auto reference = forceRun(false, SIZE_MAX, ms);
+    // Find a row where the drawing is retracting (counts rising).
+    size_t back = 0;
+    for (size_t i = 400; i < reference.rows.size(); ++i)
+        if (reference.rows[i] - reference.rows[i - 1] >= 2) { back = i; break; }
+    TEST_ASSERT_TRUE(back > 0);
+    const auto retracting = forceRun(false, back, ms);
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Ignored), int(retracting.result));
+    TEST_ASSERT_TRUE(retracting.rows == reference.rows);
+    TEST_ASSERT_EQUAL_UINT32(0, retracting.retreats);
+
+    // Waiting at zero Speed: nothing to end.
+    setUp();
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+    tick(10);
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Ignored), int(yieldDrawnPattern()));
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    cancelDrawnPattern();
+
+    // On the approach to the drawing's first point (its shallowest).
+    setUp();
+    restAtEntry = false;
+    timedPulses = true;
+    motor.position = -100;
+    motor.speed = 16000;
+    motor.acceleration = 500000;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+    for (unsigned i = 0; i < 20000 && (frames.empty() || frames.back() > -400); ++i) tick();
+    TEST_ASSERT_EQUAL_STRING("positioning", stageName());
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Ended), int(yieldDrawnPattern()));
+    for (unsigned i = 0; i < 20000 && drawnPatternActive(); ++i) tick();
+    TEST_ASSERT_EQUAL_STRING("force_limit", drawnPatternStatus().lastStop.reason);
+}
+
+// Speed zero while the carriage is on its way back pauses the return with
+// the drawing's clock; Speed again resumes it and it still rejoins. A Stop
+// during the return ends playback as usual. A single-stroke drawing, so the
+// way back runs to the start of the next cycle.
+void test_force_limit_return_pauses_resumes_and_stops_with_the_drawing() {
+    const char smooth[] = "000a254f7fb0daf5fff5dab07f4f250a";
+    const uint32_t ms = 9000;
+    const auto run = [&](size_t at, auto during) {
+        return forceRun(false, at, ms, during, smooth, sizeof(smooth) - 1, 2000);
+    };
+    const auto reference = run(SIZE_MAX, [](uint32_t) {});
+    const size_t at = pushPast(reference.rows, -1300);
+    int32_t held = 0;
+    bool rejoined = false, movedWhilePaused = false, heldAway = false;
+    uint32_t away = UINT32_MAX, parked = UINT32_MAX;
+    const auto paused = run(at, [&](uint32_t t) {
+        if (away == UINT32_MAX && retreat.active()) away = t;
+        if (away == UINT32_MAX) return;
+        if (t == away + 60) motor.speed = 0;  // just after the brake
+        if (parked == UINT32_MAX && std::string("paused") == drawnPatternStatus().stage) {
+            parked = t;
+            held = frames.back();
+            heldAway = retreat.active();
+        }
+        if (parked == UINT32_MAX) return;
+        if (t < parked + 500 && frames.back() != held) movedWhilePaused = true;
+        if (t == parked + 500) motor.speed = 16000;
+        if (t > parked + 500 && !retreat.active()) rejoined = true;
+    });
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Retreating), int(paused.result));
+    TEST_ASSERT_TRUE(parked != UINT32_MAX);
+    TEST_ASSERT_TRUE(heldAway);  // parked part way back
+    TEST_ASSERT_TRUE(paused.active);
+    TEST_ASSERT_EQUAL_INT(0, paused.stops);
+    TEST_ASSERT_FALSE(movedWhilePaused);
+    TEST_ASSERT_TRUE(rejoined);
+    TEST_ASSERT_TRUE(held > -2000 && held < -1000);
+    TEST_ASSERT_TRUE(largestStep(paused.rows) <= largestStep(reference.rows));
+
+    bool stopped = false;
+    away = UINT32_MAX;
+    const auto ended = run(at, [&](uint32_t t) {
+        if (away == UINT32_MAX && retreat.active()) away = t;
+        if (away == UINT32_MAX) return;
+        if (t == away + 60) requestDrawnPatternStop();
+        if (t > away + 60 && !drawnPatternActive()) stopped = true;
+    });
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Retreating), int(ended.result));
+    TEST_ASSERT_TRUE(stopped);
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_TRUE(largestStep(ended.rows) <= largestStep(reference.rows));
+}
+
+// A saved drawing with an effect: the effect fades out while the carriage
+// is away and back in after the rejoin, every row stays inside the window,
+// and once the effect is back at full strength every row is the drawing's.
+void test_force_limit_in_a_drawing_with_an_effect_fades_it_and_rejoins() {
+    using namespace drawn_pattern;
+    const char sine[] = "000009be257d4f047fffb0fbda82f641fffff641da82b0fb80004f04257d09be";
+    Modifiers effect;
+    effect.entries[effect.count++] = {0, 1000, 0};
+    const auto run = [&](size_t at) {
+        return forceRun(false, at, 9000, [](uint32_t) {}, sine, sizeof(sine) - 1, 3000, SampleFormat::Q16, effect);
+    };
+    forceRunSpeed = 4000;
+    const auto reference = run(SIZE_MAX);
+    const auto plain = forceRun(false, SIZE_MAX, 9000, [](uint32_t) {}, sine, sizeof(sine) - 1, 3000, SampleFormat::Q16);
+    unsigned differences = 0;
+    for (size_t i = 0; i < reference.rows.size() && i < plain.rows.size(); ++i)
+        if (reference.rows[i] != plain.rows[i]) ++differences;
+    TEST_ASSERT_GREATER_THAN_UINT(500, differences);  // the effect is really there
+    const size_t at = pushPast(reference.rows, -1400);
+    const auto cut = run(at);
+    forceRunSpeed = 16000;
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Retreating), int(cut.result));
+    TEST_ASSERT_TRUE(cut.active);
+    TEST_ASSERT_EQUAL_INT(0, cut.stops);
+    for (const auto row : cut.rows) TEST_ASSERT_TRUE(row >= -2000 && row <= -1000);
+    size_t rejoin = cut.rows.size();
+    while (rejoin > at && cut.rows[rejoin - 1] == reference.rows[rejoin - 1]) --rejoin;
+    TEST_ASSERT_TRUE(rejoin > at + 20);
+    TEST_ASSERT_TRUE(rejoin + 500 < cut.rows.size());
+    TEST_ASSERT_TRUE(*std::min_element(cut.rows.begin() + at, cut.rows.begin() + rejoin) >
+                     *std::min_element(reference.rows.begin() + at, reference.rows.begin() + rejoin) + 100);
+}
+
+// An effect over a hold at depth reaches the limit: the drawing is not
+// moving, so the effect's push ends. The carriage goes back from the hold
+// with no brake, the effect fades, and it rejoins the drawing later.
+void test_force_limit_on_an_effect_over_a_hold_goes_back_and_rejoins() {
+    using namespace drawn_pattern;
+    const char hold[] = "00205080b0e0f0f0f0f0f0f0e0b0805020100804";
+    Modifiers effect;
+    effect.entries[effect.count++] = {310, 540, 0};
+    const auto run = [&](size_t at) {
+        return forceRun(false, at, 9000, [](uint32_t) {}, hold, sizeof(hold) - 1, 3000, SampleFormat::Q8, effect);
+    };
+    forceRunSpeed = 4000;
+    const auto reference = run(SIZE_MAX);
+    const size_t onHold = pushPast(reference.rows, -1930);
+    const size_t at = onHold + 150;
+    TEST_ASSERT_TRUE(reference.rows[at] < -1915);  // still on the hold, effect running
+    // The effect really moves the carriage there.
+    TEST_ASSERT_TRUE(*std::max_element(reference.rows.begin() + onHold, reference.rows.begin() + at) -
+                     *std::min_element(reference.rows.begin() + onHold, reference.rows.begin() + at) >= 4);
+    const auto cut = run(at);
+    forceRunSpeed = 16000;
+    TEST_ASSERT_EQUAL_INT(int(DrawnYield::Retreating), int(cut.result));
+    TEST_ASSERT_TRUE(cut.active);
+    TEST_ASSERT_EQUAL_INT(0, cut.stops);
+    const int32_t was = cut.rows[at - 1];
+    size_t rejoin = cut.rows.size();
+    while (rejoin > at && cut.rows[rejoin - 1] == reference.rows[rejoin - 1]) --rejoin;
+    TEST_ASSERT_TRUE(rejoin > at + 100);
+    TEST_ASSERT_TRUE(rejoin + 500 < cut.rows.size());
+    // Never deeper than the effect already went, and back to the start.
+    for (size_t i = at; i < rejoin; ++i) TEST_ASSERT_TRUE(cut.rows[i] >= was - 20);
+    TEST_ASSERT_TRUE(*std::max_element(cut.rows.begin() + at, cut.rows.begin() + rejoin) >= -1010);
+    for (const auto row : cut.rows) TEST_ASSERT_TRUE(row >= -2000 && row <= -1000);
+    TEST_ASSERT_TRUE(largestStep(cut.rows) <= largestStep(reference.rows));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_approach_reaches_the_first_point_smoothly_then_plays);
+    RUN_TEST(test_force_limit_ends_the_push_and_rejoins_the_drawing_on_its_own_time);
+    RUN_TEST(test_force_limit_cuts_every_push_and_play_carries_on);
+    RUN_TEST(test_force_limit_leaves_a_retraction_alone_and_ends_the_approach);
+    RUN_TEST(test_force_limit_return_pauses_resumes_and_stops_with_the_drawing);
+    RUN_TEST(test_force_limit_in_a_drawing_with_an_effect_fades_it_and_rejoins);
+    RUN_TEST(test_force_limit_on_an_effect_over_a_hold_goes_back_and_rejoins);
     RUN_TEST(test_approach_pauses_resumes_brakes_and_stays_guarded);
     RUN_TEST(test_approach_follows_live_speed_flips_without_a_jump);
     RUN_TEST(test_a_drawing_row_never_inherits_a_previous_rows_approach_progress);
