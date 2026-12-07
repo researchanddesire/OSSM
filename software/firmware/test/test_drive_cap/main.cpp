@@ -35,14 +35,23 @@ void test_a_stiffer_supply_needs_less_output_for_the_same_push() {
     TEST_ASSERT_FLOAT_WITHIN(0.001f, at19, pressPercent(model, 0.2f, NAN));
 }
 
-// The same day's free-running sweep: 65 mm/s needed 12.4 % and 198 mm/s 29.2 %.
-void test_running_cap_covers_the_measured_free_strokes() {
-    TEST_ASSERT_TRUE(runPercent(model, 65.0f, 400.0f, 19.2f) >= 12.4f);
-    TEST_ASSERT_TRUE(runPercent(model, 198.0f, 1200.0f, 19.2f) >= 29.2f);
-    TEST_ASSERT_TRUE(runPercent(model, 198.0f, 1200.0f, 19.2f) < 36.0f);
-    // Direction does not matter.
-    TEST_ASSERT_EQUAL_FLOAT(runPercent(model, 65.0f, 400.0f, 19.2f),
-                            runPercent(model, -65.0f, -400.0f, 19.2f));
+void test_the_cap_follows_the_settled_supply_not_each_reading() {
+    SupplyAverage supply;
+    TEST_ASSERT_TRUE(std::isnan(supply.volts()));
+    supply.sample(19.2f, 0);
+    TEST_ASSERT_EQUAL_FLOAT(19.2f, supply.volts());
+    // One turn-round of a fast pattern pumps the supply to 25 V for 50 ms.
+    supply.sample(25.0f, 25);
+    supply.sample(25.0f, 50);
+    supply.sample(19.2f, 75);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 19.3f, supply.volts());
+    // A supply that stays higher is followed within a few seconds.
+    for (uint32_t now = 100; now <= 8000; now += 25) supply.sample(24.0f, now);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 24.0f, supply.volts());
+    // A reading that cannot be a supply voltage changes nothing.
+    supply.sample(NAN, 8025);
+    supply.sample(0.0f, 8050);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 24.0f, supply.volts());
 }
 
 void test_register_is_a_whole_percent_within_the_drives_own_value() {
@@ -233,48 +242,62 @@ void test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back() {
     RetractDetector retract;
     // Command on its way back but still ahead of the held carriage: the
     // drive is still pushing out.
-    TEST_ASSERT_FALSE(retract.sample(-20.0f, 3.0f, 20.0f, true));
-    TEST_ASSERT_FALSE(retract.sample(-20.0f, 1.0f, 20.0f, false));
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, 3.0f, 20.0f, true, -20.0f, NAN));
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, 1.0f, 20.0f, false, -20.0f, NAN));
     // Back at the carriage but not past it: a higher cap would still close
     // up on whatever holds the carriage.
-    TEST_ASSERT_FALSE(retract.sample(-20.0f, 0.3f, 20.0f, false));
-    TEST_ASSERT_FALSE(retract.sample(-20.0f, -0.1f, 20.0f, false));
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, 0.3f, 20.0f, false, -20.0f, NAN));
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, -0.1f, 20.0f, false, -20.0f, NAN));
     // Past the carriage, the drive pulling back: two readings, then up.
-    TEST_ASSERT_FALSE(retract.sample(-20.0f, -0.3f, 20.0f, false));
-    TEST_ASSERT_TRUE(retract.sample(-20.0f, -0.4f, 20.0f, false));
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, -0.3f, 20.0f, false, -20.0f, NAN));
+    TEST_ASSERT_TRUE(retract.sample(-20.0f, -0.4f, 20.0f, false, -20.0f, NAN));
     TEST_ASSERT_TRUE(retract.retracting());
     // The command stops retracting between two readings: down at once.
     retract.commanded(-1.0f);
     TEST_ASSERT_FALSE(retract.retracting());
 }
 
-void test_a_fast_pattern_keeps_its_running_cap_unless_the_carriage_is_held_in() {
+void test_a_fast_pattern_keeps_the_pressing_cap_unless_the_carriage_is_held_in() {
     RetractDetector retract;
-    TEST_ASSERT_FALSE(retract.sample(-200.0f, -4.0f, 220.0f, false));
-    TEST_ASSERT_FALSE(retract.sample(-200.0f, -4.0f, 220.0f, false));
-    // 12 mm behind a retraction at 200 mm/s is more than trailing.
-    TEST_ASSERT_FALSE(retract.sample(-200.0f, -12.0f, 220.0f, false));
-    TEST_ASSERT_TRUE(retract.sample(-200.0f, -14.0f, 220.0f, false));
+    // Trailing a fast retraction by the usual amount: the pressing cap stays.
+    TEST_ASSERT_FALSE(retract.sample(-200.0f, -4.0f, 220.0f, false, -190.0f, NAN));
+    TEST_ASSERT_FALSE(retract.sample(-200.0f, -4.0f, 220.0f, false, -190.0f, NAN));
+    // 14 mm behind and standing still is held in: two readings, then up.
+    TEST_ASSERT_FALSE(retract.sample(-200.0f, -12.0f, 220.0f, false, 0.0f, NAN));
+    TEST_ASSERT_TRUE(retract.sample(-200.0f, -14.0f, 220.0f, false, 0.0f, NAN));
+}
+
+void test_a_carriage_that_is_only_late_is_not_held_in() {
+    // 800 mm/s pattern under a flat cap: the command is 40 mm on its way
+    // back while the carriage is still flying out.
+    RetractDetector flying;
+    for (int i = 0; i < 4; ++i)
+        TEST_ASSERT_FALSE(flying.sample(-800.0f, -40.0f, 800.0f, false, 800.0f, 0.0f));
+    // ...then it turns round hard: slow for a reading, but coming back.
+    RetractDetector turning;
+    TEST_ASSERT_FALSE(turning.sample(-800.0f, -60.0f, 800.0f, false, 90.0f, -15000.0f));
+    TEST_ASSERT_FALSE(turning.sample(-800.0f, -70.0f, 800.0f, false, -150.0f, -10000.0f));
+    TEST_ASSERT_FALSE(turning.sample(-800.0f, -60.0f, 800.0f, false, -600.0f, -19000.0f));
+    // Coming back well behind the command is late too, not held.
+    RetractDetector late;
+    for (int i = 0; i < 4; ++i)
+        TEST_ASSERT_FALSE(late.sample(-800.0f, -40.0f, 800.0f, false, -500.0f, 0.0f));
 }
 
 void test_cap_selection() {
     const float limit = 0.279f;  // Warm Up Mode's 30 %
-    // Slow pattern: the pressing cap all the time, held or not.
-    const uint16_t press = select(model, limit, 560, 19.2f, 20.0f, 100.0f, true, false);
-    TEST_ASSERT_EQUAL_UINT16(170, press);
-    TEST_ASSERT_EQUAL_UINT16(press, select(model, limit, 560, 19.2f, 20.0f, 100.0f, false, false));
-    // Fast pattern: enough to run it, and down to the pressing cap on contact.
-    const uint16_t run = select(model, limit, 560, 19.2f, 200.0f, 1500.0f, false, false);
-    TEST_ASSERT_TRUE(run > press);
-    TEST_ASSERT_TRUE(run >= 330 && run <= 360);
-    TEST_ASSERT_EQUAL_UINT16(press, select(model, limit, 560, 19.2f, 200.0f, 1500.0f, true, false));
-    // Faster than the drive can run: its own value, never more.
-    TEST_ASSERT_EQUAL_UINT16(560, select(model, limit, 560, 19.2f, 900.0f, 20000.0f, false, false));
+    // The pressing cap at every speed: extending, standing, held or free.
+    TEST_ASSERT_EQUAL_UINT16(170, select(model, limit, 560, 19.2f, false));
+    // A stiffer supply needs less; no reading yet, no scaling.
+    TEST_ASSERT_EQUAL_UINT16(140, select(model, limit, 560, 24.0f, false));
+    TEST_ASSERT_EQUAL_UINT16(170, select(model, limit, 560, NAN, false));
     // Retracting, or the limit off: the drive's own value.
-    TEST_ASSERT_EQUAL_UINT16(560, select(model, limit, 560, 19.2f, 20.0f, 100.0f, false, true));
-    TEST_ASSERT_EQUAL_UINT16(560, select(model, NAN, 560, 19.2f, 20.0f, 100.0f, true, false));
+    TEST_ASSERT_EQUAL_UINT16(560, select(model, limit, 560, 19.2f, true));
+    TEST_ASSERT_EQUAL_UINT16(560, select(model, NAN, 560, 19.2f, false));
     // The lowest setting still gets a cap that moves a carriage.
-    TEST_ASSERT_EQUAL_UINT16(100, select(model, 0.03f, 560, 19.2f, 0.0f, 0.0f, true, false));
+    TEST_ASSERT_EQUAL_UINT16(100, select(model, 0.03f, 560, 19.2f, false));
+    // A limit above the drive's own value: the drive's own value.
+    TEST_ASSERT_EQUAL_UINT16(560, select(model, 9.0f, 560, 19.2f, false));
 }
 
 void test_writer_spaces_writes_and_sends_what_matters_first() {
@@ -282,13 +305,17 @@ void test_writer_spaces_writes_and_sends_what_matters_first() {
     // Nothing to do.
     TEST_ASSERT_FALSE(writer.due(0, 560, true, 0));
     TEST_ASSERT_FALSE(writer.due(560, 560, true, 0));
-    // A higher cap goes at once; so does anything while the value is unknown.
-    TEST_ASSERT_TRUE(writer.due(300, 170, false, 0));
+    // A change of two whole percent or more goes at once, up or down; so
+    // does anything while the value is unknown.
+    TEST_ASSERT_TRUE(writer.due(560, 170, false, 0));
+    TEST_ASSERT_TRUE(writer.due(170, 560, false, 0));
     TEST_ASSERT_TRUE(writer.due(170, 0, false, 0));
-    // A lower one waits for two whole percent, unless it is urgent.
-    TEST_ASSERT_FALSE(writer.due(290, 300, false, 0));
-    TEST_ASSERT_TRUE(writer.due(280, 300, false, 0));
-    TEST_ASSERT_TRUE(writer.due(290, 300, true, 0));
+    // A smaller one, the supply voltage drifting, waits unless it is urgent.
+    TEST_ASSERT_FALSE(writer.due(160, 170, false, 0));
+    TEST_ASSERT_FALSE(writer.due(180, 170, false, 0));
+    TEST_ASSERT_TRUE(writer.due(150, 170, false, 0));
+    TEST_ASSERT_TRUE(writer.due(190, 170, false, 0));
+    TEST_ASSERT_TRUE(writer.due(160, 170, true, 0));
     writer.attempted(true, 100);
     TEST_ASSERT_EQUAL_UINT32(1, writer.writes());
     TEST_ASSERT_FALSE(writer.due(170, 300, true, 120));
@@ -545,7 +572,7 @@ void test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits() {
     TEST_ASSERT_EQUAL_UINT32(1, bench.controller.holds());
 }
 
-void test_a_fast_free_stroke_gets_the_output_it_needs_and_is_not_held() {
+void test_a_fast_free_stroke_keeps_the_pressing_cap_and_is_not_held() {
     Bench bench;
     // 0 to 200 mm/s at 2000 mm/s2, 300 ms of cruise, and down again.
     float speed = 0;
@@ -554,8 +581,6 @@ void test_a_fast_free_stroke_gets_the_output_it_needs_and_is_not_held() {
         bench.step(speed, true, 200.0f, 2000.0f, 80.0f);
         TEST_ASSERT_FALSE(bench.last.pressing);
     }
-    // The cap was up at the first tick of the move, not after the ramp.
-    TEST_ASSERT_TRUE(bench.highestCap >= 300);
     for (int i = 0; i < 60; ++i) {
         bench.step(200.0f, true, 200.0f, 2000.0f, 40.0f);
         TEST_ASSERT_FALSE(bench.last.pressing);
@@ -568,10 +593,12 @@ void test_a_fast_free_stroke_gets_the_output_it_needs_and_is_not_held() {
     bench.run(0.0f, 200);
     TEST_ASSERT_FALSE(bench.last.pressing);
     TEST_ASSERT_EQUAL_UINT32(0, bench.holdYields);
-    TEST_ASSERT_TRUE(bench.last.cap >= 300 && bench.last.cap < 560);
+    // The cap never rose with the speed.
+    TEST_ASSERT_EQUAL_UINT16(170, bench.highestCap);
+    TEST_ASSERT_EQUAL_UINT16(170, bench.lowestCap);
 }
 
-void test_a_fast_stroke_into_a_wall_drops_to_the_pressing_cap() {
+void test_a_fast_stroke_meets_a_wall_with_the_pressing_cap_already_in_force() {
     Bench bench;
     bench.obstacle = 30.0f;
     uint32_t afterContact = 0;
@@ -581,10 +608,12 @@ void test_a_fast_stroke_into_a_wall_drops_to_the_pressing_cap() {
         if (bench.carriage >= bench.obstacle) contact = true;
         if (contact) afterContact += 5;
     }
-    TEST_ASSERT_TRUE(bench.last.pressing);
-    // Within a few readings of the contact.
-    TEST_ASSERT_TRUE(afterContact <= 120);
+    // The cap was the pressing value before, at and after the contact.
+    TEST_ASSERT_EQUAL_UINT16(170, bench.highestCap);
     TEST_ASSERT_EQUAL_UINT16(170, bench.last.cap);
+    // The hold is recognised within a few readings of the contact.
+    TEST_ASSERT_TRUE(bench.last.pressing);
+    TEST_ASSERT_TRUE(afterContact <= 120);
     TEST_ASSERT_TRUE(bench.last.urgent);
     TEST_ASSERT_TRUE(bench.holdYields >= 1);
 }
@@ -683,7 +712,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_press_cap_matches_the_measured_stall_currents);
     RUN_TEST(test_a_stiffer_supply_needs_less_output_for_the_same_push);
-    RUN_TEST(test_running_cap_covers_the_measured_free_strokes);
+    RUN_TEST(test_the_cap_follows_the_settled_supply_not_each_reading);
     RUN_TEST(test_register_is_a_whole_percent_within_the_drives_own_value);
     RUN_TEST(test_a_short_move_peaks_below_its_cruise_speed);
     RUN_TEST(test_envelope_holds_the_peak_then_lets_it_go);
@@ -698,7 +727,8 @@ int main() {
     RUN_TEST(test_a_bad_reading_neither_starts_nor_ends_a_press);
     RUN_TEST(test_a_stream_far_ahead_of_a_held_carriage_is_braked);
     RUN_TEST(test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back);
-    RUN_TEST(test_a_fast_pattern_keeps_its_running_cap_unless_the_carriage_is_held_in);
+    RUN_TEST(test_a_fast_pattern_keeps_the_pressing_cap_unless_the_carriage_is_held_in);
+    RUN_TEST(test_a_carriage_that_is_only_late_is_not_held_in);
     RUN_TEST(test_cap_selection);
     RUN_TEST(test_writer_spaces_writes_and_sends_what_matters_first);
     RUN_TEST(test_writer_backs_off_and_reports_a_drive_that_does_not_answer);
@@ -710,8 +740,8 @@ int main() {
     RUN_TEST(test_a_stopped_stroke_waits_as_long_as_the_pattern_would_have_run);
     RUN_TEST(test_a_cap_that_outlived_a_restart_is_not_taken_for_the_drives_own_value);
     RUN_TEST(test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits);
-    RUN_TEST(test_a_fast_free_stroke_gets_the_output_it_needs_and_is_not_held);
-    RUN_TEST(test_a_fast_stroke_into_a_wall_drops_to_the_pressing_cap);
+    RUN_TEST(test_a_fast_free_stroke_keeps_the_pressing_cap_and_is_not_held);
+    RUN_TEST(test_a_fast_stroke_meets_a_wall_with_the_pressing_cap_already_in_force);
     RUN_TEST(test_switching_the_limit_off_does_not_raise_the_cap_on_a_held_carriage);
     RUN_TEST(test_when_play_ends_a_free_carriage_gets_the_drives_own_cap_back);
     RUN_TEST(test_when_play_ends_a_held_carriage_keeps_its_cap_until_it_is_free);

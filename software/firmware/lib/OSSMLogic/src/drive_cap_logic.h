@@ -15,24 +15,27 @@
 // bounded, which the current-reading limiter (force_limit_logic.h) cannot
 // offer: it reacts after the current has risen.
 //
-// The cap is on output, not on force. Output also pays for speed (back-EMF)
-// and for acceleration, so a cap low enough to press gently is too low to run
-// a fast pattern. The firmware therefore keeps three caps:
+// The firmware keeps two caps:
 //
-//   pressing    stall output for the Force Limit setting. Applied whenever
-//               the carriage is held short of where the pattern asked it to
-//               be, and all the time when the pattern needs less than this.
-//   running     what the pattern needs to run free (the speed and
-//               acceleration of the move in progress and of the last second
-//               and a half), plus headroom. Applied while a faster pattern
-//               runs; contact is detected from the encoder and the cap drops
-//               to "pressing" within a few readings.
-//   retracting  the drive's own value: a retraction is not limited, so
-//               whatever resists it cannot keep the carriage in.
+//   pressing    stall output for the Force Limit setting. Applied at every
+//               speed while the carriage extends or stands, and on the way
+//               back of a fast pattern.
+//   retracting  the drive's own value, on the way back of a slow pattern and
+//               whenever a retraction is being held in: whatever resists it
+//               cannot keep the carriage in.
+//
+// The pressing cap does not rise with the pattern's speed. It did at first,
+// on a measurement at a 12 % cap where the carriage topped out near 75 mm/s,
+// and a fast stroke then met an obstacle with the drive's own output (3.3 to
+// 3.9 A of supply current into a padded wall at 400 mm/s). Measured on Test
+// Rig Thailand, 2026-12-08: with the cap flat at 14 or 17 % a free carriage
+// still reaches 807 mm/s over full strokes, and the same wall contacts peak
+// at 0.24 to 0.87 A, which from 580 mm/s up is what free travel draws. At an
+// 11 % cap (a 10 % Force Limit) the cap does limit speed, to 55 to 65 mm/s
+// outwards: at a low setting the limit also slows the machine.
 //
 // Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07): a stalled
-// carriage draws about (0.0468 x (output % - 6.3))^2 A of supply current, and
-// a free carriage needs about 4.3 + 0.112 x mm/s + 0.0027 x mm/s2 percent.
+// carriage draws about (0.0468 x (output % - 6.3))^2 A of supply current.
 namespace drive_cap {
 
 // Register 0x18: tenths of a percent, 0 to 609. Its units digit is the stall
@@ -44,11 +47,7 @@ constexpr uint16_t outputCapRegister = 0x18;
 struct Model {
     float stallOffsetPercent = 6.3f;     // output that only just presses
     float rootAmpsPerPercent = 0.0468f;  // sqrt(supply A) per percent above it
-    float runOffsetPercent = 4.3f;       // friction of a free carriage
-    float percentPerMmS = 0.112f;        // back-EMF
-    float percentPerMmS2 = 0.0027f;      // inertia
     float referenceVolts = 19.2f;        // supply the numbers were measured at
-    float headroomPercent = 2.0f;        // above the running need
 };
 
 // Output buys current through the supply voltage: the same push needs less
@@ -66,12 +65,36 @@ inline float pressPercent(const Model &model, float stallAmps, float volts) {
            voltageScale(model, volts);
 }
 
-// Output a free carriage needs for this commanded speed and acceleration.
-inline float runPercent(const Model &model, float speedMmS, float accelMmS2, float volts) {
-    return (model.runOffsetPercent + model.percentPerMmS * std::fabs(speedMmS) +
-            model.percentPerMmS2 * std::fabs(accelMmS2) + model.headroomPercent) *
-           voltageScale(model, volts);
-}
+// The supply voltage the cap is scaled by: the settled level, not each
+// reading. A fast pattern pumps the supply up at every turn-round (19 to
+// 25 V on a 19 V machine), and a cap that followed it was rewritten four
+// times a second, which slowed the encoder readings and lost some writes.
+class SupplyAverage {
+  public:
+    static constexpr uint32_t settleMs = 2000;
+
+    void reset() { have_ = false; }
+
+    void sample(float volts, uint32_t nowMs) {
+        if (!std::isfinite(volts) || volts < 12.0f || volts > 60.0f) return;
+        if (!have_) {
+            have_ = true;
+            volts_ = volts;
+        } else {
+            const uint32_t elapsed = nowMs - atMs_;
+            volts_ += (volts - volts_) * (elapsed >= settleMs ? 1.0f : elapsed / static_cast<float>(settleMs));
+        }
+        atMs_ = nowMs;
+    }
+
+    // NAN until a reading has arrived: the cap is then not scaled.
+    float volts() const { return have_ ? volts_ : NAN; }
+
+  private:
+    bool have_ = false;
+    float volts_ = 0;
+    uint32_t atMs_ = 0;
+};
 
 // The register value for a cap in percent, never above the drive's own
 // (`original`, as read from the drive before the first write) and never below
@@ -96,13 +119,13 @@ inline float plannedPeakMmS(float speedNowMmS, float cruiseMmS, float accelMmS2,
     return peak < cruiseMmS ? peak : cruiseMmS;
 }
 
-// What the pattern asks of the motor: the highest speed and acceleration of
-// the move in progress and of the recent past, held for `holdMs` and then
-// released over `releaseMs`. Two sources feed it. The step counter, sampled
+// How fast the pattern is: the highest speed and acceleration of the move in
+// progress and of the recent past, held for `holdMs` and then released over
+// `releaseMs`. The speed tells a slow pattern from a fast one
+// (RetractDetector); the acceleration is not used while the cap is flat. Two sources feed it. The step counter, sampled
 // every few milliseconds, gives what was commanded (speed is the travel over
 // `speedWindowMs`, acceleration the gain between two such windows). A ramped
-// move also says where it is going before it gets there (plan()), so the cap
-// can rise ahead of the ramp instead of behind it.
+// move also says where it is going before it gets there (plan()).
 class Envelope {
   public:
     static constexpr uint32_t speedWindowMs = 20;
@@ -321,9 +344,14 @@ class PressDetector {
 // keep the carriage in. It is raised only once the command is on its way back
 // AND has passed the carriage (PressTuning::behindLagMm): while the commanded
 // position is still ahead of a held carriage the drive is still pushing out,
-// and a higher cap would push harder. A fast pattern keeps its running cap on the way back
-// (the cap could not be lowered again before the next extension gets going)
-// unless the carriage is being held in.
+// and a higher cap would push harder. A fast pattern keeps the pressing cap
+// on the way back (the cap could not be lowered again before the next
+// extension gets going) unless the carriage is being held in: the command is
+// well behind it and it is standing still. A carriage that is only late is
+// not held in. Under a flat cap a fast pattern runs half a stroke ahead of
+// the carriage, so the command is already coming back while the carriage is
+// still on its way out; raising the cap then met a padded wall with the
+// drive's own output twice in 25 contacts at 720 to 810 mm/s (2026-12-08).
 class RetractDetector {
   public:
     static constexpr float commandedMmS = -2.0f;
@@ -333,11 +361,18 @@ class RetractDetector {
 
     // Once per new encoder reading. `commanded` is the commanded speed along
     // the extension axis (retraction is negative), `lagMm` commanded minus
-    // measured position.
-    bool sample(float commanded, float lagMm, float patternPeakMmS, bool pressing,
-                const PressTuning &tuning = {}) {
+    // measured position, `measuredMmS` the carriage's own speed and
+    // `gainMmS2` how fast that speed is rising (NAN when not known).
+    bool sample(float commanded, float lagMm, float patternPeakMmS, bool pressing, float measuredMmS,
+                float gainMmS2, const PressTuning &tuning = {}) {
         const bool back = !pressing && commanded < commandedMmS && lagMm < -tuning.behindLagMm;
-        const bool heldIn = lagMm < -(tuning.lagMm + tuning.lagSecondsOfSpeed * std::fabs(commanded));
+        const float speed = std::fabs(commanded);
+        const float stalled = tuning.stalledMmS > tuning.stalledShareOfSpeed * speed
+                                  ? tuning.stalledMmS : tuning.stalledShareOfSpeed * speed;
+        // Turning round towards the command is not standing still.
+        const bool comingBack = std::isfinite(gainMmS2) && gainMmS2 < -tuning.catchingUpMmS2;
+        const bool heldIn = lagMm < -(tuning.lagMm + tuning.lagSecondsOfSpeed * speed) &&
+                            std::isfinite(measuredMmS) && std::fabs(measuredMmS) < stalled && !comingBack;
         const bool retracting = back && (patternPeakMmS <= maximumPatternMmS || heldIn);
         if (!retracting) count_ = 0;
         else if (count_ < 2) ++count_;
@@ -360,20 +395,17 @@ class RetractDetector {
 //   original      the drive's own register value
 // `pressShare` keeps the stalled reading under the ceiling so the
 // current-reading chart and gauge sit just below their limit line.
+// The same cap at every speed: see the top of this file.
 inline uint16_t select(const Model &model, float limitAmps, uint16_t original, float volts,
-                       float peakSpeedMmS, float peakAccelMmS2, bool pressing, bool retracting,
-                       float pressShare = 0.8f) {
+                       bool retracting, float pressShare = 0.8f) {
     if (!std::isfinite(limitAmps) || limitAmps <= 0 || retracting) return original;
-    const float press = pressPercent(model, limitAmps * pressShare, volts);
-    if (pressing) return toRegister(press, original);
-    const float run = runPercent(model, peakSpeedMmS, peakAccelMmS2, volts);
-    return toRegister(run > press ? run : press, original);
+    return toRegister(pressPercent(model, limitAmps * pressShare, volts), original);
 }
 
 // When to send the next write. One write costs about as much bus time as one
-// telemetry read, so writes are spaced, a change that lowers the push or
-// follows a contact goes first, and a cap that only drifts down with the
-// pattern waits for a whole step.
+// telemetry read, so writes are spaced, a change that follows a contact or
+// the end of a retraction goes first, and a cap that only drifts with the
+// supply voltage waits for a whole step.
 class Writer {
   public:
     static constexpr uint32_t spacingMs = 40;
@@ -388,8 +420,8 @@ class Writer {
         if (wanted == 0 || wanted == known) return false;
         if (failed_ && nowMs - attemptAtMs_ < retryMs) return false;
         if (attempted_ && nowMs - attemptAtMs_ < spacingMs) return false;
-        if (urgent || known == 0 || wanted > known) return true;
-        return known - wanted >= relaxStep;
+        if (urgent || known == 0) return true;
+        return (wanted > known ? wanted - known : known - wanted) >= relaxStep;
     }
 
     void attempted(bool confirmed, uint32_t nowMs) {
@@ -557,6 +589,7 @@ class Controller {
     void reset() {
         envelope_.reset();
         history_.reset();
+        supply_.reset();
         press_.reset();
         retract_.reset();
         haveSample_ = false;
@@ -584,6 +617,7 @@ class Controller {
             if (in.sampleValid && (!haveSample_ || in.sequence != lastSequence_)) {
                 haveSample_ = true;
                 lastSequence_ = in.sequence;
+                supply_.sample(in.volts, in.nowMs);
                 const uint32_t sampledAt = in.sampledAtMs - in.sampleAgeMs;
                 float commandedThen = 0;
                 if (haveMeasured_ && sampledAt != measuredAtMs_ && history_.at(sampledAt, commandedThen)) {
@@ -593,7 +627,7 @@ class Controller {
                     const float lag = commandedThen - in.measuredMm;
                     press_.sample(in.sequence, lag, envelope_.speedMmS(), measuredMmS, gain);
                     retract_.sample(envelope_.speedMmS(), lag, envelope_.peakSpeedMmS(),
-                                    press_.pressing(), tuning_);
+                                    press_.pressing(), measuredMmS, gain, tuning_);
                     haveMeasuredSpeed_ = true;
                     measuredMmS_ = measuredMmS;
                 } else {
@@ -643,8 +677,7 @@ class Controller {
         // force. The cap then stays until the command has come back to it.
         const bool off = in.resting || !std::isfinite(in.limitAmps) || in.limitAmps <= 0;
         if (in.original != 0 && !(off && pressing)) {
-            out.cap = select(model_, off ? NAN : in.limitAmps, in.original, in.volts, envelope_.peakSpeedMmS(),
-                             envelope_.peakAccelMmS2(), pressing, retracting);
+            out.cap = select(model_, off ? NAN : in.limitAmps, in.original, supply_.volts(), retracting);
             // A cap that has to come down because the carriage met something,
             // or because a retraction is over, does not wait for a whole step.
             out.urgent = pressing || haveRetractEnd_;
@@ -662,6 +695,7 @@ class Controller {
     PressTuning tuning_;
     Envelope envelope_;
     CommandHistory history_;
+    SupplyAverage supply_;
     PressDetector press_;
     RetractDetector retract_;
     bool haveSample_ = false;
