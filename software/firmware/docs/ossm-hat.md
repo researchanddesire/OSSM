@@ -131,6 +131,18 @@ a quiet bus before probing, and latch receive-only mode after observing another
 master. Listen-first discovery is not an arbitration guarantee: use the explicit
 listen-only build when sharing any bus with another master.
 
+A reply that does not arrive is asked for again after the time the request and
+its whole reply take at the bus's baud rate plus 15 ms (`pollReplyWaitMs`: 32 ms
+for the ten-register read and 48 ms for the 26-register read at 19200 baud),
+not after the 100 ms that other exchanges wait. One lost reply then leaves
+readings 55 to 75 ms apart, inside the 100 ms homing accepts. With the old
+100 ms wait a single lost reply during a homing move failed the homing with
+"OSSM HAT feedback lost". On a 19 V machine replies are lost now and then,
+often in the first seconds after boot, and where they land depends on the
+build: released 1.0.76 lost one before homing began in 2 of 16 boots; a build
+whose boot timing differed lost one during the homing move in 6 of 17. With the
+shorter wait that same build homed in 15 of 15 boots (2026-12-08).
+
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
 (`lib/OSSMLogic/src/uart_drain.h`). Do not go back to one byte per call. When

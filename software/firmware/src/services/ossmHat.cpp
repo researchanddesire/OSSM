@@ -391,6 +391,8 @@ void reader(void *) {
     bool lockedBaud = false;
     bool attempted = false;
     bool awaiting = false;
+    // How long the pending read may wait for its reply.
+    uint32_t replyWaitMs = ossm_hat::replyTimeoutMs;
     uint32_t slotAt = millis();
     uint32_t lastByteAt = slotAt;
     uint32_t lastRxStamp = 0, bytesSinceSample = 0, crcAtSample = 0;
@@ -767,8 +769,7 @@ void reader(void *) {
             publishedStop.complete = false;
         }
         portEXIT_CRITICAL(&stateMux);
-        if (awaiting && static_cast<uint32_t>(now - requestAt) >=
-                            ossm_hat::replyTimeoutMs) {
+        if (awaiting && static_cast<uint32_t>(now - requestAt) >= replyWaitMs) {
             awaiting = false;
             decoder.reset();
         }
@@ -923,6 +924,11 @@ void reader(void *) {
             }
             awaiting = true;
             attempted = true;
+            // A lost reply is asked for again well inside the 100 ms a reading
+            // stays usable. While the baud rate is still being searched for,
+            // the full wait applies.
+            replyWaitMs = lockedBaud ? ossm_hat::pollReplyWaitMs(status.baudRate, registerCount)
+                                     : ossm_hat::replyTimeoutMs;
             requestAt = now;
             lastPollAt = now;
             ownerWrite(request, length);
