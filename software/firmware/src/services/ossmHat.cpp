@@ -391,6 +391,7 @@ void reader(void *) {
     bool lockedBaud = false;
     bool attempted = false;
     bool awaiting = false;
+    bool awaitingControls = false;  // the outstanding poll is the full read
     // How long the pending read may wait for its reply.
     uint32_t replyWaitMs = ossm_hat::replyTimeoutMs;
     uint32_t slotAt = millis();
@@ -772,6 +773,8 @@ void reader(void *) {
         if (awaiting && static_cast<uint32_t>(now - requestAt) >= replyWaitMs) {
             awaiting = false;
             decoder.reset();
+            controlsPolled = ossm_hat::controlsPolledAfterLostReply(controlsPolled, awaitingControls);
+            awaitingControls = false;
         }
 
         if (lockedBaud && ossm_hat_emergency::configurationAllowed() &&
@@ -922,6 +925,7 @@ void reader(void *) {
                 controlsPolled = true;
                 lastControlPollAt = now;
             }
+            awaitingControls = includeControls;
             awaiting = true;
             attempted = true;
             // A lost reply is asked for again well inside the 100 ms a reading

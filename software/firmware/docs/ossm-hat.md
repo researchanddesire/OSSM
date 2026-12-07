@@ -596,8 +596,33 @@ contact is pushed at the running cap. Against the rigid stop, 30 % limit
 | 20 % | 200 mm/s | 1.5 to 1.8 A | 0.24 A |
 
 Every stroke retracted fully at every speed, and back at 5 % the contacts
-returned to 0.22 A. Not yet run on a machine: contact above 20 % speed,
-contact in Simple Penetration, and drawn and saved patterns.
+returned to 0.22 A.
+
+Above 20 % the limit does not act at all on a contact near the end of the
+stroke. The same machine, 30 % limit, 83 mm strokes with the stop 22 mm
+before the end of the stroke, 2026-12-08:
+
+| Speed | Arrives at | Peak supply current seen | Hold recognised |
+| --- | --- | --- | --- |
+| 10 % | 100 mm/s | 0.29 to 0.35 A | yes, holds 0.22 A |
+| 20 % | 200 mm/s | 1.5 A for 0.2 s | yes |
+| 40 % | 400 mm/s | 2.1 to 4.3 A | no |
+| 60 % | 590 mm/s | 2.0 to 4.6 A | no |
+| 80 % | 750 mm/s | 1.4 to 2.9 A | no |
+| 100 % | 811 mm/s | 0.6 to 2.3 A | no |
+
+From 40 % the pattern has turned round before two readings can show a
+stopped carriage (the contact lasts 20 to 170 ms), so the cap stays at the
+drive's own value and the current is bounded only by that. The carriage is
+also still moving at 95 to 155 mm/s while it presses into whatever gives, an
+unanchored machine in this case, which the detector does not count as
+stopped. At 60 % and above the contact is shorter than one reading, so the
+peaks in the table are what a 34 to 43 Hz reading happened to catch, not the
+true peak. The first slow contact after fast running also peaked 2.5 A: the
+cap follows the recent top speed of the pattern and had not come down yet.
+No alarm at any speed, and the machine homed afterwards. Not yet run on a
+machine: a stop in the middle of a fast stroke, contact in Simple
+Penetration, and drawn and saved patterns.
 
 ### By the current reading: retract early
 
