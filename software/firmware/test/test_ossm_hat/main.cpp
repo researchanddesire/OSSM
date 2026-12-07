@@ -56,6 +56,22 @@ uint8_t feed(Decoder &decoder, const std::vector<uint8_t> &bytes,
 
 }  // namespace
 
+void test_a_lost_telemetry_reply_is_asked_for_again_inside_the_freshness_window() {
+    // 19200 baud: the ten-register read and its reply take 17 ms on the wire,
+    // the 26-register read 33 ms.
+    TEST_ASSERT_EQUAL_UINT32(32, ossm_hat::pollReplyWaitMs(19200, 10));
+    TEST_ASSERT_EQUAL_UINT32(48, ossm_hat::pollReplyWaitMs(19200, 26));
+    // A reading taken just before the lost one, the wait, then a whole
+    // exchange for the next reading: still inside the 100 ms homing accepts.
+    const uint32_t exchange = 33U * 10U * 1000U / 19200U + 2U;
+    TEST_ASSERT_LESS_THAN_UINT32(100, 4U + ossm_hat::pollReplyWaitMs(19200, 26) + exchange);
+    // Never shorter than the reply itself, never longer than the old wait.
+    TEST_ASSERT_EQUAL_UINT32(20, ossm_hat::pollReplyWaitMs(115200, 26));
+    TEST_ASSERT_EQUAL_UINT32(82, ossm_hat::pollReplyWaitMs(9600, 26));
+    TEST_ASSERT_EQUAL_UINT32(ossm_hat::replyTimeoutMs, ossm_hat::pollReplyWaitMs(2400, 26));
+    TEST_ASSERT_EQUAL_UINT32(ossm_hat::replyTimeoutMs, ossm_hat::pollReplyWaitMs(0, 10));
+}
+
 void test_passive_guard_block_decodes_all_fields() {
     Decoder decoder;
     TEST_ASSERT_EQUAL(Decoder::ExternalRequest, feed(decoder, request()));
@@ -412,6 +428,7 @@ void test_priority_readback_cannot_reuse_a_previous_encoder_epoch() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_manual_read_vector_and_captured_glitch_reply);
+    RUN_TEST(test_a_lost_telemetry_reply_is_asked_for_again_inside_the_freshness_window);
     RUN_TEST(test_passive_guard_block_decodes_all_fields);
     RUN_TEST(test_active_read_does_not_report_external_master);
     RUN_TEST(test_encoder_high_and_low_words_include_signed_position);

@@ -11,6 +11,7 @@
 #include "ossm/state/calibration.h"
 #include "ossm/state/error.h"
 #include "ossm/state/state.h"
+#include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/led.h"
 #include "services/motor.h"
@@ -181,6 +182,14 @@ void runHomingPass(const HomingTaskContext &context) {
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
     if (context.useHat) {
+        // The Force Limit may have left the servo's output capped (a restart
+        // during play, or a new home after it). Finding the end stops takes
+        // the servo's whole output.
+        if (!forceLimit::releaseDriveCap(1500)) {
+            failHoming(context, "Motor force cap could not be reset. Turn the motor power off and on.");
+            return;
+        }
+        if (!motorHomingTicketCurrent(context.ticket)) return;
         OssmHatTelemetry sample;
         if (!hatSampleReady(sample) || !beginMotorFeedbackHomingPass(context.ticket)) {
             failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");

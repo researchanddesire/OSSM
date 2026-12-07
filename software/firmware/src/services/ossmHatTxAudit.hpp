@@ -54,6 +54,10 @@ public:
                     state_.lastType = OssmHatControlWriteType::AccelerationSetup;
                     ++state_.setupWrites;
                     break;
+                case 0x18:
+                    state_.lastType = OssmHatControlWriteType::OutputCap;
+                    ++state_.outputCapWrites;
+                    break;
                 default: break;
             }
         }
