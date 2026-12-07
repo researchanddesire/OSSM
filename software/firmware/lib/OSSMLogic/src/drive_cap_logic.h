@@ -221,6 +221,15 @@ struct PressTuning {
     // ...and it is not moving the way it was told to.
     float stalledMmS = 3.0f;
     float stalledShareOfSpeed = 0.25f;
+    // ...and it is not picking up speed towards the command. A motor at the
+    // end of its supply voltage trails a fast pattern by a long way and is
+    // slow, or still coming back, for a reading or two at each turn-round,
+    // which reads like a carriage left behind. It is gaining speed hard
+    // then; a held carriage is not. Measured on a 19 V machine, 2026-12-08:
+    // Simple Penetration at 100 % trailed by 60 mm and turned round at
+    // 9000 to 47000 mm/s2, and that was taken for a hold ten times in
+    // seven seconds.
+    float catchingUpMmS2 = 5000.0f;
     uint8_t samples = 2;
     // Pressing ends when the command has come back to the carriage.
     float releaseLagMm = 0.75f;
@@ -254,8 +263,11 @@ class PressDetector {
 
     // One encoder reading. `lagMm` is commanded minus measured position at
     // the reading's own time, `commandedMmS` the commanded speed then, and
-    // `measuredMmS` the carriage's own speed. Returns true while pressing.
-    bool sample(uint32_t sequence, float lagMm, float commandedMmS, float measuredMmS) {
+    // `measuredMmS` the carriage's own speed, `gainMmS2` how fast that speed
+    // is rising (NAN when there is no earlier speed to compare with). Returns
+    // true while pressing.
+    bool sample(uint32_t sequence, float lagMm, float commandedMmS, float measuredMmS,
+                float gainMmS2 = NAN) {
         if (haveSample_ && sequence == lastSequence_) return pressing_;
         haveSample_ = true;
         lastSequence_ = sequence;
@@ -275,7 +287,8 @@ class PressDetector {
         const bool behind = lagMm > tuning_.lagMm + tuning_.lagSecondsOfSpeed * speed;
         const float stalled = tuning_.stalledMmS > tuning_.stalledShareOfSpeed * speed
                                   ? tuning_.stalledMmS : tuning_.stalledShareOfSpeed * speed;
-        if (behind && measuredMmS < stalled) {
+        const bool catchingUp = std::isfinite(gainMmS2) && gainMmS2 > tuning_.catchingUpMmS2;
+        if (behind && measuredMmS < stalled && !catchingUp) {
             if (over_ < UINT8_MAX) ++over_;
             if (over_ >= tuning_.samples) {
                 pressing_ = true;
@@ -548,6 +561,7 @@ class Controller {
         retract_.reset();
         haveSample_ = false;
         haveMeasured_ = false;
+        haveMeasuredSpeed_ = false;
         holdYielded_ = false;
         brakeYielded_ = false;
         wasRetracting_ = false;
@@ -573,12 +587,17 @@ class Controller {
                 const uint32_t sampledAt = in.sampledAtMs - in.sampleAgeMs;
                 float commandedThen = 0;
                 if (haveMeasured_ && sampledAt != measuredAtMs_ && history_.at(sampledAt, commandedThen)) {
-                    const float measuredMmS = (in.measuredMm - measuredMm_) * 1000.0f /
-                                              static_cast<float>(sampledAt - measuredAtMs_);
+                    const float seconds = static_cast<float>(sampledAt - measuredAtMs_) / 1000.0f;
+                    const float measuredMmS = (in.measuredMm - measuredMm_) / seconds;
+                    const float gain = haveMeasuredSpeed_ ? (measuredMmS - measuredMmS_) / seconds : NAN;
                     const float lag = commandedThen - in.measuredMm;
-                    press_.sample(in.sequence, lag, envelope_.speedMmS(), measuredMmS);
+                    press_.sample(in.sequence, lag, envelope_.speedMmS(), measuredMmS, gain);
                     retract_.sample(envelope_.speedMmS(), lag, envelope_.peakSpeedMmS(),
                                     press_.pressing(), tuning_);
+                    haveMeasuredSpeed_ = true;
+                    measuredMmS_ = measuredMmS;
+                } else {
+                    haveMeasuredSpeed_ = false;
                 }
                 haveMeasured_ = true;
                 measuredMm_ = in.measuredMm;
@@ -588,6 +607,7 @@ class Controller {
                 press_.reset();
                 retract_.reset();
                 haveMeasured_ = false;
+                haveMeasuredSpeed_ = false;
             }
         }
         const bool pressing = press_.pressing();
@@ -649,6 +669,8 @@ class Controller {
     bool haveMeasured_ = false;
     float measuredMm_ = 0;
     uint32_t measuredAtMs_ = 0;
+    bool haveMeasuredSpeed_ = false;
+    float measuredMmS_ = 0;
     bool holdYielded_ = false;
     bool brakeYielded_ = false;
     uint32_t holdYieldAtMs_ = 0;

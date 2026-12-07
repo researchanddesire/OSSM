@@ -186,6 +186,30 @@ void test_one_slow_reading_between_fast_ones_is_not_held() {
     TEST_ASSERT_FALSE(press.pressing());
 }
 
+void test_a_motor_turning_round_far_behind_a_fast_pattern_is_not_held() {
+    PressDetector press;
+    // Simple Penetration at 100 % on a 19 V machine, 2026-12-08: the command
+    // is 60 mm ahead and running out at 1500 mm/s while the carriage is
+    // still coming back, then turns round at 26000 mm/s2.
+    TEST_ASSERT_FALSE(press.sample(1, 55.0f, 1500.0f, -800.0f, 0.0f));
+    TEST_ASSERT_FALSE(press.sample(2, 60.0f, 1500.0f, -649.0f, 9400.0f));
+    TEST_ASSERT_FALSE(press.sample(3, 62.0f, 1500.0f, 220.0f, 26400.0f));
+    TEST_ASSERT_FALSE(press.sample(4, 58.0f, 1500.0f, 811.0f, 19800.0f));
+    TEST_ASSERT_EQUAL_UINT32(0, press.presses());
+    // The same distance behind and stopped is a hold.
+    TEST_ASSERT_FALSE(press.sample(5, 60.0f, 1500.0f, 0.0f, -35000.0f));
+    TEST_ASSERT_TRUE(press.sample(6, 62.0f, 1500.0f, 0.0f, 0.0f));
+    // A carriage creeping into something soft is one too: it gains nothing
+    // like what a free motor does.
+    PressDetector soft;
+    TEST_ASSERT_FALSE(soft.sample(1, 20.0f, 300.0f, 10.0f, 300.0f));
+    TEST_ASSERT_TRUE(soft.sample(2, 26.0f, 300.0f, 14.0f, 180.0f));
+    // Without an earlier speed to compare with, the older rule stands.
+    PressDetector first;
+    TEST_ASSERT_FALSE(first.sample(1, 60.0f, 1500.0f, 0.0f));
+    TEST_ASSERT_TRUE(first.sample(2, 60.0f, 1500.0f, 0.0f));
+}
+
 void test_a_bad_reading_neither_starts_nor_ends_a_press() {
     PressDetector press;
     press.sample(1, 2.5f, 20.0f, 0.5f);
@@ -670,6 +694,7 @@ int main() {
     RUN_TEST(test_a_free_carriage_trailing_its_command_is_not_held);
     RUN_TEST(test_a_carriage_left_behind_and_not_moving_is_held_after_two_readings);
     RUN_TEST(test_one_slow_reading_between_fast_ones_is_not_held);
+    RUN_TEST(test_a_motor_turning_round_far_behind_a_fast_pattern_is_not_held);
     RUN_TEST(test_a_bad_reading_neither_starts_nor_ends_a_press);
     RUN_TEST(test_a_stream_far_ahead_of_a_held_carriage_is_braked);
     RUN_TEST(test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back);

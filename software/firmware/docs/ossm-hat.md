@@ -570,9 +570,34 @@ confirmed by its echo and the HAT stayed the bus's master. Against a rigid
 stop in Stroke Engine at 3 % to 6 % speed the supply current held at 0.22 A
 with a 30 % limit (ceiling 0.28 A) and at 0.57 A with a 50 % limit, with no
 reading above the ceiling, and every stroke retracted fully. A restart with
-the cap still lowered put the drive's own value back before homing. Not yet
-run on a machine: speeds above 20 %, Simple Penetration, drawn and saved
-patterns, and contact at speed.
+the cap still lowered put the drive's own value back before homing.
+
+More runs on the same machine, 2026-12-08, with a 30 % limit set. In free
+travel Stroke Engine ran every speed up to 100 % and live jumps between 15 %
+and 100 % with no hold and no alarm (811 mm/s at the rod, where a 19 V supply
+runs out; 0.83 A at the supply), and all seven patterns ran at 35 %. Simple
+Penetration ran to 100 % too, after one correction: at 100 % the motor
+trails the pattern by 60 mm and is slow for a reading or two at each
+turn-round, and that was taken for a hold ten times in seven seconds. A
+carriage that is gaining speed towards the command is now not held
+(`PressTuning::catchingUpMmS2`).
+
+Contact at speed is bounded less well than a slow contact. The cap has to
+cover the pattern's speed until the encoder shows the carriage stopped, which
+takes two readings and a write, so the first tenth of a second of each
+contact is pushed at the running cap. Against the rigid stop, 30 % limit
+(ceiling 0.28 A), Stroke Engine, 59 mm strokes:
+
+| Speed | Arrives at | Peak supply current | Then holds at |
+| --- | --- | --- | --- |
+| 5 % | 52 mm/s | 0.22 A | 0.22 A |
+| 10 % | 103 mm/s | 0.37 A | 0.23 A |
+| 15 % | 150 mm/s | 0.8 to 1.0 A | 0.24 A |
+| 20 % | 200 mm/s | 1.5 to 1.8 A | 0.24 A |
+
+Every stroke retracted fully at every speed, and back at 5 % the contacts
+returned to 0.22 A. Not yet run on a machine: contact above 20 % speed,
+contact in Simple Penetration, and drawn and saved patterns.
 
 ### By the current reading: retract early
 
