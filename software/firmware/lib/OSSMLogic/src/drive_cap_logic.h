@@ -224,6 +224,14 @@ struct PressTuning {
     uint8_t samples = 2;
     // Pressing ends when the command has come back to the carriage.
     float releaseLagMm = 0.75f;
+    // A retraction gets the drive's own cap only once the command is this
+    // far behind the carriage, so the drive is pulling back and no longer
+    // closing up on what holds it. Measured on a wall, 2026-12-07: raising
+    // the cap with the command still 0.5 mm ahead pushed the carriage 0.55 mm
+    // further in at three times the limit for 30 ms. A free retraction
+    // trails by 17 ms of travel, so this is passed above 15 mm/s; below
+    // that the running cap carries it unless something holds it back.
+    float behindLagMm = 0.25f;
     // The stored move is bounded: beyond this the mode stops feeding steps
     // and waits for the pattern to return (a hold).
     float holdLagMm = 3.0f;
@@ -298,9 +306,9 @@ class PressDetector {
 
 // A retraction gets the drive's own cap, so that whatever resists it cannot
 // keep the carriage in. It is raised only once the command is on its way back
-// AND has come back to the carriage: while the commanded position is still
-// ahead of a held carriage the drive is still pushing out, and a higher cap
-// would push harder. A fast pattern keeps its running cap on the way back
+// AND has passed the carriage (PressTuning::behindLagMm): while the commanded
+// position is still ahead of a held carriage the drive is still pushing out,
+// and a higher cap would push harder. A fast pattern keeps its running cap on the way back
 // (the cap could not be lowered again before the next extension gets going)
 // unless the carriage is being held in.
 class RetractDetector {
@@ -315,7 +323,7 @@ class RetractDetector {
     // measured position.
     bool sample(float commanded, float lagMm, float patternPeakMmS, bool pressing,
                 const PressTuning &tuning = {}) {
-        const bool back = !pressing && commanded < commandedMmS && lagMm < tuning.releaseLagMm;
+        const bool back = !pressing && commanded < commandedMmS && lagMm < -tuning.behindLagMm;
         const bool heldIn = lagMm < -(tuning.lagMm + tuning.lagSecondsOfSpeed * std::fabs(commanded));
         const bool retracting = back && (patternPeakMmS <= maximumPatternMmS || heldIn);
         if (!retracting) count_ = 0;

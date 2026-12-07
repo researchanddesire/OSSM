@@ -211,9 +211,13 @@ void test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back() {
     // drive is still pushing out.
     TEST_ASSERT_FALSE(retract.sample(-20.0f, 3.0f, 20.0f, true));
     TEST_ASSERT_FALSE(retract.sample(-20.0f, 1.0f, 20.0f, false));
-    // Back at the carriage: two readings, then the cap goes up.
+    // Back at the carriage but not past it: a higher cap would still close
+    // up on whatever holds the carriage.
     TEST_ASSERT_FALSE(retract.sample(-20.0f, 0.3f, 20.0f, false));
-    TEST_ASSERT_TRUE(retract.sample(-20.0f, -0.3f, 20.0f, false));
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, -0.1f, 20.0f, false));
+    // Past the carriage, the drive pulling back: two readings, then up.
+    TEST_ASSERT_FALSE(retract.sample(-20.0f, -0.3f, 20.0f, false));
+    TEST_ASSERT_TRUE(retract.sample(-20.0f, -0.4f, 20.0f, false));
     TEST_ASSERT_TRUE(retract.retracting());
     // The command stops retracting between two readings: down at once.
     retract.commanded(-1.0f);

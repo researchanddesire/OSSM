@@ -516,7 +516,8 @@ Three caps:
   counter, kept for 1.5 s, plus 2 %). Without it a low limit would stop the
   motor from following a fast pattern at all.
 - **Retracting.** The drive's own value, once the command is on its way back
-  and has come back to the carriage (less than 0.75 mm apart). A pattern
+  and has passed the carriage by 0.25 mm, so the drive is pulling back and no
+  longer closing up on what held it. A pattern
   faster than 150 mm/s keeps its running cap, because the cap cannot be
   switched twice per stroke at that pace.
 
@@ -550,10 +551,16 @@ the next restart, and the method below takes over. `motion.forceLimit`
 (RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
 `lagMm`, `holds`, `capWrites` and `capFailures`.
 
-Hardware status on 2026-12-07: the register behaviour and the two formulas
-were measured with a PC as the bus master. The HAT writing the cap itself has
-passed its unit tests and builds; its run on a machine is still being
-measured.
+Hardware status on 2026-12-08: the register behaviour and the two formulas
+were measured with a PC as the bus master. The HAT writing the cap itself was
+then run on a 19 V machine with a production build. Every cap write was
+confirmed by its echo and the HAT stayed the bus's master. Against a rigid
+stop in Stroke Engine at 3 % to 6 % speed the supply current held at 0.22 A
+with a 30 % limit (ceiling 0.28 A) and at 0.57 A with a 50 % limit, with no
+reading above the ceiling, and every stroke retracted fully. A restart with
+the cap still lowered put the drive's own value back before homing. Not yet
+run on a machine: speeds above 20 %, Simple Penetration, drawn and saved
+patterns, and contact at speed.
 
 ### By the current reading: retract early
 
