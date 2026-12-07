@@ -23,6 +23,7 @@
 #include "ossmHatEmergencyLogic.hpp"
 #include "shared_bus_logic.h"
 #include "motor_supply.h"
+#include "drive_cap_logic.h"
 
 namespace {
 
@@ -34,6 +35,9 @@ constexpr uint32_t quietBeforeProbeMs = 1000;
 constexpr uint32_t probeSlotMs = 1500;
 constexpr uint32_t pollIntervalMs = 20;
 constexpr uint32_t reconnectAfterMs = 2000;
+// The AIM answers a register write within a few milliseconds. A cap write
+// that waited as long as a telemetry read would cost four readings.
+constexpr uint32_t capReplyTimeoutMs = 40;
 
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
 // A stalled reader must not prevent the safety task from recording its last
@@ -61,6 +65,17 @@ ossm_hat::TxAudit txAudit;
 OssmHatEmergencyCause requestedProcedure = OssmHatEmergencyCause::None;
 bool procedureBusy = false;
 bool restoreRequested = false;
+// The Force Limit's output cap. Any task leaves a request under stateMux;
+// only the reader sends it, between two telemetry reads.
+uint16_t capWanted = 0;
+bool capUrgent = false;
+OssmHatOutputCap publishedCap;
+// Reader only: the echo of a cap write whose exchange had already given up.
+drive_cap::LateEcho lateCapEcho;
+
+bool lateCapEchoByte(uint8_t byte, uint32_t now) {
+    return lateCapEcho.push(byte, now, AimFrame::crc16);
+}
 
 size_t ownerWrite(const uint8_t *frame, size_t length) {
     if (!ossm_hat_emergency::ordinaryTxAllowed()) return 0;
@@ -134,8 +149,9 @@ bool positionExchange(const ossm_hat::PositionAction &action,
         if (!positionActionPermitted(action)) return false;
         while (Serial2.available()) {
             const int byte = Serial2.read();
-            const bool lateOwn = byte >= 0 && latePositionReply.push(
-                static_cast<uint8_t>(byte), millis());
+            const bool lateCap = byte >= 0 && lateCapEchoByte(static_cast<uint8_t>(byte), millis());
+            const bool lateOwn = lateCap || (byte >= 0 && latePositionReply.push(
+                static_cast<uint8_t>(byte), millis()));
             if (byte >= 0 && (observer.push(static_cast<uint8_t>(byte), millis()) &
                              ossm_hat::Decoder::ExternalRequest) && !lateOwn) {
                 externalMaster = true;
@@ -205,16 +221,22 @@ bool positionExchange(const ossm_hat::PositionAction &action,
 // Used only by the UART owner for a latched emergency stop. Ordinary
 // telemetry never writes a register. All exchanges are bounded and validated;
 // GPIO ENA/pulses must already be disabled by the independent guard.
+// The output cap write uses the same exchange with a shorter reply wait;
+// `echoedValue` then receives the value the drive answered with, which is the
+// register's current value when the write was not applied.
 bool stopExchange(const uint8_t *request, size_t length, uint8_t function,
                   size_t replyLength, ossm_hat::Decoder &observer,
-                  bool &externalMaster, uint16_t *controlWords = nullptr) {
+                  bool &externalMaster, uint16_t *controlWords = nullptr,
+                  uint32_t replyWaitMs = ossm_hat::replyTimeoutMs,
+                  uint16_t *echoedValue = nullptr) {
     uint32_t quietAt = micros();
     const uint32_t quietStarted = millis();
     while (static_cast<uint32_t>(micros() - quietAt) < 3000) {
         while (Serial2.available()) {
             const int byte = Serial2.read();
-            const bool lateOwn = byte >= 0 && latePositionReply.push(
-                static_cast<uint8_t>(byte), millis());
+            const bool lateCap = byte >= 0 && lateCapEchoByte(static_cast<uint8_t>(byte), millis());
+            const bool lateOwn = lateCap || (byte >= 0 && latePositionReply.push(
+                static_cast<uint8_t>(byte), millis()));
             if (byte >= 0 &&
                 (observer.push(static_cast<uint8_t>(byte), millis()) &
                  ossm_hat::Decoder::ExternalRequest) && !lateOwn) {
@@ -234,12 +256,13 @@ bool stopExchange(const uint8_t *request, size_t length, uint8_t function,
     uint8_t response[80] = {};
     size_t received = 0;
     const uint32_t started = millis();
-    while (static_cast<uint32_t>(millis() - started) < ossm_hat::replyTimeoutMs) {
+    while (static_cast<uint32_t>(millis() - started) < replyWaitMs) {
         while (Serial2.available() && received < sizeof(response)) {
             const int byte = Serial2.read();
             if (byte < 0) break;
             response[received++] = static_cast<uint8_t>(byte);
-            const bool lateOwn = latePositionReply.push(static_cast<uint8_t>(byte), millis());
+            const bool lateCap = lateCapEchoByte(static_cast<uint8_t>(byte), millis());
+            const bool lateOwn = latePositionReply.push(static_cast<uint8_t>(byte), millis()) || lateCap;
             const uint8_t observed = observer.push(static_cast<uint8_t>(byte), millis());
             const auto partial = AimFrame::parseReply(
                 response, received, ossm_hat::motorId, function, replyLength);
@@ -267,8 +290,10 @@ bool stopExchange(const uint8_t *request, size_t length, uint8_t function,
             response, received, ossm_hat::motorId, function, replyLength);
         if (parsed.status == AimFrame::Status::Ok) {
             const uint8_t *frame = response + parsed.offset;
-            if (function == AimFrame::fcWriteSingle)
+            if (function == AimFrame::fcWriteSingle) {
+                if (echoedValue) *echoedValue = AimFrame::be16(frame + 4);
                 return std::memcmp(frame, request, 6) == 0;
+            }
             if (controlWords) {
                 controlWords[0] = AimFrame::be16(frame + 3);
                 controlWords[1] = AimFrame::be16(frame + 5);
@@ -410,6 +435,12 @@ void reader(void *) {
     uint8_t echoWindow[8] = {};
     size_t echoUsed = 0;
     uint32_t publishedSequence = 0;
+    // Output cap (register 0x18): the value the drive holds, as last read
+    // in the once-a-second full read or confirmed by a write's echo.
+    drive_cap::Writer capWriter;
+    uint16_t capKnown = 0;
+    uint32_t capFailures = 0;
+    uint32_t capConfirmedAt = 0;
 
     auto publishDecoder = [&]() {
         const uint32_t at = millis();
@@ -654,9 +685,14 @@ void reader(void *) {
             lastByteAt = now;
             for (size_t i = 0; i < count; ++i) {
                 const uint8_t byte = chunk[i];
-                const bool lateOwn = latePositionReply.push(byte, now);
+                const bool lateCap = lateCapEchoByte(byte, now);
+                const bool lateOwn = latePositionReply.push(byte, now) || lateCap;
                 const uint8_t events = decoder.push(byte, now);
                 ++bytesSinceSample;
+                // The full read carries the drive's own output cap.
+                if ((events & ossm_hat::Decoder::Controls) && driveConfig.continuity != 0 &&
+                    driveConfig.observedAtMs == now)
+                    capKnown = AimFrame::be16(driveConfig.frame + 3 + 2 * drive_cap::outputCapRegister);
                 if (events & ossm_hat::Decoder::Telemetry) {
                     bytesSinceSample = 0;
                     crcAtSample = decoder.crcErrors();
@@ -795,6 +831,64 @@ void reader(void *) {
         }
 
         now = millis();
+        // The Force Limit's output cap: one RAM register write between two
+        // telemetry reads, only as the bus's one master with the drive on
+        // STEP/DIR, and never while a stop or a serial procedure has the bus.
+        {
+            portENTER_CRITICAL(&stateMux);
+            const uint16_t wanted = capWanted;
+            const bool urgent = capUrgent;
+            const bool busy = pendingStop || stopInFlight || procedureBusy;
+            portEXIT_CRITICAL(&stateMux);
+            const bool capPossible = uartReady && lockedBaud && status.detected &&
+                !status.passive && status.stepDirDrive && capKnown != 0 &&
+                ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), now) &&
+                decoder.controls().modbusEnable == 0;
+            if (capPossible && !busy && !awaiting && wanted >= drive_cap::minimumRegister &&
+                wanted <= drive_cap::maximumRegister + 9 &&
+                static_cast<uint32_t>(now - lastByteAt) >= 3U &&
+                capWriter.due(wanted, capKnown, urgent, now)) {
+                uint8_t request[8];
+                AimFrame::buildWriteSingle(request, ossm_hat::motorId,
+                                           drive_cap::outputCapRegister, wanted);
+                bool externalMaster = false;
+                uint16_t echoed = 0;
+                const bool confirmed = stopExchange(request, sizeof(request),
+                    AimFrame::fcWriteSingle, 8, decoder, externalMaster, nullptr,
+                    capReplyTimeoutMs, &echoed);
+                const uint32_t done = millis();
+                capWriter.attempted(confirmed, done);
+                if (confirmed) {
+                    capKnown = wanted;
+                    capConfirmedAt = done;
+                } else {
+                    if (capFailures != UINT32_MAX) ++capFailures;
+                    // Answered with another value: that is what it holds.
+                    if (echoed >= drive_cap::minimumRegister) capKnown = echoed;
+                    // Not answered in time: its echo may still arrive, and
+                    // must not be taken for another master's write.
+                    else if (!externalMaster) lateCapEcho.expect(request, done);
+                }
+                if (externalMaster && !status.passive) {
+                    status.passive = true;
+                    ESP_LOGE(tag, "External/ambiguous RS485 master during an output cap write; receive only");
+                }
+                decoder.reset();
+                awaiting = false;
+                lastByteAt = now = millis();
+            }
+            portENTER_CRITICAL(&stateMux);
+            publishedCap.possible = capPossible && !status.passive;
+            publishedCap.unreliable = capWriter.unreliable();
+            publishedCap.known = capKnown;
+            publishedCap.wanted = capWanted;
+            publishedCap.writes = capWriter.writes();
+            publishedCap.failures = capFailures;
+            publishedCap.confirmedAtMs = capConfirmedAt;
+            publishedCap.baudRate = status.baudRate;
+            portEXIT_CRITICAL(&stateMux);
+        }
+
         // Read-only standalone polling is allowed only after a complete
         // receive-only baud sweep and a long quiet bus. Once any external
         // master is observed this branch is permanently unavailable.
@@ -1092,6 +1186,20 @@ OssmHatTxAudit getOssmHatTxAudit() {
     const auto audit = txAudit.snapshot();
     portEXIT_CRITICAL(&stateMux);
     return audit;
+}
+
+OssmHatOutputCap getOssmHatOutputCap() {
+    portENTER_CRITICAL(&stateMux);
+    const auto cap = publishedCap;
+    portEXIT_CRITICAL(&stateMux);
+    return cap;
+}
+
+void requestOssmHatOutputCap(uint16_t value, bool urgent) {
+    portENTER_CRITICAL(&stateMux);
+    capWanted = value;
+    capUrgent = urgent;
+    portEXIT_CRITICAL(&stateMux);
 }
 
 namespace {

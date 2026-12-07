@@ -236,6 +236,15 @@ radble::Result settingValue(const String& path) {
         document["motorAmps"] = force.amps;
         document["speedScale"] = force.speedScale;
         document["yields"] = force.yields;
+        // Enforced by the servo's own output cap (services/forceLimit.h).
+        document["inMotor"] = force.inMotor;
+        document["capPercent"] = force.capPercent;
+        document["ownCapPercent"] = force.ownCapPercent;
+        document["pressing"] = force.pressing;
+        document["lagMm"] = force.lagMm;
+        document["holds"] = force.holds;
+        document["capWrites"] = force.capWrites;
+        document["capFailures"] = force.capFailures;
     }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
@@ -627,6 +636,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["outputEnables"] = tx.outputEnables;
             document["outputDisables"] = tx.outputDisables;
             document["setupWrites"] = tx.setupWrites;
+            document["outputCapWrites"] = tx.outputCapWrites;
             document["modeWrites"] = tx.modeWrites;
             document["lastType"] = static_cast<uint8_t>(tx.lastType);
             document["lastFunction"] = tx.lastFunction;

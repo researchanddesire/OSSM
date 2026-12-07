@@ -483,9 +483,83 @@ setting, so the percentage is roughly the share of the motor's strongest
 standstill push. The push itself has not been measured with a force gauge;
 the percentage is not newtons.
 
-The firmware never writes a torque limit to the drive. `services/forceLimit`
-takes a reading every 5 ms (a timer callback; no task of its own) and enforces
-the ceiling in one way (`lib/OSSMLogic/src/force_limit_logic.h`):
+`services/forceLimit` takes a reading every 5 ms (a timer callback; no task of
+its own) and enforces the ceiling in one of two ways.
+
+### In the motor: the servo's output cap
+
+Used when this board is the only master on the bus and the drive is in
+STEP/DIR control (`OssmHatBusMode::StepDir`). The reader task, which already
+owns the UART, writes the drive's maximum-output register (0x18, FC06) in the
+gaps between its telemetry reads. The value lives in the drive's RAM: the
+firmware never writes register 0x14 (save), so a motor power cycle brings the
+drive's own value back. The logic is in `lib/OSSMLogic/src/drive_cap_logic.h`
+and has no hardware in it (`test/test_drive_cap`).
+
+Register 0x18 is in tenths of a percent of the drive's output, and its units
+digit is the stall-alarm time in seconds. The firmware writes whole percents
+with a units digit of 0, never below 5 % and never above the drive's own
+value. Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07, with a PC
+as the master): a carriage held against a wall draws about
+`(0.0468 x (cap % - 6.3))^2` A of supply current, and a free carriage needs
+about `4.3 + 0.112 x mm/s + 0.0027 x mm/s2` percent to follow its command.
+`drive_cap::Model` holds those numbers; they scale with the supply voltage.
+
+Three caps:
+
+- **Pressing.** The cap whose stalled current is 80 % of the Force Limit's
+  ceiling. Used while the carriage is held: the command is more than
+  1.5 mm + 30 ms of travel ahead of the encoder and the encoder is moving at
+  less than a quarter of the commanded speed, on two readings in a row.
+- **Running.** The larger of the pressing cap and what the move in progress
+  needs (its top speed and acceleration, from the ramp generator and the step
+  counter, kept for 1.5 s, plus 2 %). Without it a low limit would stop the
+  motor from following a fast pattern at all.
+- **Retracting.** The drive's own value, once the command is on its way back
+  and has come back to the carriage (less than 0.75 mm apart). A pattern
+  faster than 150 mm/s keeps its running cap, because the cap cannot be
+  switched twice per stroke at that pace.
+
+What the user sees:
+
+- **A held carriage waits.** When the command gets 3 mm ahead of a held
+  carriage the mode stops feeding steps and waits for as long as the rest of
+  that stroke and its return would have taken (`drive_cap::holdMilliseconds`,
+  at most 10 s), then carries on with the retraction. The servo keeps pushing
+  at the pressing cap meanwhile. Nothing is retracted early.
+- **The speed is the user's.** The cap never changes the speed setting.
+- **A drawn or saved pattern** is a timed stream and cannot wait; it brakes
+  (reason `force_limit`) only when the stream is 30 mm ahead of the carriage.
+- **The cap is never raised on a held carriage.** Switching the limit off,
+  losing the readings or leaving the mode while the carriage is held leaves
+  the cap where it is until the carriage is free.
+- **Outside play the servo has its own cap.** Entering the menu or the error
+  page asks for the drive's own value (`forceLimit::rest()`), and homing waits
+  for it (`forceLimit::releaseDriveCap`) because finding the stops takes the
+  whole output. The drive's own value is recorded once in NVS (`ossmHat` /
+  `outputCap`) before the first cap is written, so a cap that outlives a
+  restart of this board (reset button, USB connection, crash) is recognised
+  and put back before homing.
+
+Limits of this method. The first contact is made at the running cap, and the
+cap drops to the pressing value only after two readings (about 50 ms) show
+the carriage held, so a fast stroke meets an obstacle harder than a slow one.
+Each cap write takes the bus for one telemetry slot. A cap write that the
+drive does not confirm three times in a row switches this method off until
+the next restart, and the method below takes over. `motion.forceLimit`
+(RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
+`lagMm`, `holds`, `capWrites` and `capFailures`.
+
+Hardware status on 2026-12-07: the register behaviour and the two formulas
+were measured with a PC as the bus master. The HAT writing the cap itself has
+passed its unit tests and builds; its run on a machine is still being
+measured.
+
+### By the current reading: retract early
+
+Used everywhere else: a bus shared with another master (the HAT is
+receive-only), a drive in serial control, the ALT board, or a cap that cannot
+be written (`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Retract early.** Three consecutive readings above the ceiling while the
   carriage is extending end that stroke. The mode brakes within 40 ms without

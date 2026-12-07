@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "homing_session.h"
 
 // Position follows the current shared stepper coordinate frame. Fresh HAT
@@ -7,6 +9,19 @@
 // polarity and home reference; otherwise this is the command-counter estimate.
 float getMotorPositionMm();
 bool motorPositionUsesRs485();
+
+// The newest encoder reading as a position in the current stepper frame,
+// with the reading's own arrival time and sequence, for code that compares it
+// with the commanded position at that moment (the Force Limit). False without
+// a HAT, before homing set the reference, or when the reading is stale. Does
+// not block; safe from a timer callback.
+struct MotorPositionSample {
+    float positionMm = 0;
+    float voltageVolts = 0;
+    uint32_t sampledAtMs = 0;
+    uint32_t sequence = 0;
+};
+bool readMotorPositionSample(MotorPositionSample &out);
 
 // These return false when fresh physical measurements are unavailable. They
 // never relabel the legacy ADC percentage/raw values as amps or volts.

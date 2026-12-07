@@ -87,9 +87,10 @@ bool captureStoppedSample(OssmHatTelemetry &sample, int32_t &command,
     return false;
 }
 
-bool measuredPositionMm(float &position) {
+bool measuredPositionMm(float &position, OssmHatTelemetry *reading = nullptr) {
     OssmHatTelemetry sample;
     if (!readFreshTelemetry(sample)) return false;
+    if (reading != nullptr) *reading = sample;
 
     portENTER_CRITICAL(&referenceMux);
     const Reference saved = reference;
@@ -124,6 +125,15 @@ float getMotorPositionMm() {
 bool motorPositionUsesRs485() {
     float measured;
     return measuredPositionMm(measured);
+}
+
+bool readMotorPositionSample(MotorPositionSample &out) {
+    OssmHatTelemetry sample;
+    if (!measuredPositionMm(out.positionMm, &sample)) return false;
+    out.voltageVolts = sample.voltageVolts;
+    out.sampledAtMs = sample.updatedAtMs;
+    out.sequence = sample.sequence;
+    return true;
 }
 
 bool readMotorCurrentAmps(float &amps) {
@@ -233,6 +243,8 @@ bool rebaseMotorFeedbackAtHome(homing_session::Ticket ticket) {
 // ALT retains the existing telemetry reader and STEP/DIR coordinate model.
 float getMotorPositionMm() { return motor::getPositionMm(); }
 bool motorPositionUsesRs485() { return motor::hasHat(); }
+// The ALT board reads its HAT but never writes to the drive.
+bool readMotorPositionSample(MotorPositionSample &) { return false; }
 bool readMotorCurrentAmps(float &amps) {
     if (!motor::hasHat()) return false;
     amps = motor::getCurrent();
