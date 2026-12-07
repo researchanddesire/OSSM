@@ -642,10 +642,11 @@ asked for when the rod arrives:
 | 100 % | 808 mm/s | 56 % | 9 mm | 2.2 to 2.6 A |
 
 The cap is a limit on drive voltage, and speed needs voltage: 17 % moves the
-rod no faster than about 140 mm/s. So the running cap rises with the
-pattern's speed and reaches the servo's own 56 % by about 300 mm/s. A rod
-that arrives faster than that arrives with the servo's own output, and the
-Force Limit's value is not in force until a hold is recognised. The first
+rod no faster than about 110 mm/s. So the running cap rises with the
+pattern's speed and acceleration, and from 40 % speed on this machine it is
+at the servo's own 56 %. A rod that arrives that fast arrives with the
+servo's own output, and the Force Limit's value is not in force until a hold
+is recognised. The first
 10 % stroke after the 100 % section pressed at 4.0 A for the same reason:
 the cap was still at the recent top speed's value.
 
