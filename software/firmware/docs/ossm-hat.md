@@ -131,6 +131,18 @@ a quiet bus before probing, and latch receive-only mode after observing another
 master. Listen-first discovery is not an arbitration guarantee: use the explicit
 listen-only build when sharing any bus with another master.
 
+A reply that does not arrive is asked for again after the time the request and
+its whole reply take at the bus's baud rate plus 15 ms (`pollReplyWaitMs`: 32 ms
+for the ten-register read and 48 ms for the 26-register read at 19200 baud),
+not after the 100 ms that other exchanges wait. One lost reply then leaves
+readings 55 to 75 ms apart, inside the 100 ms homing accepts. With the old
+100 ms wait a single lost reply during a homing move failed the homing with
+"OSSM HAT feedback lost". On a 19 V machine replies are lost now and then,
+often in the first seconds after boot, and where they land depends on the
+build: released 1.0.76 lost one before homing began in 2 of 16 boots; a build
+whose boot timing differed lost one during the homing move in 6 of 17. With the
+shorter wait that same build homed in 15 of 15 boots (2026-12-08).
+
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
 (`lib/OSSMLogic/src/uart_drain.h`). Do not go back to one byte per call. When
@@ -483,9 +495,161 @@ setting, so the percentage is roughly the share of the motor's strongest
 standstill push. The push itself has not been measured with a force gauge;
 the percentage is not newtons.
 
-The firmware never writes a torque limit to the drive. `services/forceLimit`
-takes a reading every 5 ms (a timer callback; no task of its own) and enforces
-the ceiling in one way (`lib/OSSMLogic/src/force_limit_logic.h`):
+`services/forceLimit` takes a reading every 5 ms (a timer callback; no task of
+its own) and enforces the ceiling in one of two ways.
+
+### In the motor: the servo's output cap
+
+Used when this board is the only master on the bus and the drive is in
+STEP/DIR control (`OssmHatBusMode::StepDir`). The reader task, which already
+owns the UART, writes the drive's maximum-output register (0x18, FC06) in the
+gaps between its telemetry reads. The value lives in the drive's RAM: the
+firmware never writes register 0x14 (save), so a motor power cycle brings the
+drive's own value back. The logic is in `lib/OSSMLogic/src/drive_cap_logic.h`
+and has no hardware in it (`test/test_drive_cap`).
+
+Register 0x18 is in tenths of a percent of the drive's output, and its units
+digit is the stall-alarm time in seconds. The firmware writes whole percents
+with a units digit of 0, never below 5 % and never above the drive's own
+value. Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07, with a PC
+as the master): a carriage held against a wall draws about
+`(0.0468 x (cap % - 6.3))^2` A of supply current. `drive_cap::Model` holds
+those numbers; the cap scales with the settled supply voltage (a two-second
+average, so the voltage a fast pattern pumps up at each turn-round does not
+rewrite the cap).
+
+Two caps:
+
+- **Pressing.** The cap whose stalled current is 80 % of the Force Limit's
+  ceiling (17 % for a 30 % limit at 19 V). It is in force at every speed
+  while the carriage extends or stands, so a stroke meets an obstacle with
+  the limit already set, however fast it is. It does not rise with the
+  pattern's speed; "Contact at speed" below says why it did at first and what
+  changed.
+- **Retracting.** The drive's own value, once the command is on its way back
+  and has passed the carriage by 0.25 mm, so the drive is pulling back and no
+  longer closing up on what held it. A pattern faster than 150 mm/s keeps the
+  pressing cap on the way back too, because the cap cannot be switched twice
+  per stroke at that pace, unless the carriage is held in: the command is
+  well behind it and it stands still on two readings in a row.
+
+A carriage counts as held when the command is more than 1.5 mm + 30 ms of
+travel ahead of the encoder and the encoder is moving at less than a quarter
+of the commanded speed, on two readings in a row. Being held no longer
+changes the cap; it makes the pattern wait.
+
+What the user sees:
+
+- **A held carriage waits.** When the command gets 3 mm ahead of a held
+  carriage the mode stops feeding steps and waits for as long as the rest of
+  that stroke and its return would have taken (`drive_cap::holdMilliseconds`,
+  at most 10 s), then carries on with the retraction. The servo keeps pushing
+  at the pressing cap meanwhile. Nothing is retracted early.
+- **The speed is the user's.** The cap never changes the speed setting.
+- **A drawn or saved pattern** is a timed stream and cannot wait; it brakes
+  (reason `force_limit`) only when the stream is 30 mm ahead of the carriage.
+- **The cap is never raised on a held carriage.** Switching the limit off,
+  losing the readings or leaving the mode while the carriage is held leaves
+  the cap where it is until the carriage is free.
+- **Outside play the servo has its own cap.** Entering the menu or the error
+  page asks for the drive's own value (`forceLimit::rest()`), and homing waits
+  for it (`forceLimit::releaseDriveCap`) because finding the stops takes the
+  whole output. The drive's own value is recorded once in NVS (`ossmHat` /
+  `outputCap`) before the first cap is written, so a cap that outlives a
+  restart of this board (reset button, USB connection, crash) is recognised
+  and put back before homing.
+
+Limits of this method. The cap bounds what the motor adds; a fast carriage
+also brings its own momentum to a contact. At a low setting the cap limits
+speed as well (a 10 % limit is an 11 % cap, which moves a free carriage at 55
+to 65 mm/s outwards whatever the speed setting says). Each cap write takes
+the bus for one telemetry slot. A cap write that the
+drive does not confirm three times in a row switches this method off until
+the next restart, and the method below takes over. `motion.forceLimit`
+(RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
+`lagMm`, `holds`, `capWrites` and `capFailures`.
+
+Hardware status on 2026-12-08: the register behaviour and the two formulas
+were measured with a PC as the bus master. The HAT writing the cap itself was
+then run on a 19 V machine with a production build. Every cap write was
+confirmed by its echo and the HAT stayed the bus's master. Against a rigid
+stop in Stroke Engine at 3 % to 6 % speed the supply current held at 0.22 A
+with a 30 % limit (ceiling 0.28 A) and at 0.57 A with a 50 % limit, with no
+reading above the ceiling, and every stroke retracted fully. A restart with
+the cap still lowered put the drive's own value back before homing.
+
+More runs on the same machine, 2026-12-08, with a 30 % limit set. In free
+travel Stroke Engine ran every speed up to 100 % and live jumps between 15 %
+and 100 % with no hold and no alarm (811 mm/s at the rod, where a 19 V supply
+runs out; 0.83 A at the supply), and all seven patterns ran at 35 %. Simple
+Penetration ran to 100 % too, after one correction: at 100 % the motor
+trails the pattern by 60 mm and is slow for a reading or two at each
+turn-round, and that was taken for a hold ten times in seven seconds. A
+carriage that is gaining speed towards the command is now not held
+(`PressTuning::catchingUpMmS2`).
+
+#### Contact at speed
+
+The cap is the same at every speed, so a fast stroke meets an obstacle with
+the Force Limit already in force. Test Rig Thailand, 2026-12-08, 19 V, 30 %
+limit (17 % cap, ceiling 0.28 A), Stroke Engine with 80 mm strokes into a
+cushioned pad on a wall, the pad's face about 26 mm before the end of the stroke:
+
+| Speed | Arrives at | Cap in force on arrival | Into the pad | Peak supply current | Free travel draws |
+| --- | --- | --- | --- | --- | --- |
+| 10 % | 102 mm/s | 17 % | 0 mm | 0.24 A, held 0.7 to 1 s | 0.00 A |
+| 20 % | 200 mm/s | 17 % | 0 mm | 0.23 A, held 0.3 s | 0.03 A |
+| 40 % | 399 mm/s | 17 % | 0 to 1 mm | 0.24 to 0.32 A | 0.16 A |
+| 60 % | 584 mm/s | 17 % | 2 mm | 0.34 to 0.45 A | 0.36 A |
+| 80 % | 736 mm/s | 17 % | 3 mm | 0.41 to 0.89 A | 0.58 A |
+| 100 % | 810 mm/s | 17 % | 4 to 5 mm | 0.84 to 0.91 A | 0.85 A |
+
+From 60 % up the peak is what free travel draws at that speed, so the
+contact itself adds little. The cap was written 41 times in the 48 s take,
+never between 20 % and 100 % speed, every write was confirmed, and all 27
+once-a-second reads of the register matched it. No alarm, and the machine
+homed afterwards. In free travel over 56 mm the same firmware ran every
+speed with no hold (101, 199, 389, 548, 681 and 765 mm/s at the rod), with 8
+cap writes in 33 s.
+
+How low the limit can go before it also limits speed, from a bench build
+with the same flat cap, free travel:
+
+| Force Limit | Cap | Rod speed reached at a 10, 20, 40 and 100 % setting |
+| --- | --- | --- |
+| 30 % | 17 % | 102, 200, 390 and 807 mm/s, full strokes |
+| 20 % | 14 % | 103, 199, 403 and 807 mm/s, full strokes; two free strokes taken for holds |
+| 10 % | 11 % | 55 to 65 mm/s outwards at 10 and 20 %, strokes cut short and uneven above |
+
+The servo's output reading (register 0x13) goes to 98 % at speed with the cap
+at 17 %, so the register does not limit what that reading shows.
+
+Until 2026-12-08 the cap rose with the pattern's speed and acceleration
+(`4.3 + 0.112 x mm/s + 0.0027 x mm/s2` percent, plus headroom), on a
+measurement at a 12 % cap where the rod topped out near 75 mm/s. It was at
+the servo's own 56 % from 40 % speed, so a fast stroke met an obstacle with
+the servo's own output and the limit came into force only after two readings
+showed the carriage held. Against the same pad that gave 0.35 to 0.46 A at
+10 % speed, 1.35 to 1.66 A at 20 %, 3.3 to 3.9 A at 40 %, 2.6 to 3.8 A at
+60 %, and 4.0 A on the first slow stroke after a fast section; against a
+rigid stop, up to 4.6 A. Two things came with the flat cap. The cap value
+had followed the supply voltage reading by reading (13 to 17 %, 196 writes in
+48 s, 7 unconfirmed, readings down to 31 a second); it now follows the
+settled voltage. And a fast pattern runs half a stroke ahead of the carriage
+under a flat cap, so its command is already coming back while the carriage
+is still on its way out; that was taken for a retraction held in and raised
+the cap to the servo's own value just before two of 25 contacts at 720 to
+810 mm/s (3.3 A). A carriage that is moving is no longer held in.
+
+Not yet run on a machine with the flat cap: a rigid stop, a stop in the
+middle of a fast stroke, contact in Simple Penetration, drawn and saved
+patterns, a supply other than 19 V, and a loaded carriage.
+
+### By the current reading: retract early
+
+Used everywhere else: a bus shared with another master (the HAT is
+receive-only), a drive in serial control, the ALT board, or a cap that cannot
+be written (`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Retract early.** Three consecutive readings above the ceiling while the
   carriage is extending end that stroke. The mode brakes within 40 ms without
@@ -545,3 +709,17 @@ Over BLE:
 | state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
 | RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `yields` (strokes ended early) and `speedScale` (1, or 0 while the readings are missing). |
 | RAD BLE `target.warmUp` | Same as `go:warmUp`; fails with `unavailable` without a HAT. |
+| RAD BLE status notification (`essential.live`) | With a HAT it also carries `forceLoad` and `forceLimit`, for a remote's force gauge. |
+
+**The force gauge on a remote.** The RAD BLE status notification
+(`essential.live`, characteristic suffix `2010`) is sent when it changes, four
+times a second at most. When a HAT answers it carries `forceLoad`, the live
+reading, and `forceLimit`, the setting (100 = off), both 0 to 100 on one
+scale: the reading is put on the setting's own scale
+(`force_gauge::percent`, the inverse of the ceiling curve), so a reading at
+the ceiling of a 30 % limit reads 30 and the two meet where the machine backs
+off. `forceLoad` is the highest reading of the last 0.3 s, which then falls
+at 2 A a second (`force_gauge::Meter`): a stroke's peak is shorter than the
+time between two notifications. A read of `motion.forceLimit` reports the
+same number as `load`. The RADR draws it as a bar with a tick at the limit.
+It is the supply current described above, not newtons.

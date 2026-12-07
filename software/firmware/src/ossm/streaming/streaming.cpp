@@ -80,7 +80,9 @@ static void startStreamingTask(void *pvParameters) {
         if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
             // Past the force ceiling: a drawn pattern is a timed pulse stream
             // with no stroke to end, so it brakes the way it does on Stop.
-            if (forceLimit::takeYield()) brakeDrawnPattern("force_limit");
+            // With the limit in the motor it runs on while the carriage
+            // presses at the cap, and brakes only once it is far ahead.
+            if (forceLimit::takeDrawnYield()) brakeDrawnPattern("force_limit");
             extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};
@@ -90,9 +92,10 @@ static void startStreamingTask(void *pvParameters) {
             if (!refillNow) vTaskDelay(1);
             continue;
         }
-        // Past the force ceiling: stop the streamed move here and take no
-        // deeper point until the stream asks for a retraction. The carriage
-        // then follows the stream again at the speed that is set.
+        // Past the force ceiling, or held at the motor's own cap: stop the
+        // streamed move here and take no deeper point until the stream asks
+        // for a retraction. The carriage then follows the stream again at the
+        // speed that is set.
         if (forceLimit::takeYield()) {
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
             extensionHold.yielded();

@@ -114,6 +114,32 @@ struct OssmHatRxProgress {
 OssmHatRxProgress getOssmHatRxProgress();
 #endif
 
+#if OSSM_HAT_SERIAL_BACKEND
+// The servo's output cap (register 0x18, tenths of a percent), which the
+// Force Limit lowers so the motor itself bounds its push
+// (lib/OSSMLogic/src/drive_cap_logic.h). Written to the drive's RAM only,
+// never saved, and only while this board is the bus's one master and the
+// drive runs on STEP/DIR.
+struct OssmHatOutputCap {
+    // This board may write the register now and has read its value.
+    bool possible = false;
+    // Several writes in a row went unanswered; cleared by the next that is.
+    bool unreliable = false;
+    uint16_t known = 0;       // as last read or confirmed, 0 = not read yet
+    uint16_t wanted = 0;      // the pending request, 0 = none
+    uint32_t writes = 0;      // confirmed
+    uint32_t failures = 0;    // unanswered or refused
+    uint32_t confirmedAtMs = 0;
+    uint32_t baudRate = 0;
+};
+OssmHatOutputCap getOssmHatOutputCap();
+// Ask the UART owner to bring the register to `value` (0 = leave it alone).
+// The newest request replaces the one before it. `urgent` sends a lower
+// value at once instead of waiting for it to differ by a whole step. Never
+// blocks; safe from a timer callback.
+void requestOssmHatOutputCap(uint16_t value, bool urgent);
+#endif
+
 constexpr uint32_t ossmHatFreshnessMs = 250;
 
 // Starts the sole background UART2 owner. Discovery/telemetry is read-only;
@@ -218,7 +244,7 @@ void cancelOssmHatPositionControl();
 
 enum class OssmHatControlWriteType : uint8_t {
     None, AbsoluteTarget, OutputEnable, OutputDisable, SpeedSetup,
-    AccelerationSetup, ModeWrite, Other
+    AccelerationSetup, ModeWrite, Other, OutputCap
 };
 
 struct OssmHatTxAudit {
@@ -228,6 +254,7 @@ struct OssmHatTxAudit {
     uint64_t outputDisables = 0;
     uint64_t setupWrites = 0;
     uint64_t modeWrites = 0;
+    uint64_t outputCapWrites = 0;  // register 0x18, the Force Limit's cap
     OssmHatControlWriteType lastType = OssmHatControlWriteType::None;
     uint8_t lastFunction = 0;
     uint16_t lastRegister = UINT16_MAX;  // FC7B has no register address

@@ -660,6 +660,21 @@ void test_committed_stop_changes_audit_after_gpio_snapshot_but_readback_does_not
     TEST_ASSERT_EQUAL_UINT64(gpioCut + 1, audit.snapshot().controlWrites);
 }
 
+void test_a_full_read_with_no_reply_is_asked_again_on_the_next_poll() {
+    // Full reads a second apart, the snapshot trusted for 2000 ms: the read
+    // at 1000 gets no reply. Left to the schedule the next one goes out at
+    // 2000 and its reply lands after the snapshot has run out.
+    bool polled = true;
+    uint32_t lastPoll = 1000;
+    TEST_ASSERT_FALSE(fullControlPoll(false, polled, 1048, lastPoll));
+    polled = controlsPolledAfterLostReply(polled, true);
+    TEST_ASSERT_TRUE(fullControlPoll(false, polled, 1048, lastPoll));
+    // A lost telemetry-only reply changes nothing about the full read.
+    TEST_ASSERT_TRUE(controlsPolledAfterLostReply(true, false));
+    TEST_ASSERT_FALSE(fullControlPoll(false, controlsPolledAfterLostReply(true, false), 1048, lastPoll));
+    TEST_ASSERT_FALSE(controlsPolledAfterLostReply(false, false));
+}
+
 void test_position_request_keeps_full_existing_control_block_through_cancel_cleanup() {
     TEST_ASSERT_TRUE(fullControlPoll(false,false,10,0));
     TEST_ASSERT_FALSE(fullControlPoll(false,true,20,0));
@@ -708,6 +723,7 @@ int main() {
     RUN_TEST(test_tx_audit_tracks_setup_enable_disable_and_mode_without_counting_reads);
     RUN_TEST(test_partial_control_frame_invalidates_attribution_conservatively);
     RUN_TEST(test_committed_stop_changes_audit_after_gpio_snapshot_but_readback_does_not);
+    RUN_TEST(test_a_full_read_with_no_reply_is_asked_again_on_the_next_poll);
     RUN_TEST(test_position_request_keeps_full_existing_control_block_through_cancel_cleanup);
     return UNITY_END();
 }

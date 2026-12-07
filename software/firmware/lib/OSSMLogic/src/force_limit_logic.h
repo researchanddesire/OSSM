@@ -12,8 +12,9 @@
 // drive's limit when the carriage is stalled. A push shows up in it as
 // mechanical power (push x speed) plus winding heat (which grows with the
 // square of the push), so a ceiling on it bounds the push at any given speed.
-// It is the only load reading the drive offers. The firmware never writes a
-// torque limit to the drive, so the ceiling is enforced here from those
+// It is the only load reading the drive offers. Where the firmware cannot
+// lower the servo's own output cap (drive_cap_logic.h: a shared bus, a drive
+// in serial control, the ALT board), the ceiling is enforced here from those
 // readings, in one way:
 //
 //   Retract early. A few consecutive readings above the ceiling while the

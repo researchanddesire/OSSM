@@ -112,6 +112,7 @@ class StrokeEngine {
     bool (*_outputGuard)() = nullptr;
     bool (*_outputEnableGuard)() = nullptr;
     bool (*_strokeYield)() = nullptr;
+    bool (*_strokeYieldWaits)() = nullptr;
 
   public:
     // Bind before begin/startPattern. Revocation does not wait for telemetry
@@ -126,7 +127,14 @@ class StrokeEngine {
     // Polled every 10 ms while a pattern runs. When it returns true the
     // running stroke ends where it is (a short, step-accurate brake) and the
     // pattern carries on with its next stroke. Used by the force limit.
-    void setStrokeYield(bool (*yield)()) { _strokeYield = yield; }
+    // `waits`, asked right after a yield, says whether the carriage first
+    // stays where it stopped for as long as the stroke that was cut short
+    // would still have run and come back to that point (it is pressing at
+    // the motor's own force cap), so the pattern keeps its rhythm.
+    void setStrokeYield(bool (*yield)(), bool (*waits)() = nullptr) {
+        _strokeYield = yield;
+        _strokeYieldWaits = waits;
+    }
     /**************************************************************************/
     /*!
       @brief  Initializes FastAccelStepper and configures all pins and outputs

@@ -1,6 +1,7 @@
 #include "simple_penetration.h"
 #include <new>
 
+#include "drive_cap_logic.h"
 #include "simple_pen_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
@@ -54,6 +55,11 @@ static void startSimplePenetrationTask(void *pvParameters) {
     double lastSpeed = 0;
 
     bool stopped = false;
+    // After the force limit stopped a stroke that is pressing at the motor's
+    // own cap: the turn-around waits until the stroke would have been back.
+    bool holding = false;
+    uint32_t holdFromMs = 0;
+    uint32_t holdForMs = 0;
 
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
@@ -79,6 +85,7 @@ static void startSimplePenetrationTask(void *pvParameters) {
         // If the speed is zero, then stop the stepper and wait for the next
         if (isSpeedZero) {
             stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
+            holding = false;
             stopped = true;
             vTaskDelay(100);
             continue;
@@ -100,11 +107,27 @@ static void startSimplePenetrationTask(void *pvParameters) {
         // Brake, then let the loop turn around as if the stroke had reached
         // its end, and retract at the speed that is set.
         if (forceLimit::takeYield() && !isAtTarget) {
+            const bool waits = forceLimit::yieldWaits();
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
             if (!isInCorrectState()) break;
-            targetPosition = stepper->getCurrentPosition();
+            const int32_t here = stepper->getCurrentPosition();
+            if (waits) {
+                holding = true;
+                holdFromMs = millis();
+                holdForMs = drive_cap::holdMilliseconds(
+                    static_cast<float>(targetPosition - here), static_cast<float>(targetPosition),
+                    static_cast<float>(speed), static_cast<float>(acceleration));
+            }
+            targetPosition = here;
             lastSpeed = 0;
             continue;
+        }
+        if (holding) {
+            if (millis() - holdFromMs < holdForMs) {
+                vTaskDelay(1);
+                continue;
+            }
+            holding = false;
         }
 
         // If the stepper is not at the target, then wait for the next loop
