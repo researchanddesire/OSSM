@@ -641,14 +641,46 @@ asked for when the rod arrives:
 | 80 % | 725 mm/s | 56 % | 10 mm | 2.1 to 3.0 A |
 | 100 % | 808 mm/s | 56 % | 9 mm | 2.2 to 2.6 A |
 
-The cap is a limit on drive voltage, and speed needs voltage: 17 % moves the
-rod no faster than about 110 mm/s. So the running cap rises with the
-pattern's speed and acceleration, and from 40 % speed on this machine it is
-at the servo's own 56 %. A rod that arrives that fast arrives with the
-servo's own output, and the Force Limit's value is not in force until a hold
-is recognised. The first
-10 % stroke after the 100 % section pressed at 4.0 A for the same reason:
-the cap was still at the recent top speed's value.
+The firmware raises the running cap with the pattern's speed and
+acceleration, and from 40 % speed on this machine it is at the servo's own
+56 %. A rod that arrives that fast arrives with the servo's own output, and
+the Force Limit's value is not in force until a hold is recognised. The
+first 10 % stroke after the 100 % section pressed at 4.0 A for the same
+reason: the cap was still at the recent top speed's value.
+
+#### Bench experiment: a cap that does not rise with speed
+
+The rising cap rests on a measurement at a 12 % cap, where the rod topped out
+near 75 mm/s. A bench build that keeps the cap at the pressing value at every
+speed (not in this firmware) shows that this holds only for a low cap. Same
+machine, same day, free travel over 56 mm:
+
+| Force Limit | Cap | Rod speed reached at a 10, 20, 40 and 100 % setting |
+| --- | --- | --- |
+| 30 % | 17 % | 102, 200, 390 and 807 mm/s, full strokes |
+| 20 % | 14 % | 103, 199, 403 and 807 mm/s, full strokes |
+| 10 % | 11 % | 55 to 65 mm/s outwards at 10 and 20 %, strokes cut short and uneven above |
+
+With the cap flat at 17 % the servo's output reading still went to 98 % at
+speed, so the register does not limit what that reading shows. Against the
+padded wall, the same pattern as the table above:
+
+| Speed | Arrives at | Peak supply current, rising cap | Peak supply current, flat cap | Into the pad, flat cap |
+| --- | --- | --- | --- | --- |
+| 10 % | 103 mm/s | 0.35 to 0.46 A | 0.24 A | 0 mm |
+| 20 % | 200 mm/s | 1.35 to 1.66 A | 0.24 A | 0 mm |
+| 40 % | 398 mm/s | 3.3 to 3.9 A | 0.26 to 0.31 A | 0 to 1 mm |
+| 60 % | 584 mm/s | 2.6 to 3.8 A | 0.34 to 0.67 A | 1 to 3 mm |
+| 80 % | 806 mm/s | 2.1 to 3.0 A | 0.65 to 0.85 A | 3 to 5 mm |
+| 100 % | 808 mm/s | 2.2 to 2.6 A | 0.76 to 0.87 A | 4 to 5 mm |
+
+The flat-cap peaks from 60 % up are what free travel draws at those speeds
+(0.38, 0.80 and 0.87 A with no wall), so the contact itself adds little. No
+alarm, and the machine homed afterwards. Two things to settle before this
+could replace the rising cap: the cap value followed the supply voltage
+reading by reading (13 to 17 %), which cost 196 writes in 48 s, 7 of them
+unconfirmed, and slowed the readings to 31 a second; and at a 20 % limit two
+free strokes were taken for holds.
 
 ### By the current reading: retract early
 
