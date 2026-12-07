@@ -624,6 +624,31 @@ No alarm at any speed, and the machine homed afterwards. Not yet run on a
 machine: a stop in the middle of a fast stroke, contact in Simple
 Penetration, and drawn and saved patterns.
 
+The same run against a cushioned pad on the wall (83 mm of travel, the pad's
+face 70.7 mm out, 2026-12-08) shows what the servo was allowed at each
+contact. The servo held every cap it was given: 29 of 30 once-a-second reads
+of the register matched the last write, the other was read while a write was
+on its way, and with the rod stopped the output stayed at the cap (19.5 %
+against a 20 % cap). What changes with speed is the cap the firmware has
+asked for when the rod arrives:
+
+| Speed | Arrives at | Cap in force on arrival | Into the pad | Peak supply current |
+| --- | --- | --- | --- | --- |
+| 10 % | 103 mm/s | 20 to 22 % | 0 mm | 0.35 to 0.46 A, then held for 0.5 to 1 s |
+| 20 % | 200 mm/s | 34 to 36 % | 3 mm | 1.35 to 1.66 A, cap lowered to 17 % |
+| 40 % | 397 mm/s | 56 % (the servo's own) | 11 to 12 mm | 3.3 to 3.9 A |
+| 60 % | 580 mm/s | 56 % | 11 mm | 2.6 to 3.8 A |
+| 80 % | 725 mm/s | 56 % | 10 mm | 2.1 to 3.0 A |
+| 100 % | 808 mm/s | 56 % | 9 mm | 2.2 to 2.6 A |
+
+The cap is a limit on drive voltage, and speed needs voltage: 17 % moves the
+rod no faster than about 140 mm/s. So the running cap rises with the
+pattern's speed and reaches the servo's own 56 % by about 300 mm/s. A rod
+that arrives faster than that arrives with the servo's own output, and the
+Force Limit's value is not in force until a hold is recognised. The first
+10 % stroke after the 100 % section pressed at 4.0 A for the same reason:
+the cap was still at the recent top speed's value.
+
 ### By the current reading: retract early
 
 Used everywhere else: a bus shared with another master (the HAT is
