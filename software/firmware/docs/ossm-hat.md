@@ -513,25 +513,30 @@ digit is the stall-alarm time in seconds. The firmware writes whole percents
 with a units digit of 0, never below 5 % and never above the drive's own
 value. Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07, with a PC
 as the master): a carriage held against a wall draws about
-`(0.0468 x (cap % - 6.3))^2` A of supply current, and a free carriage needs
-about `4.3 + 0.112 x mm/s + 0.0027 x mm/s2` percent to follow its command.
-`drive_cap::Model` holds those numbers; they scale with the supply voltage.
+`(0.0468 x (cap % - 6.3))^2` A of supply current. `drive_cap::Model` holds
+those numbers; the cap scales with the settled supply voltage (a two-second
+average, so the voltage a fast pattern pumps up at each turn-round does not
+rewrite the cap).
 
-Three caps:
+Two caps:
 
 - **Pressing.** The cap whose stalled current is 80 % of the Force Limit's
-  ceiling. Used while the carriage is held: the command is more than
-  1.5 mm + 30 ms of travel ahead of the encoder and the encoder is moving at
-  less than a quarter of the commanded speed, on two readings in a row.
-- **Running.** The larger of the pressing cap and what the move in progress
-  needs (its top speed and acceleration, from the ramp generator and the step
-  counter, kept for 1.5 s, plus 2 %). Without it a low limit would stop the
-  motor from following a fast pattern at all.
+  ceiling (17 % for a 30 % limit at 19 V). It is in force at every speed
+  while the carriage extends or stands, so a stroke meets an obstacle with
+  the limit already set, however fast it is. It does not rise with the
+  pattern's speed; "Contact at speed" below says why it did at first and what
+  changed.
 - **Retracting.** The drive's own value, once the command is on its way back
   and has passed the carriage by 0.25 mm, so the drive is pulling back and no
-  longer closing up on what held it. A pattern
-  faster than 150 mm/s keeps its running cap, because the cap cannot be
-  switched twice per stroke at that pace.
+  longer closing up on what held it. A pattern faster than 150 mm/s keeps the
+  pressing cap on the way back too, because the cap cannot be switched twice
+  per stroke at that pace, unless the carriage is held in: the command is
+  well behind it and it stands still on two readings in a row.
+
+A carriage counts as held when the command is more than 1.5 mm + 30 ms of
+travel ahead of the encoder and the encoder is moving at less than a quarter
+of the commanded speed, on two readings in a row. Being held no longer
+changes the cap; it makes the pattern wait.
 
 What the user sees:
 
@@ -554,10 +559,11 @@ What the user sees:
   restart of this board (reset button, USB connection, crash) is recognised
   and put back before homing.
 
-Limits of this method. The first contact is made at the running cap, and the
-cap drops to the pressing value only after two readings (about 50 ms) show
-the carriage held, so a fast stroke meets an obstacle harder than a slow one.
-Each cap write takes the bus for one telemetry slot. A cap write that the
+Limits of this method. The cap bounds what the motor adds; a fast carriage
+also brings its own momentum to a contact. At a low setting the cap limits
+speed as well (a 10 % limit is an 11 % cap, which moves a free carriage at 55
+to 65 mm/s outwards whatever the speed setting says). Each cap write takes
+the bus for one telemetry slot. A cap write that the
 drive does not confirm three times in a row switches this method off until
 the next restart, and the method below takes over. `motion.forceLimit`
 (RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
@@ -582,105 +588,62 @@ turn-round, and that was taken for a hold ten times in seven seconds. A
 carriage that is gaining speed towards the command is now not held
 (`PressTuning::catchingUpMmS2`).
 
-Contact at speed is bounded less well than a slow contact. The cap has to
-cover the pattern's speed until the encoder shows the carriage stopped, which
-takes two readings and a write, so the first tenth of a second of each
-contact is pushed at the running cap. Against the rigid stop, 30 % limit
-(ceiling 0.28 A), Stroke Engine, 59 mm strokes:
+#### Contact at speed
 
-| Speed | Arrives at | Peak supply current | Then holds at |
-| --- | --- | --- | --- |
-| 5 % | 52 mm/s | 0.22 A | 0.22 A |
-| 10 % | 103 mm/s | 0.37 A | 0.23 A |
-| 15 % | 150 mm/s | 0.8 to 1.0 A | 0.24 A |
-| 20 % | 200 mm/s | 1.5 to 1.8 A | 0.24 A |
+The cap is the same at every speed, so a fast stroke meets an obstacle with
+the Force Limit already in force. Test Rig Thailand, 2026-12-08, 19 V, 30 %
+limit (17 % cap, ceiling 0.28 A), Stroke Engine with 80 mm strokes into a
+cushioned pad on a wall, the pad's face about 26 mm before the end of the stroke:
 
-Every stroke retracted fully at every speed, and back at 5 % the contacts
-returned to 0.22 A.
+| Speed | Arrives at | Cap in force on arrival | Into the pad | Peak supply current | Free travel draws |
+| --- | --- | --- | --- | --- | --- |
+| 10 % | 102 mm/s | 17 % | 0 mm | 0.24 A, held 0.7 to 1 s | 0.00 A |
+| 20 % | 200 mm/s | 17 % | 0 mm | 0.23 A, held 0.3 s | 0.03 A |
+| 40 % | 399 mm/s | 17 % | 0 to 1 mm | 0.24 to 0.32 A | 0.16 A |
+| 60 % | 584 mm/s | 17 % | 2 mm | 0.34 to 0.45 A | 0.36 A |
+| 80 % | 736 mm/s | 17 % | 3 mm | 0.41 to 0.89 A | 0.58 A |
+| 100 % | 810 mm/s | 17 % | 4 to 5 mm | 0.84 to 0.91 A | 0.85 A |
 
-Above 20 % the limit does not act at all on a contact near the end of the
-stroke. The same machine, 30 % limit, 83 mm strokes with the stop 22 mm
-before the end of the stroke, 2026-12-08:
+From 60 % up the peak is what free travel draws at that speed, so the
+contact itself adds little. The cap was written 41 times in the 48 s take,
+never between 20 % and 100 % speed, every write was confirmed, and all 27
+once-a-second reads of the register matched it. No alarm, and the machine
+homed afterwards. In free travel over 56 mm the same firmware ran every
+speed with no hold (101, 199, 389, 548, 681 and 765 mm/s at the rod), with 8
+cap writes in 33 s.
 
-| Speed | Arrives at | Peak supply current seen | Hold recognised |
-| --- | --- | --- | --- |
-| 10 % | 100 mm/s | 0.29 to 0.35 A | yes, holds 0.22 A |
-| 20 % | 200 mm/s | 1.5 A for 0.2 s | yes |
-| 40 % | 400 mm/s | 2.1 to 4.3 A | no |
-| 60 % | 590 mm/s | 2.0 to 4.6 A | no |
-| 80 % | 750 mm/s | 1.4 to 2.9 A | no |
-| 100 % | 811 mm/s | 0.6 to 2.3 A | no |
-
-From 40 % the pattern has turned round before two readings can show a
-stopped carriage (the contact lasts 20 to 170 ms), so the cap stays at the
-drive's own value and the current is bounded only by that. The carriage is
-also still moving at 95 to 155 mm/s while it presses into whatever gives, an
-unanchored machine in this case, which the detector does not count as
-stopped. At 60 % and above the contact is shorter than one reading, so the
-peaks in the table are what a 34 to 43 Hz reading happened to catch, not the
-true peak. The first slow contact after fast running also peaked 2.5 A: the
-cap follows the recent top speed of the pattern and had not come down yet.
-No alarm at any speed, and the machine homed afterwards. Not yet run on a
-machine: a stop in the middle of a fast stroke, contact in Simple
-Penetration, and drawn and saved patterns.
-
-The same run against a cushioned pad on the wall (83 mm of travel, the pad's
-face 70.7 mm out, 2026-12-08) shows what the servo was allowed at each
-contact. The servo held every cap it was given: 29 of 30 once-a-second reads
-of the register matched the last write, the other was read while a write was
-on its way, and with the rod stopped the output stayed at the cap (19.5 %
-against a 20 % cap). What changes with speed is the cap the firmware has
-asked for when the rod arrives:
-
-| Speed | Arrives at | Cap in force on arrival | Into the pad | Peak supply current |
-| --- | --- | --- | --- | --- |
-| 10 % | 103 mm/s | 20 to 22 % | 0 mm | 0.35 to 0.46 A, then held for 0.5 to 1 s |
-| 20 % | 200 mm/s | 34 to 36 % | 3 mm | 1.35 to 1.66 A, cap lowered to 17 % |
-| 40 % | 397 mm/s | 56 % (the servo's own) | 11 to 12 mm | 3.3 to 3.9 A |
-| 60 % | 580 mm/s | 56 % | 11 mm | 2.6 to 3.8 A |
-| 80 % | 725 mm/s | 56 % | 10 mm | 2.1 to 3.0 A |
-| 100 % | 808 mm/s | 56 % | 9 mm | 2.2 to 2.6 A |
-
-The firmware raises the running cap with the pattern's speed and
-acceleration, and from 40 % speed on this machine it is at the servo's own
-56 %. A rod that arrives that fast arrives with the servo's own output, and
-the Force Limit's value is not in force until a hold is recognised. The
-first 10 % stroke after the 100 % section pressed at 4.0 A for the same
-reason: the cap was still at the recent top speed's value.
-
-#### Bench experiment: a cap that does not rise with speed
-
-The rising cap rests on a measurement at a 12 % cap, where the rod topped out
-near 75 mm/s. A bench build that keeps the cap at the pressing value at every
-speed (not in this firmware) shows that this holds only for a low cap. Same
-machine, same day, free travel over 56 mm:
+How low the limit can go before it also limits speed, from a bench build
+with the same flat cap, free travel:
 
 | Force Limit | Cap | Rod speed reached at a 10, 20, 40 and 100 % setting |
 | --- | --- | --- |
 | 30 % | 17 % | 102, 200, 390 and 807 mm/s, full strokes |
-| 20 % | 14 % | 103, 199, 403 and 807 mm/s, full strokes |
+| 20 % | 14 % | 103, 199, 403 and 807 mm/s, full strokes; two free strokes taken for holds |
 | 10 % | 11 % | 55 to 65 mm/s outwards at 10 and 20 %, strokes cut short and uneven above |
 
-With the cap flat at 17 % the servo's output reading still went to 98 % at
-speed, so the register does not limit what that reading shows. Against the
-padded wall, the same pattern as the table above:
+The servo's output reading (register 0x13) goes to 98 % at speed with the cap
+at 17 %, so the register does not limit what that reading shows.
 
-| Speed | Arrives at | Peak supply current, rising cap | Peak supply current, flat cap | Into the pad, flat cap |
-| --- | --- | --- | --- | --- |
-| 10 % | 103 mm/s | 0.35 to 0.46 A | 0.24 A | 0 mm |
-| 20 % | 200 mm/s | 1.35 to 1.66 A | 0.24 A | 0 mm |
-| 40 % | 398 mm/s | 3.3 to 3.9 A | 0.26 to 0.31 A | 0 to 1 mm |
-| 60 % | 584 mm/s | 2.6 to 3.8 A | 0.34 to 0.67 A | 1 to 3 mm |
-| 80 % | 806 mm/s | 2.1 to 3.0 A | 0.65 to 0.85 A | 3 to 5 mm |
-| 100 % | 808 mm/s | 2.2 to 2.6 A | 0.76 to 0.87 A | 4 to 5 mm |
+Until 2026-12-08 the cap rose with the pattern's speed and acceleration
+(`4.3 + 0.112 x mm/s + 0.0027 x mm/s2` percent, plus headroom), on a
+measurement at a 12 % cap where the rod topped out near 75 mm/s. It was at
+the servo's own 56 % from 40 % speed, so a fast stroke met an obstacle with
+the servo's own output and the limit came into force only after two readings
+showed the carriage held. Against the same pad that gave 0.35 to 0.46 A at
+10 % speed, 1.35 to 1.66 A at 20 %, 3.3 to 3.9 A at 40 %, 2.6 to 3.8 A at
+60 %, and 4.0 A on the first slow stroke after a fast section; against a
+rigid stop, up to 4.6 A. Two things came with the flat cap. The cap value
+had followed the supply voltage reading by reading (13 to 17 %, 196 writes in
+48 s, 7 unconfirmed, readings down to 31 a second); it now follows the
+settled voltage. And a fast pattern runs half a stroke ahead of the carriage
+under a flat cap, so its command is already coming back while the carriage
+is still on its way out; that was taken for a retraction held in and raised
+the cap to the servo's own value just before two of 25 contacts at 720 to
+810 mm/s (3.3 A). A carriage that is moving is no longer held in.
 
-The flat-cap peaks from 60 % up are what free travel draws at those speeds
-(0.38, 0.80 and 0.87 A with no wall), so the contact itself adds little. No
-alarm, and the machine homed afterwards. Two things to settle before this
-could replace the rising cap: the cap value followed the supply voltage
-reading by reading (13 to 17 %), which cost 196 writes in 48 s, 7 of them
-unconfirmed, and slowed the readings to 31 a second; and at a 20 % limit two
-free strokes were taken for holds.
+Not yet run on a machine with the flat cap: a rigid stop, a stop in the
+middle of a fast stroke, contact in Simple Penetration, drawn and saved
+patterns, a supply other than 19 V, and a loaded carriage.
 
 ### By the current reading: retract early
 
