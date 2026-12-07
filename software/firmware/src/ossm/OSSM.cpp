@@ -13,6 +13,8 @@
 #include "ossm/state/state.h"
 #include "ossm/state_json.hpp"
 #include "force_limit_logic.h"
+#include "guard_logic.h"
+#include "services/board.h"
 #include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
@@ -65,6 +67,16 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     return true;
 }
 
+// The press that enters the play mode chosen in menuState. The flag is up
+// only for this call: the preflight guard and the mode's reset both run
+// inside it.
+static void enterPlayModeOverBluetooth() {
+    bleState.startingUnderBluetoothSpeed =
+        guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
+    stateMachine->process_event(ButtonPress{});
+    bleState.startingUnderBluetoothSpeed = false;
+}
+
 void OSSM::ble_click(String commandString) {
     CommandValue command = commandFromString(commandString);
     ESP_LOGD("OSSM", "COMMAND: %d", command.command);
@@ -75,28 +87,22 @@ void OSSM::ble_click(String commandString) {
     switch (command.command) {
         case Commands::goToStrokeEngine:
             menuState.currentOption = Menu::StrokeEngine;
-            if (stateMachine != nullptr) {
-                stateMachine->process_event(ButtonPress{});
-            }
+            if (stateMachine != nullptr) enterPlayModeOverBluetooth();
             break;
         case Commands::goToSimplePenetration:
             menuState.currentOption = Menu::SimplePenetration;
-            if (stateMachine != nullptr) {
-                stateMachine->process_event(ButtonPress{});
-            }
+            if (stateMachine != nullptr) enterPlayModeOverBluetooth();
             break;
         case Commands::goToStreaming:
             menuState.currentOption = Menu::Streaming;
-            if (stateMachine != nullptr) {
-                stateMachine->process_event(ButtonPress{});
-            }
+            if (stateMachine != nullptr) enterPlayModeOverBluetooth();
             break;
         case Commands::goToWarmUp:
             // Without an OSSM HAT there is no force to limit: ignore it
             // instead of starting an unlimited Stroke Engine.
             if (stateMachine != nullptr && forceLimit::available()) {
                 menuState.currentOption = Menu::WarmUp;
-                stateMachine->process_event(ButtonPress{});
+                enterPlayModeOverBluetooth();
             }
             break;
         case Commands::goToMenu:

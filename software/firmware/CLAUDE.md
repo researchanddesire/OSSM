@@ -182,7 +182,7 @@ struct SettingPercents {
 
 ### Safety Features
 
-- **Preflight check:** Speed knob must be at zero before operation starts
+- **Preflight check:** Speed knob must be at zero before operation starts. One exception: a mode started by a Bluetooth command while the controller has taken the knob out of the speed path (`USE_SPEED_KNOB_AS_LIMIT` false, which the Radar and the Dashboard set on connecting) starts at Bluetooth speed 0 and does not wait for the knob (`guard_logic::startsUnderBluetoothSpeed`). A start from the button, or over Bluetooth with the knob as the speed limit, still waits. As in any Bluetooth session, the knob takes the speed back only when it is turned to a value below the current speed.
 - **Emergency stop:** Long button press kills motor immediately
 - **BLE disconnect:** Speed ramps down over 2s (not instant stop)
 - **Keepout boundaries:** Soft endstops prevent travel beyond safe range
@@ -250,7 +250,7 @@ Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
 - Screen loops run every 8 ms (`ScreenPacer`), read the speed knob with `pollSpeedKnobPercent()` (never the 50 ms blocking `readSpeedKnobPercent()`), and redraw only when what they show changed. Development builds print `DISPLAY_RATE` once a second (`src/services/displayStats.h`): measured on the Test Rig 2026-12-03, the play screen went from 3-4 to 30+ updates a second and the menu from 12 to 43
 - Homing calibration must complete before any operation mode can start
 - The Force Limit (OSSM HAT) ends an extending stroke early and goes on to the retraction; it must never scale, clamp or ease the speed the user set (`docs/ossm-hat.md`, "Force Limit and Warm Up Mode"). The speed knob is a potentiometer: the user cannot wind back a speed the firmware lowered. A streamed position has no retraction of its own, so after a yield it takes no deeper point until the stream retracts (`streaming_logic::ExtensionHold`); keep that hold when changing the streaming loop
-- Speed knob preflight check is a safety requirement — don't bypass it
+- Speed knob preflight check is a safety requirement — don't bypass it The only start that skips it is the Bluetooth one described under Safety Features, and it starts at speed 0.
 - BLE disconnect must always trigger gradual ramp-down, never instant stop
 - StrokeEngine keepout boundaries are safety-critical — respect them
 - Staging's `RAD_HEALTH` observer (`src/services/radHil.cpp`) counts a connected MQTT session as its internet evidence and opens its own HTTPS probe only while MQTT is down (`staging_probe::evidence`). A second TLS handshake beside MQTT's ran out of internal RAM in 3 of 4 rig boots (2026-12-03) and once dropped the broker; don't add TLS work beside the broker session without measuring `ram_free`/`ram_largest`/`ram_min` on the rig
