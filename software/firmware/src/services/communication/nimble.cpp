@@ -252,7 +252,10 @@ class ServerCallbacks : public NimBLEServerCallbacks {
                          "Motion owner disconnected (%d links remain); stopping",
                          remaining);
             // A moving drawn pattern brakes along its drawing first (never a
-            // hard stop); the BLE loop then returns to the menu.
+            // hard stop); the BLE loop then returns to the menu. A homing
+            // run is not the link's motion: go:menu leaves it running
+            // (remote_request::menuRequest), so a remote that drops while
+            // the OSSM boots no longer makes it home twice.
             if (drawnBraking) menuAfterDrawnBrake = true;
             else ossm->ble_click("go:menu");
         }
