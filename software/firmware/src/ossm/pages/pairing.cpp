@@ -2,6 +2,7 @@
 #include "pairing.h"
 
 #include <NimBLEDevice.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -68,7 +69,36 @@ static_assert(OSSM_PAIRING_STATUS_START_DELAY_MS > 0 &&
 
 namespace pages {
 
+// The dashboard's last answer. It is kept across restarts (NVS namespace
+// "pairing"), because asking costs a TLS handshake that internal RAM can
+// hold only in a short window after boot, and not at all on some machines
+// (with an OSSM HAT fitted the round was skipped on every look, Test Rig,
+// 2026-12-09). The pairing page and every round that gets an answer update
+// it.
 static volatile bool paired = false;
+// The dashboard answered on this boot (a round or the pairing page).
+static std::atomic<bool> pairedConfirmed{false};
+
+static void rememberPaired(bool value) {
+    paired = value;
+    networkStatus.isPaired = value;
+    pairedConfirmed = true;
+    Preferences prefs;
+    if (!prefs.begin("pairing", false)) return;
+    if (prefs.getBool("paired", false) != value) prefs.putBool("paired", value);
+    prefs.end();
+}
+
+static void loadStoredPaired() {
+    Preferences prefs;
+    if (!prefs.begin("pairing", false)) return;
+    const bool stored = prefs.getBool("paired", false);
+    prefs.end();
+    if (!stored) return;
+    paired = true;
+    networkStatus.isPaired = true;
+    ESP_LOGW("PAIRING", "Pairing status: paired, from the last answer stored");
+}
 
 static HttpsHeaders provenanceHeaders() {
     HttpsHeaders headers;
@@ -111,8 +141,7 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
         error = "invalid auth response";
         return 0;
     }
-    paired = response["isPaired"].as<bool>();
-    networkStatus.isPaired = paired;
+    rememberPaired(response["isPaired"].as<bool>());
     if (updatePairingCode) {
         networkStatus.pairingCode = response["pairingCode"].as<String>();
     }
@@ -226,8 +255,7 @@ static void runPairing() {
                  pollStatus, pollError.c_str());
         // 200 = paired, 418 = not yet; anything else is retried next round.
         if (sent && pollStatus == 200 && onPairingPage()) {
-            paired = true;
-            networkStatus.isPaired = true;
+            rememberPaired(true);
             stateMachine->process_event(Done{});
             break;
         }
@@ -271,7 +299,10 @@ void checkPairing() {
 // worker is created. On 1.0.77 the client existed first, the round started
 // with 16 KB free, failed in 15 of 16 boots and took internal RAM down to a
 // few hundred bytes each time; one such boot crashed (Test Rig, 2026-12-08).
-static constexpr uint32_t pairingStatusStackBytes = 20 * configMINIMAL_STACK_SIZE;
+#ifndef OSSM_PAIRING_STATUS_STACK_BYTES
+#define OSSM_PAIRING_STATUS_STACK_BYTES (20 * configMINIMAL_STACK_SIZE)
+#endif
+static constexpr uint32_t pairingStatusStackBytes = OSSM_PAIRING_STATUS_STACK_BYTES;
 static esp_timer_handle_t pairingStatusTimer = nullptr;
 static worker_start_retry::Backoff pairingStatusBackoff(OSSM_PAIRING_STATUS_RETRY_MS,
                                                         OSSM_PAIRING_STATUS_INTERVAL_MS);
@@ -329,6 +360,8 @@ static void runPairingStatusRound() {
 static void pairingStatusTask(void *pvParameters) {
     runPairingStatusRound();  // its TLS session and strings are released here
     radHilTlsJob(false);
+    ESP_LOGW("PAIRING", "Pairing status round: worker stack left=%u of %u",
+             (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)pairingStatusStackBytes);
     if (!paired) schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
     roundRunning = false;
     settleFirstRound();
@@ -354,7 +387,9 @@ static void startPairingStatusRound(void *) {
     // look of a boot), so the round waits for the session.
     const bool brokerConnecting = mqttStartingUp();
     const Decision decision = worker_start_retry::decide(
-        paired, tlsJob, streaming::drawnPatternBusy() || homing || brokerConnecting);
+        worker_start_retry::answerKnown(paired, pairedConfirmed.load(),
+                                        firstRoundSettled.load()),
+        tlsJob, streaming::drawnPatternBusy() || homing || brokerConnecting);
     if (decision == Decision::NotNeeded) {
         ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
         settleFirstRound();
@@ -431,6 +466,7 @@ static void startPairingStatusRound(void *) {
 
 void startPairingStatusCheck() {
     if (pairingStatusTimer != nullptr) return;  // already scheduled
+    loadStoredPaired();
 
     esp_timer_create_args_t timerArgs = {};
     timerArgs.callback = startPairingStatusRound;

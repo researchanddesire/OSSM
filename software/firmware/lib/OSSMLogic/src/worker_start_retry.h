@@ -30,6 +30,15 @@ inline Decision decide(bool answerKnown, bool foregroundTlsActive, bool drawnPat
     return Decision::Create;
 }
 
+// Whether the pairing answer still needs asking. `paired` can come from a
+// stored answer of an earlier boot. Such an answer is confirmed with the
+// dashboard once per boot if a round can run before MQTT is brought up
+// (`firstRoundSettled`); after that it is trusted, because a round beside
+// MQTT rarely fits in internal RAM. "Not paired" is always asked again.
+inline bool answerKnown(bool paired, bool confirmedThisBoot, bool firstRoundSettled) {
+    return paired && (confirmedThisBoot || firstRoundSettled);
+}
+
 // Delay before the next round after `waits` rounds that did not start the
 // worker (failed or deferred; 0 is treated as 1): initialMs, then doubling,
 // never above maxMs and never overflowing. A zero initialMs counts as 1 ms so
