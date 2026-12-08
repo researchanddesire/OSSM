@@ -13,6 +13,7 @@
 #include "command/commands.hpp"
 #include "config.hpp"
 #include "gpio.hpp"
+#include "advertising_watch.h"
 #include "motion_link.h"
 #include "disconnect_speed.h"
 #include "ossm/state/ble.h"
@@ -343,6 +344,10 @@ static void stepLostConnectionRamp() {
     if (next) writeBleSpeed(*next, true);
 }
 
+// Starts advertising again when it has been off for 1.5 s with no link, then
+// every 3 s while that lasts.
+static advertising_watch::Watch advertisingWatch(1500, 3000);
+
 void nimbleLoop(void* pvParameters) {
     NimBLEServer* pServer = (NimBLEServer*)pvParameters;
     /** Loop here and send notifications to connected peers */
@@ -369,17 +374,24 @@ void nimbleLoop(void* pvParameters) {
             if (deferred && ossm) ossm->ble_click("go:menu");
         }
 
-        // Check if we should be advertising (no connections)
+        // With no central connected the OSSM must be advertising. The check
+        // that stood here tested NimBLEServer::getAdvertising(), which
+        // returns the advertiser object and is never null, so it never ran:
+        // an OSSM whose advertising had stopped (a failed start, or a
+        // connection attempt that was never established) stayed invisible
+        // until it was restarted (Test Rig Thailand, 2026-12-09).
         const int currentConnCount = pServer->getConnectedCount();
+        if (advertisingWatch.due(currentConnCount,
+                                 NimBLEDevice::getAdvertising()->isAdvertising(), millis())) {
+            // The advertising data is already set; only the start is needed.
+            const bool started = NimBLEDevice::startAdvertising();
+            ESP_LOGW(NIMBLE_TAG,
+                     "No link and not advertising: start %u %s (loop stack left=%u)",
+                     (unsigned)advertisingWatch.starts(), started ? "ok" : "failed",
+                     (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+        }
         if (currentConnCount == 0) {
             lastConnCount = 0;
-            // If not advertising and no connections, restart advertising
-            if (!pServer->getAdvertising()) {
-                ESP_LOGI(NIMBLE_TAG,
-                         "No connections and not advertising, restarting "
-                         "advertising");
-                restartAdvertisingWithCurrentName();
-            }
 
             vTaskDelay(pdMS_TO_TICKS(disconnectSpeed.active() ? 50 : 200));
             continue;

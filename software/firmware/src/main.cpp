@@ -153,9 +153,10 @@ void __attribute__((weak)) setup() {
                 if (!bootHomingPending) break;
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
-            initMQTT();
             // Only schedules the pairing-status check: a timer starts each
             // round once this task's stack is free, and retries if it cannot.
+            // MQTT's client is created when the first round is over; internal
+            // RAM cannot hold both at once (see ossm/pages/pairing.cpp).
             pages::startPairingStatusCheck();
             vTaskDelete(nullptr);
         },

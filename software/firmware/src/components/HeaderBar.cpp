@@ -83,16 +83,13 @@ BleStatus getBleStatus() {
         return BleStatus::DISCONNECTED;
     }
 
-    if (pServer->getAdvertising() && pServer->getConnectedCount() == 0) {
-        return BleStatus::ADVERTISING;
-    }
-
     if (pServer->getConnectedCount() > 0) {
         return BleStatus::CONNECTED;
     }
 
-    if (pServer->getAdvertising()) {
-        return BleStatus::CONNECTING;
+    // getAdvertising() returns the advertiser object, never null: ask it.
+    if (pServer->getAdvertising()->isAdvertising()) {
+        return BleStatus::ADVERTISING;
     }
 
     return BleStatus::DISCONNECTED;

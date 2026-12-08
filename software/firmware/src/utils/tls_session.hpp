@@ -6,6 +6,7 @@
 #include <esp_log.h>
 
 #include "services/communication/mqtt.h"
+#include "tls_budget_logic.h"
 
 // Largest contiguous internal-RAM block a TLS handshake needs on this board.
 // Measured 2026-09-08 with MQTT paused: free 83,772 B, largest 29,696 B, and
@@ -14,6 +15,15 @@
 // -D OSSM_TLS_MIN_LARGEST_BLOCK.
 #ifndef OSSM_TLS_MIN_LARGEST_BLOCK
 #define OSSM_TLS_MIN_LARGEST_BLOCK (8 * 1024)
+#endif
+
+// Free internal RAM a background HTTPS job (the pairing-status check) must
+// see before it starts its handshake, measured inside its worker. The request
+// peaks at about 36 KB, and the rest of the firmware (Bluetooth, the RAD BLE
+// snapshots, MQTT) keeps allocating while it runs. Below this the job is
+// skipped, never attempted: see tls_budget_logic.h for what an attempt cost.
+#ifndef OSSM_TLS_MIN_FREE_BACKGROUND
+#define OSSM_TLS_MIN_FREE_BACKGROUND (38 * 1024)
 #endif
 
 /**
@@ -25,6 +35,8 @@
  *   2. The largest free internal block is checked before the handshake; if
  *      it is below the budget the caller gets ok()==false and a reason, and
  *      nothing is attempted. A refused call is a visible error, never a hang.
+ *   3. A background job (pauseMqtt=false) must also find
+ *      OSSM_TLS_MIN_FREE_BACKGROUND free in total, or it is skipped.
  */
 // MQTT's own TLS session holds the heap that both a TLS handshake and the
 // 15 KB stack of the task doing it need. Pause it before creating that task;
@@ -35,24 +47,26 @@ inline bool &mqttPausedForTls() {
 }
 
 inline void pauseMqttForTls() {
-    if (!mqttPausedForTls() && mqttClient != nullptr) {
-        esp_mqtt_client_stop(mqttClient);
+    if (!mqttPausedForTls()) {
+        // Held even before the client exists, so MQTT cannot come up in the
+        // middle of the job.
+        const bool hadClient = mqttClient != nullptr;
+        mqttPause();
         mqttPausedForTls() = true;
-        vTaskDelay(pdMS_TO_TICKS(100));  // let the MQTT socket close
+        if (hadClient) vTaskDelay(pdMS_TO_TICKS(100));  // let the MQTT socket close
     }
 }
 
 inline void resumeMqttAfterTls() {
-    if (mqttPausedForTls() && mqttClient != nullptr) {
-        const esp_err_t err = esp_mqtt_client_start(mqttClient);
-        ESP_LOGW("TLS", "mqtt resumed: %s (internal free=%u largest=%u)",
-                 esp_err_to_name(err),
+    if (mqttPausedForTls()) {
+        mqttPausedForTls() = false;
+        mqttResume();  // starts MQTT again unless a homing run still holds it
+        ESP_LOGW("TLS", "mqtt pause released (internal free=%u largest=%u)",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL |
                                                    MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(
                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     }
-    mqttPausedForTls() = false;
 }
 
 class TlsSession {
@@ -67,17 +81,20 @@ class TlsSession {
         freeBefore_ = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         largestBefore_ =
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        ok_ = largestBefore_ >= OSSM_TLS_MIN_LARGEST_BLOCK;
-        if (ok_ || pauseMqtt) {
-            ESP_LOGW("TLS", "%s: internal free=%u largest=%u min=%u -> %s", what_,
-                     (unsigned)freeBefore_, (unsigned)largestBefore_,
-                     (unsigned)OSSM_TLS_MIN_LARGEST_BLOCK, ok_ ? "ok" : "REFUSED");
-        } else {
-            ESP_LOGD("TLS", "%s: internal free=%u largest=%u min=%u -> skipped", what_,
-                     (unsigned)freeBefore_, (unsigned)largestBefore_,
-                     (unsigned)OSSM_TLS_MIN_LARGEST_BLOCK);
-        }
-        if (!ok_) {
+        const auto verdict = tls_budget::check(freeBefore_, largestBefore_, pauseMqtt,
+                                               OSSM_TLS_MIN_LARGEST_BLOCK,
+                                               OSSM_TLS_MIN_FREE_BACKGROUND);
+        ok_ = verdict == tls_budget::Verdict::Ok;
+        ESP_LOGW("TLS", "%s: internal free=%u largest=%u (need largest %u%s%s) -> %s", what_,
+                 (unsigned)freeBefore_, (unsigned)largestBefore_,
+                 (unsigned)OSSM_TLS_MIN_LARGEST_BLOCK,
+                 pauseMqtt ? "" : ", free ",
+                 pauseMqtt ? "" : String((unsigned)OSSM_TLS_MIN_FREE_BACKGROUND).c_str(),
+                 ok_ ? "ok" : (pauseMqtt ? "REFUSED" : "skipped"));
+        if (verdict == tls_budget::Verdict::HeapTooLow) {
+            error_ = "low-memory: " + String(freeBefore_) + " B free, need " +
+                     String((unsigned)OSSM_TLS_MIN_FREE_BACKGROUND);
+        } else if (!ok_) {
             error_ = "low-memory: largest free block " + String(largestBefore_) +
                      " B, need " + String((unsigned)OSSM_TLS_MIN_LARGEST_BLOCK);
             if (pauseMqtt) {
@@ -88,6 +105,15 @@ class TlsSession {
     }
 
     ~TlsSession() {
+        if (ok_ && !mqttStopped_) {
+            // What a background job cost: the lowest internal RAM ever seen
+            // on this boot, next to what it started with.
+            ESP_LOGW("TLS", "%s: done, internal free=%u lowest ever=%u (started with %u)", what_,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL |
+                                                               MALLOC_CAP_8BIT),
+                     (unsigned)freeBefore_);
+        }
         if (mqttStopped_) resumeMqttAfterTls();
     }
 

@@ -1,7 +1,11 @@
 #include "mqtt.h"
 
 #include <Arduino.h>
+#include <atomic>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include <mutex>
 #include <utils/getEfuseMac.h>
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
@@ -73,6 +77,62 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
     mqttConnected = false;
 }
 
+// The client's task has a 6 KB stack in internal RAM. When a remote connects
+// while the OSSM boots, that stack did not fit at the moment MQTT was started
+// in 8 of 10 boots on the Test Rig (2026-12-09, "Error create mqtt task"), and
+// nothing tried again: MQTT stayed down until the next restart. Starts
+// therefore go through here, and one that fails is tried again by a timer.
+#ifndef OSSM_MQTT_START_RETRY_MS
+#define OSSM_MQTT_START_RETRY_MS 5000
+#endif
+
+static std::mutex clientLock;
+static int pauseCount = 0;          // clientLock
+static bool clientRunning = false;  // clientLock: started and not stopped since
+static bool startDue = false;       // clientLock: should run, its task did not fit
+static std::atomic<bool> initWanted{false};
+static std::atomic<bool> initRunning{false};
+static esp_timer_handle_t serviceTimer = nullptr;
+
+static void armService(uint32_t delayMs) {
+    if (serviceTimer == nullptr) return;
+    esp_timer_stop(serviceTimer);  // an armed timer is simply moved
+    esp_timer_start_once(serviceTimer, static_cast<uint64_t>(delayMs) * 1000);
+}
+
+static void tryStartLocked() {
+    if (mqttClient == nullptr || clientRunning || pauseCount > 0) return;
+    if (esp_mqtt_client_start(mqttClient) == ESP_OK) {
+        clientRunning = true;
+        startDue = false;
+        feedbackTimingMilestone(feedback_timing::Milestone::MqttStarted);
+        return;
+    }
+    startDue = true;
+    ESP_LOGW("MQTT", "MQTT task did not start (internal free=%u largest=%u); retry in %u ms",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)OSSM_MQTT_START_RETRY_MS);
+    armService(OSSM_MQTT_START_RETRY_MS);
+}
+
+void mqttPause() {
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (pauseCount++ > 0) return;
+    startDue = false;
+    if (mqttClient != nullptr && clientRunning) {
+        esp_mqtt_client_stop(mqttClient);  // may block until its task has ended
+        clientRunning = false;
+    }
+}
+
+void mqttResume() {
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (pauseCount == 0) return;
+    if (--pauseCount > 0) return;
+    tryStartLocked();
+}
+
 // A TLS handshake briefly needs most of the free internal RAM and CPU0 time,
 // both of which drawn-pattern playback depends on. While a pattern plays,
 // hold each reconnect in the MQTT task until it ends; an established session
@@ -81,22 +141,13 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 // homing and OTA end playback before they stop MQTT.
 void event_before_connect_handler(void* handler_args, esp_event_base_t base,
                                   int32_t event_id, void* event_data) {
-    // The first connection after boot waits for the first pairing-status
-    // round. Both start within a second of each other once homing is over,
-    // and internal RAM cannot hold the round's 15 KB worker stack and a TLS
-    // handshake together. Whichever came first decided the outcome: with the
-    // round first MQTT failed to allocate and retried 17 s later; with MQTT
-    // first its session split the largest free block and no later round
-    // could ever start its worker (both seen on the Test Rig, 2026-12-02).
-    // Round first, then MQTT, leaves room for both. Capped, so MQTT still
-    // comes up when a round cannot run.
+    // The client is created only after the boot's first pairing-status round
+    // (requestMqttStart, called from ossm/pages/pairing.cpp): internal RAM
+    // cannot hold that round's worker and handshake beside this client. The
+    // round's worker stack is returned by the idle task after it exits.
     static bool firstConnection = true;
     if (firstConnection) {
         firstConnection = false;
-        const uint32_t start = millis();
-        while (!pages::pairingStatusFirstRoundSettled() && millis() - start < 20000)
-            vTaskDelay(pdMS_TO_TICKS(100));
-        // The worker's stack is returned by the idle task after it exits.
         vTaskDelay(pdMS_TO_TICKS(300));
     }
     if (!streaming::drawnPatternBusy()) return;
@@ -104,9 +155,7 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
     while (streaming::drawnPatternBusy()) vTaskDelay(pdMS_TO_TICKS(250));
 }
 
-void initMQTT() {
-    delay(2000);
-
+bool initMQTT() {
     ESP_LOGD("MQTT", "Initializing MQTT");
 
     String lwt = "{\"state\": \"disconnected\"}";
@@ -131,19 +180,70 @@ void initMQTT() {
         .buffer_size = 1024,
         .cert_pem = root_ca};
 
-    // Initialize and start new client with updated credentials
-    ESP_LOGD("MQTT", "Initializing MQTT client");
-    mqttClient = esp_mqtt_client_init(&mqtt_cfg);
+    esp_mqtt_client_handle_t client = esp_mqtt_client_init(&mqtt_cfg);
+    if (client == nullptr) {
+        ESP_LOGW("MQTT", "MQTT client could not be created (internal free=%u largest=%u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        return false;
+    }
     // Registered before the client starts: its task raises BEFORE_CONNECT
     // for the first connection as soon as it runs.
-    esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_CONNECTED,
+    esp_mqtt_client_register_event(client, MQTT_EVENT_CONNECTED,
                                    event_connected_handler, nullptr);
-    esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_DISCONNECTED,
+    esp_mqtt_client_register_event(client, MQTT_EVENT_DISCONNECTED,
                                    event_disconnected_handler, nullptr);
-    esp_mqtt_client_register_event(mqttClient, MQTT_EVENT_BEFORE_CONNECT,
+    esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
-    ESP_LOGD("MQTT", "Starting MQTT client");
-    esp_mqtt_client_start(mqttClient);
-    feedbackTimingMilestone(feedback_timing::Milestone::MqttStarted);
-    ESP_LOGD("MQTT", "MQTT client started");
+    std::lock_guard<std::mutex> lock(clientLock);
+    mqttClient = client;
+    tryStartLocked();  // waits for the last resume when a job holds a pause
+    return true;
+}
+
+static void mqttInitTask(void*) {
+    const bool created = initMQTT();
+    ESP_LOGW("MQTT", "MQTT client %s (init task stack left=%u)",
+             created ? "created" : "not created; retrying",
+             (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    initRunning = false;
+    if (!created) armService(OSSM_MQTT_START_RETRY_MS);
+    vTaskDelete(nullptr);
+}
+
+// esp_timer task: keep this light, and never wait for the client lock (a
+// pause can hold it for as long as the client takes to stop).
+static void mqttService(void*) {
+    if (mqttClient == nullptr) {
+        if (!initWanted.load() || initRunning.exchange(true)) return;
+        if (xTaskCreatePinnedToCore(mqttInitTask, "mqttInit", 8 * configMINIMAL_STACK_SIZE,
+                                    nullptr, 1, nullptr, 0) != pdPASS) {
+            initRunning = false;
+            ESP_LOGW("MQTT", "MQTT init task did not start; retry in %u ms",
+                     (unsigned)OSSM_MQTT_START_RETRY_MS);
+            armService(OSSM_MQTT_START_RETRY_MS);
+        }
+        return;
+    }
+    std::unique_lock<std::mutex> lock(clientLock, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        armService(OSSM_MQTT_START_RETRY_MS);
+        return;
+    }
+    if (startDue) tryStartLocked();
+}
+
+void requestMqttStart() {
+    if (initWanted.exchange(true)) return;
+    esp_timer_create_args_t timerArgs = {};
+    timerArgs.callback = mqttService;
+    timerArgs.dispatch_method = ESP_TIMER_TASK;
+    timerArgs.name = "mqttService";
+    if (esp_timer_create(&timerArgs, &serviceTimer) != ESP_OK) {
+        serviceTimer = nullptr;
+        ESP_LOGE("MQTT", "MQTT service: no timer, one attempt now");
+        mqttService(nullptr);  // without a timer nothing retries
+        return;
+    }
+    armService(1);
 }

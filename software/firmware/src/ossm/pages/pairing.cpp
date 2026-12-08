@@ -10,7 +10,9 @@
 
 #include "FirmwareProvenance.h"
 #include "services/feedbackTiming.h"
+#include "services/motorSafety.h"
 #include "services/radHil.h"
+#include "tls_budget_logic.h"
 #include "worker_start_retry.h"
 
 #include "constants/Version.h"
@@ -52,6 +54,12 @@ using namespace sml;
 #endif
 #ifndef OSSM_PAIRING_STATUS_RETRY_MS
 #define OSSM_PAIRING_STATUS_RETRY_MS 2000
+#endif
+// MQTT is brought up when the boot's first round is over. If that round has
+// not even started its worker by this long after boot asked for it (no room,
+// a foreground TLS job, a drawn pattern), MQTT stops waiting for it.
+#ifndef OSSM_PAIRING_STATUS_FIRST_ROUND_WAIT_MS
+#define OSSM_PAIRING_STATUS_FIRST_ROUND_WAIT_MS 15000
 #endif
 static_assert(OSSM_PAIRING_STATUS_START_DELAY_MS > 0 &&
                   OSSM_PAIRING_STATUS_RETRY_MS > 0 &&
@@ -254,6 +262,14 @@ void checkPairing() {
 // alongside MQTT and BLE it skips the request instead of failing (the pairing
 // page, which does pause MQTT, also sets `paired`). Exactly one of the armed
 // timer or a running round owns the schedule at any time.
+//
+// Internal RAM cannot hold a round (15 KB worker stack plus a handshake that
+// peaks near 36 KB) beside the MQTT client, so the boot runs them in order:
+// this check first, and MQTT's client is created when the first round is
+// over (settleFirstRound). A round that does not fit is skipped before its
+// worker is created. On 1.0.77 the client existed first, the round started
+// with 16 KB free, failed in 15 of 16 boots and took internal RAM down to a
+// few hundred bytes each time; one such boot crashed (Test Rig, 2026-12-08).
 static constexpr uint32_t pairingStatusStackBytes = 20 * configMINIMAL_STACK_SIZE;
 static esp_timer_handle_t pairingStatusTimer = nullptr;
 static worker_start_retry::Backoff pairingStatusBackoff(OSSM_PAIRING_STATUS_RETRY_MS,
@@ -262,6 +278,15 @@ static uint32_t pairingStatusRounds = 0;
 // The boot's first round is over (or will not run): see
 // pairingStatusFirstRoundSettled().
 static std::atomic<bool> firstRoundSettled{false};
+static std::atomic<bool> roundRunning{false};
+static esp_timer_handle_t firstRoundCapTimer = nullptr;
+
+// The boot's first round is over, was skipped, or is no longer waited for:
+// MQTT may come up. Once per boot.
+static void settleFirstRound() {
+    if (firstRoundSettled.exchange(true)) return;
+    requestMqttStart();
+}
 
 static void schedulePairingStatusRound(uint32_t delayMs) {
     if (pairingStatusTimer == nullptr ||
@@ -287,7 +312,7 @@ static void runPairingStatusRound() {
 
     TlsSession budget("pairing-status", /*pauseMqtt=*/false);
     if (!budget.ok()) {
-        ESP_LOGD("PAIRING", "Pairing status check skipped: %s", budget.error().c_str());
+        ESP_LOGW("PAIRING", "Pairing status check skipped: %s", budget.error().c_str());
         return;
     }
     String error;
@@ -304,7 +329,8 @@ static void pairingStatusTask(void *pvParameters) {
     runPairingStatusRound();  // its TLS session and strings are released here
     radHilTlsJob(false);
     if (!paired) schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
-    firstRoundSettled = true;
+    roundRunning = false;
+    settleFirstRound();
     vTaskDelete(nullptr);
 }
 
@@ -316,19 +342,47 @@ static void startPairingStatusRound(void *) {
     using worker_start_retry::Decision;
     const unsigned round = pairingStatusRounds + 1;
     const bool tlsJob = mqttPausedForTls();
-    const Decision decision =
-        worker_start_retry::decide(paired, tlsJob, streaming::drawnPatternBusy());
+    // A homing run needs its own task stacks while it runs: a round that took
+    // internal RAM down while the machine homed again left the second homing
+    // pass unable to start, and the machine on its error page (Test Rig
+    // Thailand, 2026-12-09).
+    const bool homing = motorHomingSessionActive();
+    const Decision decision = worker_start_retry::decide(
+        paired, tlsJob, streaming::drawnPatternBusy() || homing);
     if (decision == Decision::NotNeeded) {
         ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
-        firstRoundSettled = true;
+        settleFirstRound();
         return;
     }
     if (decision == Decision::Defer) {
         // A foreground TLS job (pairing page, update) paused MQTT and needs
-        // the heap itself, or a drawn pattern is playing: take nothing.
+        // the heap itself, the machine is homing, or a drawn pattern is
+        // playing: take nothing.
         const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
         ESP_LOGI("PAIRING", "Pairing status round %u deferred: %s; retry in %u ms", round,
-                 tlsJob ? "a TLS job has MQTT paused" : "a drawn pattern is playing",
+                 tlsJob ? "a TLS job has MQTT paused"
+                        : homing ? "the machine is homing" : "a drawn pattern is playing",
+                 (unsigned)delayMs);
+        schedulePairingStatusRound(delayMs);
+        return;
+    }
+
+    const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t largestBefore =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!tls_budget::workerFits(freeBefore, largestBefore, pairingStatusStackBytes,
+                                OSSM_TLS_MIN_FREE_BACKGROUND)) {
+        // No room for the worker and its handshake (a remote is connected,
+        // or MQTT is up): take nothing. While MQTT still waits for the first
+        // round, look again soon; after that, once a minute.
+        const uint32_t delayMs = firstRoundSettled.load()
+                                     ? OSSM_PAIRING_STATUS_INTERVAL_MS
+                                     : pairingStatusBackoff.nextDelayMs();
+        ESP_LOGW("PAIRING",
+                 "Pairing status round %u skipped: internal free=%u largest=%u, needs "
+                 "%u for its worker and %u more; next look in %u ms",
+                 round, (unsigned)freeBefore, (unsigned)largestBefore,
+                 (unsigned)pairingStatusStackBytes, (unsigned)OSSM_TLS_MIN_FREE_BACKGROUND,
                  (unsigned)delayMs);
         schedulePairingStatusRound(delayMs);
         return;
@@ -336,12 +390,10 @@ static void startPairingStatusRound(void *) {
 
     const uint32_t attempt = pairingStatusBackoff.beginAttempt();
     feedbackTimingMilestone(feedback_timing::Milestone::PairingRound);
-    const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t largestBefore =
-        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     // The staging observer's internet probe stands aside from here until the
     // worker has released its TLS session.
     radHilTlsJob(true);
+    roundRunning = true;
     if (xTaskCreatePinnedToCore(pairingStatusTask, "pairingStatusTask",
                                 pairingStatusStackBytes, nullptr, 1, nullptr,
                                 0) == pdPASS) {
@@ -358,6 +410,7 @@ static void startPairingStatusRound(void *) {
         return;
     }
 
+    roundRunning = false;
     radHilTlsJob(false);
     const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
     ESP_LOGW("PAIRING",
@@ -380,8 +433,23 @@ void startPairingStatusCheck() {
         ESP_LOGE("PAIRING", "Pairing status check: no timer, trying one round now");
         startPairingStatusRound(nullptr);
         // Without a timer nothing retries a round that could not start.
-        if (pairingStatusRounds == 0) firstRoundSettled = true;
+        if (pairingStatusRounds == 0) settleFirstRound();
         return;
+    }
+    // MQTT waits for the first round, but not for ever: a round whose worker
+    // has not started by then is no longer waited for (a running one always
+    // ends, and settles when it does).
+    esp_timer_create_args_t capArgs = {};
+    capArgs.callback = [](void *) {
+        if (!roundRunning.load()) settleFirstRound();
+    };
+    capArgs.dispatch_method = ESP_TIMER_TASK;
+    capArgs.name = "pairingFirstCap";
+    if (esp_timer_create(&capArgs, &firstRoundCapTimer) != ESP_OK ||
+        esp_timer_start_once(firstRoundCapTimer,
+                             static_cast<uint64_t>(OSSM_PAIRING_STATUS_FIRST_ROUND_WAIT_MS) *
+                                 1000) != ESP_OK) {
+        settleFirstRound();  // no cap possible: do not make MQTT wait
     }
     schedulePairingStatusRound(OSSM_PAIRING_STATUS_START_DELAY_MS);
 }

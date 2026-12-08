@@ -8,6 +8,20 @@ extern bool mqttConnected;
 extern esp_mqtt_client_handle_t mqttClient;
 extern String sessionId;
 
-void initMQTT();
+// Creates the client and starts it. False when the client could not be
+// created (no internal RAM right now): ask again later.
+bool initMQTT();
+
+// Ask for MQTT to be brought up. Safe from any task, any number of times: the
+// client is created once, in a short-lived task of its own, and both that and
+// the client's own task are tried again every few seconds while internal RAM
+// cannot hold them.
+void requestMqttStart();
+
+// A TLS job or a homing run needs the heap MQTT's session holds. Every pause
+// is matched by one resume; MQTT runs only while nobody holds a pause, and a
+// start asked for during a pause waits for the last resume.
+void mqttPause();
+void mqttResume();
 
 #endif  // LOCKBOX_MQTT_H
