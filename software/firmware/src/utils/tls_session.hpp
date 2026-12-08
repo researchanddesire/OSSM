@@ -20,11 +20,14 @@
 
 // Free internal RAM a background HTTPS job (the pairing-status check) must
 // see before it starts its handshake, measured inside its worker. The request
-// peaks at about 36 KB, and the rest of the firmware (Bluetooth, the RAD BLE
-// snapshots, MQTT) keeps allocating while it runs. Below this the job is
-// skipped, never attempted: see tls_budget_logic.h for what an attempt cost.
+// takes 35.1 to 37.0 KB at its peak (six boots on the Test Rig, 2026-12-09),
+// and the rest of the firmware (Bluetooth, the RAD BLE snapshots, MQTT)
+// keeps allocating while it runs, so this leaves it at least 7 KB. With the
+// first value, 38 KB, rounds ran internal RAM down to 2.0 to 4.9 KB. Below
+// this the job is skipped, never attempted: see tls_budget_logic.h for what
+// an attempt cost.
 #ifndef OSSM_TLS_MIN_FREE_BACKGROUND
-#define OSSM_TLS_MIN_FREE_BACKGROUND (38 * 1024)
+#define OSSM_TLS_MIN_FREE_BACKGROUND (43 * 1024)
 #endif
 
 /**
@@ -40,7 +43,7 @@
  *      OSSM_TLS_MIN_FREE_BACKGROUND free in total, or it is skipped.
  */
 // MQTT's own TLS session holds the heap that both a TLS handshake and the
-// 15 KB stack of the task doing it need. Pause it before creating that task;
+// stack of the task doing it need. Pause it before creating that task;
 // the TlsSession inside the task adopts the pause and restores MQTT on exit.
 //
 // A task that takes the pause this way must build its TlsSession before any

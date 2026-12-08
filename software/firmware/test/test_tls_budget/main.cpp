@@ -6,8 +6,8 @@
 using tls_budget::Verdict;
 
 static const size_t kBlock = 8 * 1024;
-static const size_t kBackground = 38 * 1024;
-static const size_t kStack = 15360;
+static const size_t kBackground = 43 * 1024;
+static const size_t kStack = 9216;
 
 void setUp() {}
 void tearDown() {}
@@ -33,7 +33,10 @@ void test_background_job_is_skipped_below_its_budget() {
 
 void test_background_job_runs_with_its_budget() {
     // No MQTT client yet, no remote connected.
-    TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(42248, 24576, false, kBlock, kBackground));
+    TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(46484, 24576, false, kBlock, kBackground));
+    // What the first budget (38 KB) let through: it ended with 2 to 5 KB free.
+    TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
+                     tls_budget::check(39992, 24576, false, kBlock, kBackground));
     TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(kBackground, kBlock, false, kBlock, kBackground));
     TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
                      tls_budget::check(kBackground - 1, kBlock, false, kBlock, kBackground));
@@ -52,6 +55,11 @@ void test_worker_needs_its_stack_in_one_block_and_the_budget_after_it() {
     // Seen on the rigs with MQTT connected: the round used to retry for ever.
     TEST_ASSERT_FALSE(tls_budget::workerFits(24300, 9216, kStack, kBackground));
     TEST_ASSERT_FALSE(tls_budget::workerFits(32152, 24576, kStack, kBackground));
+    // Measured before round 1 with no remote and no MQTT client yet: fits
+    // without an OSSM HAT, does not fit with one.
+    TEST_ASSERT_TRUE(tls_budget::workerFits(55704, 24576, kStack, kBackground));
+    TEST_ASSERT_TRUE(tls_budget::workerFits(54536, 24576, kStack, kBackground));
+    TEST_ASSERT_FALSE(tls_budget::workerFits(49808, 24576, kStack, kBackground));
     // Less free than the stack itself must not wrap around.
     TEST_ASSERT_FALSE(tls_budget::workerFits(1000, 900, kStack, 0));
 }

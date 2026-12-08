@@ -282,7 +282,7 @@ void checkPairing() {
 
 // Background poll: asks the dashboard once a minute whether this OSSM is
 // paired, until it is. Each round runs in its own short-lived task, so the
-// 15 KB stack is held only while a round works, not across the minute in
+// stack is held only while a round works, not across the minute in
 // between (holding it for a whole unpaired boot left too little internal RAM
 // for other TLS work alongside MQTT and BLE). A one-shot esp_timer starts
 // every round: its callbacks run in the long-lived esp_timer task, which
@@ -292,15 +292,19 @@ void checkPairing() {
 // page, which does pause MQTT, also sets `paired`). Exactly one of the armed
 // timer or a running round owns the schedule at any time.
 //
-// Internal RAM cannot hold a round (15 KB worker stack plus a handshake that
-// peaks near 36 KB) beside the MQTT client, so the boot runs them in order:
+// Internal RAM cannot hold a round (its worker stack plus a handshake that
+// peaks near 37 KB) beside the MQTT client, so the boot runs them in order:
 // this check first, and MQTT's client is created when the first round is
 // over (settleFirstRound). A round that does not fit is skipped before its
 // worker is created. On 1.0.77 the client existed first, the round started
 // with 16 KB free, failed in 15 of 16 boots and took internal RAM down to a
 // few hundred bytes each time; one such boot crashed (Test Rig, 2026-12-08).
+// The worker's stack. A round used 4,716 to 4,764 bytes of it (six boots on
+// the Test Rig, 2026-12-09, "worker stack left" below); storing a changed
+// answer in NVS adds a flash write on top. It was 15,360 bytes, and those
+// 6 KB decide whether a round fits at all.
 #ifndef OSSM_PAIRING_STATUS_STACK_BYTES
-#define OSSM_PAIRING_STATUS_STACK_BYTES (20 * configMINIMAL_STACK_SIZE)
+#define OSSM_PAIRING_STATUS_STACK_BYTES (12 * configMINIMAL_STACK_SIZE)
 #endif
 static constexpr uint32_t pairingStatusStackBytes = OSSM_PAIRING_STATUS_STACK_BYTES;
 static esp_timer_handle_t pairingStatusTimer = nullptr;
