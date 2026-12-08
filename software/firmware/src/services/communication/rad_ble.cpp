@@ -211,8 +211,14 @@ void requestNetworkOtaTask(void*) {
     if (stateMachine != nullptr) {
         stateMachine->process_event(ReturnToMenu{});
         vTaskDelay(pdMS_TO_TICKS(20));
-        menuState.currentOption = Menu::UpdateOSSM;
-        stateMachine->process_event(ButtonPress{});
+        // The state was checked when the request arrived, half a second ago.
+        // A press means "open the update page" only in the menu.
+        if (currentStateName() == "menu.idle") {
+            menuState.currentOption = Menu::UpdateOSSM;
+            stateMachine->process_event(ButtonPress{});
+        } else {
+            Serial.println("[RAD BLE][OSSM] network OTA request dropped: not in the menu");
+        }
     }
     vTaskDelete(nullptr);
 }
@@ -1231,7 +1237,13 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     disarmMotorSafety();
     if (stepper != nullptr) ossmEmergencyStop();
     settings.speed = 0;
-    if (stateMachine != nullptr) stateMachine->process_event(ReturnToMenu{});
+    if (stateMachine != nullptr) {
+        // The motor was just stopped. A homing run cannot go on, and a menu
+        // request does not end one: stop it.
+        if (!stateMachine->process_event(ReturnToMenu{}) &&
+            remote_request::isHoming(currentStateName().c_str()))
+            stateMachine->process_event(EmergencyStop{});
+    }
     Serial.println("[RAD BLE][OSSM] direct OTA safety stop applied");
     return radble::Result::success();
 }

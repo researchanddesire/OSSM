@@ -161,6 +161,8 @@ static void failPairing(const char *code, const String &detail) {
 // The whole page holds one TlsSession so MQTT cannot steal the heap between
 // the auth call and the is-paired polls.
 static void runPairing() {
+    // First, before any return: it owns the MQTT pause checkPairing took.
+    TlsSession tls("pairing");
     networkStatus.clearError();
     networkStatus.clearPairing();
 
@@ -178,7 +180,6 @@ static void runPairing() {
         return;
     }
 
-    TlsSession tls("pairing");
     if (!tls.ok()) {
         failPairing("low-memory", tls.error());
         return;
@@ -347,8 +348,13 @@ static void startPairingStatusRound(void *) {
     // pass unable to start, and the machine on its error page (Test Rig
     // Thailand, 2026-12-09).
     const bool homing = motorHomingSessionActive();
+    // MQTT asked for, no session yet: its handshake is about to take the
+    // heap, or is taking it. The heap readings below cannot see that coming
+    // (the 15 s cap below starts MQTT a few milliseconds before the fourth
+    // look of a boot), so the round waits for the session.
+    const bool brokerConnecting = mqttStartingUp();
     const Decision decision = worker_start_retry::decide(
-        paired, tlsJob, streaming::drawnPatternBusy() || homing);
+        paired, tlsJob, streaming::drawnPatternBusy() || homing || brokerConnecting);
     if (decision == Decision::NotNeeded) {
         ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
         settleFirstRound();
@@ -361,7 +367,9 @@ static void startPairingStatusRound(void *) {
         const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
         ESP_LOGI("PAIRING", "Pairing status round %u deferred: %s; retry in %u ms", round,
                  tlsJob ? "a TLS job has MQTT paused"
-                        : homing ? "the machine is homing" : "a drawn pattern is playing",
+                        : homing ? "the machine is homing"
+                                 : brokerConnecting ? "MQTT is connecting"
+                                                    : "a drawn pattern is playing",
                  (unsigned)delayMs);
         schedulePairingStatusRound(delayMs);
         return;

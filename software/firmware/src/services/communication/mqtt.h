@@ -24,4 +24,9 @@ void requestMqttStart();
 void mqttPause();
 void mqttResume();
 
+// True while MQTT has been asked for and has no broker session: not created
+// yet, connecting, reconnecting, or paused. Its TLS handshake can take the
+// heap at any moment, so background TLS work waits for the session first.
+bool mqttStartingUp();
+
 #endif  // LOCKBOX_MQTT_H

@@ -49,10 +49,17 @@ static const char* root_ca =
     "-----END CERTIFICATE-----";
 #endif
 
+// True from the broker's CONNECT acknowledgement until the session drops or
+// the client is stopped. Separate from mqttConnected, which the health
+// records read and which a stop has never cleared.
+static std::atomic<bool> sessionUp{false};
+static std::atomic<bool> initWanted{false};
+
 void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
     ESP_LOGD("MQTT", "Connected to MQTT broker");
     mqttConnected = true;
+    sessionUp = true;
     feedbackTimingMilestone(feedback_timing::Milestone::MqttConnected);
     ossmHealthMqttConnected(MQTT_SERVER);
     const auto token = firmware::provenance::currentToken();
@@ -75,6 +82,7 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
                                 int32_t event_id, void* event_data) {
     ESP_LOGD("MQTT", "Disconnected from MQTT broker");
     mqttConnected = false;
+    sessionUp = false;
 }
 
 // The client's task has a 6 KB stack in internal RAM. When a remote connects
@@ -90,7 +98,6 @@ static std::mutex clientLock;
 static int pauseCount = 0;          // clientLock
 static bool clientRunning = false;  // clientLock: started and not stopped since
 static bool startDue = false;       // clientLock: should run, its task did not fit
-static std::atomic<bool> initWanted{false};
 static std::atomic<bool> initRunning{false};
 static esp_timer_handle_t serviceTimer = nullptr;
 
@@ -116,15 +123,32 @@ static void tryStartLocked() {
     armService(OSSM_MQTT_START_RETRY_MS);
 }
 
+// esp_mqtt_client_stop refuses, and stops nothing, when the client's task was
+// created a moment ago and has not run yet, and when it cannot build its
+// disconnect message. Both pass within a few task switches, so ask again; if
+// it still refuses, the client is still running and is recorded as such, so
+// the next pause tries again and no second start is made on a live client.
+static void stopLocked() {
+    for (int attempt = 0; attempt < 5; attempt++) {
+        if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(50));
+        // May block until the client's task has ended.
+        if (esp_mqtt_client_stop(mqttClient) == ESP_OK) {
+            clientRunning = false;
+            sessionUp = false;
+            return;
+        }
+    }
+    ESP_LOGE("MQTT", "MQTT client did not stop for a pause; the next pause tries again");
+}
+
 void mqttPause() {
     std::lock_guard<std::mutex> lock(clientLock);
-    if (pauseCount++ > 0) return;
-    startDue = false;
-    if (mqttClient != nullptr && clientRunning) {
-        esp_mqtt_client_stop(mqttClient);  // may block until its task has ended
-        clientRunning = false;
-    }
+    if (pauseCount++ == 0) startDue = false;
+    // Also on a nested pause: an earlier stop may have been refused.
+    if (mqttClient != nullptr && clientRunning) stopLocked();
 }
+
+bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
 
 void mqttResume() {
     std::lock_guard<std::mutex> lock(clientLock);

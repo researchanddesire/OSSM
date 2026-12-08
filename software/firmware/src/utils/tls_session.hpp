@@ -2,6 +2,7 @@
 #define OSSM_UTILS_TLS_SESSION_HPP
 
 #include <Arduino.h>
+#include <atomic>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 
@@ -41,25 +42,27 @@
 // MQTT's own TLS session holds the heap that both a TLS handshake and the
 // 15 KB stack of the task doing it need. Pause it before creating that task;
 // the TlsSession inside the task adopts the pause and restores MQTT on exit.
-inline bool &mqttPausedForTls() {
-    static bool paused = false;
+//
+// A task that takes the pause this way must build its TlsSession before any
+// early return, or the pause is never released: MQTT then stays down and
+// every background round is deferred until another TLS job runs to its end.
+inline std::atomic<bool> &mqttPausedForTls() {
+    static std::atomic<bool> paused{false};
     return paused;
 }
 
 inline void pauseMqttForTls() {
-    if (!mqttPausedForTls()) {
+    if (!mqttPausedForTls().exchange(true)) {
         // Held even before the client exists, so MQTT cannot come up in the
         // middle of the job.
         const bool hadClient = mqttClient != nullptr;
         mqttPause();
-        mqttPausedForTls() = true;
         if (hadClient) vTaskDelay(pdMS_TO_TICKS(100));  // let the MQTT socket close
     }
 }
 
 inline void resumeMqttAfterTls() {
-    if (mqttPausedForTls()) {
-        mqttPausedForTls() = false;
+    if (mqttPausedForTls().exchange(false)) {
         mqttResume();  // starts MQTT again unless a homing run still holds it
         ESP_LOGW("TLS", "mqtt pause released (internal free=%u largest=%u)",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL |
