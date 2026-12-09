@@ -15,6 +15,7 @@
 #include "gpio.hpp"
 #include "advertising_watch.h"
 #include "motion_link.h"
+#include "mqtt.h"
 #include "disconnect_speed.h"
 #include "ossm/state/ble.h"
 #include "services/feedbackTiming.h"
@@ -216,6 +217,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
         feedbackTimingMilestone(feedback_timing::Milestone::BleConnected);
         radHilBleConnected(true);
+        mqttCentralLinked(true);
         ESP_LOGI(NIMBLE_TAG, "Client connected: %s",
                  connInfo.getAddress().toString().c_str());
         ESP_LOGI(NIMBLE_TAG, "Connection count: %d",
@@ -238,6 +240,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
         const int remaining = pServer->getConnectedCount();
         radHilBleConnected(remaining != 0);
+        mqttCentralLinked(remaining != 0);
         bool stopMotion, drawnBraking = false;
         {
             std::lock_guard<std::mutex> guard(motionOwnerLock);

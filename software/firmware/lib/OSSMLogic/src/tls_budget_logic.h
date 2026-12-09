@@ -53,6 +53,13 @@ inline bool brokerFits(size_t freeBytes, size_t largestBlock, size_t minFree,
     return largestBlock >= minLargestBlock && freeBytes >= minFree;
 }
 
+// What the broker's start must find free. A linked central costs the start
+// more (its notifications and requests allocate while the handshake runs), so
+// the budget is higher while one is linked.
+inline size_t brokerBudget(bool centralLinked, size_t alone, size_t linked) {
+    return centralLinked ? linked : alone;
+}
+
 // Room for the broker's handshake must be seen on two looks in a row before
 // the client is started. One look can land in a moment that does not last: a
 // remote that linked a second ago has not taken its memory yet, and Wi-Fi

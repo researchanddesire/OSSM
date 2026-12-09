@@ -120,11 +120,15 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 // being up, the start took 27.7 to 30.4 KB with no remote on both test rigs
 // and 30.7 to 31.6 KB with a RADR linked (2026-12-09, staging builds): begun
 // with 32 to 35 KB at that point it left 1.6 to 3.5 KB, and 384 bytes with
-// the RADR driving Stroke Engine. The budget leaves 5 KB at the worst
-// measured cost with no remote, and sits between where the machines are: a
-// staging build with an OSSM HAT has 38.8 KB at the check with no remote
-// (37.1 to 37.8 KB once a remote has been and gone) and 31.0 to 32.2 KB with
-// a RADR linked, where the attempt must wait. Below the budget the attempt
+// the RADR driving Stroke Engine. So there are two budgets. With a central
+// linked: 36 KB, which leaves 5 KB at the worst measured cost and makes a
+// staging build with an OSSM HAT wait (31.0 to 32.2 KB with a RADR linked).
+// With none: 32.5 KB. That machine has 38.8 KB at the check after boot, and
+// 33.9 KB once a remote has played Stroke Engine and gone (the first play
+// leaves its motion task and patterns behind); a start from 38.5 KB there
+// kept more than 9.8 KB free, so it costs at most 28.6 KB and one from the
+// budget leaves 4.7 KB. With one budget of 35 KB MQTT never came back on
+// that machine after a play session (3 of 3). Below the budget the attempt
 // is not made and the firmware looks again (OSSM_MQTT_START_RETRY_MS).
 //
 // A lost session is not reconnected in place. The client's own automatic
@@ -136,7 +140,10 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 // is stopped instead, which returns that memory, and started again through
 // the same check as the first start (mqttRestartTask).
 #ifndef OSSM_MQTT_MIN_FREE_START
-#define OSSM_MQTT_MIN_FREE_START (35 * 1024)
+#define OSSM_MQTT_MIN_FREE_START (32 * 1024 + 512)
+#endif
+#ifndef OSSM_MQTT_MIN_FREE_START_LINKED
+#define OSSM_MQTT_MIN_FREE_START_LINKED (36 * 1024)
 #endif
 // From a lost session, or a failed attempt, to the look that restarts the
 // client: the spacing the client's own reconnect timer had.
@@ -168,6 +175,9 @@ static bool startDue = false;       // clientLock: should run, its task did not 
 static tls_budget::Settled roomSettled;  // clientLock
 static std::atomic<bool> initRunning{false};
 static std::atomic<bool> restartRunning{false};
+static std::atomic<bool> centralLinked{false};
+
+void mqttCentralLinked(bool linked) { centralLinked = linked; }
 static esp_timer_handle_t serviceTimer = nullptr;
 
 // Whether a broker handshake fits now. Says so once when it does not, and
@@ -198,7 +208,10 @@ static void lookAtReconnectSoon() { armService(OSSM_MQTT_RECONNECT_MS); }
 
 static void tryStartLocked() {
     if (mqttClient == nullptr || clientRunning || pauseCount > 0) return;
-    const bool fits = brokerFitsNow(OSSM_MQTT_MIN_FREE_START, "start");
+    const bool fits = brokerFitsNow(
+        tls_budget::brokerBudget(centralLinked.load(), OSSM_MQTT_MIN_FREE_START,
+                                 OSSM_MQTT_MIN_FREE_START_LINKED),
+        "start");
     if (!fits) {
         roomSettled.forget();
         startDue = true;
