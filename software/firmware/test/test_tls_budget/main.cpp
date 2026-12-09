@@ -64,21 +64,25 @@ void test_worker_needs_its_stack_in_one_block_and_the_budget_after_it() {
     TEST_ASSERT_FALSE(tls_budget::workerFits(1000, 900, kStack, 0));
 }
 
-// Starting the client (its 6 KB task and the handshake) takes about 35 KB at
-// its peak; a reconnect of a client that already exists about 27 KB.
-static const size_t kBrokerStart = 42 * 1024;
-static const size_t kBrokerReconnect = 34 * 1024;
+// With the client created (3.4 KB), starting it (a 6 KB task) and the
+// handshake take about 31.5 KB more; a reconnect about 25.5 KB.
+static const size_t kBrokerStart = 38 * 1024;
+static const size_t kBrokerReconnect = 32 * 1024;
+static const size_t kClient = 3400;
 
 void test_the_broker_connects_only_when_its_handshake_fits() {
-    // After the boot homing, no remote: without and with an OSSM HAT.
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(55704, 24576, kBrokerStart, kBlock));
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(49508, 24576, kBrokerStart, kBlock));
-    // OSSM HAT and a RADR connected: 35.7 to 38.5 KB. Starting there left
-    // 1.6 to 3.5 KB, and 384 bytes once the RADR was driving a pattern.
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(38076, 24576, kBrokerStart, kBlock));
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(35700, 24576, kBrokerStart, kBlock));
-    // A reconnect needs less: the client and its task are already there.
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(38076, 24576, kBrokerReconnect, kBlock));
+    // After the boot homing, no remote, client created: without an OSSM
+    // HAT, and with one on the two rigs (49.5 and 45 KB before the client).
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(55704 - kClient, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(49508 - kClient, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(45000 - kClient, 24576, kBrokerStart, kBlock));
+    // OSSM HAT and a RADR connected: 35.7 to 38.5 KB before the client.
+    // Starting there left 1.6 to 3.5 KB, and 384 bytes once the RADR was
+    // driving a pattern.
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(38500 - kClient, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(35700 - kClient, 24576, kBrokerStart, kBlock));
+    // A reconnect needs less: the client's task is already there.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(kBrokerReconnect, 24576, kBrokerReconnect, kBlock));
     TEST_ASSERT_FALSE(tls_budget::brokerFits(kBrokerReconnect - 1, 24576, kBrokerReconnect,
                                              kBlock));
     // Enough in total, but in pieces.
