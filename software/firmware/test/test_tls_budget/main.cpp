@@ -75,27 +75,26 @@ void test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip() {
                      tls_budget::check(inWorker - 1, 24576, false, kBlock, inWorker));
 }
 
-// With the client created (3.4 KB), starting it (a 6 KB task) and the
-// handshake take about 31.5 KB more; a reconnect about 25.5 KB.
-static const size_t kBrokerStart = 38 * 1024;
-static const size_t kBrokerReconnect = 32 * 1024;
-static const size_t kClient = 3400;
+// From the check (client created) the start took 27.7 to 31.6 KB; a
+// reconnect finds the client's 6 KB task already there.
+static const size_t kBrokerStart = 36 * 1024;
+static const size_t kBrokerReconnect = 30 * 1024;
+static const size_t kMqttTask = 6144;
 
 void test_the_broker_connects_only_when_its_handshake_fits() {
-    // After the boot homing, no remote, client created: without an OSSM
-    // HAT, and with one on the two rigs (49.5 and 45 KB before the client).
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(55704 - kClient, 24576, kBrokerStart, kBlock));
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(49508 - kClient, 24576, kBrokerStart, kBlock));
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(45000 - kClient, 24576, kBrokerStart, kBlock));
-    // OSSM HAT and a RADR connected: 35.7 to 38.5 KB before the client.
-    // Starting there left 1.6 to 3.5 KB, and 384 bytes once the RADR was
-    // driving a pattern.
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(38500 - kClient, 24576, kBrokerStart, kBlock));
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(35700 - kClient, 24576, kBrokerStart, kBlock));
+    // At the check, no remote. Test Rig: 43.2 KB with the HAT setting on.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(43180, 24576, kBrokerStart, kBlock));
+    // Test Rig Thailand, staging build with an OSSM HAT: a 38 KB budget
+    // missed these by 24 to 136 bytes and MQTT never started.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(38888, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(38776, 24576, kBrokerStart, kBlock));
+    // The same machine with a RADR linked. Starting from there left 1.6 to
+    // 3.5 KB, and 384 bytes once the RADR was driving a pattern.
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(32212, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(30964, 22528, kBrokerStart, kBlock));
     // A reconnect needs less: the client's task is already there.
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(kBrokerReconnect, 24576, kBrokerReconnect, kBlock));
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(kBrokerReconnect - 1, 24576, kBrokerReconnect,
-                                             kBlock));
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(38776 - kMqttTask, 24576, kBrokerReconnect, kBlock));
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(32212 - kMqttTask, 22528, kBrokerReconnect, kBlock));
     // Enough in total, but in pieces.
     TEST_ASSERT_FALSE(tls_budget::brokerFits(60000, kBlock - 1, kBrokerStart, kBlock));
 }

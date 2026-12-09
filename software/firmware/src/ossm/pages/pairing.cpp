@@ -265,6 +265,9 @@ static void runPairing() {
 
 static void pairingTask(void *pvParameters) {
     runPairing();  // TlsSession restores MQTT when this returns
+    ESP_LOGW("PAIRING", "Pairing task: stack left=%u of %u",
+             (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+             (unsigned)(20 * configMINIMAL_STACK_SIZE));
     vTaskDelete(nullptr);
 }
 

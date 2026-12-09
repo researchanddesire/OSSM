@@ -112,21 +112,24 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 #endif
 
 // Internal RAM the broker's handshake must find before it is attempted.
-// Creating the client, starting it (a 6 KB task) and the handshake take about
-// 35 KB at the peak: begun with 35.7 to 38.5 KB free that left 1.6 to 3.5 KB,
-// and 384 bytes with a remote driving Stroke Engine (Test Rig Thailand,
-// staging build with an OSSM HAT, 2026-12-09). The start is checked with the
-// client (3.4 KB) already created, so about 31.5 KB is still to come; a
-// reconnect finds the task there too and needs about 25.5 KB. Both budgets
-// leave at least 6 KB. Below them the attempt is not made and the firmware
-// looks again (OSSM_MQTT_START_RETRY_MS, OSSM_MQTT_RECONNECT_MS). The
-// client's own automatic reconnect is off for that reason; it tried every
-// 10 s whatever was free.
+// Measured from the check (client created, its task not yet) to the session
+// being up, the start took 27.7 to 30.4 KB with no remote on both test rigs
+// and 30.7 to 31.6 KB with a RADR linked (2026-12-09, staging builds): begun
+// with 32 to 35 KB at that point it left 1.6 to 3.5 KB, and 384 bytes with
+// the RADR driving Stroke Engine. A reconnect finds the client's 6 KB task
+// already there. Both budgets leave about 5 KB. They sit where the machines
+// are: a staging build with an OSSM HAT has 38.8 KB at the check with no
+// remote (a 38 KB budget missed it by 24 to 136 bytes on 11 of 12 boots) and
+// 31.0 to 32.2 KB with a RADR linked, where the attempt must wait. Below the
+// budget the attempt is not made and the firmware looks again
+// (OSSM_MQTT_START_RETRY_MS, OSSM_MQTT_RECONNECT_MS). The client's own
+// automatic reconnect is off for that reason; it tried every 10 s whatever
+// was free.
 #ifndef OSSM_MQTT_MIN_FREE_START
-#define OSSM_MQTT_MIN_FREE_START (38 * 1024)
+#define OSSM_MQTT_MIN_FREE_START (36 * 1024)
 #endif
 #ifndef OSSM_MQTT_MIN_FREE_RECONNECT
-#define OSSM_MQTT_MIN_FREE_RECONNECT (32 * 1024)
+#define OSSM_MQTT_MIN_FREE_RECONNECT (30 * 1024)
 #endif
 // Time between reconnect attempts, as the client's own timer had it.
 #ifndef OSSM_MQTT_RECONNECT_MS
