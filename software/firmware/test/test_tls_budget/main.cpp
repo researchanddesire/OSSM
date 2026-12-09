@@ -64,6 +64,27 @@ void test_worker_needs_its_stack_in_one_block_and_the_budget_after_it() {
     TEST_ASSERT_FALSE(tls_budget::workerFits(1000, 900, kStack, 0));
 }
 
+// Starting the client (its 6 KB task and the handshake) takes about 35 KB at
+// its peak; a reconnect of a client that already exists about 27 KB.
+static const size_t kBrokerStart = 42 * 1024;
+static const size_t kBrokerReconnect = 34 * 1024;
+
+void test_the_broker_connects_only_when_its_handshake_fits() {
+    // After the boot homing, no remote: without and with an OSSM HAT.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(55704, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(49508, 24576, kBrokerStart, kBlock));
+    // OSSM HAT and a RADR connected: 35.7 to 38.5 KB. Starting there left
+    // 1.6 to 3.5 KB, and 384 bytes once the RADR was driving a pattern.
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(38076, 24576, kBrokerStart, kBlock));
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(35700, 24576, kBrokerStart, kBlock));
+    // A reconnect needs less: the client and its task are already there.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(38076, 24576, kBrokerReconnect, kBlock));
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(kBrokerReconnect - 1, 24576, kBrokerReconnect,
+                                             kBlock));
+    // Enough in total, but in pieces.
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(60000, kBlock - 1, kBrokerStart, kBlock));
+}
+
 void test_a_tls_task_takes_over_the_pause_its_creator_took() {
     tls_budget::PauseHandoff pauses;
     TEST_ASSERT_FALSE(pauses.any());
@@ -162,6 +183,7 @@ int main(int, char **) {
     RUN_TEST(test_background_job_runs_with_its_budget);
     RUN_TEST(test_block_is_checked_before_the_total);
     RUN_TEST(test_worker_needs_its_stack_in_one_block_and_the_budget_after_it);
+    RUN_TEST(test_the_broker_connects_only_when_its_handshake_fits);
     RUN_TEST(test_a_tls_task_takes_over_the_pause_its_creator_took);
     RUN_TEST(test_a_session_without_an_offer_takes_its_own_pause);
     RUN_TEST(test_one_job_ending_does_not_release_the_other);

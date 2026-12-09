@@ -41,6 +41,18 @@ inline bool workerFits(size_t freeBytes, size_t largestBlock, size_t stackBytes,
     return freeBytes >= stackBytes && freeBytes - stackBytes >= minFreeBackground;
 }
 
+// The broker's own handshake is TLS work beside Bluetooth too, and nothing
+// budgeted it: the client connected whenever it was started and tried again
+// every 10 s. With a remote driving Stroke Engine on a machine with an OSSM
+// HAT, five attempts in a row failed for lack of RAM and the first took
+// internal RAM down to 384 bytes (Test Rig Thailand, 2026-12-09). An attempt
+// is made only when it fits; otherwise the client waits and the firmware
+// looks again.
+inline bool brokerFits(size_t freeBytes, size_t largestBlock, size_t minFree,
+                       size_t minLargestBlock) {
+    return largestBlock >= minLargestBlock && freeBytes >= minFree;
+}
+
 // Who holds MQTT paused for TLS work. A state-machine action pauses MQTT
 // before it creates its TLS task (the task's stack needs the heap MQTT
 // holds) and the task's session takes that pause over. Every job holds a

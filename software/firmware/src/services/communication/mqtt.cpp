@@ -14,6 +14,7 @@
 #include "ossm/streaming/drawn_pattern.h"
 #include "services/feedbackTiming.h"
 #include "services/ossmHealth.h"
+#include "tls_budget_logic.h"
 
 // Define the global variables here
 bool mqttConnected = false;
@@ -54,6 +55,11 @@ static const char* root_ca =
 // records read and which a stop has never cleared.
 static std::atomic<bool> sessionUp{false};
 static std::atomic<bool> initWanted{false};
+// The client has no session and waits to be told to connect again (automatic
+// reconnects are off, see OSSM_MQTT_MIN_FREE_RECONNECT). Set in the client's
+// task when a session or an attempt ends, cleared when an attempt begins.
+static std::atomic<bool> reconnectDue{false};
+static void lookAtReconnectSoon();
 
 void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
@@ -83,6 +89,8 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
     ESP_LOGD("MQTT", "Disconnected from MQTT broker");
     mqttConnected = false;
     sessionUp = false;
+    reconnectDue = true;
+    lookAtReconnectSoon();
 }
 
 // The client's task has a 6 KB stack in internal RAM. When a remote connects
@@ -94,6 +102,25 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 #define OSSM_MQTT_START_RETRY_MS 5000
 #endif
 
+// Internal RAM the broker's handshake must find before it is attempted.
+// Starting the client (its 6 KB task, its buffers and the handshake) takes
+// about 35 KB at its peak: started with 35.7 to 38.5 KB free it left 1.6 to
+// 3.5 KB, and 384 bytes with a remote driving Stroke Engine (Test Rig
+// Thailand, staging build with an OSSM HAT, 2026-12-09). A reconnect finds
+// the client and its task already there and needs about 8 KB less. Below
+// these the attempt is not made: the firmware looks again every
+// OSSM_MQTT_START_RETRY_MS. The client's own automatic reconnect is off for
+// that reason; it tried every 10 s whatever was free.
+#ifndef OSSM_MQTT_MIN_FREE_START
+#define OSSM_MQTT_MIN_FREE_START (42 * 1024)
+#endif
+#ifndef OSSM_MQTT_MIN_FREE_RECONNECT
+#define OSSM_MQTT_MIN_FREE_RECONNECT (34 * 1024)
+#endif
+#ifndef OSSM_MQTT_MIN_LARGEST_BLOCK
+#define OSSM_MQTT_MIN_LARGEST_BLOCK (8 * 1024)
+#endif
+
 static std::mutex clientLock;
 static int pauseCount = 0;          // clientLock
 static bool clientRunning = false;  // clientLock: started and not stopped since
@@ -101,14 +128,38 @@ static bool startDue = false;       // clientLock: should run, its task did not 
 static std::atomic<bool> initRunning{false};
 static esp_timer_handle_t serviceTimer = nullptr;
 
+// Whether a broker handshake fits now. Says so once when it does not, and
+// once when it does again: a wait can last as long as a remote is connected.
+static bool brokerFitsNow(size_t minFree, const char *what) {
+    static std::atomic<bool> waiting{false};
+    const size_t freeNow = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t largest =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const bool fits =
+        tls_budget::brokerFits(freeNow, largest, minFree, OSSM_MQTT_MIN_LARGEST_BLOCK);
+    if (fits == waiting.exchange(!fits)) {
+        ESP_LOGW("MQTT", "MQTT %s %s: internal free=%u largest=%u, needs %u", what,
+                 fits ? "goes ahead" : "waits for internal RAM", (unsigned)freeNow,
+                 (unsigned)largest, (unsigned)minFree);
+    }
+    return fits;
+}
+
 static void armService(uint32_t delayMs) {
     if (serviceTimer == nullptr) return;
     esp_timer_stop(serviceTimer);  // an armed timer is simply moved
     esp_timer_start_once(serviceTimer, static_cast<uint64_t>(delayMs) * 1000);
 }
 
+static void lookAtReconnectSoon() { armService(OSSM_MQTT_START_RETRY_MS); }
+
 static void tryStartLocked() {
     if (mqttClient == nullptr || clientRunning || pauseCount > 0) return;
+    if (!brokerFitsNow(OSSM_MQTT_MIN_FREE_START, "start")) {
+        startDue = true;
+        armService(OSSM_MQTT_START_RETRY_MS);
+        return;
+    }
     if (esp_mqtt_client_start(mqttClient) == ESP_OK) {
         clientRunning = true;
         startDue = false;
@@ -135,6 +186,7 @@ static void stopLocked() {
         if (esp_mqtt_client_stop(mqttClient) == ESP_OK) {
             clientRunning = false;
             sessionUp = false;
+            reconnectDue = false;  // a start connects by itself
             return;
         }
     }
@@ -155,6 +207,8 @@ void mqttResume() {
     if (pauseCount == 0) return;
     if (--pauseCount > 0) return;
     tryStartLocked();
+    // A client whose stop was refused is still waiting for its reconnect.
+    if (clientRunning && reconnectDue.load()) armService(OSSM_MQTT_START_RETRY_MS);
 }
 
 // A TLS handshake briefly needs most of the free internal RAM and CPU0 time,
@@ -169,6 +223,7 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
     // (requestMqttStart, called from ossm/pages/pairing.cpp): internal RAM
     // cannot hold that round's worker and handshake beside this client. The
     // round's worker stack is returned by the idle task after it exits.
+    reconnectDue = false;
     static bool firstConnection = true;
     if (firstConnection) {
         firstConnection = false;
@@ -201,6 +256,8 @@ bool initMQTT() {
         .lwt_qos = 2,
         .lwt_retain = true,
         .keepalive = 15,
+        // Reconnects are asked for by mqttService, when the handshake fits.
+        .disable_auto_reconnect = true,
         .buffer_size = 1024,
         .cert_pem = root_ca};
 
@@ -254,7 +311,18 @@ static void mqttService(void*) {
         armService(OSSM_MQTT_START_RETRY_MS);
         return;
     }
-    if (startDue) tryStartLocked();
+    if (startDue) {
+        tryStartLocked();
+        return;
+    }
+    // The client waits for a reconnect: ask for it when the handshake fits.
+    // A pause stops the client instead, and its next start connects.
+    if (!clientRunning || pauseCount > 0 || !reconnectDue.load()) return;
+    if (brokerFitsNow(OSSM_MQTT_MIN_FREE_RECONNECT, "reconnect")) {
+        // Refused while the client is not waiting yet: asked again below.
+        esp_mqtt_client_reconnect(mqttClient);
+    }
+    armService(OSSM_MQTT_START_RETRY_MS);
 }
 
 void requestMqttStart() {
