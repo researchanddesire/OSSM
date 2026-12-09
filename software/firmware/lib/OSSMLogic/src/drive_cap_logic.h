@@ -17,22 +17,51 @@
 //
 // The firmware keeps two caps:
 //
-//   pressing    stall output for the Force Limit setting. Applied at every
-//               speed while the carriage extends or stands, and on the way
-//               back of a fast pattern.
+//   pressing    what the Force Limit setting allows. Applied while the
+//               carriage extends or stands, and on the way back of a fast
+//               pattern.
 //   retracting  the drive's own value, on the way back of a slow pattern and
 //               whenever a retraction is being held in: whatever resists it
 //               cannot keep the carriage in.
 //
-// The pressing cap does not rise with the pattern's speed. It did at first,
-// on a measurement at a 12 % cap where the carriage topped out near 75 mm/s,
-// and a fast stroke then met an obstacle with the drive's own output (3.3 to
-// 3.9 A of supply current into a padded wall at 400 mm/s). Measured on Test
-// Rig Thailand, 2026-12-08: with the cap flat at 14 or 17 % a free carriage
-// still reaches 807 mm/s over full strokes, and the same wall contacts peak
-// at 0.24 to 0.87 A, which from 580 mm/s up is what free travel draws. At an
-// 11 % cap (a 10 % Force Limit) the cap does limit speed, to 55 to 65 mm/s
-// outwards: at a low setting the limit also slows the machine.
+// What the setting means (AJ, 2026-12-10): 0 % is the least output that
+// still runs a full stroke, with nothing on the carriage, at the speed the
+// pattern is running at (runningPercent); 100 % is the drive's own output.
+// Between them the cap follows force_limit::shareOfPercent, which is gentle
+// at the low end.
+//
+// The floor depends on speed because the cap acts in two ways (Test Rig
+// Thailand, 19.2 V, bare carriage, 2026-12-10). Up to about 75 mm/s it
+// clamps the drive's output outright: the output reading stops 0.2 % under
+// the cap and the carriage cannot travel faster than that drives it (30 mm/s
+// at 6 %, 37 at 8 %, 52 at 10 %, 70 at 12 %), whatever the pattern asks for.
+// Above that speed the drive adds its own allowance for the motor's speed
+// and the cap bounds only what is left for pushing: the output reading then
+// goes far past the cap. In between is a band, one to three percent wide,
+// where the carriage gets through late and then races to catch up (783 mm/s
+// under a 578 mm/s pattern at 14 %, at two to four times the power of a
+// clean stroke). The top of that band rises with how hard the pattern
+// accelerates: the lowest cap that ran every stroke cleanly was 14 % up to
+// 5 m/s2, 16 % at 10 m/s2, 18 % at 16 m/s2 and 20 % at 22 m/s2 (strokes of
+// 32, 65 and 130 mm at every speed). A ramp too long for the supply does not
+// count in full: where the motor runs out of voltage before the ramp is
+// over, the supply sets the pace and not the cap, and 16 % ran every ramp of
+// 36 ms or longer, whatever the acceleration asked for.
+//
+// Before 2026-12-10 the cap came from the setting alone (10 % at a setting
+// of 0, 11 % at 10, 14 % at 20, 17 % at 30). Every setting under 20 % was in
+// the clamp or the band for a pattern faster than 75 mm/s, and Warm Up
+// Mode's 17 % was scaled to 15 or 16 % by the supply reading at high speed,
+// inside the band from 530 mm/s up.
+//
+// The cap does not rise with speed beyond that floor. It did at first, by a
+// formula that reached the drive's own output at 40 % speed, and a fast
+// stroke then met an obstacle with the drive's whole output (3.3 to 3.9 A of
+// supply current into a padded wall at 400 mm/s, 2026-12-08). With a flat 14
+// or 17 % the same wall contacts peaked at 0.24 to 0.87 A. The floor stays
+// within that range for strokes of 65 mm and longer at any speed; a short,
+// fast stroke goes above it (19 % for 32 mm at 500 mm/s, 23 % at 800 mm/s),
+// because nothing less completes it.
 //
 // Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07): a stalled
 // carriage draws about (0.0468 x (output % - 6.3))^2 A of supply current.
@@ -50,6 +79,110 @@ struct Model {
     float referenceVolts = 19.2f;        // supply the numbers were measured at
 };
 
+// The least cap that runs a full stroke with nothing on the carriage, at the
+// reference supply voltage, by the pattern's top speed and acceleration.
+// Measured on Test Rig Thailand, 2026-12-10 (see the top of this file): the
+// lowest cap that ran every stroke at the pattern's own speed and power,
+// with one percent added for a machine that runs a little stiffer than that
+// one. Three parts:
+//
+//   slow     the clamp: what drives the carriage at the pattern's top speed.
+//            Lowest clean cap 7 % at 10 mm/s, 8 % at 20, 10 % at 33, 11 % at
+//            43 and 53, 12 % at 63, 14 % from 83 mm/s up.
+//   accel    what the ramps need on top: lowest clean cap 12.2 % + 0.38 %
+//            per m/s2 (14 % at 5 m/s2, 16 % at 10, 18 % at 16, 20 % at 22).
+//   ramp     the most a ramp of a given length needs, however hard it is
+//            asked to accelerate: 16 % for 36 ms and longer, 18 % for 32 ms,
+//            20 % for 27 ms, 22 % for 20 ms.
+struct FloorPoint {
+    float at;
+    float percent;
+};
+constexpr FloorPoint slowFloor[] = {{0.0f, 8.0f}, {70.0f, 15.0f}};                 // by mm/s
+constexpr FloorPoint rampFloor[] = {{16.0f, 25.0f}, {20.0f, 23.0f}, {27.0f, 21.0f},  // by ms
+                                    {32.0f, 19.0f}, {36.0f, 17.0f}};
+constexpr float accelFloorPercent = 13.5f;
+constexpr float accelFloorPerMmS2 = 0.00038f;
+constexpr float fastFloorPercent = 15.0f;  // slowFloor's last: the floor of any fast pattern
+
+template <size_t N>
+inline float floorAt(const FloorPoint (&table)[N], float at) {
+    if (at <= table[0].at) return table[0].percent;
+    for (size_t i = 1; i < N; ++i) {
+        if (at > table[i].at) continue;
+        const FloorPoint &low = table[i - 1], &high = table[i];
+        return low.percent + (high.percent - low.percent) * (at - low.at) / (high.at - low.at);
+    }
+    return table[N - 1].percent;
+}
+
+// `accelMmS2` is the acceleration of the pattern's ramps; 0 or less when it
+// is not known, and the floor is then the one for a gentle pattern.
+inline float runningPercent(float patternPeakMmS, float accelMmS2 = 0.0f) {
+    const float speed = std::fabs(patternPeakMmS);
+    if (!std::isfinite(speed)) return slowFloor[0].percent;
+    const float slow = floorAt(slowFloor, speed);
+    if (!std::isfinite(accelMmS2) || !(accelMmS2 > 0) || !(speed > 0)) return slow;
+    const float accel = accelFloorPercent + accelFloorPerMmS2 * accelMmS2;
+    const float ramp = floorAt(rampFloor, 1000.0f * speed / accelMmS2);
+    const float ramps = accel < ramp ? accel : ramp;
+    return ramps > fastFloorPercent ? slow + (ramps - fastFloorPercent) : slow;
+}
+
+inline bool usableVolts(float volts) { return std::isfinite(volts) && volts >= 12.0f && volts <= 60.0f; }
+
+// A cap at the supply voltage in use, as the cap that does the same at the
+// reference voltage, and back: output times supply voltage is what reaches
+// the motor. Not measured at another voltage yet (Test Rig Thailand has one
+// supply); the scaling is the one the cap has had since 2026-12-07.
+inline float toReference(const Model &model, float percent, float volts) {
+    return usableVolts(volts) ? percent * volts / model.referenceVolts : percent;
+}
+
+inline float fromReference(const Model &model, float percent, float volts) {
+    return usableVolts(volts) ? percent * model.referenceVolts / volts : percent;
+}
+
+// The cap a setting asks for, as a cap at the reference voltage.
+// `limitShare` is force_limit::shareOfPercent of the setting; `ownPercent`
+// the drive's own cap; `floorPercent` the running floor (runningPercent).
+inline float settingPercent(const Model &model, float limitShare, float ownPercent, float volts,
+                            float floorPercent) {
+    const float own = toReference(model, ownPercent, volts);
+    float floor = std::isfinite(floorPercent) ? floorPercent : slowFloor[0].percent;
+    if (floor > own) floor = own;
+    if (limitShare < 0) limitShare = 0;
+    if (limitShare > 1) limitShare = 1;
+    return floor + (own - floor) * limitShare;
+}
+
+// Supply current of a carriage held at a cap (given at the reference
+// voltage): the reading the gauge and the play screen meet their line at.
+inline float heldAmps(const Model &model, float referencePercent) {
+    const float above = referencePercent - model.stallOffsetPercent;
+    if (!std::isfinite(above) || above <= 0) return 0;
+    const float root = model.rootAmpsPerPercent * above;
+    return root * root;
+}
+
+// The other way round: the cap, at the reference voltage, at which a held
+// carriage draws this supply current.
+inline float heldPercent(const Model &model, float amps) {
+    if (!std::isfinite(amps) || amps <= 0) return model.stallOffsetPercent;
+    return model.stallOffsetPercent + std::sqrt(amps) / model.rootAmpsPerPercent;
+}
+
+// Where a reading sits between the running floor and the drive's own cap:
+// the share (0 to 1) whose setting a held carriage would draw it at.
+inline float shareOfAmps(const Model &model, float amps, float ownPercent, float volts, float floorPercent) {
+    const float own = toReference(model, ownPercent, volts);
+    float floor = std::isfinite(floorPercent) ? floorPercent : slowFloor[0].percent;
+    if (floor > own) floor = own;
+    if (own - floor <= 0) return 0;
+    const float share = (heldPercent(model, amps) - floor) / (own - floor);
+    return share < 0 ? 0.0f : share > 1 ? 1.0f : share;
+}
+
 // Output buys current through the supply voltage: the same push needs less
 // output on a stiffer supply. Readings outside a plausible range change
 // nothing.
@@ -65,15 +198,26 @@ inline float pressPercent(const Model &model, float stallAmps, float volts) {
            voltageScale(model, volts);
 }
 
-// The supply voltage the cap is scaled by: the settled level, not each
+// The supply voltage the cap is scaled by: the supply's own level, not each
 // reading. A fast pattern pumps the supply up at every turn-round (19 to
-// 25 V on a 19 V machine), and a cap that followed it was rewritten four
+// 26 V on a 19 V machine), and a cap that followed it was rewritten four
 // times a second, which slowed the encoder readings and lost some writes.
+// The level therefore falls to a lower reading within a quarter of a second
+// and rises towards a higher one over eight: between the turn-rounds the
+// supply is at its own level, and that is the voltage the motor has while it
+// speeds up. A plain two-second average sat at 20.3 to 21.4 V under an 80 to
+// 90 % pattern on a 19.2 V supply and took one to two percent off the cap
+// exactly where a fast stroke has the least to spare (Test Rig Thailand,
+// 2026-12-10); this one stays at 19.1 to 19.3 V in the same recording.
 class SupplyAverage {
   public:
-    static constexpr uint32_t settleMs = 2000;
+    static constexpr uint32_t fallMs = 250;
+    static constexpr uint32_t riseMs = 8000;
 
-    void reset() { have_ = false; }
+    void reset() {
+        have_ = false;
+        latched_ = 0;
+    }
 
     void sample(float volts, uint32_t nowMs) {
         if (!std::isfinite(volts) || volts < 12.0f || volts > 60.0f) return;
@@ -82,6 +226,7 @@ class SupplyAverage {
             volts_ = volts;
         } else {
             const uint32_t elapsed = nowMs - atMs_;
+            const uint32_t settleMs = volts < volts_ ? fallMs : riseMs;
             volts_ += (volts - volts_) * (elapsed >= settleMs ? 1.0f : elapsed / static_cast<float>(settleMs));
         }
         atMs_ = nowMs;
@@ -90,9 +235,22 @@ class SupplyAverage {
     // NAN until a reading has arrived: the cap is then not scaled.
     float volts() const { return have_ ? volts_ : NAN; }
 
+    // The settled level in steps: it moves only when the average has left it
+    // by more than `step` (a share), so a supply that drifts does not have
+    // the cap rewritten for a fraction of a percent.
+    float stepped(float step = 0.04f) {
+        if (!have_) return NAN;
+        if (!(latched_ > 0) || std::fabs(volts_ - latched_) > step * latched_) latched_ = volts_;
+        return latched_;
+    }
+
+    // The level stepped() last settled on, without moving it.
+    float latched() const { return latched_ > 0 ? latched_ : volts(); }
+
   private:
     bool have_ = false;
     float volts_ = 0;
+    float latched_ = 0;
     uint32_t atMs_ = 0;
 };
 
@@ -122,7 +280,7 @@ inline float plannedPeakMmS(float speedNowMmS, float cruiseMmS, float accelMmS2,
 // How fast the pattern is: the highest speed and acceleration of the move in
 // progress and of the recent past, held for `holdMs` and then released over
 // `releaseMs`. The speed tells a slow pattern from a fast one
-// (RetractDetector); the acceleration is not used while the cap is flat. Two sources feed it. The step counter, sampled
+// (RetractDetector). Two sources feed it. The step counter, sampled
 // every few milliseconds, gives what was commanded (speed is the travel over
 // `speedWindowMs`, acceleration the gain between two such windows). A ramped
 // move also says where it is going before it gets there (plan()).
@@ -391,26 +549,26 @@ class RetractDetector {
 };
 
 // The cap to ask the drive for, in register units.
-//   limitAmps     the Force Limit's supply current ceiling (NAN = off)
-//   original      the drive's own register value
-// `pressShare` keeps the stalled reading under the ceiling so the
-// current-reading chart and gauge sit just below their limit line.
-// The same cap at every speed: see the top of this file.
-inline uint16_t select(const Model &model, float limitAmps, uint16_t original, float volts,
-                       bool retracting, float pressShare = 0.8f) {
-    if (!std::isfinite(limitAmps) || limitAmps <= 0 || retracting) return original;
-    return toRegister(pressPercent(model, limitAmps * pressShare, volts), original);
+//   limitShare      force_limit::shareOfPercent of the setting (NAN = off)
+//   original        the drive's own register value
+//   patternPeakMmS  the top speed of the pattern that is running
+inline uint16_t select(const Model &model, float limitShare, uint16_t original, float volts,
+                       bool retracting, float floorPercent) {
+    if (!std::isfinite(limitShare) || limitShare >= 1 || retracting) return original;
+    const float reference = settingPercent(model, limitShare, original / 10.0f, volts, floorPercent);
+    // To the nearest whole percent: rounding up would spend the low end of
+    // the dial, where one percent is most of the push, on the same cap.
+    return toRegister(std::floor(fromReference(model, reference, volts) + 0.5f), original);
 }
 
 // When to send the next write. One write costs about as much bus time as one
-// telemetry read, so writes are spaced, a change that follows a contact or
-// the end of a retraction goes first, and a cap that only drifts with the
-// supply voltage waits for a whole step.
+// telemetry read, so writes are spaced. A cap that only drifts with the
+// supply voltage is not rewritten: the voltage it is scaled by moves in
+// steps (SupplyAverage::stepped).
 class Writer {
   public:
     static constexpr uint32_t spacingMs = 40;
     static constexpr uint32_t retryMs = 250;
-    static constexpr uint16_t relaxStep = 20;  // two percent
 
     void reset() { *this = Writer{}; }
 
@@ -420,8 +578,8 @@ class Writer {
         if (wanted == 0 || wanted == known) return false;
         if (failed_ && nowMs - attemptAtMs_ < retryMs) return false;
         if (attempted_ && nowMs - attemptAtMs_ < spacingMs) return false;
-        if (urgent || known == 0) return true;
-        return (wanted > known ? wanted - known : known - wanted) >= relaxStep;
+        (void)urgent;
+        return true;
     }
 
     void attempted(bool confirmed, uint32_t nowMs) {
@@ -539,6 +697,56 @@ inline uint16_t originalAtBoot(uint16_t stored, uint16_t observed) {
     return observed;
 }
 
+// The running floor in force. It follows the pattern up at once (a ramped
+// move says how fast it will get, and how hard it will accelerate, before it
+// gets there, so the cap is up before the carriage needs it) and down only
+// after the pattern has needed less for `settleMs`, so a pattern with a slow
+// half or a pause does not have the cap rewritten on every stroke. It never
+// moves while the carriage is held: a cap must not rise against an obstacle.
+class FloorLevel {
+  public:
+    static constexpr uint32_t settleMs = 4000;
+    static constexpr float lessByPercent = 0.5f;
+
+    void reset() { *this = FloorLevel{}; }
+
+    // `neededPercent` is runningPercent for what the pattern is doing now.
+    float update(float neededPercent, bool held, uint32_t nowMs) {
+        const float needed = std::isfinite(neededPercent) ? neededPercent : slowFloor[0].percent;
+        if (held && have_) {
+            less_ = false;
+            return percent_;
+        }
+        if (!have_ || needed >= percent_) {
+            have_ = true;
+            percent_ = needed;
+            less_ = false;
+        } else if (needed > percent_ - lessByPercent) {
+            less_ = false;
+        } else if (!less_) {
+            less_ = true;
+            lessSinceMs_ = nowMs;
+            lessPeak_ = needed;
+        } else {
+            if (needed > lessPeak_) lessPeak_ = needed;
+            if (nowMs - lessSinceMs_ >= settleMs) {
+                percent_ = lessPeak_;
+                less_ = false;
+            }
+        }
+        return percent_;
+    }
+
+    float percent() const { return have_ ? percent_ : slowFloor[0].percent; }
+
+  private:
+    bool have_ = false;
+    float percent_ = 0;
+    bool less_ = false;
+    uint32_t lessSinceMs_ = 0;
+    float lessPeak_ = 0;
+};
+
 // Everything above, run once per timer tick. The caller supplies positions
 // along the extension axis (+ is further out) and applies the result: the cap
 // to request, and when the mode that owns the motor has to stop feeding steps.
@@ -555,6 +763,7 @@ class Controller {
         float plannedSpeedMmS = 0;
         float plannedAccelMmS2 = 0;
         float remainingMm = 0;
+        float targetMm = 0;  // where the move ends, in commandedMm's frame
         // The newest encoder reading, and how old it was when it arrived.
         bool sampleValid = false;
         uint32_t sequence = 0;
@@ -562,7 +771,8 @@ class Controller {
         uint32_t sampleAgeMs = 0;
         float measuredMm = 0;
         float volts = NAN;
-        float limitAmps = NAN;        // NAN = Force Limit off
+        // force_limit::shareOfPercent of the setting; NAN = Force Limit off.
+        float limitShare = NAN;
         // No play mode owns the motor: the drive gets its own cap back as
         // soon as the carriage is not held.
         bool resting = false;
@@ -588,6 +798,8 @@ class Controller {
     // The counter changed frame or a new session began: forget the motion.
     void reset() {
         envelope_.reset();
+        floor_.reset();
+        rampAccel_ = 0;
         history_.reset();
         supply_.reset();
         press_.reset();
@@ -609,10 +821,38 @@ class Controller {
         } else {
             envelope_.sample(in.commandedMm, in.nowMs);
             history_.add(in.commandedMm, in.nowMs);
-            if (in.planned)
-                envelope_.plan(plannedPeakMmS(envelope_.speedMmS(), in.plannedSpeedMmS,
-                                              in.plannedAccelMmS2, in.remainingMm),
+            if (in.planned && std::isfinite(in.plannedAccelMmS2) && in.plannedAccelMmS2 > 0) {
+                const float cruise = std::fabs(in.plannedSpeedMmS);
+                const bool sameMove = rampAccel_ == in.plannedAccelMmS2 && rampCruise_ == cruise &&
+                                      std::fabs(in.targetMm - rampTargetMm_) < 0.05f;
+                if (!sameMove) {
+                    // The ramp is sized once, where the move starts. A move
+                    // from rest gets as fast as its length lets it. One that
+                    // replaces a move in progress (a setting changed) is
+                    // sized as a ramp to its full speed: what is left of it
+                    // says nothing about the strokes that follow, and near a
+                    // stroke's end it would look like a ramp of a few
+                    // milliseconds and lift the cap for nothing.
+                    const bool fromRest = rampAccel_ == 0 || std::fabs(in.commandedMm - rampTargetMm_) < 0.5f;
+                    rampPeak_ = cruise;
+                    if (fromRest) {
+                        const float reach = std::sqrt(in.plannedAccelMmS2 * std::fabs(in.remainingMm));
+                        if (reach < rampPeak_) rampPeak_ = reach;
+                    }
+                    rampAccel_ = in.plannedAccelMmS2;
+                    rampCruise_ = cruise;
+                    rampTargetMm_ = in.targetMm;
+                }
+                envelope_.plan(plannedPeakMmS(envelope_.speedMmS(), in.plannedSpeedMmS, in.plannedAccelMmS2,
+                                              in.remainingMm),
                                in.plannedAccelMmS2, in.nowMs);
+            } else {
+                rampAccel_ = 0;
+                if (in.planned)
+                    envelope_.plan(plannedPeakMmS(envelope_.speedMmS(), in.plannedSpeedMmS, in.plannedAccelMmS2,
+                                                  in.remainingMm),
+                                   in.plannedAccelMmS2, in.nowMs);
+            }
             retract_.commanded(envelope_.speedMmS());
             if (in.sampleValid && (!haveSample_ || in.sequence != lastSequence_)) {
                 haveSample_ = true;
@@ -675,9 +915,18 @@ class Controller {
         // With the limit switched off the servo gets its own cap back, but not
         // while the carriage is held: the stored move would go in at full
         // force. The cap then stays until the command has come back to it.
-        const bool off = in.resting || !std::isfinite(in.limitAmps) || in.limitAmps <= 0;
+        const bool off = in.resting || !std::isfinite(in.limitShare) || in.limitShare >= 1;
+        // What the pattern needs now: its top speed, and while a ramped move
+        // is in progress the acceleration of its ramps.
+        float needed = runningPercent(envelope_.peakSpeedMmS());
+        if (rampAccel_ > 0) {
+            const float ramped = runningPercent(rampPeak_, rampAccel_);
+            if (ramped > needed) needed = ramped;
+        }
+        const float floorPercent = floor_.update(needed, pressing, in.nowMs);
         if (in.original != 0 && !(off && pressing)) {
-            out.cap = select(model_, off ? NAN : in.limitAmps, in.original, supply_.volts(), retracting);
+            out.cap = select(model_, off ? NAN : in.limitShare, in.original, supply_.stepped(), retracting,
+                             floorPercent);
             // A cap that has to come down because the carriage met something,
             // or because a retraction is over, does not wait for a whole step.
             out.urgent = pressing || haveRetractEnd_;
@@ -686,6 +935,11 @@ class Controller {
     }
 
     bool pressing() const { return press_.pressing(); }
+    // The pattern speed and the supply voltage the cap was sized for.
+    // The running floor in force, at the reference voltage.
+    float floorPercent() const { return floor_.percent(); }
+    float supplyVolts() const { return supply_.latched(); }
+    const Model &model() const { return model_; }
     uint32_t presses() const { return press_.presses(); }
     uint32_t holds() const { return holds_; }
     float lagMm() const { return press_.lagMm(); }
@@ -694,6 +948,11 @@ class Controller {
     Model model_;
     PressTuning tuning_;
     Envelope envelope_;
+    FloorLevel floor_;
+    float rampPeak_ = 0;   // the move in progress: top speed and acceleration,
+    float rampAccel_ = 0;  // 0 when no ramped move is in progress
+    float rampCruise_ = 0;
+    float rampTargetMm_ = 0;
     CommandHistory history_;
     SupplyAverage supply_;
     PressDetector press_;

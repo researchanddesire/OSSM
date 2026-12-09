@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 // Force Limit ("Warm Up Mode"): pure logic, no hardware.
@@ -48,17 +49,126 @@ inline int clampPercent(float percent) {
 
 inline bool enabled(float percent) { return clampPercent(percent) < offPercent; }
 
-// Supply current ceiling for a setting, from minimumAmps at 0 % to
-// maximumAmps (the stalled reading) at 100 %. It grows with the square of the
-// setting: at a standstill the reading is winding heat, which grows with the
-// square of the push, so the percentage is roughly the share of the motor's
-// strongest standstill push. NAN when the setting is off or the range is
-// invalid.
+// What a setting asks for, as a share (0 to 1) of the range between "no more
+// than free travel needs" (0 %) and the motor's full output (100 %). The
+// share grows exponentially with the setting: half the dial is 18 % of the
+// range and a tenth of it 2 %, so the low end, where a warm-up is set, moves
+// in small steps and the strong end is still reachable. The setting was
+// first squared and then mapped onto the supply current, which made the push
+// grow almost in a straight line from a floor that was already firm; a step
+// from 0 to 10 was felt as a jump (AJ, 2026-12-10).
+constexpr float curveSteepness = 3.0f;
+
+inline float shareOfPercent(float percent) {
+    const float share = clampPercent(percent) / 100.0f;
+    return (std::exp(curveSteepness * share) - 1.0f) / (std::exp(curveSteepness) - 1.0f);
+}
+
+// The other way round: the setting whose share this is, 0-100.
+inline int percentOfShare(float share) {
+    if (!std::isfinite(share) || share <= 0) return 0;
+    if (share >= 1) return 100;
+    return static_cast<int>(std::lround(
+        100.0f * std::log(1.0f + share * (std::exp(curveSteepness) - 1.0f)) / curveSteepness));
+}
+
+// What the supply delivers while a carriage with nothing on it travels at a
+// given speed, in watts: the reading a Force Limit of 0 % allows. The supply
+// current follows power, so a fast stroke draws current with nothing in its
+// way; a ceiling that did not allow for it ended every fast stroke early.
+// Measured on Test Rig Thailand (57AIM30 on 19.2 V, bare carriage, Stroke
+// Engine strokes of 24, 65, 98 and 130 mm at every speed setting,
+// 2026-12-10): the highest reading seen at each carriage speed (RecentSpeed
+// below), with a fifth added. The last point is where the curve is heading;
+// that machine tops out at 817 mm/s.
+struct FreeTravelPoint {
+    float speedMmS;
+    float watts;
+};
+constexpr FreeTravelPoint freeTravel[] = {
+    {0.0f, 0.1f},    {100.0f, 0.1f},  {150.0f, 0.28f}, {200.0f, 1.1f},  {250.0f, 1.5f},  {300.0f, 2.6f},
+    {350.0f, 4.0f},  {400.0f, 6.0f},  {500.0f, 6.3f},  {550.0f, 7.4f},  {600.0f, 9.1f},  {650.0f, 10.9f},
+    {700.0f, 13.2f}, {750.0f, 18.6f}, {800.0f, 23.6f}, {850.0f, 28.4f}, {1000.0f, 39.0f},
+};
+
+inline float freeTravelWatts(float speedMmS) {
+    const float speed = std::fabs(speedMmS);
+    if (!std::isfinite(speed)) return 0;
+    const size_t count = sizeof(freeTravel) / sizeof(freeTravel[0]);
+    if (speed <= freeTravel[0].speedMmS) return freeTravel[0].watts;
+    for (size_t i = 1; i < count; ++i) {
+        if (speed > freeTravel[i].speedMmS) continue;
+        const FreeTravelPoint &low = freeTravel[i - 1], &high = freeTravel[i];
+        return low.watts + (high.watts - low.watts) * (speed - low.speedMmS) / (high.speedMmS - low.speedMmS);
+    }
+    return freeTravel[count - 1].watts;
+}
+
+// The part of a reading that free travel does not explain: what is left is
+// the load. `volts` is the supply voltage read with it; without one the
+// voltage the table was measured at stands in.
+constexpr float freeTravelReferenceVolts = 19.2f;
+inline float aboveFreeTravel(float amps, float speedMmS, float volts) {
+    if (!std::isfinite(amps)) return NAN;
+    if (!std::isfinite(volts) || volts < 12.0f || volts > 60.0f) volts = freeTravelReferenceVolts;
+    const float above = std::fabs(amps) - freeTravelWatts(speedMmS) / volts;
+    return above > 0 ? above : 0.0f;
+}
+
+// The fastest the carriage went in the last 200 ms. The current reading
+// trails the motor by about 40 ms and the supply is still settling after a
+// fast stroke has turned round, so the speed a reading belongs to is the
+// highest of the last few; taking the newest speed alone would count the
+// tail of a fast stroke as load once the carriage has slowed down. Kept as
+// the highest speed in each of eight slices of the window, so the answer
+// falls as the fast part leaves the window, however often it is fed.
+class RecentSpeed {
+  public:
+    static constexpr int slices = 8;
+
+    explicit RecentSpeed(uint32_t holdMs = 200) : sliceMs_(holdMs / slices > 0 ? holdMs / slices : 1) {}
+
+    void reset() {
+        for (int i = 0; i < slices; ++i) used_[i] = false;
+        latest_ = 0;
+    }
+
+    float update(float speedMmS, uint32_t nowMs) {
+        const float speed = std::fabs(speedMmS);
+        if (!std::isfinite(speed)) return latest_;
+        const uint32_t slice = nowMs / sliceMs_;
+        const int index = static_cast<int>(slice % slices);
+        if (!used_[index] || slice_[index] != slice) {
+            used_[index] = true;
+            slice_[index] = slice;
+            peak_[index] = 0;
+        }
+        if (speed > peak_[index]) peak_[index] = speed;
+        float highest = 0;
+        for (int i = 0; i < slices; ++i)
+            if (used_[i] && slice - slice_[i] < static_cast<uint32_t>(slices) && peak_[i] > highest) highest = peak_[i];
+        latest_ = highest;
+        return latest_;
+    }
+
+    float mmS() const { return latest_; }
+
+  private:
+    uint32_t sliceMs_;
+    bool used_[slices] = {};
+    uint32_t slice_[slices] = {};
+    float peak_[slices] = {};
+    float latest_ = 0;
+};
+
+// Supply current ceiling for a setting, on top of what free travel draws:
+// from minimumAmps at 0 % to maximumAmps (the stalled reading) at 100 %
+// (100 % itself switches the ceiling off), along shareOfPercent. NAN when
+// the setting is off or the range is invalid.
 inline float ceilingAmps(float percent, float minimumAmps, float maximumAmps) {
     if (!enabled(percent) || !std::isfinite(minimumAmps) || !std::isfinite(maximumAmps) ||
         minimumAmps <= 0 || maximumAmps <= minimumAmps) return NAN;
-    const float share = clampPercent(percent) / 100.0f;
-    return minimumAmps + (maximumAmps - minimumAmps) * share * share;
+    return minimumAmps + (maximumAmps - minimumAmps) * shareOfPercent(percent);
 }
 
 // The other way round, for the play screen's chart: where a reading sits on
@@ -67,10 +177,7 @@ inline float ceilingAmps(float percent, float minimumAmps, float maximumAmps) {
 inline int percentOfAmps(float amps, float minimumAmps, float maximumAmps) {
     if (!std::isfinite(amps) || !std::isfinite(minimumAmps) || !std::isfinite(maximumAmps) ||
         minimumAmps <= 0 || maximumAmps <= minimumAmps) return 0;
-    const float share = (std::fabs(amps) - minimumAmps) / (maximumAmps - minimumAmps);
-    if (share <= 0) return 0;
-    if (share >= 1) return 100;
-    return static_cast<int>(std::lround(100.0f * std::sqrt(share)));
+    return percentOfShare((std::fabs(amps) - minimumAmps) / (maximumAmps - minimumAmps));
 }
 
 // A yield is acted on by the mode's own task a few milliseconds later. One

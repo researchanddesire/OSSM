@@ -21,7 +21,7 @@ void test_a_reading_at_a_ceiling_reads_as_that_setting() {
 void test_the_scale_ends_at_rest_and_at_a_stall() {
     TEST_ASSERT_EQUAL(0, percent(0.004f, 0.03f, 2.8f));   // at rest
     TEST_ASSERT_EQUAL(0, percent(0.03f, 0.03f, 2.8f));
-    TEST_ASSERT_EQUAL(41, percent(0.5f, 0.03f, 2.8f));    // bare carriage at 850 mm/s
+    TEST_ASSERT_EQUAL(48, percent(0.5f, 0.03f, 2.8f));
     TEST_ASSERT_EQUAL(100, percent(2.8f, 0.03f, 2.8f));   // stalled
     TEST_ASSERT_EQUAL(100, percent(9.0f, 0.03f, 2.8f));
 }

@@ -42,6 +42,13 @@ esp_timer_handle_t timer = nullptr;
 // everyone else reads gaugeAmps.
 force_gauge::Meter gauge;
 std::atomic<float> gaugeAmps{0.0f};
+// What the readings are judged against (force_limit_logic.h): the part of a
+// reading above what free travel draws at the carriage's recent speed.
+force_limit::RecentSpeed recentSpeed;
+// For the settings scale while the cap is in control: the running floor and
+// the settled supply voltage, as the cap controller sees them.
+std::atomic<float> floorPercentNow{NAN};
+std::atomic<float> supplyVoltsNow{NAN};
 
 // Enforcement in the motor (drive_cap_logic.h). Only the reading timer
 // touches the controller; everything else goes through these.
@@ -127,6 +134,9 @@ void armCap() {
     capArmed = true;
 }
 
+uint16_t capOriginalNow() { return capOriginal.load(); }
+const drive_cap::Model &capModel() { return capController.model(); }
+
 uint32_t capSampleAgeMs(uint32_t baudRate) {
     // A telemetry reply is 25 bytes; its reading is that old on arrival.
     if (baudRate < 1200) return 0;
@@ -137,7 +147,11 @@ uint32_t capSampleAgeMs(uint32_t baudRate) {
 struct Reading {
     uint32_t sequence = 0;
     float amps = NAN;
+    float speedMmS = NAN;
+    float volts = NAN;
 };
+
+constexpr float mmPerRevolution = Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm;
 
 bool readHat(Reading &out) {
 #if OSSM_HAT_SERIAL_BACKEND
@@ -145,10 +159,14 @@ bool readHat(Reading &out) {
     if (!readOssmHatTelemetry(sample)) return false;
     out.sequence = sample.sequence;
     out.amps = sample.currentAmps;
+    out.speedMmS = sample.speedRpm / 60.0f * mmPerRevolution;
+    out.volts = sample.voltageVolts;
 #else
     const auto sample = ossm_hat::telemetry();
     out.sequence = sample.sampledMs;
     out.amps = sample.currentAmps;
+    out.speedMmS = sample.speedRpm / 60.0f * mmPerRevolution;
+    out.volts = sample.voltage;
 #endif
     return true;
 }
@@ -171,9 +189,30 @@ bool carriageCounter(int32_t &position) {
     return true;
 }
 
+// The ceiling for the part of a reading that free travel does not explain,
+// where the limit is enforced from the readings. NAN when the limit is off.
 float ceilingNow() {
     return force_limit::ceilingAmps(settings.force, Config::Hat::forceLimitMinimumAmps,
                                     Config::Hat::forceLimitMaximumAmps);
+}
+
+// The setting as the share of the range it asks for; NAN when off.
+float limitShareNow() {
+    return force_limit::enabled(settings.force) ? force_limit::shareOfPercent(settings.force) : NAN;
+}
+
+// Where a reading (already less free travel) sits on the setting's own 0-100
+// scale. While the servo's cap is in control, that is the setting at which a
+// held carriage would draw it; elsewhere, the setting whose ceiling it meets.
+int percentOnScale(float amps) {
+#if OSSM_HAT_SERIAL_BACKEND
+    const uint16_t original = capOriginalNow();
+    if (inMotor.load() && original != 0)
+        return force_limit::percentOfShare(drive_cap::shareOfAmps(
+            capModel(), amps, original / 10.0f, supplyVoltsNow.load(), floorPercentNow.load()));
+#endif
+    return force_limit::percentOfAmps(amps, Config::Hat::forceLimitMinimumAmps,
+                                      Config::Hat::forceLimitMaximumAmps);
 }
 
 // One reading every 5 ms, from the shared esp_timer task: no task or stack of
@@ -221,7 +260,7 @@ void watch(void *) {
         in.counterValid = counter;
         in.commandedMm = axis * static_cast<float>(position) / Config::Driver::stepsPerMM;
         in.extending = extending;
-        in.limitAmps = ceiling;
+        in.limitShare = limitShareNow();
         in.resting = capResting.load();
         in.original = original;
         FastAccelStepper *pulse = motorMotionSerialLatched() ? nullptr : getMotorPulseStepper();
@@ -232,6 +271,7 @@ void watch(void *) {
             in.plannedSpeedMmS = pulse->getSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
             in.plannedAccelMmS2 = pulse->getAcceleration() / Config::Driver::stepsPerMM;
             in.remainingMm = static_cast<float>(pulse->targetPos() - position) / Config::Driver::stepsPerMM;
+            in.targetMm = axis * static_cast<float>(pulse->targetPos()) / Config::Driver::stepsPerMM;
         }
         MotorPositionSample measured;
         if (counter && readMotorPositionSample(measured) && stepperFrame == frame) {
@@ -244,6 +284,8 @@ void watch(void *) {
         }
         if (restarting) capController.reset();
         const auto out = capController.tick(in);
+        floorPercentNow = capController.floorPercent();
+        supplyVoltsNow = capController.supplyVolts();
         pressingNow = out.pressing;
         lagNow = out.lagMm;
         holdCount = capController.holds();
@@ -276,21 +318,24 @@ void watch(void *) {
 #endif
     Reading reading;
     const bool fresh = readHat(reading);
-    gaugeAmps = gauge.update(fresh ? reading.amps : NAN, now);
+    // What free travel draws at the carriage's recent speed is not load.
+    const float load = fresh ? force_limit::aboveFreeTravel(
+                                   reading.amps, recentSpeed.update(reading.speedMmS, now), reading.volts)
+                             : NAN;
+    gaugeAmps = gauge.update(load, now);
     bool yield = false;
     portENTER_CRITICAL(&mux);
     if (restarting) limiter.reset();
     // In the motor, the cap bounds the push and the hold above ends the
     // stroke; the current reading only keeps watch over the readings.
-    if (fresh) yield = limiter.sample(reading.sequence, now, reading.amps, ceiling, extending && !holding);
+    if (fresh) yield = limiter.sample(reading.sequence, now, load, ceiling, extending && !holding);
     limiter.tick(now, ceiling);
     const float next = limiter.speedScale();
     portEXIT_CRITICAL(&mux);
     scale = next;
     if (fresh) {
         lastAmps = reading.amps;
-        const float size = std::fabs(reading.amps);
-        if (std::isfinite(size) && size > peakAmps.load()) peakAmps = size;
+        if (std::isfinite(load) && load > peakAmps.load()) peakAmps = load;
     }
     // The mode that owns the motor takes the yield from its own task.
     if (yield) {
@@ -408,9 +453,7 @@ bool releaseDriveCap(uint32_t timeoutMs) {
 
 int takePeakPercent() {
     if (!available()) return 0;
-    return force_limit::percentOfAmps(peakAmps.exchange(0.0f),
-                                      Config::Hat::forceLimitMinimumAmps,
-                                      Config::Hat::forceLimitMaximumAmps);
+    return percentOnScale(peakAmps.exchange(0.0f));
 }
 
 void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
@@ -425,8 +468,7 @@ void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
 
 int loadPercent() {
     if (!available()) return 0;
-    return force_gauge::percent(gaugeAmps.load(), Config::Hat::forceLimitMinimumAmps,
-                                Config::Hat::forceLimitMaximumAmps);
+    return percentOnScale(gaugeAmps.load());
 }
 
 void rest() {
@@ -449,7 +491,18 @@ Status status() {
     Status out;
     out.available = available();
     out.percent = force_limit::clampPercent(settings.force);
-    const float ceiling = ceilingNow();
+    float ceiling = ceilingNow();
+#if OSSM_HAT_SERIAL_BACKEND
+    // While the servo's cap is in control, the ceiling is what a carriage
+    // held at that cap draws.
+    const uint16_t original = capOriginal.load();
+    const float share = limitShareNow();
+    if (inMotor.load() && original != 0 && std::isfinite(share)) {
+        ceiling = drive_cap::heldAmps(
+            capModel(), drive_cap::settingPercent(capModel(), share, original / 10.0f, supplyVoltsNow.load(),
+                                                  floorPercentNow.load()));
+    }
+#endif
     out.ceilingAmps = std::isfinite(ceiling) ? ceiling : 0;
     out.amps = lastAmps.load();
     out.speedScale = speedScale();
@@ -465,6 +518,10 @@ Status status() {
     const OssmHatOutputCap bus = getOssmHatOutputCap();
     out.capPercent = bus.known / 10.0f;
     out.ownCapPercent = capOriginal.load() / 10.0f;
+    {
+        const float floor = floorPercentNow.load();
+        out.floorPercent = out.inMotor && std::isfinite(floor) ? floor : 0.0f;
+    }
     out.capWrites = bus.writes;
     out.capFailures = bus.failures;
 #endif

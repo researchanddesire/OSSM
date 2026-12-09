@@ -84,12 +84,13 @@ namespace Config {
         // Servo current while pushing a hard stop during homing.
         constexpr float homingCurrentAmps = 1.2f;
         // Force Limit: the supply current ceiling at a 0 % and a 100 %
-        // setting (100 % itself switches the ceiling off); see
-        // force_limit_logic.h for the curve between them. Measured on the
-        // Test Rig's 57AIM30 at 23 V on 2026-12-02: 0.004 A at rest, 0.13 A
-        // peak at 550 mm/s and 0.5 A at 850 mm/s with a bare carriage, and
-        // 2.8 A stalled against a hard stop. The low end lets a bare
-        // carriage stroke at about 350 mm/s.
+        // setting (100 % itself switches the ceiling off), for what a
+        // reading shows above free travel at the carriage's speed; see
+        // force_limit_logic.h for the curve between them and for the
+        // free-travel table. Measured on the Test Rig's 57AIM30 at 23 V on
+        // 2026-12-02: 0.004 A at rest and 2.8 A stalled against a hard
+        // stop. The low end is a few steps of the reading (0.004 A each)
+        // above nothing.
         constexpr float forceLimitMinimumAmps = 0.03f;
         constexpr float forceLimitMaximumAmps = 2.8f;
     }

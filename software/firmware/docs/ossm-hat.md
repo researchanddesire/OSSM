@@ -470,13 +470,35 @@ behavior needs review.
 ## Force Limit and Warm Up Mode
 
 A machine whose HAT answers can limit how hard it pushes. The setting is a
-percentage, `settings.force`: 100 is off, and 0 to 99 set a ceiling on the
-current the HAT reads from the drive (AIM register 0x0F). A board without a
-HAT, or with `hat off`, ignores the setting and does not offer Warm Up Mode.
+percentage, `settings.force`:
 
-What that reading is matters. Measured on the Test Rig (57AIM30, 23 V,
-2026-12-02) it is the drive's supply current, so it follows electrical power,
-not force:
+- **0 %** allows what a stroke needs with nothing on the carriage, at the
+  speed the pattern is running, and no more. A free stroke completes at every
+  speed; anything in its way is pushed with the least the motor can run on.
+- **100 %** is off: the motor's full output.
+- **In between** the allowance grows exponentially with the setting
+  (`force_limit::shareOfPercent`): the setting is the share of the range
+  between those two ends given below. The low end, where a warm-up is set,
+  moves in small steps; the strong end is still reachable.
+
+| Setting | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Share of the range | 0 % | 1.8 % | 4.3 % | 7.6 % | 12 % | 18 % | 26 % | 38 % | 52 % | 73 % | 100 % |
+
+A board without a HAT, or with `hat off`, ignores the setting and does not
+offer Warm Up Mode. Warm Up Mode is Stroke Engine started with the setting at
+30 % and the encoder on it.
+
+Until 2026-12-10 the setting was squared and mapped onto a fixed range that
+did not know the speed. A fast stroke needs output and draws power with
+nothing in its way, so a low setting could not complete a stroke at speed
+(the tables under "What a free stroke needs" show where), and the squared
+curve started from a floor that was already firm, so the step from 0 to 10
+was felt as a jump.
+
+What the HAT's current reading is matters. Measured on the Test Rig (57AIM30,
+23 V, 2026-12-02) it is the drive's supply current, so it follows electrical
+power, not force:
 
 | Condition | Reading |
 | --- | --- |
@@ -487,13 +509,41 @@ not force:
 | Stalled against a hard stop | 2.8 A within 0.2 s |
 
 A push shows up as mechanical power (push x speed) plus winding heat, which
-grows with the square of the push. So the ceiling bounds the push at any given
-speed. The ceiling runs from
-`Config::Hat::forceLimitMinimumAmps` (0.03 A) at 0 % to
-`forceLimitMaximumAmps` (2.8 A, the stalled reading) with the square of the
-setting, so the percentage is roughly the share of the motor's strongest
-standstill push. The push itself has not been measured with a force gauge;
-the percentage is not newtons.
+grows with the square of the push. The push itself has not been measured with
+a force gauge; the percentage is not newtons.
+
+### What a free stroke needs
+
+The no-load baseline, Test Rig Thailand (57AIM30, 19.2 V supply, nothing on
+the carriage, 2026-12-10): Stroke Engine's Simple Stroke over 98 mm at every
+speed setting from 1 to 100 %, Force Limit off, the highest supply power of
+each stroke averaged over the 7 to 17 strokes run at that speed.
+
+| Speed setting | Rod speed reached | Peak supply power per stroke | Peak supply current |
+| --- | --- | --- | --- |
+| 10 % | 103 mm/s | 0.1 W | 0.00 A |
+| 20 % | 201 mm/s | 0.5 W | 0.02 A |
+| 30 % | 300 mm/s | 1.3 W | 0.07 A |
+| 40 % | 398 mm/s | 2.5 W | 0.13 A |
+| 50 % | 498 mm/s | 4.0 W | 0.22 A |
+| 60 % | 594 mm/s | 5.7 W | 0.31 A |
+| 70 % | 691 mm/s | 7.6 W | 0.42 A |
+| 80 % | 768 mm/s | 10.1 W | 0.64 A |
+| 90 % | 812 mm/s | 12.4 W | 0.69 A |
+| 100 % | 814 mm/s | 13.4 W | 0.81 A |
+
+About 16 W x (m/s)^2. The motor runs out of supply voltage at 814 mm/s, which
+an 85 % setting reaches, and the supply is pumped from 19 V to 24 to 26 V at
+each turn-round from 80 % up. Shorter strokes at the same speed setting
+accelerate harder and draw more at a given rod speed.
+
+`force_limit::freeTravelWatts` holds the highest power seen at each rod speed
+over strokes of 24, 65, 98 and 130 mm, with a fifth added. Every reading is judged
+after that much is taken off (`force_limit::aboveFreeTravel`, at the highest
+rod speed of the last 200 ms because the reading trails the motor): the force
+gauge, the play screen's load trace and the ceiling of "By the current
+reading" below all work on what is left, which is the load. A free stroke at
+any speed reads zero.
 
 `services/forceLimit` takes a reading every 5 ms (a timer callback; no task of
 its own) and enforces the ceiling in one of two ways.
@@ -514,24 +564,110 @@ with a units digit of 0, never below 5 % and never above the drive's own
 value. Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07, with a PC
 as the master): a carriage held against a wall draws about
 `(0.0468 x (cap % - 6.3))^2` A of supply current. `drive_cap::Model` holds
-those numbers; the cap scales with the settled supply voltage (a two-second
-average, so the voltage a fast pattern pumps up at each turn-round does not
-rewrite the cap).
+those numbers. The cap scales with the supply's own voltage
+(`drive_cap::SupplyAverage`: the level between turn-rounds, which falls to a
+lower reading within a quarter of a second and rises to a higher one over
+eight, and moves the cap only in steps of 4 %). A fast pattern pumps a 19 V
+supply to 24 to 26 V at each turn-round; a two-second average of that sat at
+20.3 to 21.4 V under an 80 to 90 % pattern and took one to two percent off
+the cap exactly where a fast stroke has least to spare.
 
 Two caps:
 
-- **Pressing.** The cap whose stalled current is 80 % of the Force Limit's
-  ceiling (17 % for a 30 % limit at 19 V). It is in force at every speed
-  while the carriage extends or stands, so a stroke meets an obstacle with
-  the limit already set, however fast it is. It does not rise with the
-  pattern's speed; "Contact at speed" below says why it did at first and what
-  changed.
+- **Pressing.** `floor + (the drive's own value - floor) x share`, where the
+  share is the setting's (the table at the top of this section) and the floor
+  is what a free stroke of the pattern needs (`drive_cap::runningPercent`,
+  below). Warm Up Mode's 30 % is the floor plus three percent: 18 % for most
+  patterns. It is in force while the carriage
+  extends or stands, and on the way back of a fast pattern, so a stroke meets
+  an obstacle with the limit already set. Whole percents only: the register's
+  units digit is the stall-alarm time.
 - **Retracting.** The drive's own value, once the command is on its way back
   and has passed the carriage by 0.25 mm, so the drive is pulling back and no
   longer closing up on what held it. A pattern faster than 150 mm/s keeps the
   pressing cap on the way back too, because the cap cannot be switched twice
   per stroke at that pace, unless the carriage is held in: the command is
-  well behind it and it stands still on two readings in a row.
+  well behind it and it stands still on two readings in a row. At the floor a
+  free retraction is not slowed (the tables below), so what a fast pattern
+  gives up is only the extra pull against something that resists the way
+  back without stopping it.
+
+#### The floor: the least cap that runs a free stroke
+
+The cap acts in two ways, and which one depends on the speed (Test Rig
+Thailand, 19.2 V, nothing on the carriage, 2026-12-10, a bench build that
+writes any cap on request):
+
+- **Up to about 75 mm/s the cap clamps the drive's output outright.** The
+  output reading (register 0x13) stops 0.2 % under the cap and the carriage
+  cannot go faster than that output drives it: 30 mm/s at 6 %, 37 mm/s at
+  8 %, 52 mm/s at 10 %, 70 mm/s at 12 %. A pattern that
+  asks for more crawls at that speed with its strokes cut short, and the
+  carriage is taken for held a few times a minute.
+- **Above that speed the drive adds its own allowance for the motor's
+  speed,** and the cap bounds only what is left for pushing. The output
+  reading then goes far past the cap (62 % at 490 mm/s, 98 % at 800 mm/s
+  under a 17 % cap). A cap high enough to get the carriage through the first
+  75 mm/s runs any speed.
+- **In between is a band where the carriage falls behind and then races.**
+  One to three percent above the clamp the carriage gets through, late, and
+  catches up at whatever the supply allows: 335 mm/s under a 200 mm/s pattern
+  at a 13 % cap, 783 mm/s under a 578 mm/s pattern at 14 %, at two to four
+  times the power of a clean stroke. The band's top rises with how hard the
+  pattern accelerates.
+
+The lowest cap that ran every stroke with the speed and the power of the
+same stroke uncapped (Simple Stroke, whose ramps accelerate at
+2 x speed^2 / stroke; "-" was not run, ">22" raced at every cap tried):
+
+| Speed setting | 24 mm strokes | 32 mm | 65 mm | 130 mm |
+| --- | --- | --- | --- | --- |
+| 1 % (10 mm/s) | 7 % | - | - | - |
+| 2 % | 8 % | - | - | - |
+| 3 % | 10 % | - | - | - |
+| 4 and 5 % | 11 % | - | - | - |
+| 6 % | 12 % | - | - | - |
+| 8 to 20 % | 14 % | 14 % | 14 % | - |
+| 30 % | - | 15 % | 14 % | 14 % |
+| 40 % | - | 16 % | 14 % | - |
+| 50 % | - | 18 % | 15 % | 14 % |
+| 60 % | - | 20 % | 16 % | 14 % |
+| 70 % | - | - | 16 % | 15 % |
+| 80 % | - | 22 % | 16 % | 15 % |
+| 90 % | - | - | 14 % | 14 % |
+| 100 % | - | >22 % | 15 % | 15 % |
+
+`drive_cap::runningPercent` turns that into the floor, with one percent
+added for a machine that runs a little stiffer than that one. It has three
+parts:
+
+- **Slow patterns:** 8 % at rest rising to 15 % at 70 mm/s, by the pattern's
+  top speed. This is the clamp.
+- **Ramps:** above 15 %, 13.5 % + 0.38 % per m/s2 of the move's acceleration
+  (16 % at 6.5 m/s2, 19 % at 14.5 m/s2).
+- **But no more than a ramp of that length needs:** 17 % for a ramp of 36 ms
+  or longer, 19 % for 32 ms, 21 % for 27 ms, 23 % for 20 ms, 25 % for 16 ms.
+  A ramp is top speed divided by acceleration. Where the motor runs out of
+  supply voltage before the ramp is over, the supply sets the pace and not
+  the cap, which is why 65 mm strokes run on 16 % at any speed above 55 %.
+
+So a setting of 0 % is a cap of 15 % for most patterns, 16 to 17 % for long
+strokes at high speed, and up to 25 % for short strokes at high speed. The
+speed and acceleration come from the move's own plan, at the moment the
+move starts, so the cap is up before the carriage needs it. The floor
+follows the pattern up at once and down only after it has needed less for
+four seconds, and it does not move while the carriage is held
+(`drive_cap::FloorLevel`): a cap is never raised against an obstacle,
+whatever the speed knob does. RAD BLE reports it as `floorPercent` in
+`motion.forceLimit`.
+
+Until 2026-12-10 the cap came from the setting alone (10 % at a setting of
+0, 11 % at 10, 14 % at 20, 17 % at 30). Every setting under about 20 % was
+in the clamp or the band for any pattern faster than 75 mm/s, and Warm Up
+Mode's 17 % was scaled down by up to two percent by the pumped supply
+reading at high speed, into the band for 65 mm strokes from 55 % speed up
+and for any shorter stroke sooner. That is the erratic running at high
+speed.
 
 A carriage counts as held when the command is more than 1.5 mm + 30 ms of
 travel ahead of the encoder and the encoder is moving at less than a quarter
@@ -560,10 +696,12 @@ What the user sees:
   and put back before homing.
 
 Limits of this method. The cap bounds what the motor adds; a fast carriage
-also brings its own momentum to a contact. At a low setting the cap limits
-speed as well (a 10 % limit is an 11 % cap, which moves a free carriage at 55
-to 65 mm/s outwards whatever the speed setting says). Each cap write takes
-the bus for one telemetry slot. A cap write that the
+also brings its own momentum to a contact. The floor is sized for a bare
+carriage: something heavy or stiff on the rod needs more than a setting of
+0 % gives at speed, and the carriage then falls behind and races as it did
+at every low setting before, until the setting is raised. A fast pattern
+holds a contact harder than a slow one at the same setting, because its floor
+is higher. Each cap write takes the bus for one telemetry slot. A cap write that the
 drive does not confirm three times in a row switches this method off until
 the next restart, and the method below takes over. `motion.forceLimit`
 (RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
@@ -590,9 +728,13 @@ carriage that is gaining speed towards the command is now not held
 
 #### Contact at speed
 
-The cap is the same at every speed, so a fast stroke meets an obstacle with
-the Force Limit already in force. Test Rig Thailand, 2026-12-08, 19 V, 30 %
-limit (17 % cap, ceiling 0.28 A), Stroke Engine with 80 mm strokes into a
+A fast stroke meets an obstacle with the Force Limit already in force. The
+runs below are from 2026-12-08, when the cap was the same at every speed;
+they are the only wall contacts measured so far, at caps of 14 and 17 %.
+Since 2026-12-10 a pattern's cap starts at the floor above, which is within
+that range for strokes of 65 mm and longer at any speed and above it for
+short, fast strokes (not yet run against a wall). Test Rig Thailand, 2026-12-08, 19 V, 30 % limit as it was then (17 %
+cap, ceiling 0.28 A), Stroke Engine with 80 mm strokes into a
 cushioned pad on a wall, the pad's face about 26 mm before the end of the stroke:
 
 | Speed | Arrives at | Cap in force on arrival | Into the pad | Peak supply current | Free travel draws |
@@ -611,15 +753,6 @@ once-a-second reads of the register matched it. No alarm, and the machine
 homed afterwards. In free travel over 56 mm the same firmware ran every
 speed with no hold (101, 199, 389, 548, 681 and 765 mm/s at the rod), with 8
 cap writes in 33 s.
-
-How low the limit can go before it also limits speed, from a bench build
-with the same flat cap, free travel:
-
-| Force Limit | Cap | Rod speed reached at a 10, 20, 40 and 100 % setting |
-| --- | --- | --- |
-| 30 % | 17 % | 102, 200, 390 and 807 mm/s, full strokes |
-| 20 % | 14 % | 103, 199, 403 and 807 mm/s, full strokes; two free strokes taken for holds |
-| 10 % | 11 % | 55 to 65 mm/s outwards at 10 and 20 %, strokes cut short and uneven above |
 
 The servo's output reading (register 0x13) goes to 98 % at speed with the cap
 at 17 %, so the register does not limit what that reading shows.
@@ -641,9 +774,11 @@ is still on its way out; that was taken for a retraction held in and raised
 the cap to the servo's own value just before two of 25 contacts at 720 to
 810 mm/s (3.3 A). A carriage that is moving is no longer held in.
 
-Not yet run on a machine with the flat cap: a rigid stop, a stop in the
-middle of a fast stroke, contact in Simple Penetration, drawn and saved
-patterns, a supply other than 19 V, and a loaded carriage.
+Not yet run on a machine: any contact with the floor of 2026-12-10 (the
+machine it was measured on was left with nothing in its way), a rigid stop
+at speed, a stop in the middle of a fast stroke, contact in Simple
+Penetration, drawn and saved patterns, a supply other than 19 V, and a
+loaded carriage.
 
 ### By the current reading: retract early
 
@@ -675,10 +810,14 @@ be written (`lib/OSSMLogic/src/force_limit_logic.h`):
   send the carriage back in. The direction comes from the step counter
   (`TravelDirection`). The first 30 ms of an extension are not judged (the
   reading can still show the stroke before it), and an extension yields once.
-- **A fast pattern under a low ceiling has short strokes.** The reading
-  follows power, so a bare carriage at 850 mm/s reads 0.5 A, above every
-  ceiling below about 40 %. Each extension is then cut as soon as it gets
-  fast. Raising the ceiling or lowering the speed is the user's choice.
+- **Free travel is not load.** The reading follows power, so a bare carriage
+  at 850 mm/s reads 0.5 A. Until 2026-12-10 that was above every ceiling
+  below about 40 %, and each extension was cut as soon as it got fast. The
+  ceiling now applies to what is left of a reading after the free-travel
+  power for the carriage's speed is taken off ("What a free stroke needs"
+  above), from 0.03 A at 0 % to 2.8 A along the same curve as the cap. This
+  path has not been run on a machine since: both rigs that could run it were
+  unavailable (Test Rig Thailand's HAT is the bus master).
 
 If the readings stop while a ceiling is set, the speed is held at zero until
 they return: a ceiling that cannot be measured is treated as reached. That is

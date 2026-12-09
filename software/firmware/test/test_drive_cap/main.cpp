@@ -7,6 +7,7 @@
 #include "../../src/services/ossmHatProtocol.hpp"
 #include "../../src/services/ossmHatTxAudit.hpp"
 #include "drive_cap_logic.h"
+#include "force_limit_logic.h"
 
 void setUp() {}
 void tearDown() {}
@@ -16,6 +17,13 @@ using namespace drive_cap;
 namespace {
 
 const Model model;
+
+// The cap, in register units, for a Force Limit setting under a pattern of
+// this top speed on the reference supply.
+uint16_t capFor(float percent, float patternMmS) {
+    return select(model, force_limit::shareOfPercent(percent), 560, 19.2f, false, runningPercent(patternMmS));
+}
+const float warmUp = force_limit::warmUpPercent;
 
 // Test Rig Thailand, 2026-12-07: a cap of 12 % held a wall at 0.064 A and one
 // of 15 % at 0.152 A (the drive reported 11.72 % and 14.65 %).
@@ -44,14 +52,22 @@ void test_the_cap_follows_the_settled_supply_not_each_reading() {
     supply.sample(25.0f, 25);
     supply.sample(25.0f, 50);
     supply.sample(19.2f, 75);
-    TEST_ASSERT_FLOAT_WITHIN(0.2f, 19.3f, supply.volts());
-    // A supply that stays higher is followed within a few seconds.
-    for (uint32_t now = 100; now <= 8000; now += 25) supply.sample(24.0f, now);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 19.2f, supply.volts());
+    // A fast pattern doing that seven times a second for ten seconds: still
+    // the supply's own level, not the average of the two.
+    uint32_t now = 100;
+    for (; now <= 10000; now += 25) supply.sample((now / 25) % 6 < 2 ? 25.0f : 19.2f, now);
+    TEST_ASSERT_FLOAT_WITHIN(0.3f, 19.3f, supply.volts());
+    // A supply that stays higher is followed within half a minute.
+    for (; now <= 50000; now += 25) supply.sample(24.0f, now);
     TEST_ASSERT_FLOAT_WITHIN(0.2f, 24.0f, supply.volts());
+    // A lower one at once.
+    for (; now <= 51000; now += 25) supply.sample(19.2f, now);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 19.2f, supply.volts());
     // A reading that cannot be a supply voltage changes nothing.
-    supply.sample(NAN, 8025);
-    supply.sample(0.0f, 8050);
-    TEST_ASSERT_FLOAT_WITHIN(0.2f, 24.0f, supply.volts());
+    supply.sample(NAN, 51025);
+    supply.sample(0.0f, 51050);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 19.2f, supply.volts());
 }
 
 void test_register_is_a_whole_percent_within_the_drives_own_value() {
@@ -284,42 +300,163 @@ void test_a_carriage_that_is_only_late_is_not_held_in() {
         TEST_ASSERT_FALSE(late.sample(-800.0f, -40.0f, 800.0f, false, -500.0f, 0.0f));
 }
 
-void test_cap_selection() {
-    const float limit = 0.279f;  // Warm Up Mode's 30 %
-    // The pressing cap at every speed: extending, standing, held or free.
-    TEST_ASSERT_EQUAL_UINT16(170, select(model, limit, 560, 19.2f, false));
-    // A stiffer supply needs less; no reading yet, no scaling.
-    TEST_ASSERT_EQUAL_UINT16(140, select(model, limit, 560, 24.0f, false));
-    TEST_ASSERT_EQUAL_UINT16(170, select(model, limit, 560, NAN, false));
-    // Retracting, or the limit off: the drive's own value.
-    TEST_ASSERT_EQUAL_UINT16(560, select(model, limit, 560, 19.2f, true));
-    TEST_ASSERT_EQUAL_UINT16(560, select(model, NAN, 560, 19.2f, false));
-    // The lowest setting still gets a cap that moves a carriage.
-    TEST_ASSERT_EQUAL_UINT16(100, select(model, 0.03f, 560, 19.2f, false));
-    // A limit above the drive's own value: the drive's own value.
-    TEST_ASSERT_EQUAL_UINT16(560, select(model, 9.0f, 560, 19.2f, false));
+// Stroke Engine's simple stroke: a third of the stroke each for speeding up,
+// cruising and slowing down, so the ramps accelerate at 2 v^2 / stroke.
+float strokeAccel(float speedMmS, float strokeMm) { return 2.0f * speedMmS * speedMmS / strokeMm; }
+int floorFor(float speedMmS, float strokeMm) {
+    return static_cast<int>(std::lround(runningPercent(speedMmS, strokeAccel(speedMmS, strokeMm))));
 }
 
-void test_writer_spaces_writes_and_sends_what_matters_first() {
+void test_the_floor_is_what_a_free_stroke_needs_at_the_patterns_speed() {
+    // Never lower for a faster pattern, or for one that accelerates harder.
+    for (int speed = 10; speed <= 1000; speed += 10) {
+        TEST_ASSERT_TRUE(runningPercent(static_cast<float>(speed)) >= runningPercent(static_cast<float>(speed - 10)));
+        for (float accel = 1000.0f; accel <= 50000.0f; accel += 1000.0f)
+            TEST_ASSERT_TRUE(runningPercent(static_cast<float>(speed), accel) >=
+                             runningPercent(static_cast<float>(speed), accel - 1000.0f) - 0.001f);
+    }
+    // Slow patterns: the cap clamps the speed itself. 7 % ran 10 mm/s on
+    // Test Rig Thailand, 8 % 20, 10 % 33, 11 % 43 and 53, 12 % 63: one or
+    // two more than each.
+    const float ran[][2] = {{10, 7}, {20, 8}, {33, 10}, {43, 11}, {53, 11}, {63, 12}};
+    for (const auto &point : ran) {
+        TEST_ASSERT_TRUE(std::lround(runningPercent(point[0])) >= point[1] + 1);
+        TEST_ASSERT_TRUE(std::lround(runningPercent(point[0])) <= point[1] + 2);
+    }
+    // Faster, with gentle ramps: 14 % ran every speed (13 % raced, 12 %
+    // crawled).
+    TEST_ASSERT_EQUAL_FLOAT(15.0f, runningPercent(70.0f));
+    TEST_ASSERT_EQUAL_FLOAT(15.0f, runningPercent(1000.0f));
+    TEST_ASSERT_EQUAL_FLOAT(15.0f, runningPercent(300.0f, 2000.0f));
+    // The lowest cap that ran each stroke length cleanly at each speed, on
+    // the same rig: {stroke mm, speed mm/s, lowest clean cap %}. The floor
+    // is one to three above each.
+    const float clean[][3] = {
+        {32, 200, 14},  {32, 300, 15},  {32, 400, 16},  {32, 500, 18},  {32, 600, 20},  {32, 800, 22},
+        {65, 100, 14},  {65, 300, 14},  {65, 400, 14},  {65, 450, 15},  {65, 500, 15},  {65, 550, 16},
+        {65, 600, 16},  {65, 700, 16},  {65, 800, 16},  {65, 850, 16},  {65, 900, 14},
+        {130, 300, 14}, {130, 500, 14}, {130, 600, 14}, {130, 700, 15}, {130, 800, 15}, {130, 900, 14},
+        {130, 1000, 15},
+    };
+    for (const auto &point : clean) {
+        const int floor = floorFor(point[1], point[0]);
+        TEST_ASSERT_TRUE_MESSAGE(floor >= point[2] + 1, "floor too low");
+        TEST_ASSERT_TRUE_MESSAGE(floor <= point[2] + 3, "floor too high");
+    }
+    // Stroke lengths of 65 mm and more stay within the caps the wall
+    // contacts were measured at (14 and 17 %) up to the speed the rig runs.
+    for (float stroke : {65.0f, 98.0f, 130.0f, 180.0f})
+        for (float speed = 50.0f; speed <= 900.0f; speed += 50.0f)
+            TEST_ASSERT_TRUE(runningPercent(speed, strokeAccel(speed, stroke)) <= 17.0f);
+    // Nothing known about the ramps, or nonsense: the gentle floor.
+    TEST_ASSERT_EQUAL_FLOAT(runningPercent(300.0f), runningPercent(300.0f, NAN));
+    TEST_ASSERT_EQUAL_FLOAT(runningPercent(300.0f), runningPercent(300.0f, -5.0f));
+    TEST_ASSERT_EQUAL_FLOAT(runningPercent(0.0f), runningPercent(NAN));
+    TEST_ASSERT_EQUAL_FLOAT(runningPercent(300.0f), runningPercent(-300.0f));
+    TEST_ASSERT_EQUAL_FLOAT(runningPercent(300.0f, 9000.0f), runningPercent(-300.0f, 9000.0f));
+}
+
+void test_cap_selection() {
+    const float share = force_limit::shareOfPercent(warmUp);
+    // 0 % is the floor for the pattern's speed, 100 % the drive's own value.
+    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(std::lround(runningPercent(500.0f)) * 10), capFor(0, 500.0f));
+    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(std::lround(runningPercent(20.0f)) * 10), capFor(0, 20.0f));
+    TEST_ASSERT_EQUAL_UINT16(560, capFor(100, 500.0f));
+    // In between it never falls as the setting rises, and the low end moves
+    // in single percents.
+    for (float speed : {0.0f, 40.0f, 200.0f, 1000.0f}) {
+        for (int percent = 1; percent <= 100; ++percent)
+            TEST_ASSERT_TRUE(capFor(percent, speed) >= capFor(percent - 1, speed));
+        TEST_ASSERT_TRUE(capFor(10, speed) - capFor(0, speed) <= 10);
+        TEST_ASSERT_TRUE(capFor(30, speed) - capFor(0, speed) <= 40);
+        TEST_ASSERT_TRUE(capFor(99, speed) >= 540);
+    }
+    // Warm Up Mode's setting: three percent over the floor.
+    TEST_ASSERT_EQUAL_UINT16(180, capFor(warmUp, 200.0f));
+    TEST_ASSERT_EQUAL_UINT16(120, capFor(warmUp, 0.0f));
+    TEST_ASSERT_EQUAL_UINT16(200, select(model, share, 560, 19.2f, false, 17.0f));
+    // A stiffer supply needs less; no reading yet, no scaling.
+    TEST_ASSERT_TRUE(select(model, share, 560, 24.0f, false, runningPercent(800.0f)) < capFor(warmUp, 800.0f));
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 800.0f), select(model, share, 560, NAN, false, runningPercent(800.0f)));
+    // Retracting, or the limit off: the drive's own value.
+    TEST_ASSERT_EQUAL_UINT16(560, select(model, share, 560, 19.2f, true, 15.0f));
+    TEST_ASSERT_EQUAL_UINT16(560, select(model, NAN, 560, 19.2f, false, 15.0f));
+    TEST_ASSERT_EQUAL_UINT16(560, select(model, 1.0f, 560, 19.2f, false, 15.0f));
+    // A drive whose own value is below the floor keeps its own value.
+    TEST_ASSERT_EQUAL_UINT16(120, select(model, 0.0f, 120, 19.2f, false, 15.0f));
+}
+
+void test_a_reading_sits_on_the_settings_scale_where_a_held_carriage_would_draw_it() {
+    for (float floor : {8.0f, 15.0f, 21.0f}) {
+        for (int percent = 5; percent < 100; percent += 5) {
+            const float share = force_limit::shareOfPercent(percent);
+            const float amps = heldAmps(model, settingPercent(model, share, 56.0f, 19.2f, floor));
+            TEST_ASSERT_INT_WITHIN(1, percent,
+                                   force_limit::percentOfShare(shareOfAmps(model, amps, 56.0f, 19.2f, floor)));
+        }
+        // Nothing over free travel reads zero; a stall reads the top.
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, shareOfAmps(model, 0.0f, 56.0f, 19.2f, floor));
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, shareOfAmps(model, 9.0f, 56.0f, 19.2f, floor));
+    }
+    // The measured pair: a 12 % cap holds a wall at 0.064 A, 15 % at 0.152 A.
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.064f, heldAmps(model, 11.72f));
+    TEST_ASSERT_FLOAT_WITHIN(0.03f, 0.152f, heldAmps(model, 14.65f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, heldAmps(model, 5.0f));
+}
+
+void test_the_floor_follows_the_pattern_up_at_once_and_down_slowly() {
+    FloorLevel floor;
+    TEST_ASSERT_EQUAL_FLOAT(8.0f, floor.percent());
+    TEST_ASSERT_EQUAL_FLOAT(9.0f, floor.update(9.0f, false, 0));
+    TEST_ASSERT_EQUAL_FLOAT(17.0f, floor.update(17.0f, false, 5));
+    // A slower half, the end of a move or a pause: not followed.
+    TEST_ASSERT_EQUAL_FLOAT(17.0f, floor.update(10.0f, false, 1000));
+    TEST_ASSERT_EQUAL_FLOAT(17.0f, floor.update(16.8f, false, 2000));
+    TEST_ASSERT_EQUAL_FLOAT(17.0f, floor.update(10.0f, false, 3000));
+    TEST_ASSERT_EQUAL_FLOAT(17.0f, floor.update(12.0f, false, 6900));
+    // Less for long enough: down to the most it has needed since.
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, floor.update(9.0f, false, 7000));
+    // Held: it does not move, whichever way the pattern goes.
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, floor.update(23.0f, true, 7100));
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, floor.update(8.0f, true, 20000));
+    TEST_ASSERT_EQUAL_FLOAT(23.0f, floor.update(23.0f, false, 20005));
+    floor.reset();
+    TEST_ASSERT_EQUAL_FLOAT(8.0f, floor.percent());
+}
+
+void test_writer_spaces_writes() {
     Writer writer;
     // Nothing to do.
     TEST_ASSERT_FALSE(writer.due(0, 560, true, 0));
     TEST_ASSERT_FALSE(writer.due(560, 560, true, 0));
-    // A change of two whole percent or more goes at once, up or down; so
-    // does anything while the value is unknown.
+    // Any change goes, up or down, and anything while the value is unknown:
+    // at the low end of the dial one percent is the whole step.
     TEST_ASSERT_TRUE(writer.due(560, 170, false, 0));
     TEST_ASSERT_TRUE(writer.due(170, 560, false, 0));
     TEST_ASSERT_TRUE(writer.due(170, 0, false, 0));
-    // A smaller one, the supply voltage drifting, waits unless it is urgent.
-    TEST_ASSERT_FALSE(writer.due(160, 170, false, 0));
-    TEST_ASSERT_FALSE(writer.due(180, 170, false, 0));
-    TEST_ASSERT_TRUE(writer.due(150, 170, false, 0));
-    TEST_ASSERT_TRUE(writer.due(190, 170, false, 0));
-    TEST_ASSERT_TRUE(writer.due(160, 170, true, 0));
+    TEST_ASSERT_TRUE(writer.due(160, 170, false, 0));
+    TEST_ASSERT_TRUE(writer.due(180, 170, false, 0));
     writer.attempted(true, 100);
     TEST_ASSERT_EQUAL_UINT32(1, writer.writes());
     TEST_ASSERT_FALSE(writer.due(170, 300, true, 120));
     TEST_ASSERT_TRUE(writer.due(170, 300, true, 140));
+}
+
+void test_a_drifting_supply_does_not_rewrite_the_cap() {
+    SupplyAverage supply;
+    TEST_ASSERT_TRUE(std::isnan(supply.stepped()));
+    supply.sample(19.2f, 0);
+    TEST_ASSERT_EQUAL_FLOAT(19.2f, supply.stepped());
+    // The level moves by half a volt: not followed.
+    for (uint32_t now = 25; now <= 40000; now += 25) supply.sample(19.8f, now);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 19.8f, supply.volts());
+    TEST_ASSERT_EQUAL_FLOAT(19.2f, supply.stepped());
+    TEST_ASSERT_EQUAL_FLOAT(19.2f, supply.latched());
+    // A different supply is.
+    for (uint32_t now = 40025; now <= 90000; now += 25) supply.sample(24.0f, now);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 24.0f, supply.stepped());
+    supply.reset();
+    TEST_ASSERT_TRUE(std::isnan(supply.stepped()));
 }
 
 void test_writer_backs_off_and_reports_a_drive_that_does_not_answer() {
@@ -468,7 +605,7 @@ struct Bench {
     float commanded = 0;       // extension axis, mm
     float carriage = 0;
     float obstacle = 1e9f;
-    float limitAmps = 0.279f;
+    float limitShare = force_limit::shareOfPercent(force_limit::warmUpPercent);
     bool resting = false;
     uint16_t original = 560;
     uint32_t sequence = 0;
@@ -507,13 +644,14 @@ struct Bench {
         in.plannedSpeedMmS = cruise;
         in.plannedAccelMmS2 = accel;
         in.remainingMm = remaining;
+        in.targetMm = commanded + remaining;
         in.sampleValid = haveReading;
         in.sequence = sequence;
         in.sampledAtMs = readingAt;
         in.sampleAgeMs = 14;
         in.measuredMm = readingMm;
         in.volts = 19.2f;
-        in.limitAmps = limitAmps;
+        in.limitShare = limitShare;
         in.resting = resting;
         in.original = original;
         last = controller.tick(in);
@@ -530,6 +668,75 @@ struct Bench {
     }
 };
 
+// One ramped move of `distance` mm (signed) as the pulse generator runs it:
+// speed up at `accel`, cruise at `cruise`, slow down, stop on the target.
+// With `changeAtMm` set, the speed setting changes with that much left to
+// go: same target, new speed and acceleration.
+void rampedMove(Bench &bench, float distance, float cruise, float accel, float changeAtMm = -1.0f,
+                float cruiseAfter = 0, float accelAfter = 0) {
+    const float target = bench.commanded + distance;
+    const float sign = distance < 0 ? -1.0f : 1.0f;
+    float speed = 0;
+    for (int guard = 0; guard < 4000; ++guard) {
+        const float remaining = (target - bench.commanded) * sign;
+        if (remaining <= 0.01f) break;
+        if (changeAtMm > 0 && remaining <= changeAtMm) {
+            cruise = cruiseAfter;
+            accel = accelAfter;
+            changeAtMm = -1.0f;
+        }
+        const float brakeFrom = std::sqrt(2.0f * accel * remaining);
+        speed += accel * 0.005f;
+        if (speed > cruise) speed = cruise;
+        if (speed > brakeFrom) speed = brakeFrom;
+        if (speed * 0.005f > remaining) speed = remaining / 0.005f;
+        bench.step(sign * speed, true, cruise, accel, sign * (remaining - speed * 0.005f));
+    }
+}
+
+void test_the_floor_is_sized_by_the_ramp_of_each_move() {
+    // Force Limit 0 %: the cap is the floor itself.
+    // 65 mm strokes at 800 mm/s (ramps of 41 ms): 17 %, at the start of the
+    // move and at its end, where the little speed still to come must not be
+    // read as a ramp of a few milliseconds.
+    Bench fast;
+    fast.limitShare = 0.0f;
+    for (int i = 0; i < 6; ++i) {
+        rampedMove(fast, i % 2 ? -65.0f : 65.0f, 800.0f, strokeAccel(800.0f, 65.0f));
+        if (i == 0) fast.highestCap = 0;  // the first stroke starts from rest
+    }
+    TEST_ASSERT_EQUAL_UINT16(170, fast.last.cap);
+    TEST_ASSERT_EQUAL_UINT16(170, fast.highestCap);
+    // 32 mm strokes at 500 mm/s (ramps of 32 ms) need more: 19 %.
+    Bench brisk;
+    brisk.limitShare = 0.0f;
+    for (int i = 0; i < 6; ++i) rampedMove(brisk, i % 2 ? -32.0f : 32.0f, 500.0f, strokeAccel(500.0f, 32.0f));
+    TEST_ASSERT_EQUAL_UINT16(190, brisk.last.cap);
+    TEST_ASSERT_EQUAL_UINT16(190, brisk.highestCap);
+    // The speed setting changes where a stroke is nearly over: the 5 mm
+    // still to go are not a ramp of a few milliseconds.
+    Bench changed;
+    changed.limitShare = 0.0f;
+    for (int i = 0; i < 4; ++i) rampedMove(changed, i % 2 ? -98.0f : 98.0f, 900.0f, strokeAccel(900.0f, 98.0f));
+    changed.highestCap = 0;
+    rampedMove(changed, 98.0f, 900.0f, strokeAccel(900.0f, 98.0f), 5.0f, 1000.0f, strokeAccel(1000.0f, 98.0f));
+    for (int i = 0; i < 4; ++i) rampedMove(changed, i % 2 ? 98.0f : -98.0f, 1000.0f, strokeAccel(1000.0f, 98.0f));
+    TEST_ASSERT_EQUAL_UINT16(170, changed.highestCap);
+    // Slow strokes get by on the clamp alone, and the cap is up before the
+    // first stroke has got going.
+    Bench slow;
+    slow.limitShare = 0.0f;
+    slow.run(0.0f, 100);
+    TEST_ASSERT_EQUAL_UINT16(80, slow.last.cap);
+    slow.step(0.5f, true, 30.0f, strokeAccel(30.0f, 24.0f), 24.0f);
+    TEST_ASSERT_EQUAL_UINT16(110, slow.last.cap);
+    // The pattern slows down: the cap follows after four seconds, not at once.
+    for (int i = 0; i < 4; ++i) rampedMove(fast, i % 2 ? -65.0f : 65.0f, 200.0f, strokeAccel(200.0f, 65.0f));
+    TEST_ASSERT_EQUAL_UINT16(170, fast.last.cap);
+    for (int i = 0; i < 14; ++i) rampedMove(fast, i % 2 ? -65.0f : 65.0f, 200.0f, strokeAccel(200.0f, 65.0f));
+    TEST_ASSERT_EQUAL_UINT16(150, fast.last.cap);
+}
+
 void test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits() {
     Bench bench;
     bench.obstacle = 20.0f;
@@ -537,9 +744,11 @@ void test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits() {
     bench.run(20.0f, 1000);
     TEST_ASSERT_FALSE(bench.last.pressing);
     TEST_ASSERT_EQUAL_UINT32(0, bench.holdYields);
-    // The cap never left the pressing value: the first touch is limited.
-    TEST_ASSERT_EQUAL_UINT16(170, bench.highestCap);
-    TEST_ASSERT_EQUAL_UINT16(170, bench.lowestCap);
+    // The cap never left the pressing value for a pattern this slow: the
+    // first touch is limited.
+    const uint16_t pressing = capFor(warmUp, 20.0f);
+    TEST_ASSERT_EQUAL_UINT16(pressing, bench.highestCap);
+    TEST_ASSERT_TRUE(bench.lowestCap >= capFor(warmUp, 0.0f));
     uint32_t pressedAfter = 0;
     while (bench.holdYields == 0 && pressedAfter < 1000) {
         bench.step(20.0f);
@@ -554,12 +763,12 @@ void test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits() {
     bench.run(0.0f, 1000);
     TEST_ASSERT_TRUE(bench.last.pressing);
     TEST_ASSERT_EQUAL_UINT32(1, bench.holdYields);
-    TEST_ASSERT_EQUAL_UINT16(170, bench.highestCap);
+    TEST_ASSERT_EQUAL_UINT16(pressing, bench.highestCap);
     // The pattern comes back: the press ends, then the drive's own cap.
     bool raisedWhilePressing = false;
     for (uint32_t t = 0; t < 600; t += 5) {
         bench.step(-20.0f);
-        if (bench.last.pressing && bench.last.cap > 170) raisedWhilePressing = true;
+        if (bench.last.pressing && bench.last.cap > pressing) raisedWhilePressing = true;
     }
     TEST_ASSERT_FALSE(raisedWhilePressing);
     TEST_ASSERT_FALSE(bench.last.pressing);
@@ -567,7 +776,7 @@ void test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits() {
     TEST_ASSERT_EQUAL_UINT16(560, bench.last.cap);
     // Turning round: down again at once, before the next push gets going.
     bench.run(0.0f, 30);
-    TEST_ASSERT_EQUAL_UINT16(170, bench.last.cap);
+    TEST_ASSERT_EQUAL_UINT16(pressing, bench.last.cap);
     TEST_ASSERT_TRUE(bench.last.urgent);
     TEST_ASSERT_EQUAL_UINT32(1, bench.controller.holds());
 }
@@ -593,9 +802,11 @@ void test_a_fast_free_stroke_keeps_the_pressing_cap_and_is_not_held() {
     bench.run(0.0f, 200);
     TEST_ASSERT_FALSE(bench.last.pressing);
     TEST_ASSERT_EQUAL_UINT32(0, bench.holdYields);
-    // The cap never rose with the speed.
-    TEST_ASSERT_EQUAL_UINT16(170, bench.highestCap);
-    TEST_ASSERT_EQUAL_UINT16(170, bench.lowestCap);
+    // The cap was at this pattern's value from the first step, before the
+    // carriage got going, and never went past it.
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 200.0f), bench.highestCap);
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 200.0f), bench.lowestCap);
+    TEST_ASSERT_TRUE(bench.highestCap <= 200);
 }
 
 void test_a_fast_stroke_meets_a_wall_with_the_pressing_cap_already_in_force() {
@@ -609,8 +820,8 @@ void test_a_fast_stroke_meets_a_wall_with_the_pressing_cap_already_in_force() {
         if (contact) afterContact += 5;
     }
     // The cap was the pressing value before, at and after the contact.
-    TEST_ASSERT_EQUAL_UINT16(170, bench.highestCap);
-    TEST_ASSERT_EQUAL_UINT16(170, bench.last.cap);
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 200.0f), bench.highestCap);
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 200.0f), bench.last.cap);
     // The hold is recognised within a few readings of the contact.
     TEST_ASSERT_TRUE(bench.last.pressing);
     TEST_ASSERT_TRUE(afterContact <= 120);
@@ -623,7 +834,7 @@ void test_switching_the_limit_off_does_not_raise_the_cap_on_a_held_carriage() {
     bench.obstacle = 10.0f;
     bench.run(20.0f, 1000);
     TEST_ASSERT_TRUE(bench.last.pressing);
-    bench.limitAmps = NAN;
+    bench.limitShare = NAN;
     bench.run(0.0f, 200);
     TEST_ASSERT_TRUE(bench.last.pressing);
     TEST_ASSERT_EQUAL_UINT16(0, bench.last.cap);  // leave the drive as it is
@@ -673,7 +884,7 @@ void test_without_readings_nothing_is_held_and_nothing_is_raised() {
     in.nowMs = bench.now + 5;
     in.counterValid = true;
     in.commandedMm = bench.commanded;
-    in.limitAmps = bench.limitAmps;
+    in.limitShare = bench.limitShare;
     in.original = bench.original;
     const auto out = bench.controller.tick(in);
     TEST_ASSERT_FALSE(out.pressing);
@@ -699,11 +910,27 @@ void test_the_counter_changing_frame_forgets_the_motion() {
     Controller::Input in;
     in.nowMs = bench.now + 5;
     in.counterValid = false;
-    in.limitAmps = bench.limitAmps;
+    in.limitShare = bench.limitShare;
     in.original = bench.original;
     const auto out = bench.controller.tick(in);
     TEST_ASSERT_FALSE(out.pressing);
-    TEST_ASSERT_EQUAL_UINT16(170, out.cap);
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 0.0f), out.cap);
+}
+
+void test_a_faster_setting_does_not_raise_the_cap_on_a_held_carriage() {
+    Bench bench;
+    bench.obstacle = 10.0f;
+    bench.run(20.0f, 1000);
+    TEST_ASSERT_TRUE(bench.last.pressing);
+    const uint16_t held = bench.last.cap;
+    TEST_ASSERT_EQUAL_UINT16(capFor(warmUp, 20.0f), held);
+    // The user turns the speed up while the carriage is held: the next move
+    // is planned at 600 mm/s. The cap stays until the carriage is free.
+    for (int i = 0; i < 60; ++i) {
+        bench.step(0.0f, true, 600.0f, 20000.0f, 50.0f);
+        TEST_ASSERT_TRUE(bench.last.pressing);
+        TEST_ASSERT_EQUAL_UINT16(held, bench.last.cap);
+    }
 }
 
 }  // namespace
@@ -719,6 +946,7 @@ int main() {
     RUN_TEST(test_envelope_counts_speeding_up_not_slowing_down);
     RUN_TEST(test_envelope_ignores_the_counter_being_set);
     RUN_TEST(test_a_planned_move_raises_the_envelope_before_it_gets_going);
+    RUN_TEST(test_the_floor_is_sized_by_the_ramp_of_each_move);
     RUN_TEST(test_command_history_gives_the_position_at_a_readings_own_time);
     RUN_TEST(test_a_free_carriage_trailing_its_command_is_not_held);
     RUN_TEST(test_a_carriage_left_behind_and_not_moving_is_held_after_two_readings);
@@ -729,8 +957,12 @@ int main() {
     RUN_TEST(test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back);
     RUN_TEST(test_a_fast_pattern_keeps_the_pressing_cap_unless_the_carriage_is_held_in);
     RUN_TEST(test_a_carriage_that_is_only_late_is_not_held_in);
+    RUN_TEST(test_the_floor_is_what_a_free_stroke_needs_at_the_patterns_speed);
     RUN_TEST(test_cap_selection);
-    RUN_TEST(test_writer_spaces_writes_and_sends_what_matters_first);
+    RUN_TEST(test_a_reading_sits_on_the_settings_scale_where_a_held_carriage_would_draw_it);
+    RUN_TEST(test_the_floor_follows_the_pattern_up_at_once_and_down_slowly);
+    RUN_TEST(test_writer_spaces_writes);
+    RUN_TEST(test_a_drifting_supply_does_not_rewrite_the_cap);
     RUN_TEST(test_writer_backs_off_and_reports_a_drive_that_does_not_answer);
     RUN_TEST(test_a_late_echo_of_our_own_write_is_recognised);
     RUN_TEST(test_a_late_echo_may_carry_the_value_the_drive_kept);
@@ -748,5 +980,6 @@ int main() {
     RUN_TEST(test_without_readings_nothing_is_held_and_nothing_is_raised);
     RUN_TEST(test_a_stream_far_ahead_is_told_to_brake_once);
     RUN_TEST(test_the_counter_changing_frame_forgets_the_motion);
+    RUN_TEST(test_a_faster_setting_does_not_raise_the_cap_on_a_held_carriage);
     return UNITY_END();
 }
