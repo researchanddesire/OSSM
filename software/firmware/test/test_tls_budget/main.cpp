@@ -77,30 +77,56 @@ void test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip() {
 
 // From the check (client created) the start took 27.7 to 31.6 KB; a
 // reconnect finds the client's 6 KB task already there.
-static const size_t kBrokerStart = 36 * 1024;
-static const size_t kBrokerReconnect = 29 * 1024;
-static const size_t kMqttTask = 6144;
+static const size_t kBrokerStart = 35 * 1024;
 
 void test_the_broker_connects_only_when_its_handshake_fits() {
-    // At the check, no remote. Test Rig: 43.2 KB with the HAT setting on.
+    // Test Rig Canada, hat auto, at the start check.
     TEST_ASSERT_TRUE(tls_budget::brokerFits(43180, 24576, kBrokerStart, kBlock));
-    // Test Rig Thailand, staging build with an OSSM HAT: a 38 KB budget
-    // missed these by 24 to 136 bytes and MQTT never started.
+    // Test Rig Thailand, staging build with an OSSM HAT, no remote: 38.8 KB,
+    // which a 38 KB budget missed by 24 to 136 bytes.
     TEST_ASSERT_TRUE(tls_budget::brokerFits(38888, 24576, kBrokerStart, kBlock));
     TEST_ASSERT_TRUE(tls_budget::brokerFits(38776, 24576, kBrokerStart, kBlock));
-    // The same machine with a RADR linked. Starting from there left 1.6 to
-    // 3.5 KB, and 384 bytes once the RADR was driving a pattern.
+    // The same machine once a RADR has been and gone, client stopped.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(37132, 12800, kBrokerStart, kBlock));
+    // With a RADR linked: the start takes 30.7 to 31.6 KB there.
     TEST_ASSERT_FALSE(tls_budget::brokerFits(32212, 24576, kBrokerStart, kBlock));
     TEST_ASSERT_FALSE(tls_budget::brokerFits(30964, 22528, kBrokerStart, kBlock));
-    // A reconnect needs less: the client's task is already there.
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(38776 - kMqttTask, 24576, kBrokerReconnect, kBlock));
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(32212 - kMqttTask, 22528, kBrokerReconnect, kBlock));
-    // Waiting to reconnect on that machine, no remote: 30,824 and 30,980 B.
-    TEST_ASSERT_TRUE(tls_budget::brokerFits(30824, 12800, kBrokerReconnect, kBlock));
-    // With the RADR driving Stroke Engine: 20,912 B.
-    TEST_ASSERT_FALSE(tls_budget::brokerFits(20912, 12800, kBrokerReconnect, kBlock));
-    // Enough in total, but in pieces.
+    // Enough in total, in pieces.
     TEST_ASSERT_FALSE(tls_budget::brokerFits(60000, kBlock - 1, kBrokerStart, kBlock));
+}
+
+// One look found 31.4 KB a second after a RADR linked; 3.4 s later the
+// handshake it let in ran out of RAM.
+void test_room_for_the_broker_must_be_seen_twice_in_a_row() {
+    tls_budget::Settled settled;
+    TEST_ASSERT_FALSE(settled.look(true));   // first look with room
+    TEST_ASSERT_TRUE(settled.look(true));    // still there: start
+    // A start uses the pair up: the next start needs two looks again.
+    TEST_ASSERT_FALSE(settled.look(true));
+    // Room that is gone at the second look does not count.
+    TEST_ASSERT_FALSE(settled.look(false));
+    TEST_ASSERT_FALSE(settled.look(true));
+    TEST_ASSERT_TRUE(settled.look(true));
+    // A pause in between starts the count again.
+    TEST_ASSERT_FALSE(settled.look(true));
+    settled.forget();
+    TEST_ASSERT_FALSE(settled.look(true));
+    TEST_ASSERT_TRUE(settled.look(true));
+}
+
+void test_a_client_without_a_session_is_restarted_only_when_it_is_not_mid_attempt() {
+    const uint32_t longest = 60000;
+    // The client's task said a session or an attempt ended.
+    TEST_ASSERT_TRUE(tls_budget::brokerIdle(true, false, 1000, 2000, longest));
+    // Started a moment ago, no attempt yet; or 5 s into a handshake.
+    TEST_ASSERT_FALSE(tls_budget::brokerIdle(false, false, 0, 2000, longest));
+    TEST_ASSERT_FALSE(tls_budget::brokerIdle(false, false, 1000, 6000, longest));
+    // The event was lost: no attempt lasts a minute.
+    TEST_ASSERT_TRUE(tls_budget::brokerIdle(false, false, 1000, 62000, longest));
+    // Held back for a drawn pattern, however long that plays.
+    TEST_ASSERT_FALSE(tls_budget::brokerIdle(false, true, 1000, 500000, longest));
+    // The millisecond clock wrapping does not end an attempt early.
+    TEST_ASSERT_FALSE(tls_budget::brokerIdle(false, false, 0xFFFFFF00u, 0x00000100u, longest));
 }
 
 void test_a_tls_task_takes_over_the_pause_its_creator_took() {
@@ -203,6 +229,8 @@ int main(int, char **) {
     RUN_TEST(test_worker_needs_its_stack_in_one_block_and_the_budget_after_it);
     RUN_TEST(test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip);
     RUN_TEST(test_the_broker_connects_only_when_its_handshake_fits);
+    RUN_TEST(test_room_for_the_broker_must_be_seen_twice_in_a_row);
+    RUN_TEST(test_a_client_without_a_session_is_restarted_only_when_it_is_not_mid_attempt);
     RUN_TEST(test_a_tls_task_takes_over_the_pause_its_creator_took);
     RUN_TEST(test_a_session_without_an_offer_takes_its_own_pause);
     RUN_TEST(test_one_job_ending_does_not_release_the_other);

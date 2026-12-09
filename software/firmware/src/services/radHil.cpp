@@ -146,8 +146,7 @@ unsigned long long uptimeMs() {
     return static_cast<unsigned long long>(esp_timer_get_time() / 1000);
 }
 
-// What the probe's handshake must find free: as much as the broker's start
-// (OSSM_MQTT_MIN_FREE_START in mqtt.cpp).
+// What the probe's handshake must find free.
 constexpr size_t probeMinFree = 36 * 1024;
 constexpr size_t probeMinLargestBlock = 8 * 1024;
 

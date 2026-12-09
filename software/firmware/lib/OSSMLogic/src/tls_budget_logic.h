@@ -53,6 +53,38 @@ inline bool brokerFits(size_t freeBytes, size_t largestBlock, size_t minFree,
     return largestBlock >= minLargestBlock && freeBytes >= minFree;
 }
 
+// Room for the broker's handshake must be seen on two looks in a row before
+// the client is started. One look can land in a moment that does not last: a
+// remote that linked a second ago has not taken its memory yet, and Wi-Fi
+// that has just come back has not either. A reconnect let in on one look,
+// 1.1 s after a RADR linked, ran out of RAM 3.4 s later with the RADR in
+// Stroke Engine and left 940 bytes (Test Rig Thailand, 2026-12-09).
+class Settled {
+  public:
+    // One look. True when this one and the one before both found room.
+    bool look(bool fits) {
+        const bool both = fits && seen_;
+        seen_ = fits && !both;
+        return both;
+    }
+    void forget() { seen_ = false; }
+
+  private:
+    bool seen_ = false;
+};
+
+// Whether a client without a session is waiting to be restarted, as opposed
+// to being in the middle of an attempt. The client's task says so when a
+// session or an attempt ends (told); if that event was lost, an attempt that
+// began longer ago than any attempt lasts counts as over. An attempt that is
+// held back for a drawn pattern has not begun.
+inline bool brokerIdle(bool told, bool held, uint32_t attemptBeganMs, uint32_t nowMs,
+                       uint32_t longestAttemptMs) {
+    if (told) return true;
+    if (held || attemptBeganMs == 0) return false;
+    return nowMs - attemptBeganMs > longestAttemptMs;
+}
+
 // Who holds MQTT paused for TLS work. A state-machine action pauses MQTT
 // before it creates its TLS task (the task's stack needs the heap MQTT
 // holds) and the task's session takes that pause over. Every job holds a
