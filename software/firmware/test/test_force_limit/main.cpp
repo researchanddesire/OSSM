@@ -75,6 +75,16 @@ void test_free_travel_is_not_load() {
     TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.0f, aboveFreeTravel(0.004f, 0.0f, 19.2f));
     // The baseline of 2026-12-10: 13.4 W at full speed, 4.0 W at half.
     TEST_ASSERT_TRUE(freeTravelWatts(815.0f) > 13.4f);
+    // A 32 mm stroke at 100 % gets to 680 mm/s and draws 18.3 W: looked up
+    // at the commanded speed, that is free travel.
+    TEST_ASSERT_TRUE(freeTravelWatts(680.0f) < 18.3f);
+    TEST_ASSERT_TRUE(freeTravelWatts(travelSpeedMmS(680.0f, 1000.0f)) > 18.3f);
+    TEST_ASSERT_TRUE(freeTravelWatts(travelSpeedMmS(-443.0f, 500.0f)) > 5.7f);
+    TEST_ASSERT_EQUAL_FLOAT(700.0f, travelSpeedMmS(-700.0f, 300.0f));
+    TEST_ASSERT_EQUAL_FLOAT(300.0f, travelSpeedMmS(NAN, -300.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, travelSpeedMmS(NAN, NAN));
+    // The most seen with the command above 850 mm/s was 23.5 W.
+    TEST_ASSERT_TRUE(freeTravelWatts(1000.0f) > 23.5f);
     TEST_ASSERT_TRUE(freeTravelWatts(498.0f) > 4.0f);
     // The faster the carriage, the more of a reading is only travel.
     float last = 0;

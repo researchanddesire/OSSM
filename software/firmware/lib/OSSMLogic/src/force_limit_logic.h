@@ -79,8 +79,12 @@ inline int percentOfShare(float share) {
 // Measured on Test Rig Thailand (57AIM30 on 19.2 V, bare carriage, Stroke
 // Engine strokes of 24, 65, 98 and 130 mm at every speed setting,
 // 2026-12-10): the highest reading seen at each carriage speed (RecentSpeed
-// below), with a fifth added. The last point is where the curve is heading;
-// that machine tops out at 817 mm/s.
+// below), with a fifth added. The speed to look up is the faster of the
+// carriage's own and the commanded one (`travelSpeedMmS`): a 32 mm stroke
+// at 100 % never gets past 680 mm/s on that machine and draws 18 W trying,
+// which is what a 98 mm stroke draws at 815 mm/s, so by the carriage's own
+// speed every short fast stroke read as 10 to 38 % load. That machine tops
+// out at 817 mm/s; above 850 mm/s commanded, the most seen was 23.5 W.
 struct FreeTravelPoint {
     float speedMmS;
     float watts;
@@ -88,8 +92,16 @@ struct FreeTravelPoint {
 constexpr FreeTravelPoint freeTravel[] = {
     {0.0f, 0.1f},    {100.0f, 0.1f},  {150.0f, 0.28f}, {200.0f, 1.1f},  {250.0f, 1.5f},  {300.0f, 2.6f},
     {350.0f, 4.0f},  {400.0f, 6.0f},  {500.0f, 6.3f},  {550.0f, 7.4f},  {600.0f, 9.1f},  {650.0f, 10.9f},
-    {700.0f, 13.2f}, {750.0f, 18.6f}, {800.0f, 23.6f}, {850.0f, 28.4f}, {1000.0f, 39.0f},
+    {700.0f, 13.2f}, {750.0f, 18.6f}, {800.0f, 23.6f}, {850.0f, 28.4f}, {1000.0f, 28.4f},
 };
+
+// The speed free travel is looked up at: the faster of what the carriage
+// does and what it is asked to do.
+inline float travelSpeedMmS(float carriageMmS, float commandedMmS) {
+    const float carriage = std::isfinite(carriageMmS) ? std::fabs(carriageMmS) : 0.0f;
+    const float commanded = std::isfinite(commandedMmS) ? std::fabs(commandedMmS) : 0.0f;
+    return commanded > carriage ? commanded : carriage;
+}
 
 inline float freeTravelWatts(float speedMmS) {
     const float speed = std::fabs(speedMmS);

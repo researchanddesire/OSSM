@@ -60,7 +60,7 @@
 // supply current into a padded wall at 400 mm/s, 2026-12-08). With a flat 14
 // or 17 % the same wall contacts peaked at 0.24 to 0.87 A. The floor stays
 // within that range for strokes of 65 mm and longer at any speed; a short,
-// fast stroke goes above it (19 % for 32 mm at 500 mm/s, 23 % at 800 mm/s),
+// fast stroke goes above it (19 % for 32 mm at 500 mm/s, 26 % at 800 mm/s),
 // because nothing less completes it.
 //
 // Measured on Test Rig Thailand (57AIM30, 19.2 V, 2026-12-07): a stalled
@@ -93,13 +93,15 @@ struct Model {
 //            per m/s2 (14 % at 5 m/s2, 16 % at 10, 18 % at 16, 20 % at 22).
 //   ramp     the most a ramp of a given length needs, however hard it is
 //            asked to accelerate: 16 % for 36 ms and longer, 18 % for 32 ms,
-//            20 % for 27 ms, 22 % for 20 ms.
+//            20 % for 27 ms, 25 % for 20 ms (22 % ran clean in one run;
+//            in the next 23 and 24 % overshot the speed by an eighth and
+//            25 % by a fortieth).
 struct FloorPoint {
     float at;
     float percent;
 };
 constexpr FloorPoint slowFloor[] = {{0.0f, 8.0f}, {70.0f, 15.0f}};                 // by mm/s
-constexpr FloorPoint rampFloor[] = {{16.0f, 25.0f}, {20.0f, 23.0f}, {27.0f, 21.0f},  // by ms
+constexpr FloorPoint rampFloor[] = {{16.0f, 27.0f}, {20.0f, 26.0f}, {27.0f, 21.0f},  // by ms
                                     {32.0f, 19.0f}, {36.0f, 17.0f}};
 constexpr float accelFloorPercent = 13.5f;
 constexpr float accelFloorPerMmS2 = 0.00038f;
@@ -832,13 +834,33 @@ class Controller {
                     // sized as a ramp to its full speed: what is left of it
                     // says nothing about the strokes that follow, and near a
                     // stroke's end it would look like a ramp of a few
-                    // milliseconds and lift the cap for nothing.
+                    // milliseconds and lift the cap for nothing. One that
+                    // asks for no more speed than the carriage has now (the
+                    // speed was turned down) has no ramp to get through,
+                    // and the pattern keeps the faster move's acceleration
+                    // for it: sized as a ramp, turning the speed down from
+                    // 100 to 30 % lifted the cap from 19 to 25 %.
                     const bool fromRest = rampAccel_ == 0 || std::fabs(in.commandedMm - rampTargetMm_) < 0.5f;
+                    // And a move of under a millimetre is no ramp at all:
+                    // a setting changed in the last half millimetre of a
+                    // stroke, and the 0.4 mm left over, at the new
+                    // acceleration, looked like a ramp of 4 ms and lifted
+                    // the cap by six percent.
                     rampPeak_ = cruise;
-                    if (fromRest) {
+                    if (std::fabs(in.remainingMm) < shortestRampMm) {
+                        rampPeak_ = 0;
+                    } else if (fromRest) {
                         const float reach = std::sqrt(in.plannedAccelMmS2 * std::fabs(in.remainingMm));
                         if (reach < rampPeak_) rampPeak_ = reach;
+                    } else if (cruise <= std::fabs(envelope_.speedMmS())) {
+                        rampPeak_ = 0;
                     }
+                    // Nor is a ramp that is over within a millimetre: a
+                    // pattern picked up again at 20 % speed after running
+                    // at 100 % finishes its move at the faster one's
+                    // acceleration, 200 mm/s in 4 ms and 0.4 mm, and sized
+                    // as a ramp that lifted the cap from 17 to 27 %.
+                    if (rampPeak_ * rampPeak_ < 2.0f * in.plannedAccelMmS2 * shortestRampMm) rampPeak_ = 0;
                     rampAccel_ = in.plannedAccelMmS2;
                     rampCruise_ = cruise;
                     rampTargetMm_ = in.targetMm;
@@ -950,6 +972,7 @@ class Controller {
     Envelope envelope_;
     FloorLevel floor_;
     float rampPeak_ = 0;   // the move in progress: top speed and acceleration,
+    static constexpr float shortestRampMm = 1.0f;
     float rampAccel_ = 0;  // 0 when no ramped move is in progress
     float rampCruise_ = 0;
     float rampTargetMm_ = 0;

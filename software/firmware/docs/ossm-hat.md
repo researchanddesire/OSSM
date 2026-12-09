@@ -633,7 +633,7 @@ same stroke uncapped (Simple Stroke, whose ramps accelerate at
 | 50 % | - | 18 % | 15 % | 14 % |
 | 60 % | - | 20 % | 16 % | 14 % |
 | 70 % | - | - | 16 % | 15 % |
-| 80 % | - | 22 % | 16 % | 15 % |
+| 80 % | - | 22 to 25 % | 16 % | 15 % |
 | 90 % | - | - | 14 % | 14 % |
 | 100 % | - | >22 % | 15 % | 15 % |
 
@@ -646,13 +646,15 @@ parts:
 - **Ramps:** above 15 %, 13.5 % + 0.38 % per m/s2 of the move's acceleration
   (16 % at 6.5 m/s2, 19 % at 14.5 m/s2).
 - **But no more than a ramp of that length needs:** 17 % for a ramp of 36 ms
-  or longer, 19 % for 32 ms, 21 % for 27 ms, 23 % for 20 ms, 25 % for 16 ms.
+  or longer, 19 % for 32 ms, 21 % for 27 ms, 26 % for 20 ms, 27 % for 16 ms
+  (at 20 ms, 22 % ran clean in one run; in the next, 23 and 24 % overshot the
+  speed by an eighth and 25 % by a fortieth).
   A ramp is top speed divided by acceleration. Where the motor runs out of
   supply voltage before the ramp is over, the supply sets the pace and not
   the cap, which is why 65 mm strokes run on 16 % at any speed above 55 %.
 
 So a setting of 0 % is a cap of 15 % for most patterns, 16 to 17 % for long
-strokes at high speed, and up to 25 % for short strokes at high speed. The
+strokes at high speed, and up to 27 % for short strokes at high speed. The
 speed and acceleration come from the move's own plan, at the moment the
 move starts, so the cap is up before the carriage needs it. The floor
 follows the pattern up at once and down only after it has needed less for
@@ -774,6 +776,27 @@ is still on its way out; that was taken for a retraction held in and raised
 the cap to the servo's own value just before two of 25 contacts at 720 to
 810 mm/s (3.3 A). A carriage that is moving is no longer held in.
 
+Free strokes on the floor of 2026-12-10 (Test Rig Thailand, 19.2 V, nothing
+on the carriage, a production build driven over Bluetooth): Stroke Engine's
+Simple Stroke at strokes of 24, 32, 65, 98, 130 and 151 mm (the full range)
+and every tenth of the speed range, at settings of 0, 10, 30 and 50 % beside
+the limit off; Simple Penetration over its full 163 mm; the six other
+patterns at 98 and 151 mm; speeds of 1 to 7 %; and jumps between 5 and
+100 % speed. Every stroke had the length, the top speed and the power of the
+same stroke with the limit off, to within a few percent, and no stroke was
+taken for held. One corner stays a little rough: 32 mm strokes at 80 %
+speed, where the carriage ran 4 to 8 % faster than with the limit off at
+settings of 0 to 30 % in one run of three. Released 1.0.78 on the same
+machine, 98 mm strokes: at settings of 0 and 10 % the strokes were 28 to
+42 mm long from 20 to 60 % speed, with bursts to 790 mm/s at 17 to 30 W
+(a clean stroke draws 0.4 to 6 W there) and three to seven strokes taken
+for held at each speed; Warm Up Mode's 30 % ran like the limit off up to
+90 % speed and lost 7 mm of stroke at 100 %, where the pumped supply reading
+had taken its cap from 17 to 15 %. What limits the range at high speed is
+the 19 V supply, with or without a limit and the same on 1.0.78: 146 of
+151 mm at 100 % in Stroke Engine (which keeps 6 mm clear at each end of the
+163 mm that homing measures), 130 of 163 mm in Simple Penetration.
+
 Not yet run on a machine: any contact with the floor of 2026-12-10 (the
 machine it was measured on was left with nothing in its way), a rigid stop
 at speed, a stop in the middle of a fast stroke, contact in Simple
@@ -815,7 +838,11 @@ be written (`lib/OSSMLogic/src/force_limit_logic.h`):
   below about 40 %, and each extension was cut as soon as it got fast. The
   ceiling now applies to what is left of a reading after the free-travel
   power for the carriage's speed is taken off ("What a free stroke needs"
-  above), from 0.03 A at 0 % to 2.8 A along the same curve as the cap. This
+  above), from 0.03 A at 0 % to 2.8 A along the same curve as the cap. The
+  speed looked up is the faster of the carriage's own and the commanded one:
+  a 32 mm stroke at 100 % gets to 680 mm/s and draws 18 W trying to keep up,
+  what a 98 mm stroke draws at 815 mm/s, and by the carriage's own speed the
+  gauge showed 10 to 38 % on such strokes with nothing on the carriage. This
   path has not been run on a machine since: both rigs that could run it were
   unavailable (Test Rig Thailand's HAT is the bus master).
 

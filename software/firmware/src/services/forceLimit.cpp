@@ -318,10 +318,18 @@ void watch(void *) {
 #endif
     Reading reading;
     const bool fresh = readHat(reading);
-    // What free travel draws at the carriage's recent speed is not load.
-    const float load = fresh ? force_limit::aboveFreeTravel(
-                                   reading.amps, recentSpeed.update(reading.speedMmS, now), reading.volts)
-                             : NAN;
+    // What free travel draws at the carriage's recent speed is not load. A
+    // carriage that cannot keep up with a short fast stroke draws what the
+    // commanded speed costs, so the faster of the two is looked up.
+    float commandedMmS = 0;
+    if (FastAccelStepper *pulse = motorMotionSerialLatched() ? nullptr : getMotorPulseStepper())
+        commandedMmS = pulse->getCurrentSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
+    const float load =
+        fresh ? force_limit::aboveFreeTravel(
+                    reading.amps,
+                    recentSpeed.update(force_limit::travelSpeedMmS(reading.speedMmS, commandedMmS), now),
+                    reading.volts)
+              : NAN;
     gaugeAmps = gauge.update(load, now);
     bool yield = false;
     portENTER_CRITICAL(&mux);

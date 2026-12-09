@@ -330,9 +330,10 @@ void test_the_floor_is_what_a_free_stroke_needs_at_the_patterns_speed() {
     TEST_ASSERT_EQUAL_FLOAT(15.0f, runningPercent(300.0f, 2000.0f));
     // The lowest cap that ran each stroke length cleanly at each speed, on
     // the same rig: {stroke mm, speed mm/s, lowest clean cap %}. The floor
-    // is one to three above each.
+    // is one to three above each (32 mm at 800 mm/s ran clean at 22 % once;
+    // the next time 23 and 24 % overshot and 25 % all but ran clean).
     const float clean[][3] = {
-        {32, 200, 14},  {32, 300, 15},  {32, 400, 16},  {32, 500, 18},  {32, 600, 20},  {32, 800, 22},
+        {32, 200, 14},  {32, 300, 15},  {32, 400, 16},  {32, 500, 18},  {32, 600, 20},  {32, 800, 25},
         {65, 100, 14},  {65, 300, 14},  {65, 400, 14},  {65, 450, 15},  {65, 500, 15},  {65, 550, 16},
         {65, 600, 16},  {65, 700, 16},  {65, 800, 16},  {65, 850, 16},  {65, 900, 14},
         {130, 300, 14}, {130, 500, 14}, {130, 600, 14}, {130, 700, 15}, {130, 800, 15}, {130, 900, 14},
@@ -722,6 +723,35 @@ void test_the_floor_is_sized_by_the_ramp_of_each_move() {
     rampedMove(changed, 98.0f, 900.0f, strokeAccel(900.0f, 98.0f), 5.0f, 1000.0f, strokeAccel(1000.0f, 98.0f));
     for (int i = 0; i < 4; ++i) rampedMove(changed, i % 2 ? 98.0f : -98.0f, 1000.0f, strokeAccel(1000.0f, 98.0f));
     TEST_ASSERT_EQUAL_UINT16(170, changed.highestCap);
+    // The speed is turned down in the middle of a stroke. The pattern keeps
+    // the acceleration of the faster move for what is left of it; that is
+    // not a ramp, and the cap does not go up.
+    Bench eased;
+    eased.limitShare = 0.0f;
+    for (int i = 0; i < 4; ++i) rampedMove(eased, i % 2 ? -65.0f : 65.0f, 1000.0f, strokeAccel(1000.0f, 65.0f));
+    const uint16_t fastCap = eased.last.cap;
+    TEST_ASSERT_EQUAL_UINT16(190, fastCap);
+    eased.highestCap = 0;
+    rampedMove(eased, 65.0f, 1000.0f, strokeAccel(1000.0f, 65.0f), 30.0f, 300.0f, strokeAccel(1000.0f, 65.0f));
+    for (int i = 0; i < 4; ++i) rampedMove(eased, i % 2 ? 65.0f : -65.0f, 300.0f, strokeAccel(300.0f, 65.0f));
+    TEST_ASSERT_EQUAL_UINT16(fastCap, eased.highestCap);
+    // The speed is turned up in the last half millimetre of a stroke: what
+    // is left of it is not a ramp either.
+    Bench tail;
+    tail.limitShare = 0.0f;
+    for (int i = 0; i < 4; ++i) rampedMove(tail, i % 2 ? -65.0f : 65.0f, 200.0f, strokeAccel(200.0f, 65.0f));
+    tail.highestCap = 0;
+    rampedMove(tail, 65.0f, 200.0f, strokeAccel(200.0f, 65.0f), 0.4f, 900.0f, strokeAccel(900.0f, 65.0f));
+    for (int i = 0; i < 4; ++i) rampedMove(tail, i % 2 ? 65.0f : -65.0f, 900.0f, strokeAccel(900.0f, 65.0f));
+    TEST_ASSERT_EQUAL_UINT16(170, tail.highestCap);
+    // A slow move at the acceleration of a fast one (the pattern was paused
+    // at 100 % and picked up at 20 %) is up to speed within half a
+    // millimetre: no ramp.
+    Bench resumed;
+    resumed.limitShare = 0.0f;
+    resumed.run(0.0f, 100);
+    rampedMove(resumed, 60.0f, 200.0f, 50000.0f);
+    TEST_ASSERT_EQUAL_UINT16(150, resumed.highestCap);
     // Slow strokes get by on the clamp alone, and the cap is up before the
     // first stroke has got going.
     Bench slow;
