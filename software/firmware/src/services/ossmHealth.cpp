@@ -13,6 +13,7 @@
 #include "ossm/state/state.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/factoryId.h"
 #include "services/ossmHealthProtocol.h"
 #include "services/serialIdentity.h"
 
@@ -77,6 +78,7 @@ void ossmHealthBoot() {
     boot.imageSha256 = imageHash.c_str();
     boot.resetReason = static_cast<int>(esp_reset_reason());
     boot.hatMode = ossm_hat_mode::name(ossmHatBootMode());
+    boot.factoryId = factoryIdText();
     char frame[448];
     const size_t size = ossm_health::formatBoot(frame, sizeof(frame), boot);
     lastHeartbeatMs = millis();
