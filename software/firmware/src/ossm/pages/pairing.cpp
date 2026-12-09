@@ -185,6 +185,17 @@ static void failPairing(const char *code, const String &detail) {
     stateMachine->process_event(Error{});
 }
 
+// The pairing page's task stack. A page that reached its claim code used
+// 4,428 and 5,132 bytes of it, and one whose handshake failed 5,116 and 5,260
+// (Test Rig Thailand, 2026-12-09, "Pairing task: stack left" below). It was
+// 15,360 bytes: with that, a production build with an OSSM HAT began its
+// check with 34.2 and 37.5 KB and was left with 2.1 and 2.8 KB at the
+// handshake's peak. These 6 KB are that margin.
+#ifndef OSSM_PAIRING_PAGE_STACK_BYTES
+#define OSSM_PAIRING_PAGE_STACK_BYTES (12 * configMINIMAL_STACK_SIZE)
+#endif
+static constexpr uint32_t pairingPageStackBytes = OSSM_PAIRING_PAGE_STACK_BYTES;
+
 // Registers this OSSM with the dashboard and shows the claim code. Runs in
 // its own task: the TLS handshake needs more stack than the button task has.
 // The whole page holds one TlsSession so MQTT cannot steal the heap between
@@ -267,7 +278,7 @@ static void pairingTask(void *pvParameters) {
     runPairing();  // TlsSession restores MQTT when this returns
     ESP_LOGW("PAIRING", "Pairing task: stack left=%u of %u",
              (unsigned)uxTaskGetStackHighWaterMark(nullptr),
-             (unsigned)(20 * configMINIMAL_STACK_SIZE));
+             (unsigned)pairingPageStackBytes);
     vTaskDelete(nullptr);
 }
 
@@ -276,7 +287,7 @@ void checkPairing() {
     pairingScreen = claimScreen();
     pauseMqttForTls();  // frees MQTT's TLS buffers so the task stack fits
     if (xTaskCreatePinnedToCore(pairingTask, "pairingTask",
-                                20 * configMINIMAL_STACK_SIZE, nullptr, 1,
+                                pairingPageStackBytes, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
         failPairing("low-memory", "could not create pairing task");

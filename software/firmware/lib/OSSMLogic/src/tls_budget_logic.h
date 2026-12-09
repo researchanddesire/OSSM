@@ -28,11 +28,13 @@ enum class Verdict : uint8_t {
 // refresh during that window crashed the processor.
 //
 // A foreground job can name a floor of its own (`minFreeForeground`): free RAM
-// below which its handshake is known to fail. The pairing page on a staging
-// build with an OSSM HAT started with 29.4 to 30.0 KB, passed on its block
-// alone, failed its handshake (`alloc(4437 bytes) failed`) and left 996 and
-// 1,692 bytes on the way (Test Rig Thailand, 2026-12-09). Refused before the
-// handshake, the page shows the same failure and the RAM stays where it was.
+// below which its handshake fails or leaves next to nothing. The pairing page
+// on a staging build with an OSSM HAT started with 29.4 to 30.0 KB, passed on
+// its block alone, failed its handshake (`alloc(4437 bytes) failed`) and left
+// 996 and 1,692 bytes on the way; on production builds it completed from 34.2
+// and 37.5 KB and left 2.1 and 2.8 KB (Test Rig Thailand, 2026-12-09).
+// Refused before the handshake, the page shows a failure and the RAM stays
+// where it was.
 inline Verdict check(size_t freeBytes, size_t largestBlock, bool foreground,
                      size_t minLargestBlock, size_t minFreeBackground,
                      size_t minFreeForeground = 0) {

@@ -39,13 +39,17 @@
 #define OSSM_TLS_MIN_FREE_IN_WORKER (OSSM_TLS_MIN_FREE_BACKGROUND - 1024)
 #endif
 // Free internal RAM the pairing page must see, with MQTT paused and its own
-// task running, before it starts its handshake. The handshake takes 33 KB at
-// the least (35.1 to 37.0 KB at its peak with the request), so below 32 KB it
-// cannot succeed: it failed 2 of 2 from 29.4 and 30.0 KB and left 996 and
-// 1,692 bytes (tls_budget_logic.h). This only turns a certain failure into a
-// refusal; it does not promise that a page let in has room to spare.
+// task running, before it starts its handshake. Measured on the page, the
+// handshake and request took 32.1 and 34.7 KB where they completed
+// (production builds, from 34.2 and 37.5 KB down to 2.1 and 2.8 KB) and
+// failed 2 of 2 from 29.4 and 30.0 KB, leaving 996 and 1,692 bytes (staging
+// build; all on a machine with an OSSM HAT, Test Rig Thailand, 2026-12-09).
+// 37 KB leaves a page that is let in at least 3 KB at the larger cost.
+// Bluetooth keeps allocating while the page works, and a failed allocation
+// there is what restarted the processor on 1.0.77. Below this the page is
+// refused before its handshake and shows the failure.
 #ifndef OSSM_TLS_MIN_FREE_PAIRING_PAGE
-#define OSSM_TLS_MIN_FREE_PAIRING_PAGE (32 * 1024)
+#define OSSM_TLS_MIN_FREE_PAIRING_PAGE (37 * 1024)
 #endif
 
 /**

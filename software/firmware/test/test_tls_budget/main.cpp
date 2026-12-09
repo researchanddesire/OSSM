@@ -81,15 +81,27 @@ static const size_t kBrokerAlone = 32 * 1024 + 512;
 static const size_t kBrokerLinked = 36 * 1024;
 
 void test_the_pairing_page_is_refused_where_its_handshake_cannot_fit() {
-    const size_t kPage = 32 * 1024;
-    // Test Rig Thailand, staging build with an OSSM HAT: let in on its block,
-    // failed 2 of 2 and left 996 and 1,692 bytes.
+    const size_t kPage = 37 * 1024;
+    const size_t kStackSaved = 15360 - 9216;
+    // Test Rig Thailand, staging build with an OSSM HAT, 15 KB task stack:
+    // let in on its block, failed 2 of 2 and left 996 and 1,692 bytes. With
+    // the 9 KB stack it has 6 KB more and is still short.
     TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
-                     tls_budget::check(29424, 8704, true, kBlock, kBackground, kPage));
+                     tls_budget::check(29424 + kStackSaved, 8704, true, kBlock, kBackground, kPage));
     TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
-                     tls_budget::check(30016, 8704, true, kBlock, kBackground, kPage));
-    // Room for the handshake: attempted as before.
-    TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(41532, 24576, true, kBlock, kBackground, kPage));
+                     tls_budget::check(30016 + kStackSaved, 8704, true, kBlock, kBackground, kPage));
+    // Production builds on the same machine: completed from 34.2 and 37.5 KB
+    // and left 2.1 and 2.8 KB. With the 9 KB stack they are let in, and what
+    // the larger of the two costs (34.7 KB) leaves them more than 3 KB.
+    const size_t kLargestCost = 37548 - 2840;
+    TEST_ASSERT_TRUE(Verdict::Ok ==
+                     tls_budget::check(34180 + kStackSaved, 24576, true, kBlock, kBackground, kPage));
+    TEST_ASSERT_TRUE(Verdict::Ok ==
+                     tls_budget::check(37548 + kStackSaved, 19456, true, kBlock, kBackground, kPage));
+    TEST_ASSERT_TRUE(kPage - kLargestCost >= 3 * 1024);
+    // With the old stack those two would now be refused or let in at the edge.
+    TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
+                     tls_budget::check(34180, 24576, true, kBlock, kBackground, kPage));
     // Other foreground jobs (updates) name no floor and are judged on the block.
     TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(29424, 8704, true, kBlock, kBackground));
     // The floor is the foreground's: a background job keeps its own budget.
