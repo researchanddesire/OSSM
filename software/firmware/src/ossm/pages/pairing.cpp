@@ -257,6 +257,22 @@ static void runPairing() {
         }
         if (!onPairingPage()) break;
 
+        // The page's floor was checked before its first handshake only, and
+        // every poll is a handshake of its own. A remote that connects while
+        // the page is open takes RAM the first one had, so look again before
+        // each poll and wait for the next one when it does not fit.
+        const size_t pollFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t pollLargest =
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (tls_budget::check(pollFree, pollLargest, true, OSSM_TLS_MIN_LARGEST_BLOCK,
+                              OSSM_TLS_MIN_FREE_IN_WORKER, OSSM_TLS_MIN_FREE_PAIRING_PAGE) !=
+            tls_budget::Verdict::Ok) {
+            ESP_LOGW("PAIRING", "is-paired poll skipped: internal free=%u largest=%u, needs %u",
+                     (unsigned)pollFree, (unsigned)pollLargest,
+                     (unsigned)OSSM_TLS_MIN_FREE_PAIRING_PAGE);
+            continue;
+        }
+
         String pollPayload;
         String pollError;
         int pollStatus = 0;
