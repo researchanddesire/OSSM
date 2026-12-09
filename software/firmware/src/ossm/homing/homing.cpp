@@ -107,8 +107,10 @@ bool pauseMqttForHoming(MotorHomingTicket ticket) {
         xSemaphoreGive(mqttMutex);
         return false;
     }
-    if (!mqttPausedForHoming && mqttClient != nullptr) {
-        esp_mqtt_client_stop(mqttClient);  // may block; never owns a motion lock
+    if (!mqttPausedForHoming) {
+        // Held even before the client exists, so MQTT cannot come up while
+        // this run homes. May block; never owns a motion lock.
+        mqttPause();
         mqttPausedForHoming = true;
     }
     xSemaphoreGive(mqttMutex);
@@ -121,7 +123,7 @@ void resumeMqttAfterHoming() {
     // A new home can own the pause even while an older SDK stop call returns.
     if (!motorHomingSessionActive() && mqttPausedForHoming) {
         mqttPausedForHoming = false;
-        if (mqttClient != nullptr) esp_mqtt_client_start(mqttClient);
+        mqttResume();  // MQTT starts again unless a TLS job still holds it
     }
     xSemaphoreGive(mqttMutex);
 }
