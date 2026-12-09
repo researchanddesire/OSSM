@@ -29,6 +29,15 @@
 #ifndef OSSM_TLS_MIN_FREE_BACKGROUND
 #define OSSM_TLS_MIN_FREE_BACKGROUND (43 * 1024)
 #endif
+// What the worker itself must still find. 1 KB less than what it was let in
+// for: between the two looks free RAM moves by a couple of KB, and a round
+// that had 46.1 KB after its worker was created found 43,980 bytes inside it
+// and was skipped for 52 bytes (Test Rig, 2026-12-09). The boot's first round
+// is the only one that fits beside nothing else, so a skip there costs the
+// whole boot's check. Leaves at least 6 KB.
+#ifndef OSSM_TLS_MIN_FREE_IN_WORKER
+#define OSSM_TLS_MIN_FREE_IN_WORKER (OSSM_TLS_MIN_FREE_BACKGROUND - 1024)
+#endif
 
 /**
  * Scoped budget for one HTTPS job. Every TLS call on the OSSM goes through
@@ -40,7 +49,7 @@
  *      it is below the budget the caller gets ok()==false and a reason, and
  *      nothing is attempted. A refused call is a visible error, never a hang.
  *   3. A background job (pauseMqtt=false) must also find
- *      OSSM_TLS_MIN_FREE_BACKGROUND free in total, or it is skipped.
+ *      OSSM_TLS_MIN_FREE_IN_WORKER free in total, or it is skipped.
  */
 // MQTT's own TLS session holds the heap that both a TLS handshake and the
 // stack of the task doing it need. Pause it before creating that task;
@@ -100,17 +109,17 @@ class TlsSession {
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         const auto verdict = tls_budget::check(freeBefore_, largestBefore_, pauseMqtt,
                                                OSSM_TLS_MIN_LARGEST_BLOCK,
-                                               OSSM_TLS_MIN_FREE_BACKGROUND);
+                                               OSSM_TLS_MIN_FREE_IN_WORKER);
         ok_ = verdict == tls_budget::Verdict::Ok;
         ESP_LOGW("TLS", "%s: internal free=%u largest=%u (need largest %u%s%s) -> %s", what_,
                  (unsigned)freeBefore_, (unsigned)largestBefore_,
                  (unsigned)OSSM_TLS_MIN_LARGEST_BLOCK,
                  pauseMqtt ? "" : ", free ",
-                 pauseMqtt ? "" : String((unsigned)OSSM_TLS_MIN_FREE_BACKGROUND).c_str(),
+                 pauseMqtt ? "" : String((unsigned)OSSM_TLS_MIN_FREE_IN_WORKER).c_str(),
                  ok_ ? "ok" : (pauseMqtt ? "REFUSED" : "skipped"));
         if (verdict == tls_budget::Verdict::HeapTooLow) {
             error_ = "low-memory: " + String(freeBefore_) + " B free, need " +
-                     String((unsigned)OSSM_TLS_MIN_FREE_BACKGROUND);
+                     String((unsigned)OSSM_TLS_MIN_FREE_IN_WORKER);
         } else if (!ok_) {
             error_ = "low-memory: largest free block " + String(largestBefore_) +
                      " B, need " + String((unsigned)OSSM_TLS_MIN_LARGEST_BLOCK);

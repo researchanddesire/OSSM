@@ -64,6 +64,17 @@ void test_worker_needs_its_stack_in_one_block_and_the_budget_after_it() {
     TEST_ASSERT_FALSE(tls_budget::workerFits(1000, 900, kStack, 0));
 }
 
+// The worker asks for 1 KB less than it was let in for.
+void test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip() {
+    const size_t inWorker = kBackground - 1024;
+    // Let in with 55,704 B; 46,136 B once the worker existed; 43,980 B when
+    // it looked (Test Rig, 2026-12-09). Skipped then for 52 bytes.
+    TEST_ASSERT_TRUE(tls_budget::workerFits(55704, 24576, kStack, kBackground));
+    TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(43980, 24576, false, kBlock, inWorker));
+    TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
+                     tls_budget::check(inWorker - 1, 24576, false, kBlock, inWorker));
+}
+
 // With the client created (3.4 KB), starting it (a 6 KB task) and the
 // handshake take about 31.5 KB more; a reconnect about 25.5 KB.
 static const size_t kBrokerStart = 38 * 1024;
@@ -187,6 +198,7 @@ int main(int, char **) {
     RUN_TEST(test_background_job_runs_with_its_budget);
     RUN_TEST(test_block_is_checked_before_the_total);
     RUN_TEST(test_worker_needs_its_stack_in_one_block_and_the_budget_after_it);
+    RUN_TEST(test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip);
     RUN_TEST(test_the_broker_connects_only_when_its_handshake_fits);
     RUN_TEST(test_a_tls_task_takes_over_the_pause_its_creator_took);
     RUN_TEST(test_a_session_without_an_offer_takes_its_own_pause);

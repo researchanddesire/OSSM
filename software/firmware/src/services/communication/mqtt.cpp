@@ -105,6 +105,11 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 #ifndef OSSM_MQTT_START_RETRY_MS
 #define OSSM_MQTT_START_RETRY_MS 5000
 #endif
+// From the client being created to its start: long enough for the idle task
+// to free the init task's stack.
+#ifndef OSSM_MQTT_AFTER_INIT_MS
+#define OSSM_MQTT_AFTER_INIT_MS 250
+#endif
 
 // Internal RAM the broker's handshake must find before it is attempted.
 // Creating the client, starting it (a 6 KB task) and the handshake take about
@@ -146,13 +151,14 @@ static esp_timer_handle_t serviceTimer = nullptr;
 
 // Whether a broker handshake fits now. Says so once when it does not, and
 // once when it does again: a wait can last as long as a remote is connected.
-static bool brokerFitsNow(size_t minFree, const char *what) {
+static bool brokerFitsNow(size_t minFree, const char *what, bool say = true) {
     static std::atomic<bool> waiting{false};
     const size_t freeNow = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const size_t largest =
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const bool fits =
         tls_budget::brokerFits(freeNow, largest, minFree, OSSM_MQTT_MIN_LARGEST_BLOCK);
+    if (!say) return fits;
     if (fits == waiting.exchange(!fits)) {
         ESP_LOGW("MQTT", "MQTT %s %s: internal free=%u largest=%u, needs %u", what,
                  fits ? "goes ahead" : "waits for internal RAM", (unsigned)freeNow,
@@ -299,7 +305,12 @@ bool initMQTT() {
                                    event_before_connect_handler, nullptr);
     std::lock_guard<std::mutex> lock(clientLock);
     mqttClient = client;
-    tryStartLocked();  // waits for the last resume when a job holds a pause
+    // Started by mqttService once this task has ended and its 6 KB stack is
+    // free again: checked from in here, the start budget was 6 KB short on a
+    // machine with an OSSM HAT and waited 5 s on every boot. A job that
+    // holds a pause starts it with its last resume instead.
+    startDue = true;
+    armService(OSSM_MQTT_AFTER_INIT_MS);
     return true;
 }
 
@@ -342,7 +353,9 @@ static void mqttService(void*) {
     // middle of an attempt, or waits and the event that says so was lost:
     // ask when the handshake fits. A client that is not waiting refuses.
     const bool due = reconnectDue.load();
-    if (brokerFitsNow(OSSM_MQTT_MIN_FREE_RECONNECT, "reconnect")) {
+    // Said only for a client known to wait: in the middle of an attempt the
+    // handshake itself holds the RAM.
+    if (brokerFitsNow(OSSM_MQTT_MIN_FREE_RECONNECT, "reconnect", due)) {
         esp_mqtt_client_reconnect(mqttClient);
     }
     armService(due ? OSSM_MQTT_START_RETRY_MS : OSSM_MQTT_IDLE_LOOK_MS);
