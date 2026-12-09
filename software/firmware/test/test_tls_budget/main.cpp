@@ -78,7 +78,7 @@ void test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip() {
 // From the check (client created) the start took 27.7 to 31.6 KB; a
 // reconnect finds the client's 6 KB task already there.
 static const size_t kBrokerStart = 36 * 1024;
-static const size_t kBrokerReconnect = 30 * 1024;
+static const size_t kBrokerReconnect = 29 * 1024;
 static const size_t kMqttTask = 6144;
 
 void test_the_broker_connects_only_when_its_handshake_fits() {
@@ -95,6 +95,10 @@ void test_the_broker_connects_only_when_its_handshake_fits() {
     // A reconnect needs less: the client's task is already there.
     TEST_ASSERT_TRUE(tls_budget::brokerFits(38776 - kMqttTask, 24576, kBrokerReconnect, kBlock));
     TEST_ASSERT_FALSE(tls_budget::brokerFits(32212 - kMqttTask, 22528, kBrokerReconnect, kBlock));
+    // Waiting to reconnect on that machine, no remote: 30,824 and 30,980 B.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(30824, 12800, kBrokerReconnect, kBlock));
+    // With the RADR driving Stroke Engine: 20,912 B.
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(20912, 12800, kBrokerReconnect, kBlock));
     // Enough in total, but in pieces.
     TEST_ASSERT_FALSE(tls_budget::brokerFits(60000, kBlock - 1, kBrokerStart, kBlock));
 }

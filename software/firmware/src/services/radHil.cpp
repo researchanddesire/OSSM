@@ -146,6 +146,17 @@ unsigned long long uptimeMs() {
     return static_cast<unsigned long long>(esp_timer_get_time() / 1000);
 }
 
+// What the probe's handshake must find free: as much as the broker's start
+// (OSSM_MQTT_MIN_FREE_START in mqtt.cpp).
+constexpr size_t probeMinFree = 36 * 1024;
+constexpr size_t probeMinLargestBlock = 8 * 1024;
+
+bool probeHasRoom() {
+    return staging_probe::room(mqttStartingUp(), heap_caps_get_free_size(internalRam),
+                               heap_caps_get_largest_free_block(internalRam), probeMinFree,
+                               probeMinLargestBlock);
+}
+
 bool checkInternet(uint32_t ticket) {
     if (!probeGate.current(ticket)) return false;
     // TLS certificate dates require a synchronized clock. Some products do
@@ -223,10 +234,12 @@ void observeTask(void*) {
             lastNetworkMs = millis();
         } else if (source == staging_probe::Evidence::Probe) {
             const uint32_t ticket = probeGate.ticket();
-            if (ticket != 0 && crowded) {
+            if (ticket != 0 && (crowded || !probeHasRoom())) {
                 // The firmware's own TLS job has the heap, or has only just
-                // let go of it: wait for the next tick. The last verdict
-                // stands and keeps ageing.
+                // let go of it, the broker's client is about to use it, or
+                // there is too little: wait for the next tick. The last
+                // verdict stands and keeps ageing.
+                deferred = !crowded;
             } else if (ticket != 0) {
                 previousProbe = now;
                 const bool verified = checkInternet(ticket);

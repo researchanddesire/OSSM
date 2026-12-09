@@ -117,10 +117,13 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 // and 30.7 to 31.6 KB with a RADR linked (2026-12-09, staging builds): begun
 // with 32 to 35 KB at that point it left 1.6 to 3.5 KB, and 384 bytes with
 // the RADR driving Stroke Engine. A reconnect finds the client's 6 KB task
-// already there. Both budgets leave about 5 KB. They sit where the machines
+// already there: begun with 31.0 KB a reconnect left 5.5 KB. The budgets
+// leave 4 to 5 KB. They sit where the machines
 // are: a staging build with an OSSM HAT has 38.8 KB at the check with no
 // remote (a 38 KB budget missed it by 24 to 136 bytes on 11 of 12 boots) and
-// 31.0 to 32.2 KB with a RADR linked, where the attempt must wait. Below the
+// 31.0 to 32.2 KB with a RADR linked, where the attempt must wait; waiting
+// to reconnect with no remote it has 30.8 to 31.0 KB, which a 30 KB budget
+// cleared by 104 and 260 bytes. Below the
 // budget the attempt is not made and the firmware looks again
 // (OSSM_MQTT_START_RETRY_MS, OSSM_MQTT_RECONNECT_MS). The client's own
 // automatic reconnect is off for that reason; it tried every 10 s whatever
@@ -129,7 +132,7 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 #define OSSM_MQTT_MIN_FREE_START (36 * 1024)
 #endif
 #ifndef OSSM_MQTT_MIN_FREE_RECONNECT
-#define OSSM_MQTT_MIN_FREE_RECONNECT (30 * 1024)
+#define OSSM_MQTT_MIN_FREE_RECONNECT (29 * 1024)
 #endif
 // Time between reconnect attempts, as the client's own timer had it.
 #ifndef OSSM_MQTT_RECONNECT_MS
