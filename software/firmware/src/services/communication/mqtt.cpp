@@ -1,6 +1,7 @@
 #include "mqtt.h"
 
 #include <Arduino.h>
+#include <WiFi.h>
 #include <atomic>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -208,6 +209,16 @@ static void lookAtReconnectSoon() { armService(OSSM_MQTT_RECONNECT_MS); }
 
 static void tryStartLocked() {
     if (mqttClient == nullptr || clientRunning || pauseCount > 0) return;
+    if (WiFi.status() != WL_CONNECTED) {
+        // No network, no broker: a client started now only fails its name
+        // lookup and is stopped and started again every 14 s (38 times in
+        // 8.7 minutes on a machine that had lost Wi-Fi). Look again later.
+        roomSettled.forget();
+        startDue = true;
+        mqttConnected = false;
+        armService(OSSM_MQTT_START_RETRY_MS);
+        return;
+    }
     const bool fits = brokerFitsNow(
         tls_budget::brokerBudget(centralLinked.load(), OSSM_MQTT_MIN_FREE_START,
                                  OSSM_MQTT_MIN_FREE_START_LINKED),
