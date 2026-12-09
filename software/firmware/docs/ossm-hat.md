@@ -806,8 +806,10 @@ loaded carriage.
 ### By the current reading: retract early
 
 Used everywhere else: a bus shared with another master (the HAT is
-receive-only), a drive in serial control, the ALT board, or a cap that cannot
-be written (`lib/OSSMLogic/src/force_limit_logic.h`):
+receive-only), a drive in serial control, the ALT board, a cap that cannot
+be written, or while there is no measured carriage position (it comes back
+with the next homing run)
+(`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Retract early.** Three consecutive readings above the ceiling while the
   carriage is extending end that stroke. The mode brakes within 40 ms without
@@ -842,9 +844,16 @@ be written (`lib/OSSMLogic/src/force_limit_logic.h`):
   speed looked up is the faster of the carriage's own and the commanded one:
   a 32 mm stroke at 100 % gets to 680 mm/s and draws 18 W trying to keep up,
   what a 98 mm stroke draws at 815 mm/s, and by the carriage's own speed the
-  gauge showed 10 to 38 % on such strokes with nothing on the carriage. This
-  path has not been run on a machine since: both rigs that could run it were
-  unavailable (Test Rig Thailand's HAT is the bus master).
+  gauge showed 10 to 38 % on such strokes with nothing on the carriage. Run
+  on a machine once, by accident (Test Rig Thailand, 2026-12-10): in one boot
+  in about a dozen there was no measured carriage position (`lagMm` 0
+  throughout, four 100 ms gaps in the servo's replies logged; why was not
+  established, and a reset cleared it), and the limit worked by the reading
+  for that boot. Simple Stroke at 32 and 98 mm, Simple Penetration over
+  the full range and Warm Up Mode, at every tenth of the speed range and
+  settings of 0 to 50 %, ran as with the limit off: no stroke was ended
+  early and the gauge stayed at 0. Contact has not been run on this path
+  since the change.
 
 If the readings stop while a ceiling is set, the speed is held at zero until
 they return: a ceiling that cannot be measured is treated as reached. That is
