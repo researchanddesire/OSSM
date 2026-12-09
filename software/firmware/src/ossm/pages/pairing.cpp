@@ -191,7 +191,7 @@ static void failPairing(const char *code, const String &detail) {
 // the auth call and the is-paired polls.
 static void runPairing() {
     // First, before any return: it owns the MQTT pause checkPairing took.
-    TlsSession tls("pairing");
+    TlsSession tls("pairing", true, OSSM_TLS_MIN_FREE_PAIRING_PAGE);
     networkStatus.clearError();
     networkStatus.clearPairing();
 

@@ -80,6 +80,23 @@ void test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip() {
 static const size_t kBrokerAlone = 32 * 1024 + 512;
 static const size_t kBrokerLinked = 36 * 1024;
 
+void test_the_pairing_page_is_refused_where_its_handshake_cannot_fit() {
+    const size_t kPage = 32 * 1024;
+    // Test Rig Thailand, staging build with an OSSM HAT: let in on its block,
+    // failed 2 of 2 and left 996 and 1,692 bytes.
+    TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
+                     tls_budget::check(29424, 8704, true, kBlock, kBackground, kPage));
+    TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
+                     tls_budget::check(30016, 8704, true, kBlock, kBackground, kPage));
+    // Room for the handshake: attempted as before.
+    TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(41532, 24576, true, kBlock, kBackground, kPage));
+    // Other foreground jobs (updates) name no floor and are judged on the block.
+    TEST_ASSERT_TRUE(Verdict::Ok == tls_budget::check(29424, 8704, true, kBlock, kBackground));
+    // The floor is the foreground's: a background job keeps its own budget.
+    TEST_ASSERT_TRUE(Verdict::HeapTooLow ==
+                     tls_budget::check(41532, 24576, false, kBlock, kBackground, kPage));
+}
+
 void test_the_broker_connects_only_when_its_handshake_fits() {
     const size_t alone = tls_budget::brokerBudget(false, kBrokerAlone, kBrokerLinked);
     const size_t linked = tls_budget::brokerBudget(true, kBrokerAlone, kBrokerLinked);
@@ -238,6 +255,7 @@ int main(int, char **) {
     RUN_TEST(test_block_is_checked_before_the_total);
     RUN_TEST(test_worker_needs_its_stack_in_one_block_and_the_budget_after_it);
     RUN_TEST(test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip);
+    RUN_TEST(test_the_pairing_page_is_refused_where_its_handshake_cannot_fit);
     RUN_TEST(test_the_broker_connects_only_when_its_handshake_fits);
     RUN_TEST(test_room_for_the_broker_must_be_seen_twice_in_a_row);
     RUN_TEST(test_a_client_without_a_session_is_restarted_only_when_it_is_not_mid_attempt);

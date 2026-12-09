@@ -38,6 +38,15 @@
 #ifndef OSSM_TLS_MIN_FREE_IN_WORKER
 #define OSSM_TLS_MIN_FREE_IN_WORKER (OSSM_TLS_MIN_FREE_BACKGROUND - 1024)
 #endif
+// Free internal RAM the pairing page must see, with MQTT paused and its own
+// task running, before it starts its handshake. The handshake takes 33 KB at
+// the least (35.1 to 37.0 KB at its peak with the request), so below 32 KB it
+// cannot succeed: it failed 2 of 2 from 29.4 and 30.0 KB and left 996 and
+// 1,692 bytes (tls_budget_logic.h). This only turns a certain failure into a
+// refusal; it does not promise that a page let in has room to spare.
+#ifndef OSSM_TLS_MIN_FREE_PAIRING_PAGE
+#define OSSM_TLS_MIN_FREE_PAIRING_PAGE (32 * 1024)
+#endif
 
 /**
  * Scoped budget for one HTTPS job. Every TLS call on the OSSM goes through
@@ -98,7 +107,10 @@ class TlsSession {
    public:
     // pauseMqtt=false: measure only, never touch MQTT. For low-priority
     // background polls that should skip a round rather than churn MQTT.
-    explicit TlsSession(const char* what, bool pauseMqtt = true) : what_(what) {
+    // minFreeForeground: for a foreground job, free RAM below which it is
+    // refused instead of attempted (0: the block alone decides).
+    explicit TlsSession(const char* what, bool pauseMqtt = true, size_t minFreeForeground = 0)
+        : what_(what) {
         if (pauseMqtt) {
             // The pause its creator took for it, or one of its own.
             if (!tlsPauses().adopt()) takeMqttPauseForTls(tlsPauses().own());
@@ -109,7 +121,7 @@ class TlsSession {
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         const auto verdict = tls_budget::check(freeBefore_, largestBefore_, pauseMqtt,
                                                OSSM_TLS_MIN_LARGEST_BLOCK,
-                                               OSSM_TLS_MIN_FREE_IN_WORKER);
+                                               OSSM_TLS_MIN_FREE_IN_WORKER, minFreeForeground);
         ok_ = verdict == tls_budget::Verdict::Ok;
         ESP_LOGW("TLS", "%s: internal free=%u largest=%u (need largest %u%s%s) -> %s", what_,
                  (unsigned)freeBefore_, (unsigned)largestBefore_,
@@ -119,7 +131,8 @@ class TlsSession {
                  ok_ ? "ok" : (pauseMqtt ? "REFUSED" : "skipped"));
         if (verdict == tls_budget::Verdict::HeapTooLow) {
             error_ = "low-memory: " + String(freeBefore_) + " B free, need " +
-                     String((unsigned)OSSM_TLS_MIN_FREE_IN_WORKER);
+                     String((unsigned)(pauseMqtt ? minFreeForeground
+                                                 : (size_t)OSSM_TLS_MIN_FREE_IN_WORKER));
         } else if (!ok_) {
             error_ = "low-memory: largest free block " + String(largestBefore_) +
                      " B, need " + String((unsigned)OSSM_TLS_MIN_LARGEST_BLOCK);

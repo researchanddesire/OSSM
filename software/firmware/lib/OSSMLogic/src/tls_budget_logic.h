@@ -26,10 +26,19 @@ enum class Verdict : uint8_t {
 // (lowest readings 56 to 560 bytes on the Test Rig, 2026-12-08). It failed
 // anyway, and a String that could not be allocated in the RAD BLE snapshot
 // refresh during that window crashed the processor.
+//
+// A foreground job can name a floor of its own (`minFreeForeground`): free RAM
+// below which its handshake is known to fail. The pairing page on a staging
+// build with an OSSM HAT started with 29.4 to 30.0 KB, passed on its block
+// alone, failed its handshake (`alloc(4437 bytes) failed`) and left 996 and
+// 1,692 bytes on the way (Test Rig Thailand, 2026-12-09). Refused before the
+// handshake, the page shows the same failure and the RAM stays where it was.
 inline Verdict check(size_t freeBytes, size_t largestBlock, bool foreground,
-                     size_t minLargestBlock, size_t minFreeBackground) {
+                     size_t minLargestBlock, size_t minFreeBackground,
+                     size_t minFreeForeground = 0) {
     if (largestBlock < minLargestBlock) return Verdict::BlockTooSmall;
     if (!foreground && freeBytes < minFreeBackground) return Verdict::HeapTooLow;
+    if (foreground && freeBytes < minFreeForeground) return Verdict::HeapTooLow;
     return Verdict::Ok;
 }
 
