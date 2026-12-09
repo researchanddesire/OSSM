@@ -1,5 +1,7 @@
 #include "OSSM.h"
 
+#include <mutex>
+
 #include "FirmwareProvenance.h"
 
 #include "command/commands.hpp"
@@ -37,6 +39,20 @@ SettingPercents OSSM::setting = {.speed = 0,
 OSSM::OSSM() {
     // Initialize global state from OSSM::setting
     settings = OSSM::setting;
+}
+
+bool pressMenuEntryForRemote(Menu option) {
+    if (stateMachine == nullptr) return false;
+    // One remote press at a time: the choice is held for exactly this press.
+    static std::mutex pressLock;
+    std::lock_guard<std::mutex> lock(pressLock);
+    menuState.currentOption = option;  // what the menu highlights
+    menuState.remotePick.set(static_cast<int>(option));
+    const bool taken = stateMachine->process_event(ButtonPress{});
+    menuState.remotePick.clear();
+    // The pages that follow (preflight) name the mode from currentOption.
+    if (taken) menuState.currentOption = option;
+    return taken;
 }
 
 bool OSSM::triggerMenuActionFromBle(Menu option) {
@@ -82,8 +98,7 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
         bleState.remoteMenuAction = false;
         return false;
     }
-    menuState.currentOption = option;
-    stateMachine->process_event(ButtonPress{});
+    pressMenuEntryForRemote(option);
     return true;
 }
 
@@ -102,8 +117,7 @@ static void requestModeFromBle(Menu option, const String &stateName) {
                  stateName.c_str());
         return;
     }
-    menuState.currentOption = option;
-    stateMachine->process_event(ButtonPress{});
+    pressMenuEntryForRemote(option);
 }
 
 void OSSM::ble_click(String commandString) {

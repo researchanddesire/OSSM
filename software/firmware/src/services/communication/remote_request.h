@@ -1,6 +1,7 @@
 #ifndef OSSM_COMMUNICATION_REMOTE_REQUEST_H
 #define OSSM_COMMUNICATION_REMOTE_REQUEST_H
 
+#include <atomic>
 #include <string>
 
 // What a request from a Bluetooth remote (a RADR, the RAD App, the
@@ -84,6 +85,29 @@ inline ModeRequest modeRequest(const std::string &state) {
 inline bool restartStopsHoming(const std::string &state) {
     return startsWith(state, "homing.");
 }
+
+// A remote's choice of a menu entry, held for the one button press that
+// carries it. The menu's own task writes the highlighted entry too (when it
+// starts, when the encoder turns, when an OSSM HAT appears), and it runs on
+// the other core: a remote that entered the menu and pressed at once had its
+// choice overwritten in between, so a restart asked for during homing
+// pressed "Simple Penetration" and the machine homed again (Test Rig
+// Thailand, 2026-12-09). The press reads the remote's choice from here.
+class RemotePick {
+   public:
+    void set(int option) { pick_.store(option); }
+    void clear() { pick_.store(none); }
+    // The entry a press selects: the remote's while it holds one.
+    int pressed(int highlighted) const {
+        const int pick = pick_.load();
+        return pick == none ? highlighted : pick;
+    }
+
+   private:
+    static constexpr int none = -1;
+    std::atomic<int> pick_{none};
+};
+
 
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return true;

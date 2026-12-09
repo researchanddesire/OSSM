@@ -195,8 +195,7 @@ bool returnToMenuSafely() {
 
 bool selectMenuTarget(Menu target) {
     if (!returnToMenuSafely()) return false;
-    menuState.currentOption = target;
-    return stateMachine->process_event(ButtonPress{});
+    return pressMenuEntryForRemote(target);
 }
 
 void requestRestartTask(void*) {
@@ -214,8 +213,7 @@ void requestNetworkOtaTask(void*) {
         // The state was checked when the request arrived, half a second ago.
         // A press means "open the update page" only in the menu.
         if (currentStateName() == "menu.idle") {
-            menuState.currentOption = Menu::UpdateOSSM;
-            stateMachine->process_event(ButtonPress{});
+            pressMenuEntryForRemote(Menu::UpdateOSSM);
         } else {
             Serial.println("[RAD BLE][OSSM] network OTA request dropped: not in the menu");
         }

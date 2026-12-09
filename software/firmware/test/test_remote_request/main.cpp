@@ -109,6 +109,19 @@ void test_restart_stops_a_homing_pass_first() {
     TEST_ASSERT_FALSE(remote_request::restartStopsHoming("strokeEngine.idle"));
 }
 
+// The menu's task may write the highlighted entry between a remote's choice
+// and its press. The press takes the remote's choice while one is held.
+void test_a_press_for_a_remote_selects_the_remotes_entry() {
+    remote_request::RemotePick pick;
+    const int simplePenetration = 0, restart = 7;
+    TEST_ASSERT_EQUAL(simplePenetration, pick.pressed(simplePenetration));
+    pick.set(restart);
+    // The menu wrote its own entry back in between.
+    TEST_ASSERT_EQUAL(restart, pick.pressed(simplePenetration));
+    pick.clear();
+    TEST_ASSERT_EQUAL(simplePenetration, pick.pressed(simplePenetration));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_menu_request_never_cancels_homing);
@@ -122,5 +135,6 @@ int main(int, char **) {
     RUN_TEST(test_menu_pages_refused_while_homing_or_on_the_error_page);
     RUN_TEST(test_restart_is_always_allowed);
     RUN_TEST(test_restart_stops_a_homing_pass_first);
+    RUN_TEST(test_a_press_for_a_remote_selects_the_remotes_entry);
     return UNITY_END();
 }
