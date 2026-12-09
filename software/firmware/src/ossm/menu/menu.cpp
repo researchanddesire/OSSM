@@ -62,8 +62,11 @@ void drawMenuTask(void *context) {
     bool warmUp = !chooser && forceLimit::available();
     int count = visibleMenuOptions(warmUp, options);
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
-    int row = menuRowOf(menuState.currentOption, options, count);
-    if (!chooser) menuState.currentOption = options[row];
+    // Written only when the highlighted entry is not shown (Warm Up Mode
+    // without an OSSM HAT): writing the value back raced a remote's choice.
+    const Menu highlighted = menuState.currentOption;
+    int row = menuRowOf(highlighted, options, count);
+    if (!chooser && options[row] != highlighted) menuState.currentOption = options[row];
     if (chooser) {
         const auto catalog = streaming::getPatternCatalog();
         count = 0;

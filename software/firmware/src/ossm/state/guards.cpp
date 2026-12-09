@@ -30,5 +30,6 @@ bool ossmIsPreflightSafe() {
 }
 
 Menu ossmGetMenuOption() {
-    return menuState.currentOption;
+    return static_cast<Menu>(
+        menuState.remotePick.pressed(static_cast<int>(menuState.currentOption)));
 }

@@ -7,9 +7,11 @@
 #include "ossm/streaming/drawn_pattern.h"
 #include "constants/Version.h"
 #include "serialIdentityProtocol.h"
+#include "services/factoryId.h"
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/wm.h"
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
@@ -41,7 +43,7 @@ void announce() {
     serialIdentityDeviceId(deviceId);
     const serialIdentity::Info info{RAD_ID_PRODUCT, RAD_ID_MODEL, VERSION, FIRMWARE_TRACK,
         FIRMWARE_BUILD_SHA, deviceId, RAD_ID_FLASH_BYTES, RAD_ID_PSRAM_BYTES,
-        ESP.getFlashChipSize(), ESP.getPsramSize()};
+        ESP.getFlashChipSize(), ESP.getPsramSize(), factoryIdText()};
     char frame[640];
     const size_t size = serialIdentity::format(frame, sizeof(frame), info);
     if (size) Serial.write(reinterpret_cast<const uint8_t*>(frame), size);
@@ -338,6 +340,9 @@ void console(void*) {
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
 #endif
+#if defined(RAD_HIL_VARIANT)
+            else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
+#endif
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef VERSIONDEV
             else if (const auto handler = developmentCommand.load()) handler(command);
@@ -375,6 +380,8 @@ void configureSerialIdentityUsb() {
 
 void startSerialIdentity() {
     if (identityTask) return;
+    // Read the eFuse record here, in setup(), before any report needs it.
+    loadFactoryId();
     if (xTaskCreate(console, "serialIdentity", consoleStackBytes, nullptr, 1, &identityTask) != pdPASS)
         Serial.println("RAD_ID_ERROR console_task");
 }

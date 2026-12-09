@@ -27,6 +27,7 @@
 #include "position_telemetry_logic.h"
 #include "services/encoder.h"
 #include "services/board.h"
+#include "services/communication/remote_request.h"
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
@@ -194,13 +195,13 @@ bool returnToMenuSafely() {
 
 bool selectMenuTarget(Menu target) {
     if (!returnToMenuSafely()) return false;
-    menuState.currentOption = target;
-    return stateMachine->process_event(ButtonPress{});
+    return pressMenuEntryForRemote(target);
 }
 
 void requestRestartTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(500));
-    selectMenuTarget(Menu::Restart);
+    // Also restarts from the error page, where no menu can be reached.
+    if (ossm != nullptr) ossm->triggerMenuActionFromBle(Menu::Restart);
     vTaskDelete(nullptr);
 }
 
@@ -209,8 +210,13 @@ void requestNetworkOtaTask(void*) {
     if (stateMachine != nullptr) {
         stateMachine->process_event(ReturnToMenu{});
         vTaskDelay(pdMS_TO_TICKS(20));
-        menuState.currentOption = Menu::UpdateOSSM;
-        stateMachine->process_event(ButtonPress{});
+        // The state was checked when the request arrived, half a second ago.
+        // A press means "open the update page" only in the menu.
+        if (currentStateName() == "menu.idle") {
+            pressMenuEntryForRemote(Menu::UpdateOSSM);
+        } else {
+            Serial.println("[RAD BLE][OSSM] network OTA request dropped: not in the menu");
+        }
     }
     vTaskDelete(nullptr);
 }
@@ -895,8 +901,17 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         const String state = currentStateName();
         bool handled = false;
         bool deferred = false;
+        const std::string stateName = state.c_str();
         if (path == "target.menu") {
-            handled = returnToMenuSafely();
+            // Homing ends in the menu by itself; a menu request must not
+            // cancel it and leave the machine unhomed.
+            if (remote_request::menuRequest(stateName) ==
+                remote_request::MenuRequest::AfterHoming) {
+                deferred = true;
+                handled = true;
+            } else {
+                handled = returnToMenuSafely();
+            }
         } else if (path == "target.simplePenetration" ||
                    path == "target.strokeEngine" ||
                    path == "target.streaming") {
@@ -910,7 +925,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                  std::string("go:") + targetState.c_str());
             if (state.startsWith(targetState)) {
                 handled = true;
-            } else if (state.startsWith("homing")) {
+            } else if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = target;
                 deferred = true;
                 handled = true;
@@ -925,25 +940,28 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!forceLimit::available())
                 return radble::Result::failure("unavailable", "Warm Up Mode needs an OSSM HAT");
             noteBleMotionCommand(radBleServer.currentRequestConnection(), "go:warmUp");
-            if (state.startsWith("homing")) {
+            if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = Menu::WarmUp;
                 deferred = true;
                 handled = true;
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing") {
-            handled = selectMenuTarget(Menu::Pairing);
-        } else if (path == "target.wifi") {
-            handled = selectMenuTarget(Menu::WiFiSetup);
-        } else if (path == "target.update") {
-            handled = selectMenuTarget(Menu::UpdateOSSM);
-        } else if (path == "target.help") {
-            handled = selectMenuTarget(Menu::Help);
+        } else if (path == "target.pairing" || path == "target.wifi" ||
+                   path == "target.update" || path == "target.help") {
+            // Opening a menu page leaves the current one, which would
+            // cancel a homing run.
+            if (!remote_request::menuActionAllowed(stateName, false))
+                return radble::Result::failure(
+                    "invalid_state", "Not available while homing or on the error page");
+            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
+                                       : path == "target.wifi"   ? Menu::WiFiSetup
+                                       : path == "target.update" ? Menu::UpdateOSSM
+                                                                 : Menu::Help);
         } else if (path == "target.restart") {
             // Restart is a recovery action and must remain available when
             // homing cannot complete because motor power is absent.
-            handled = xTaskCreate(requestRestartTask, "rad-restart", 2048,
+            handled = xTaskCreate(requestRestartTask, "rad-restart", 4096,
                                   nullptr, 1, nullptr) == pdPASS;
         } else if (path == "target.home") {
             handled = stateMachine->process_event(Home{});
@@ -1217,7 +1235,13 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     disarmMotorSafety();
     if (stepper != nullptr) ossmEmergencyStop();
     settings.speed = 0;
-    if (stateMachine != nullptr) stateMachine->process_event(ReturnToMenu{});
+    if (stateMachine != nullptr) {
+        // The motor was just stopped. A homing run cannot go on, and a menu
+        // request does not end one: stop it.
+        if (!stateMachine->process_event(ReturnToMenu{}) &&
+            remote_request::isHoming(currentStateName().c_str()))
+            stateMachine->process_event(EmergencyStop{});
+    }
     Serial.println("[RAD BLE][OSSM] direct OTA safety stop applied");
     return radble::Result::success();
 }

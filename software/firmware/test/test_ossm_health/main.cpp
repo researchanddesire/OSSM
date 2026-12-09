@@ -47,6 +47,7 @@ ossm_health::Boot sampleBoot() {
     boot.imageSha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     boot.resetReason = 1;
     boot.hatMode = "off";
+    boot.factoryId = "1234-5678-9ABC";
     return boot;
 }
 
@@ -56,7 +57,7 @@ void test_boot_record_has_exact_fields_and_types() {
     char frame[448];
     const auto doc = parseRecord(frame, ossm_health::formatBoot(frame, sizeof(frame), sampleBoot()));
     assertKeys(doc, {"event", "boot_id", "uptime_ms", "build_sha", "track", "variant",
-                     "device_id", "image_sha256", "reset_reason", "hat_mode"});
+                     "device_id", "image_sha256", "reset_reason", "hat_mode", "factory_id"});
     TEST_ASSERT_EQUAL_STRING("boot", doc["event"]);
     TEST_ASSERT_TRUE(doc["boot_id"].is<uint32_t>());
     TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, doc["boot_id"].as<uint32_t>());
@@ -69,6 +70,21 @@ void test_boot_record_has_exact_fields_and_types() {
     TEST_ASSERT_TRUE(doc["reset_reason"].is<int>());
     TEST_ASSERT_EQUAL(1, doc["reset_reason"].as<int>());
     TEST_ASSERT_EQUAL_STRING("off", doc["hat_mode"]);
+    TEST_ASSERT_EQUAL_STRING("1234-5678-9ABC", doc["factory_id"]);
+}
+
+// A board without a valid ID reports its state in the same field; the MAC in
+// device_id is unchanged.
+void test_boot_record_reports_a_missing_factory_id() {
+    const char *const states[] = {"none", "foreign", "unreadable"};
+    for (const char *state : states) {
+        auto boot = sampleBoot();
+        boot.factoryId = state;
+        char frame[448];
+        const auto doc = parseRecord(frame, ossm_health::formatBoot(frame, sizeof(frame), boot));
+        TEST_ASSERT_EQUAL_STRING(state, doc["factory_id"]);
+        TEST_ASSERT_EQUAL_STRING("A1B2C3D4E5F6", doc["device_id"]);
+    }
 }
 
 void test_boot_record_fits_its_buffer_with_long_values() {
@@ -77,6 +93,7 @@ void test_boot_record_fits_its_buffer_with_long_values() {
     boot.track = "development";
     boot.variant = "unknown";
     boot.resetReason = INT_MIN;
+    boot.factoryId = "unreadable";
     char frame[448];
     const size_t size = ossm_health::formatBoot(frame, sizeof(frame), boot);
     parseRecord(frame, size);
@@ -148,6 +165,7 @@ void test_variant_follows_the_flash_profile() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_boot_record_has_exact_fields_and_types);
+    RUN_TEST(test_boot_record_reports_a_missing_factory_id);
     RUN_TEST(test_boot_record_fits_its_buffer_with_long_values);
     RUN_TEST(test_wifi_record);
     RUN_TEST(test_mqtt_record_reports_the_configured_broker);

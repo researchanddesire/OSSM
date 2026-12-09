@@ -112,6 +112,8 @@ bool offeredDecisionValid = false;
 // exit is a state machine event so the display and the BLE state
 // characteristic always show what happened; motor control is never invoked.
 void runCheck() {
+    // First, before any return: it owns the MQTT pause ossmStartUpdate took.
+    TlsSession tls("update-check");
     networkStatus.clearError();
     networkStatus.clearUpdate();
     offeredDecisionValid = false;
@@ -123,7 +125,6 @@ void runCheck() {
         return;
     }
 
-    TlsSession tls("update-check");
     if (!tls.ok()) {
         failUpdate("low-memory", tls.error());
         return;
@@ -161,6 +162,8 @@ void runCheck() {
 // Download + install of the offered decision, after confirmation. Same TLS
 // rules as the check. Reboots on success.
 void runInstall() {
+    // First, before any return: it owns the MQTT pause ossmStartInstall took.
+    TlsSession tls("update-install");
     networkStatus.clearError();
     if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
@@ -171,7 +174,6 @@ void runInstall() {
         return;
     }
 
-    TlsSession tls("update-install");
     if (!tls.ok()) {
         failUpdate("low-memory", tls.error());
         return;
