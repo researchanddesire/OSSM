@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -39,5 +40,41 @@ inline bool workerFits(size_t freeBytes, size_t largestBlock, size_t stackBytes,
     if (largestBlock < stackBytes) return false;
     return freeBytes >= stackBytes && freeBytes - stackBytes >= minFreeBackground;
 }
+
+// Who holds MQTT paused for TLS work. A state-machine action pauses MQTT
+// before it creates its TLS task (the task's stack needs the heap MQTT
+// holds) and the task's session takes that pause over. Every job holds a
+// pause of its own, so one job ending cannot bring MQTT back under another
+// that is still in its handshake: with a single shared flag, a pairing task
+// that was still winding down released the pause an update check had just
+// started under.
+class PauseHandoff {
+   public:
+    // A pause taken for a task about to be created. True when no TLS job
+    // held MQTT paused before it.
+    bool offer() {
+        offered_.fetch_add(1);
+        return held_.fetch_add(1) == 0;
+    }
+    // A job starts, or a task could not be created: takes over one offered
+    // pause. False when there is none to take.
+    bool adopt() {
+        int offered = offered_.load();
+        while (offered > 0) {
+            if (offered_.compare_exchange_weak(offered, offered - 1)) return true;
+        }
+        return false;
+    }
+    // A job that found nothing to adopt takes a pause of its own. True when
+    // no TLS job held MQTT paused before it.
+    bool own() { return held_.fetch_add(1) == 0; }
+    // A job's pause ends.
+    void release() { held_.fetch_sub(1); }
+    bool any() const { return held_.load() > 0; }
+
+   private:
+    std::atomic<int> offered_{0};
+    std::atomic<int> held_{0};
+};
 
 }  // namespace tls_budget

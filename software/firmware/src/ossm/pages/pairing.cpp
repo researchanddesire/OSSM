@@ -281,7 +281,9 @@ void checkPairing() {
 }
 
 // Background poll: asks the dashboard once a minute whether this OSSM is
-// paired, until it is. Each round runs in its own short-lived task, so the
+// paired, until it is (after that the timer still ticks once a minute and
+// starts nothing, so the rounds resume if the pairing page learns that the
+// dashboard has unpaired this OSSM). Each round runs in its own short-lived task, so the
 // stack is held only while a round works, not across the minute in
 // between (holding it for a whole unpaired boot left too little internal RAM
 // for other TLS work alongside MQTT and BLE). A one-shot esp_timer starts
@@ -366,7 +368,8 @@ static void pairingStatusTask(void *pvParameters) {
     radHilTlsJob(false);
     ESP_LOGW("PAIRING", "Pairing status round: worker stack left=%u of %u",
              (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)pairingStatusStackBytes);
-    if (!paired) schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
+    // Always: once paired, the timer only checks that it still is.
+    schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
     roundRunning = false;
     settleFirstRound();
     vTaskDelete(nullptr);
@@ -395,8 +398,17 @@ static void startPairingStatusRound(void *) {
                                         firstRoundSettled.load()),
         tlsJob, streaming::drawnPatternBusy() || homing || brokerConnecting);
     if (decision == Decision::NotNeeded) {
-        ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
+        // Keep looking once a minute: the pairing page can learn that the
+        // dashboard has unpaired this OSSM, and the rounds then have to
+        // start again. Dropping the schedule here left them stopped until
+        // the next restart.
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
+        }
         settleFirstRound();
+        schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
         return;
     }
     if (decision == Decision::Defer) {

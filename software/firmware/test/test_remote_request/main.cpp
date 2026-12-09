@@ -98,6 +98,17 @@ void test_restart_is_always_allowed() {
     TEST_ASSERT_TRUE(menuActionAllowed("strokeEngine.idle", true));
 }
 
+// The state machine has no menu transition out of a homing pass, so a
+// restart there stops the pass first (go:restart and target.restart did
+// nothing for a day in between, while the remote was told "restarting").
+void test_restart_stops_a_homing_pass_first() {
+    TEST_ASSERT_TRUE(remote_request::restartStopsHoming("homing.forward"));
+    TEST_ASSERT_TRUE(remote_request::restartStopsHoming("homing.backward"));
+    TEST_ASSERT_FALSE(remote_request::restartStopsHoming("menu.idle"));
+    TEST_ASSERT_FALSE(remote_request::restartStopsHoming("error.idle"));
+    TEST_ASSERT_FALSE(remote_request::restartStopsHoming("strokeEngine.idle"));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_menu_request_never_cancels_homing);
@@ -110,5 +121,6 @@ int main(int, char **) {
     RUN_TEST(test_mode_request_ignored_while_restarting);
     RUN_TEST(test_menu_pages_refused_while_homing_or_on_the_error_page);
     RUN_TEST(test_restart_is_always_allowed);
+    RUN_TEST(test_restart_stops_a_homing_pass_first);
     return UNITY_END();
 }

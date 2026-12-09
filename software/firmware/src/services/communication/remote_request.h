@@ -77,6 +77,14 @@ inline ModeRequest modeRequest(const std::string &state) {
 /// cancel homing, and on the error page the presses that leave it restart
 /// the processor. Restart itself is a recovery action and stays available
 /// everywhere.
+/// True when a requested restart has to stop a homing run first: the state
+/// machine has no menu transition out of homing, so the presses that reach
+/// the Restart entry would go nowhere and the remote, already told the
+/// restart is coming, would wait for nothing.
+inline bool restartStopsHoming(const std::string &state) {
+    return startsWith(state, "homing.");
+}
+
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return true;
     return !isHoming(state) && !startsWith(state, "error");

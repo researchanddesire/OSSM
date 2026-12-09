@@ -49,30 +49,40 @@
 // A task that takes the pause this way must build its TlsSession before any
 // early return, or the pause is never released: MQTT then stays down and
 // every background round is deferred until another TLS job runs to its end.
-inline std::atomic<bool> &mqttPausedForTls() {
-    static std::atomic<bool> paused{false};
-    return paused;
+//
+// Every job holds its own counted pause (tls_budget::PauseHandoff), so MQTT
+// comes back only when the last of them has ended.
+inline tls_budget::PauseHandoff &tlsPauses() {
+    static tls_budget::PauseHandoff pauses;
+    return pauses;
 }
 
-inline void pauseMqttForTls() {
-    if (!mqttPausedForTls().exchange(true)) {
-        // Held even before the client exists, so MQTT cannot come up in the
-        // middle of the job.
-        const bool hadClient = mqttClient != nullptr;
-        mqttPause();
-        if (hadClient) vTaskDelay(pdMS_TO_TICKS(100));  // let the MQTT socket close
-    }
+// True while any TLS job holds MQTT paused.
+inline bool mqttPausedForTls() { return tlsPauses().any(); }
+
+inline void takeMqttPauseForTls(bool first) {
+    // Held even before the client exists, so MQTT cannot come up in the
+    // middle of the job.
+    const bool hadClient = mqttClient != nullptr;
+    mqttPause();
+    if (first && hadClient) vTaskDelay(pdMS_TO_TICKS(100));  // let the MQTT socket close
 }
 
+inline void releaseMqttPauseForTls() {
+    tlsPauses().release();
+    mqttResume();  // starts MQTT again unless another job or a homing run holds it
+    ESP_LOGW("TLS", "mqtt pause released (internal free=%u largest=%u)",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
+                                                        MALLOC_CAP_8BIT));
+}
+
+// Before creating a TLS task: its TlsSession takes this pause over.
+inline void pauseMqttForTls() { takeMqttPauseForTls(tlsPauses().offer()); }
+
+// Only when that task could not be created: gives the offered pause back.
 inline void resumeMqttAfterTls() {
-    if (mqttPausedForTls().exchange(false)) {
-        mqttResume();  // starts MQTT again unless a homing run still holds it
-        ESP_LOGW("TLS", "mqtt pause released (internal free=%u largest=%u)",
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL |
-                                                   MALLOC_CAP_8BIT),
-                 (unsigned)heap_caps_get_largest_free_block(
-                     MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    }
+    if (tlsPauses().adopt()) releaseMqttPauseForTls();
 }
 
 class TlsSession {
@@ -81,7 +91,8 @@ class TlsSession {
     // background polls that should skip a round rather than churn MQTT.
     explicit TlsSession(const char* what, bool pauseMqtt = true) : what_(what) {
         if (pauseMqtt) {
-            pauseMqttForTls();  // no-op when the caller already paused it
+            // The pause its creator took for it, or one of its own.
+            if (!tlsPauses().adopt()) takeMqttPauseForTls(tlsPauses().own());
             mqttStopped_ = true;
         }
         freeBefore_ = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -120,7 +131,7 @@ class TlsSession {
                                                                MALLOC_CAP_8BIT),
                      (unsigned)freeBefore_);
         }
-        if (mqttStopped_) resumeMqttAfterTls();
+        if (mqttStopped_) releaseMqttPauseForTls();
     }
 
     TlsSession(const TlsSession&) = delete;

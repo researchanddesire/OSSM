@@ -52,6 +52,11 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
         return false;
     }
     bleState.remoteMenuAction = true;
+    // Restart is the one request that may end a homing run. A menu request
+    // cannot, so stop the run the way a long press does.
+    if (isRestart && remote_request::restartStopsHoming(stateName.c_str())) {
+        stateMachine->process_event(EmergencyStop{});
+    }
     // A second go:update while an update is offered is the install confirmation.
     if (option == Menu::UpdateOSSM && stateMachine->is("update.available"_s)) {
         stateMachine->process_event(ButtonPress{});

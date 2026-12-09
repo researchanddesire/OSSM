@@ -64,6 +64,50 @@ void test_worker_needs_its_stack_in_one_block_and_the_budget_after_it() {
     TEST_ASSERT_FALSE(tls_budget::workerFits(1000, 900, kStack, 0));
 }
 
+void test_a_tls_task_takes_over_the_pause_its_creator_took() {
+    tls_budget::PauseHandoff pauses;
+    TEST_ASSERT_FALSE(pauses.any());
+    TEST_ASSERT_TRUE(pauses.offer());   // the action, before the task exists
+    TEST_ASSERT_TRUE(pauses.any());
+    TEST_ASSERT_TRUE(pauses.adopt());   // the task's session
+    TEST_ASSERT_FALSE(pauses.adopt());  // nothing left to take over
+    TEST_ASSERT_TRUE(pauses.any());
+    pauses.release();
+    TEST_ASSERT_FALSE(pauses.any());
+}
+
+void test_a_session_without_an_offer_takes_its_own_pause() {
+    tls_budget::PauseHandoff pauses;
+    TEST_ASSERT_FALSE(pauses.adopt());
+    TEST_ASSERT_TRUE(pauses.own());
+    TEST_ASSERT_TRUE(pauses.any());
+    pauses.release();
+    TEST_ASSERT_FALSE(pauses.any());
+}
+
+// The pairing page's task was still winding down when an update check
+// started: with one shared flag the first to end released MQTT under the
+// other's handshake.
+void test_one_job_ending_does_not_release_the_other() {
+    tls_budget::PauseHandoff pauses;
+    TEST_ASSERT_TRUE(pauses.offer());   // pairing page
+    TEST_ASSERT_TRUE(pauses.adopt());
+    TEST_ASSERT_FALSE(pauses.offer());  // update check: not the first pause
+    TEST_ASSERT_TRUE(pauses.adopt());
+    pauses.release();                   // the pairing task ends
+    TEST_ASSERT_TRUE(pauses.any());
+    pauses.release();                   // the update check ends
+    TEST_ASSERT_FALSE(pauses.any());
+}
+
+void test_a_task_that_was_never_created_gives_its_pause_back() {
+    tls_budget::PauseHandoff pauses;
+    pauses.offer();
+    TEST_ASSERT_TRUE(pauses.adopt());  // resumeMqttAfterTls
+    pauses.release();
+    TEST_ASSERT_FALSE(pauses.any());
+}
+
 void test_advertising_is_left_alone_while_it_runs_or_a_central_is_connected() {
     advertising_watch::Watch watch(1500, 3000);
     for (uint32_t now = 0; now < 20000; now += 200) {
@@ -118,6 +162,10 @@ int main(int, char **) {
     RUN_TEST(test_background_job_runs_with_its_budget);
     RUN_TEST(test_block_is_checked_before_the_total);
     RUN_TEST(test_worker_needs_its_stack_in_one_block_and_the_budget_after_it);
+    RUN_TEST(test_a_tls_task_takes_over_the_pause_its_creator_took);
+    RUN_TEST(test_a_session_without_an_offer_takes_its_own_pause);
+    RUN_TEST(test_one_job_ending_does_not_release_the_other);
+    RUN_TEST(test_a_task_that_was_never_created_gives_its_pause_back);
     RUN_TEST(test_advertising_is_left_alone_while_it_runs_or_a_central_is_connected);
     RUN_TEST(test_advertising_starts_again_after_the_grace_time);
     RUN_TEST(test_a_start_that_did_not_help_is_repeated);
