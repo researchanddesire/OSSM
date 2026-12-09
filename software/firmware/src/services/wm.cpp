@@ -31,8 +31,13 @@ void wifiRetryTask(void*) {
     wifi_config_t stored = {};
     // Only a plain station with stored credentials: the setup portal runs an
     // access point of its own and is left alone.
+    // Not one that is associated and waiting for its address either: the
+    // address client asks again by itself, and a new association would only
+    // start that wait over.
+    wifi_ap_record_t accessPoint = {};
     if (WiFi.getMode() == WIFI_MODE_STA && WiFi.status() != WL_CONNECTED && !attemptRunning.load() &&
-        esp_wifi_get_config(WIFI_IF_STA, &stored) == ESP_OK && stored.sta.ssid[0] != 0) {
+        esp_wifi_get_config(WIFI_IF_STA, &stored) == ESP_OK && stored.sta.ssid[0] != 0 &&
+        esp_wifi_sta_get_ap_info(&accessPoint) != ESP_OK) {
         lastStationEventMs = millis();
         WiFi.disconnect();
         WiFi.begin();
@@ -157,6 +162,15 @@ bool connectWiFi() {
         return false;
     }
 }
+
+#if defined(RAD_HIL_VARIANT)
+void wifiLeaveForTest() {
+    // Reason 8 (ASSOC_LEAVE): the core takes it for a wish and does not
+    // connect again. The credentials stay stored.
+    const esp_err_t result = esp_wifi_disconnect();
+    Serial.printf("RAD_WIFI leave result=%d\n", static_cast<int>(result));
+}
+#endif
 
 String getWiFiStatus() {
     JsonDocument doc;

@@ -10,6 +10,7 @@
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/wm.h"
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
@@ -337,6 +338,9 @@ void console(void*) {
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
+#endif
+#if defined(RAD_HIL_VARIANT)
+            else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
 #endif
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef VERSIONDEV
