@@ -3,7 +3,8 @@
 Every firmware track prints its target and version at boot and answers `info`
 or `identity` followed by a newline on the normal USB/UART port at 115200 baud.
 For example, `LKBX-N16R2 1.21.59`. The following `RAD_ID` JSON record has schema 1,
-product, model, semantic version, track, build SHA and factory MAC (`device_id`).
+product, model, semantic version, track, build SHA, factory MAC (`device_id`)
+and, last, the factory device ID (`factory_id`, below).
 It separates target_flash_bytes/target_psram_bytes from measured flash_bytes/
 psram_bytes. A 4 MB Trainer image on a 16 MB board therefore reports DTT-N4 while
 retaining the true physical capacity in its record. PSRAM bytes are the amount
@@ -32,6 +33,24 @@ changing VID/PID or the serial number. Espressif's hardware USB Serial/JTAG name
 is fixed; CP210x UART bridge strings belong to the separate bridge and require
 host-side vendor configuration, not ESP firmware. Do not switch USB transports
 or rewrite identities merely to change a display name.
+
+## Factory device ID
+
+`RAD_ID` and the `OSSM_HEALTH` boot record end with `factory_id`, the device ID
+that R&D Ops burns into the chip's user eFuse (rad-app
+`apps/lab/EFUSE_DEVICE_ID.md`). The firmware reads the 8-byte record from
+`BLOCK3` words 6–7 once at boot, checks its `0xD1` tag and CRC-8, and prints:
+
+| `factory_id` | Meaning |
+| --- | --- |
+| `1234-5678-9ABC` | A valid ID, in the form operators see |
+| `none` | The region is all zero: no ID has been burned |
+| `foreign` | The region holds other data (wrong tag or CRC, or ID zero) |
+| `unreadable` | The region cannot be read as data (an ESP32 with 3/4 coding, or a read error) |
+
+Only a valid ID contains dashes. `device_id` stays the factory MAC, and the
+factory ID takes no part in sign-in, MQTT, the cloud or Bluetooth, so a board
+without one behaves as before. Readers should ignore fields they do not know.
 
 ## OSSM HAT presence
 
@@ -83,7 +102,8 @@ passwords or MQTT credentials.
 
 - `boot`, once per boot: `boot_id` (random per boot), `uptime_ms`, `build_sha`,
   `track`, `variant` (`4mb` for V1, `16mb` for V2), `device_id` (as in
-  `RAD_ID`), `image_sha256` (the running image), `reset_reason` and `hat_mode`.
+  `RAD_ID`), `image_sha256` (the running image), `reset_reason`, `hat_mode` and
+  `factory_id` (see "Factory device ID").
 - `wifi_connected`, on every Wi-Fi connection, with the `ip` address.
 - `mqtt_connected`, on every MQTT connection, with the configured `broker`.
 - `heartbeat`, every 5 seconds: `main_menu` (at the idle main menu, with its

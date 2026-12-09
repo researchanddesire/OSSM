@@ -291,6 +291,8 @@ HEALTH_FIELDS = {
          'variant': 'r2|r8|v1|v2|4mb|16mb', 'build_sha': '[0-9a-f]{40}',
          'image_sha256': '[0-9a-f]{64}', 'device_id': '[0-9A-F]{12}', 'track': TRACKS,
          'hat_mode': 'auto|off',
+         # The factory device ID from eFuse, or the state of a board without one.
+         'factory_id': '[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}|none|foreign|unreadable',
          # A broker URL without credentials, as the firmware configures it.
          'broker': r'mqtts?://[a-z0-9.-]+(?::[0-9]{1,5})?'},
         {'boot_id', 'uptime_ms', 'reset_reason', 'menu_age_ms', 'ram_free', 'ram_largest'},

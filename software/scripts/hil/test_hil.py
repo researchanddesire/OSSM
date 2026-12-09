@@ -532,7 +532,8 @@ class HostTests(unittest.TestCase):
 
     def test_production_and_main_track_health_lines_are_kept(self):
         boot = {'event': 'boot', 'boot_id': 7, 'uptime_ms': 812, 'build_sha': 'a'*40, 'track': 'main',
-                'variant': '4mb', 'device_id': MAC, 'image_sha256': 'b'*64, 'reset_reason': 1, 'hat_mode': 'off'}
+                'variant': '4mb', 'device_id': MAC, 'image_sha256': 'b'*64, 'reset_reason': 1, 'hat_mode': 'off',
+                'factory_id': '1234-5678-9ABC'}
         heartbeat = {'event': 'heartbeat', 'boot_id': 7, 'uptime_ms': 5000, 'main_menu': True,
                      'menu_age_ms': 12, 'hat': False, 'homed': True}
         for prefix in ('LKBX_HEALTH ', 'OSSM_HEALTH ', 'DTT_HEALTH ', 'RADR_HEALTH '):
@@ -544,8 +545,14 @@ class HostTests(unittest.TestCase):
         broker = {'event': 'mqtt_connected', 'boot_id': 7, 'uptime_ms': 9,
                   'broker': 'mqtts://te9acc16.ala.us-east-1.emqxsl.com'}
         self.assertIn('emqxsl.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
+        for factory_id in ('none', 'foreign', 'unreadable', 'FFFF-FFFF-FFFF'):
+            line = 'DTT_HEALTH '+json.dumps({**boot, 'factory_id': factory_id})
+            self.assertEqual(json.loads(safe_line(line).split('DTT_HEALTH ', 1)[1])['factory_id'], factory_id)
+        for damaged in ('1234-5678-9abc', '123456789ABC', 'none ', ''):
+            self.assertIn('redacted', safe_line('DTT_HEALTH '+json.dumps({**boot, 'factory_id': damaged})))
         for unsafe in ({**broker, 'broker': 'mqtts://user:secret-value@host'}, {**boot, 'password': 'secret-value'},
-                       {**boot, 'track': 'secret-value'}, {**heartbeat, 'hat': 'secret-value'}):
+                       {**boot, 'track': 'secret-value'}, {**heartbeat, 'hat': 'secret-value'},
+                       {**boot, 'factory_id': 'secret-value'}):
             self.assertNotIn('secret-value', safe_line('OSSM_HEALTH '+json.dumps(unsafe)))
         self.assertNotIn('secret-value', safe_line('OSSM_HEALTH {"event":"boot","note":"secret-value"'))
         staging = {'event': 'boot', 'boot_id': 1, 'uptime_ms': 2, 'track': 'main', 'product': 'ossm'}
