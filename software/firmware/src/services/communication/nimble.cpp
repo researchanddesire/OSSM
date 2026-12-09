@@ -1,4 +1,3 @@
-#include <atomic>
 #include "nimble.h"
 
 #include <ArduinoJson.h>
@@ -6,6 +5,7 @@
 #include <services/board.h>
 #include <services/tasks.h>
 
+#include <atomic>
 #include <mutex>
 #include <queue>
 
@@ -170,6 +170,11 @@ void restartAdvertisingWithCurrentName() {
     advertising->start();
 }
 
+// True once the RAD BLE task runs. From then on that task is the only writer
+// of the state value: it stores the full state for readers four times a
+// second (readSnapshotHandler in rad_ble.cpp).
+static std::atomic<bool> radBleStoresState{false};
+
 class StateCallbacks : public NimBLECharacteristicCallbacks {
     // A long read arrives as several ATT requests, each of which calls
     // onRead. Rebuilding the value on every one of them hands the reader
@@ -177,8 +182,15 @@ class StateCallbacks : public NimBLECharacteristicCallbacks {
     // Keep the value stable for the duration of one long read.
     uint32_t lastBuildMs = 0;
 
+    // Runs on the Bluetooth host task. It must not touch the value while the
+    // RAD BLE task stores it: NimBLEAttValue takes its lock only around the
+    // copy, not around the length and capacity it works out first, so two
+    // writers overrun the buffer or free it twice.
+    // Rebuilding the value here as well did that during a burst of reads: a
+    // heap block header was overwritten with state text and the processor
+    // restarted (Test Rig Canada, 2026-12-09).
     void onRead(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
-        if (!ossm) return;
+        if (!ossm || radBleStoresState.load()) return;
         const uint32_t now = millis();
         if (lastBuildMs != 0 && now - lastBuildMs < 300) return;
         lastBuildMs = now;
@@ -503,7 +515,10 @@ void initNimble() {
     uint8_t systemId[] = {0x88, 0x1A, 0x14, 0xFF, 0xFE, 0x34, 0x29, 0x63};
     pSystemId->setValue(systemId, 8);
 
-    if (!initRadBle(pServer)) {
+    if (initRadBle(pServer)) {
+        radBleStoresState = true;
+    } else {
+        // Without its task nothing refreshes the state value; onRead does.
         ESP_LOGE(NIMBLE_TAG, "Universal RAD BLE service failed to initialize");
     }
 
