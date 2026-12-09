@@ -119,11 +119,14 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 // Internal RAM the broker's handshake must find before it is attempted.
 // Measured from the check (client created, its task not yet) to the session
 // being up, the start took 27.7 to 30.4 KB with no remote on both test rigs
-// and 30.7 to 31.6 KB with a RADR linked (2026-12-09, staging builds): begun
-// with 32 to 35 KB at that point it left 1.6 to 3.5 KB, and 384 bytes with
-// the RADR driving Stroke Engine. So there are two budgets. With a central
-// linked: 36 KB, which leaves 5 KB at the worst measured cost and makes a
-// staging build with an OSSM HAT wait (31.0 to 32.2 KB with a RADR linked).
+// and 28.2 to 31.6 KB with a RADR linked, once 33.7 KB (2026-12-09, staging
+// builds): begun with 32 to 35 KB at that point it left 1.6 to 3.5 KB, and
+// 384 bytes with the RADR driving Stroke Engine. So there are two budgets.
+// With a central linked: 38 KB, which leaves 5 KB at the worst measured cost.
+// A staging build with an OSSM HAT and a RADR linked has 37 KB at the check
+// while Stroke Engine is open and 43 KB in the menu, so its MQTT waits for
+// the menu. With a 36 KB budget it went ahead in Stroke Engine and was left
+// with 3.3 to 8.7 KB (Test Rig Thailand, 7 boots).
 // With none: 32.5 KB. That machine has 38.8 KB at the check after boot, and
 // 33.9 KB once a remote has played Stroke Engine and gone (the first play
 // leaves its motion task and patterns behind); a start from 38.5 KB there
@@ -144,7 +147,7 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
 #define OSSM_MQTT_MIN_FREE_START (32 * 1024 + 512)
 #endif
 #ifndef OSSM_MQTT_MIN_FREE_START_LINKED
-#define OSSM_MQTT_MIN_FREE_START_LINKED (36 * 1024)
+#define OSSM_MQTT_MIN_FREE_START_LINKED (38 * 1024)
 #endif
 // From a lost session, or a failed attempt, to the look that restarts the
 // client: the spacing the client's own reconnect timer had.
@@ -238,7 +241,17 @@ static void tryStartLocked() {
         armService(OSSM_MQTT_SETTLE_MS);
         return;
     }
+    // What the start had: with the "lowest ever" of the connected line, this
+    // is what the handshake cost whenever it set a new low.
+    const size_t freeAtStart = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t largestAtStart =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t lowestAtStart =
+        heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (esp_mqtt_client_start(mqttClient) == ESP_OK) {
+        ESP_LOGW("MQTT", "MQTT started: internal free=%u largest=%u lowest ever=%u, central %s",
+                 (unsigned)freeAtStart, (unsigned)largestAtStart, (unsigned)lowestAtStart,
+                 centralLinked.load() ? "linked" : "none");
         clientRunning = true;
         startDue = false;
         attemptBeganMs = 0;
@@ -395,9 +408,13 @@ static void mqttInitTask(void*) {
 static void mqttRestartTask(void*) {
     {
         std::lock_guard<std::mutex> lock(clientLock);
-        // Looked at again under the lock: a pause or a session may have come
-        // in between.
-        if (mqttClient != nullptr && clientRunning && pauseCount == 0 && !sessionUp.load()) {
+        // Looked at again under the lock: a pause, a session or a fresh
+        // attempt may have come in between (this task runs at priority 1 and
+        // can be held off). Stopping an attempt that is under way would wait
+        // for it, holding the lock every pause needs.
+        if (mqttClient != nullptr && clientRunning && pauseCount == 0 && !sessionUp.load() &&
+            tls_budget::brokerIdle(reconnectDue.load(), attemptHeld.load(), attemptBeganMs.load(),
+                                   millis(), OSSM_MQTT_LONGEST_ATTEMPT_MS)) {
             stopLocked();
             if (!clientRunning) {
                 startDue = true;
@@ -408,10 +425,13 @@ static void mqttRestartTask(void*) {
                          (unsigned)uxTaskGetStackHighWaterMark(nullptr));
             }
         }
+        // Cleared before the service is armed: a look that comes once it is
+        // armed must not find this task still marked as running, or it
+        // returns without arming anything and nothing looks again.
+        restartRunning = false;
         // The idle task frees the client's stack before the start is checked.
         armService(clientRunning ? OSSM_MQTT_RECONNECT_MS : OSSM_MQTT_AFTER_INIT_MS);
     }
-    restartRunning = false;
     vTaskDelete(nullptr);
 }
 

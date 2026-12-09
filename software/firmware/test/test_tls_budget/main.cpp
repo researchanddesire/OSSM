@@ -75,10 +75,11 @@ void test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip() {
                      tls_budget::check(inWorker - 1, 24576, false, kBlock, inWorker));
 }
 
-// From the check (client created) the start took 27.7 to 31.6 KB; a
-// reconnect finds the client's 6 KB task already there.
+// From the check (client created) the start took 27.7 to 31.6 KB, once
+// 33.7 KB with a RADR linked; a reconnect finds the client's 6 KB task
+// already there.
 static const size_t kBrokerAlone = 32 * 1024 + 512;
-static const size_t kBrokerLinked = 36 * 1024;
+static const size_t kBrokerLinked = 38 * 1024;
 
 void test_the_pairing_page_is_refused_where_its_handshake_cannot_fit() {
     const size_t kPage = 37 * 1024;
@@ -130,6 +131,18 @@ void test_the_broker_connects_only_when_its_handshake_fits() {
     TEST_ASSERT_FALSE(tls_budget::brokerFits(32212, 24576, linked, kBlock));
     TEST_ASSERT_FALSE(tls_budget::brokerFits(30964, 22528, linked, kBlock));
     TEST_ASSERT_FALSE(tls_budget::brokerFits(28264, 13824, linked, kBlock));
+    // With the observer's stack 5 KB smaller the same machine has 37 KB with
+    // a RADR linked and Stroke Engine open. A 36 KB budget let the start go
+    // ahead there and it was left with 3,304 to 8,732 bytes (7 boots, Test
+    // Rig Thailand, 2026-12-09): it waits now.
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(37052, 24576, linked, kBlock));
+    TEST_ASSERT_FALSE(tls_budget::brokerFits(37100, 24576, linked, kBlock));
+    // Back in the menu with the RADR still linked it has 42.5 to 43.1 KB, and
+    // those starts kept 13.7 to 14.9 KB.
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(42532, 24576, linked, kBlock));
+    TEST_ASSERT_TRUE(tls_budget::brokerFits(43116, 24576, linked, kBlock));
+    // The worst start measured with a RADR linked leaves 5 KB at the budget.
+    TEST_ASSERT_TRUE(kBrokerLinked - 33700 >= 5 * 1024);
     // Enough in total, in pieces.
     TEST_ASSERT_FALSE(tls_budget::brokerFits(60000, kBlock - 1, alone, kBlock));
 }
