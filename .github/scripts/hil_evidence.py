@@ -6,12 +6,17 @@ hardware evidence artifact. This turns every recording into an inline GIF
 preview and a web MP4, stores both in the private Supabase Storage bucket
 `hil-evidence`, and posts one comment per run attempt, on pass and fail.
 Missing video or storage never hides the result: the comment says what is absent.
+
+The job holds no Supabase credential. It proves which pull request workflow
+attempt it is with a GitHub OIDC token, and the dashboard signs uploads and
+links for that attempt's own folder only.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,8 +25,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BUCKET = 'hil-evidence'
-SIGNED_SECONDS = 365 * 24 * 3600
+# The dashboard that signs evidence uploads, in the order tried. Staging serves
+# until production has the evidence endpoint; EVIDENCE_ENVIRONMENT pins one.
+DASHBOARDS = {
+    'production': 'https://dashboard.researchanddesire.com',
+    'staging': 'https://staging.researchanddesire.com',
+}
+EVIDENCE_PATH = '/api/internal/firmware/v1/pr-evidence'
+AUDIENCE = 'rad-firmware-hil-evidence'
 PREVIEW_SECONDS = 30
 MAX_GIF_BYTES = 9_000_000
 PRODUCTS = {'lockbox': 'Lockbox', 'dtt': 'DTT', 'ossm': 'OSSM', 'radr': 'RADR'}
@@ -38,38 +49,70 @@ def request(url, *, method='GET', headers=None, body=None, timeout=120):
     return json.loads(payload) if payload else {}
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError('unexpected redirect from the dashboard or token issuer')
+
+
 class Storage:
-    """Private bucket access through the project's service key."""
+    """Private evidence storage, signed by the dashboard for this workflow attempt only."""
 
-    def __init__(self, project, access_token):
-        keys = request(f'https://api.supabase.com/v1/projects/{project}/api-keys?reveal=true',
-                       headers={'Authorization': f'Bearer {access_token}'})
-        key = next((k['api_key'] for k in keys if k.get('name') == 'service_role'), None) or next(
-            (k['api_key'] for k in keys if k.get('type') == 'secret' and k.get('api_key')), None)
-        if not key:
-            raise RuntimeError('no service key is available for the evidence project')
-        print(f'::add-mask::{key}')
-        self.headers = {'apikey': key, 'Authorization': f'Bearer {key}'}
-        self.base = f'https://{project}.supabase.co/storage/v1'
+    def __init__(self, environment=None, opener=None):
+        if not os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL'):
+            raise RuntimeError('this job cannot request a GitHub OIDC token (needs id-token: write)')
+        self.opener = opener or urllib.request.build_opener(NoRedirect())
+        names = [environment] if environment else list(DASHBOARDS)
+        self.origin = next((DASHBOARDS[name] for name in names if self._serves(DASHBOARDS[name])), None)
+        if not self.origin:
+            raise RuntimeError('no dashboard signs evidence uploads yet (' + ', '.join(names) + ')')
 
-    def ensure_bucket(self):
+    def _serves(self, origin):
+        """True when the endpoint is deployed: it refuses a request without an identity."""
+        request = urllib.request.Request(origin + EVIDENCE_PATH, data=b'{}', method='POST',
+                                         headers={'Content-Type': 'application/json'})
         try:
-            request(f'{self.base}/bucket/{BUCKET}', headers=self.headers)
+            with self.opener.open(request, timeout=30):
+                return False
         except urllib.error.HTTPError as error:
-            if error.code not in (400, 404):
-                raise
-            request(f'{self.base}/bucket', method='POST', headers=self.headers,
-                    body={'id': BUCKET, 'name': BUCKET, 'public': False, 'file_size_limit': 52428800,
-                          'allowed_mime_types': ['video/mp4', 'image/gif', 'image/jpeg']})
+            try:
+                return error.code == 401 and 'error' in json.loads(error.read())
+            except ValueError:
+                return False
+        except (OSError, ValueError):
+            return False
 
-    def publish(self, path, file, content_type):
-        quoted = urllib.parse.quote(path)
-        request(f'{self.base}/object/{BUCKET}/{quoted}', method='POST', body=file.read_bytes(),
-                headers={**self.headers, 'Content-Type': content_type, 'x-upsert': 'true',
-                         'Cache-Control': 'max-age=31536000'}, timeout=300)
-        signed = request(f'{self.base}/object/sign/{BUCKET}/{quoted}', method='POST',
-                         headers=self.headers, body={'expiresIn': SIGNED_SECONDS})
-        return self.base + signed['signedURL']
+    def _identity(self):
+        issuer = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+        issuer += ('&' if '?' in issuer else '?') + 'audience=' + AUDIENCE
+        request = urllib.request.Request(issuer, headers={
+            'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+        with self.opener.open(request, timeout=15) as response:
+            return json.load(response)['value']
+
+    def _sign(self, action, name):
+        request = urllib.request.Request(
+            self.origin + EVIDENCE_PATH, data=json.dumps({'action': action, 'files': [name]}).encode(),
+            method='POST', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self._identity()})
+        with self.opener.open(request, timeout=60) as response:
+            return json.load(response)['files'][0]
+
+    def publish(self, name, file, content_type):
+        upload = self._sign('upload', name)
+        request = urllib.request.Request(upload['uploadUrl'], data=file.read_bytes(), method='PUT',
+                                         headers={'Content-Type': content_type, 'Cache-Control': 'max-age=31536000'})
+        with self.opener.open(request, timeout=300):
+            pass
+        return self._sign('sign', name)['url']
+
+
+def recording(directory, name, suffixes):
+    """A file the rig recorded: a plain file name with an expected extension, inside `directory`."""
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name):
+        return None
+    if Path(name).name != name or Path(name).suffix.lower() not in suffixes:
+        return None
+    path = directory / name
+    return path if path.is_file() else None
 
 
 def ffmpeg(*args):
@@ -169,38 +212,35 @@ def main():
     storage = None
     if manifest.get('views') or manifest.get('context'):
         try:
-            if not os.environ.get('SUPABASE_ACCESS_TOKEN'):
-                raise RuntimeError('SUPABASE_ACCESS_TOKEN is not available to this repository')
-            storage = Storage(os.environ['SUPABASE_PROJECT_ID'], os.environ['SUPABASE_ACCESS_TOKEN'])
-            storage.ensure_bucket()
+            storage = Storage(os.environ.get('EVIDENCE_ENVIRONMENT') or None)
         except Exception as error:  # noqa: BLE001 - the result comment must still post
             notes.append(f'Video storage unavailable: {error}')
             storage = None
-    prefix = f"{repository.split('/')[1].lower()}/pr-{args.pr}/{run_id}-{attempt}"
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
+        recordings = args.evidence / 'results' / 'video'
         for view in manifest.get('views') or []:
-            source = args.evidence / 'results' / 'video' / view.get('file', '')
-            if not storage or not source.is_file():
+            source = recording(recordings, view.get('file'), ('.mp4',))
+            if not storage or not source:
                 continue
-            name = Path(view['file']).stem
+            name = source.stem
             try:
                 gif, mp4 = temp / f'{name}.gif', temp / f'{name}.mp4'
                 speed = preview(source, gif)
                 web_video(source, mp4)
                 media[view.get('variant')] = dict(
-                    gif=storage.publish(f'{prefix}/{name}.gif', gif, 'image/gif'),
-                    mp4=storage.publish(f'{prefix}/{name}.mp4', mp4, 'video/mp4'),
+                    gif=storage.publish(f'{name}.gif', gif, 'image/gif'),
+                    mp4=storage.publish(f'{name}.mp4', mp4, 'video/mp4'),
                     speed=speed, length=duration(source), label=view.get('label') or name)
             except Exception as error:  # noqa: BLE001
                 notes.append(f"Could not publish the {view.get('label', name)} video: {error}")
         context = []
         for item in manifest.get('context') or []:
-            source = args.evidence / 'results' / 'video' / item.get('file', '')
-            if storage and source.is_file():
+            source = recording(recordings, item.get('file'), ('.jpg', '.jpeg'))
+            if storage and source:
                 try:
                     context.append((item.get('label', source.stem),
-                                    storage.publish(f"{prefix}/{source.name}", source, 'image/jpeg')))
+                                    storage.publish(source.name, source, 'image/jpeg')))
                 except Exception as error:  # noqa: BLE001
                     notes.append(f"Could not publish {source.name}: {error}")
 
@@ -209,14 +249,16 @@ def main():
              '',
              f'Merge commit `{sha[:12]}` on the Test Rig · [workflow run]({run_url})', '']
     if devices:
+        labels = {v.get('variant'): v.get('label') for v in manifest.get('views') or [] if isinstance(v, dict)}
         lines += ['| Device | Result | Detail | Video |', '|---|---|---|---|']
         for device in devices:
             variant = device.get('variant', '?')
             item = media.get(variant)
-            label = item['label'] if item else variant
+            label = item['label'] if item else labels.get(variant) or variant
             video = f"[MP4, {seconds(item['length'])}]({item['mp4']})" if item else '—'
             status = device.get('status', 'failed')
-            lines.append(f"| {label} `{device.get('device_id', '')}` | {ICONS.get(status, '⚠️')} {status} "
+            # The fixture's device ID stays in the run's artifact, out of the public comment.
+            lines.append(f"| {label} | {ICONS.get(status, '⚠️')} {status} "
                          f"| {device_detail(device)} | {video} |")
     else:
         lines.append(f'The rig produced no device results (hardware job: {args.hardware_result}).')
