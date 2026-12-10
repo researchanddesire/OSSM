@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,16 @@ class Storage:
         with self.opener.open(request, timeout=300):
             pass
         return self._sign('sign', name)['url']
+
+
+def recording(directory, name, suffixes):
+    """A file the rig recorded: a plain file name with an expected extension, inside `directory`."""
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name):
+        return None
+    if Path(name).name != name or Path(name).suffix.lower() not in suffixes:
+        return None
+    path = directory / name
+    return path if path.is_file() else None
 
 
 def ffmpeg(*args):
@@ -207,11 +218,12 @@ def main():
             storage = None
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
+        recordings = args.evidence / 'results' / 'video'
         for view in manifest.get('views') or []:
-            source = args.evidence / 'results' / 'video' / view.get('file', '')
-            if not storage or not source.is_file():
+            source = recording(recordings, view.get('file'), ('.mp4',))
+            if not storage or not source:
                 continue
-            name = Path(view['file']).stem
+            name = source.stem
             try:
                 gif, mp4 = temp / f'{name}.gif', temp / f'{name}.mp4'
                 speed = preview(source, gif)
@@ -224,8 +236,8 @@ def main():
                 notes.append(f"Could not publish the {view.get('label', name)} video: {error}")
         context = []
         for item in manifest.get('context') or []:
-            source = args.evidence / 'results' / 'video' / item.get('file', '')
-            if storage and source.is_file():
+            source = recording(recordings, item.get('file'), ('.jpg', '.jpeg'))
+            if storage and source:
                 try:
                     context.append((item.get('label', source.stem),
                                     storage.publish(source.name, source, 'image/jpeg')))
@@ -237,14 +249,16 @@ def main():
              '',
              f'Merge commit `{sha[:12]}` on the Test Rig · [workflow run]({run_url})', '']
     if devices:
+        labels = {v.get('variant'): v.get('label') for v in manifest.get('views') or [] if isinstance(v, dict)}
         lines += ['| Device | Result | Detail | Video |', '|---|---|---|---|']
         for device in devices:
             variant = device.get('variant', '?')
             item = media.get(variant)
-            label = item['label'] if item else variant
+            label = item['label'] if item else labels.get(variant) or variant
             video = f"[MP4, {seconds(item['length'])}]({item['mp4']})" if item else '—'
             status = device.get('status', 'failed')
-            lines.append(f"| {label} `{device.get('device_id', '')}` | {ICONS.get(status, '⚠️')} {status} "
+            # The fixture's device ID stays in the run's artifact, out of the public comment.
+            lines.append(f"| {label} | {ICONS.get(status, '⚠️')} {status} "
                          f"| {device_detail(device)} | {video} |")
     else:
         lines.append(f'The rig produced no device results (hardware job: {args.hardware_result}).')

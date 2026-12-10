@@ -88,6 +88,22 @@ class StorageTests(unittest.TestCase):
                 evidence.Storage(opener=Dashboard('production'))
 
 
+class RecordingTests(unittest.TestCase):
+    def test_only_plain_recorded_files_inside_the_evidence_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            videos = root / 'results' / 'video'
+            videos.mkdir(parents=True)
+            for name in ('r8.mp4', 'motor-before.jpg', 'notes.txt'):
+                (videos / name).write_bytes(b'x')
+            (root / 'secret.mp4').write_bytes(b'x')
+            self.assertEqual(evidence.recording(videos, 'r8.mp4', ('.mp4',)), videos / 'r8.mp4')
+            self.assertEqual(evidence.recording(videos, 'motor-before.jpg', ('.jpg',)), videos / 'motor-before.jpg')
+            for name in ('../../secret.mp4', '../secret.mp4', 'notes.txt', 'missing.mp4', '..\\secret.mp4',
+                         '/etc/passwd', '', None, 7, 'r8.mp4/'):
+                self.assertIsNone(evidence.recording(videos, name, ('.mp4', '.jpg')), name)
+
+
 class WorkflowTests(unittest.TestCase):
     def test_no_workflow_reads_the_organization_supabase_token(self):
         for workflow in sorted(WORKFLOWS.glob('*.y*ml')):
