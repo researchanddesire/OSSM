@@ -15,6 +15,8 @@
 #include "ossm/state/state.h"
 #include "ossm/state_json.hpp"
 #include "force_limit_logic.h"
+#include "guard_logic.h"
+#include "services/board.h"
 #include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
@@ -117,7 +119,13 @@ static void requestModeFromBle(Menu option, const String &stateName) {
                  stateName.c_str());
         return;
     }
+    // The flag is up only for this press: the preflight guard and the mode's
+    // reset both run inside it. A mode that has to home first is entered
+    // after this call has returned, so it still waits for the knob.
+    bleState.startingUnderBluetoothSpeed =
+        guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
     pressMenuEntryForRemote(option);
+    bleState.startingUnderBluetoothSpeed = false;
 }
 
 void OSSM::ble_click(String commandString) {

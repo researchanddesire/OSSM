@@ -11,6 +11,10 @@ struct BLEState {
     // BLE rather than the physical button. Network pages use it to report a
     // failure back over BLE instead of dropping into the captive portal.
     bool remoteMenuAction = false;
+    // True only while a Bluetooth command is entering a play mode and the
+    // knob is not the speed limit: that mode starts at Bluetooth speed 0,
+    // whatever the knob says (guard_logic::startsUnderBluetoothSpeed).
+    bool startingUnderBluetoothSpeed = false;
 };
 
 extern BLEState bleState;

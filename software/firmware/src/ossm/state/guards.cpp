@@ -31,7 +31,8 @@ bool ossmIsNotHomed() {
 bool ossmIsPreflightSafe() {
     float potReading = readSpeedKnobPercent();
     return guard_logic::isPreflightSafeLogic(
-        potReading, Config::Advanced::commandDeadZonePercentage);
+        potReading, Config::Advanced::commandDeadZonePercentage,
+        bleState.startingUnderBluetoothSpeed);
 }
 
 Menu ossmGetMenuOption() {
