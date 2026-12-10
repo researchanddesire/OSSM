@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "force_limit_logic.h"
+
 // The force gauge a remote draws for a machine with an OSSM HAT: the live
 // reading on the Force Limit's own scale. Pure logic, no hardware. See
 // force_limit_logic.h for what the reading is (the drive's supply current)
@@ -15,12 +17,7 @@ namespace force_gauge {
 // machine backs off. The sign of the reading is ignored. 0 for a reading
 // that is not a number or an invalid range.
 inline int percent(float amps, float minimumAmps, float maximumAmps) {
-    if (!std::isfinite(amps) || !std::isfinite(minimumAmps) || !std::isfinite(maximumAmps) ||
-        minimumAmps <= 0 || maximumAmps <= minimumAmps) return 0;
-    const float share = (std::fabs(amps) - minimumAmps) / (maximumAmps - minimumAmps);
-    if (share <= 0) return 0;
-    if (share >= 1) return 100;
-    return static_cast<int>(std::lround(100.0f * std::sqrt(share)));
+    return force_limit::percentOfAmps(amps, minimumAmps, maximumAmps);
 }
 
 // The highest recent reading. A remote hears from the machine a few times a

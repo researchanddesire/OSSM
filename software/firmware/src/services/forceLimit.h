@@ -97,6 +97,7 @@ struct Status {
     bool inMotor = false;
     float capPercent = 0;    // the servo's cap now, 0 when not read
     float ownCapPercent = 0; // the servo's own value
+    float floorPercent = 0;  // the cap a setting of 0 % asks for now, 0 when not in control
     bool pressing = false;   // held short of the commanded position
     float lagMm = 0;         // commanded minus measured, at the last reading
     uint32_t holds = 0;      // strokes that waited at the cap

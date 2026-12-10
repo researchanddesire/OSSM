@@ -246,6 +246,7 @@ radble::Result settingValue(const String& path) {
         document["inMotor"] = force.inMotor;
         document["capPercent"] = force.capPercent;
         document["ownCapPercent"] = force.ownCapPercent;
+        document["floorPercent"] = force.floorPercent;
         document["pressing"] = force.pressing;
         document["lagMm"] = force.lagMm;
         document["holds"] = force.holds;
