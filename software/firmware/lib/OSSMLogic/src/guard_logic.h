@@ -12,6 +12,18 @@ inline bool isPreflightSafeLogic(float potReading,
     return potReading < deadZonePercentage;
 }
 
+/// A mode started by a Bluetooth command starts at Bluetooth speed 0 when the
+/// controller has told the machine the knob is not the speed limit. The knob
+/// then sets nothing, so the start does not wait for it to be turned down.
+inline bool startsUnderBluetoothSpeed(bool startedOverBluetooth, bool knobIsSpeedLimit) {
+    return startedOverBluetooth && !knobIsSpeedLimit;
+}
+
+inline bool isPreflightSafeLogic(float potReading, float deadZonePercentage,
+                                 bool startsUnderBluetoothSpeed) {
+    return startsUnderBluetoothSpeed || isPreflightSafeLogic(potReading, deadZonePercentage);
+}
+
 /// Check if the device is NOT homed.
 /// guards.cpp lines 14-15 (ossmIsNotHomed)
 inline bool isNotHomedLogic(bool isHomed) { return !isHomed; }

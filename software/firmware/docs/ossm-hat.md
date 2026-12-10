@@ -399,25 +399,49 @@ A pass on STEP/DIR with an OSSM HAT now frees the carriage first
 `homing_logic::RestUnload`):
 
 - With the outputs enabled and the motor at rest, a reading above 0.3 A means
-  the servo is pushing on something (a free carriage reads 0.004 A).
-- It steps 0.5 mm away from the push and reads again 150 ms after the move has
-  ended. The drive's output (register 0x13) says which way it pushes: positive
-  pushes the encoder up, which is retraction in the Native frame, so the step
-  goes towards extension, and the reverse for a negative output. On the rig one
-  step brought 2.52 A down to 0.13 A.
-- It goes at most 20 mm from where the carriage stood. If the reading has not
-  fallen by then, or rises by 0.2 A (the steps go into the load), it takes the
-  steps back and tries the other way once, because the output's sign follows
-  the encoder's direction and a machine may have that the other way round.
-- If neither way frees it and the reading is still at or over the homing
-  threshold, the run fails with "Motor is pressing on something and could not
-  be freed. Turn the motor power off and on." A steady load under the threshold
-  cannot be taken for a stop, so the pass starts from where the carriage stood.
+  the servo is pushing on something or carrying a load (a free carriage reads
+  0.004 A). A carriage that reads free starts its pass at once; nothing below
+  happens.
+- For a loaded one it reads the drive's following error (registers 0x0C and
+  0x0D, low word first, in encoder counts: the target's place minus the
+  carriage's). At rest that is 0.01 mm; with the processor reset at the moment
+  a pass touched the rear stop it was 0.81 mm. The HAT reader makes its next
+  read the full one when asked (`requestOssmHatDriveConfigRead`), so this does
+  not wait for the once-a-second read. A receive-only HAT waits for the bus
+  master's full read.
+- Above 0.2 mm the servo's target is somewhere the carriage cannot get to. One
+  move takes the target back by the error and 1 mm more, so that a stop the
+  carriage had squeezed lets go of it. Native pulses count the encoder up on
+  the machines measured; if the error grows by what was meant to cancel it,
+  the machine counts the other way round and the next correction goes the
+  right way. At most three corrections, and the target never further than
+  45 mm from where it stood.
+- With the target back, while the reading is still above 0.3 A it steps
+  0.5 mm further away, reading again 150 ms after each step, 5 mm at most.
+- If the error cannot be brought down, or the reading stays at or over the
+  homing threshold, the run fails with "Motor is pressing on something and
+  could not be freed. Turn the motor power off and on." A load that reads over
+  0.3 A with the target where the carriage is (a heavy load, a vertical
+  machine) is not a press: the pass starts from where the carriage stood.
 - The pass's start reading for the encoder's direction is taken after this, and
   the contact thresholds are unchanged. A drive in serial position control
   (this board as master with register 0 = 1), a build in which the onboard
   guard is required (it accepts one approach and one retreat per pass) and a
   board without a HAT home as before.
+
+Don't go by the current to find the way out. The first version (OSSM#98)
+stepped away from the side the drive's output said it pushed and turned round
+when the reading rose, and failed its first run on a machine (Test Rig
+Thailand, 2026-12-11). A 57AIM30 that has pressed for a few seconds halves its
+own output: register 0x18 fell from 560 to 280 over about three seconds with
+nothing written, and a 3.99 A press read 0.86 A. The homing pass writes the
+cap back before it looks (`forceLimit::releaseDriveCap`), and the drive also
+puts it back by itself when the carriage moves, so the reading rose between
+the first look and the first step. That was taken for "wrong way": the steps
+went 20 mm into the stop (at full output the reading is the same however deep
+the target lies), came back, and the pass was let through on the halved
+0.84 A, which is under the homing threshold. Both passes then met a stop at
+once and the run ended on the error page.
 
 ### A servo that lost its reference
 
