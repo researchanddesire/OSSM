@@ -1,5 +1,7 @@
 #include "OSSM.h"
 
+#include <mutex>
+
 #include "FirmwareProvenance.h"
 
 #include "command/commands.hpp"
@@ -18,6 +20,7 @@
 #include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
+#include "services/communication/remote_request.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 
@@ -40,9 +43,38 @@ OSSM::OSSM() {
     settings = OSSM::setting;
 }
 
+bool pressMenuEntryForRemote(Menu option) {
+    if (stateMachine == nullptr) return false;
+    // One remote press at a time: the choice is held for exactly this press.
+    static std::mutex pressLock;
+    std::lock_guard<std::mutex> lock(pressLock);
+    menuState.currentOption = option;  // what the menu highlights
+    menuState.remotePick.set(static_cast<int>(option));
+    const bool taken = stateMachine->process_event(ButtonPress{});
+    menuState.remotePick.clear();
+    // The pages that follow (preflight) name the mode from currentOption.
+    if (taken) menuState.currentOption = option;
+    return taken;
+}
+
 bool OSSM::triggerMenuActionFromBle(Menu option) {
     if (stateMachine == nullptr) return false;
+    String stateName;
+    writeStateName(stateName);
+    const bool isRestart = option == Menu::Restart;
+    // Leaving the current page would cancel a homing run, and on the error
+    // page the presses that leave it restart the processor.
+    if (!remote_request::menuActionAllowed(stateName.c_str(), isRestart)) {
+        ESP_LOGW("OSSM", "BLE menu action %d refused in %s", (int)option,
+                 stateName.c_str());
+        return false;
+    }
     bleState.remoteMenuAction = true;
+    // Restart is the one request that may end a homing run. A menu request
+    // cannot, so stop the run the way a long press does.
+    if (isRestart && remote_request::restartStopsHoming(stateName.c_str())) {
+        stateMachine->process_event(EmergencyStop{});
+    }
     // A second go:update while an update is offered is the install confirmation.
     if (option == Menu::UpdateOSSM && stateMachine->is("update.available"_s)) {
         stateMachine->process_event(ButtonPress{});
@@ -57,23 +89,42 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     if (!stateMachine->is("menu.idle"_s)) {
         stateMachine->process_event(ButtonPress{});
     }
+    // A requested restart on the error page: the first press opened help,
+    // the next one is the restart the remote asked for.
+    if (isRestart && stateMachine->is("error.help"_s)) {
+        stateMachine->process_event(ButtonPress{});
+        return true;
+    }
     if (!stateMachine->is("menu.idle"_s)) {
         ESP_LOGW("OSSM", "BLE menu action %d refused: not in a menu", (int)option);
         bleState.remoteMenuAction = false;
         return false;
     }
-    menuState.currentOption = option;
-    stateMachine->process_event(ButtonPress{});
+    pressMenuEntryForRemote(option);
     return true;
 }
 
-// The press that enters the play mode chosen in menuState. The flag is up
-// only for this call: the preflight guard and the mode's reset both run
-// inside it.
-static void enterPlayModeOverBluetooth() {
+// A remote's mode request is a press on that mode's menu entry, so it is only
+// made from the menu (remote_request::modeRequest). During homing it is
+// dropped: homing ends in the menu and the remote asks again.
+static void requestModeFromBle(Menu option, const String &stateName) {
+    if (stateMachine == nullptr) return;
+    const auto request = remote_request::modeRequest(stateName.c_str());
+    // Info pages (help, pairing, Wi-Fi, an offered update) go back to the menu.
+    if (request == remote_request::ModeRequest::LeaveThenPress)
+        stateMachine->process_event(ReturnToMenu{});
+    if (request == remote_request::ModeRequest::Ignore ||
+        !stateMachine->is("menu.idle"_s)) {
+        ESP_LOGW("OSSM", "BLE mode request %d ignored in %s", (int)option,
+                 stateName.c_str());
+        return;
+    }
+    // The flag is up only for this press: the preflight guard and the mode's
+    // reset both run inside it. A mode that has to home first is entered
+    // after this call has returned, so it still waits for the knob.
     bleState.startingUnderBluetoothSpeed =
         guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
-    stateMachine->process_event(ButtonPress{});
+    pressMenuEntryForRemote(option);
     bleState.startingUnderBluetoothSpeed = false;
 }
 
@@ -86,29 +137,32 @@ void OSSM::ble_click(String commandString) {
 
     switch (command.command) {
         case Commands::goToStrokeEngine:
-            menuState.currentOption = Menu::StrokeEngine;
-            if (stateMachine != nullptr) enterPlayModeOverBluetooth();
+            requestModeFromBle(Menu::StrokeEngine, currentState);
             break;
         case Commands::goToSimplePenetration:
-            menuState.currentOption = Menu::SimplePenetration;
-            if (stateMachine != nullptr) enterPlayModeOverBluetooth();
+            requestModeFromBle(Menu::SimplePenetration, currentState);
             break;
         case Commands::goToStreaming:
-            menuState.currentOption = Menu::Streaming;
-            if (stateMachine != nullptr) enterPlayModeOverBluetooth();
+            requestModeFromBle(Menu::Streaming, currentState);
             break;
         case Commands::goToWarmUp:
             // Without an OSSM HAT there is no force to limit: ignore it
             // instead of starting an unlimited Stroke Engine.
-            if (stateMachine != nullptr && forceLimit::available()) {
-                menuState.currentOption = Menu::WarmUp;
-                enterPlayModeOverBluetooth();
-            }
+            if (forceLimit::available()) requestModeFromBle(Menu::WarmUp, currentState);
             break;
         case Commands::goToMenu:
-            if (stateMachine != nullptr) {
-                stateMachine->process_event(ReturnToMenu{});
+            if (stateMachine == nullptr) break;
+            // Homing ends in the menu by itself. A menu request, or the
+            // remote's link dropping (nimble.cpp sends go:menu for it), must
+            // not cancel it: that left the machine unhomed and the remote's
+            // next mode request homed it again.
+            if (remote_request::menuRequest(currentState.c_str()) ==
+                remote_request::MenuRequest::AfterHoming) {
+                ESP_LOGW("OSSM", "Menu request during %s: homing continues",
+                         currentState.c_str());
+                break;
             }
+            stateMachine->process_event(ReturnToMenu{});
             break;
         case Commands::goToRestart:
             triggerMenuActionFromBle(Menu::Restart);

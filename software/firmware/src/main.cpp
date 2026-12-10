@@ -51,6 +51,28 @@ OneButton button(Pins::Remote::encoderSwitch, false);
 extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
+// The MQTT TLS session competes with homing for internal RAM and can leave
+// the backward homing pass unable to start. Bring MQTT and the pairing check
+// up once the boot homing run is over (capped so comms still come up if
+// something else stalls). Later re-homes pause and resume MQTT themselves.
+static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
+
+static void startPairingAfterBootHoming() {
+    for (int waited = 0; waited < 1200; waited++) {
+        const bool bootHomingPending =
+            stateMachine->is("idle"_s) || stateMachine->is("homing"_s) ||
+            stateMachine->is("homing.forward"_s) ||
+            stateMachine->is("homing.backward"_s);
+        if (!bootHomingPending) break;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    // Only schedules the pairing-status check: a timer starts each round,
+    // and retries if it cannot. MQTT's client is created when the first
+    // round is over; internal RAM cannot hold both at once (see
+    // ossm/pages/pairing.cpp).
+    pages::startPairingStatusCheck();
+}
+
 void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
@@ -139,24 +161,24 @@ void __attribute__((weak)) setup() {
             ESP_LOGD("MAIN", "Initializing communication services");
             initNimble();
             initWM();
-            // The MQTT TLS session competes with homing for internal RAM and
-            // can leave the backward homing pass unable to start. Bring MQTT
-            // and the pairing check up once the boot homing run is over
-            // (capped so comms still come up if something else stalls).
-            // Later re-homes pause and resume MQTT themselves.
-            for (int waited = 0; waited < 1200; waited++) {
-                const bool bootHomingPending =
-                    stateMachine->is("idle"_s) ||
-                    stateMachine->is("homing"_s) ||
-                    stateMachine->is("homing.forward"_s) ||
-                    stateMachine->is("homing.backward"_s);
-                if (!bootHomingPending) break;
-                vTaskDelay(pdMS_TO_TICKS(100));
+            // The wait for the boot homing run goes to a small task, so this
+            // one's 24 KB stack is free while the machine homes. Held through
+            // the wait, it left 23 KB of internal RAM during homing (17 KB
+            // with an OSSM HAT), and a remote connecting in that window took
+            // it down to 1.0 to 5.8 KB (Test Rigs, 2026-12-09): the window in
+            // which the second homing pass could not create its task.
+            if (xTaskCreatePinnedToCore(
+                    [](void *) {
+                        startPairingAfterBootHoming();
+                        ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
+                                 (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                                 (unsigned)bootWaitStackBytes);
+                        vTaskDelete(nullptr);
+                    },
+                    "bootWait", bootWaitStackBytes, nullptr, 1, nullptr, 0) != pdPASS) {
+                ESP_LOGW("MAIN", "Boot wait task did not start; waiting here");
+                startPairingAfterBootHoming();
             }
-            initMQTT();
-            // Only schedules the pairing-status check: a timer starts each
-            // round once this task's stack is free, and retries if it cannot.
-            pages::startPairingStatusCheck();
             vTaskDelete(nullptr);
         },
         "initNimbleTask", 32 * configMINIMAL_STACK_SIZE, nullptr,

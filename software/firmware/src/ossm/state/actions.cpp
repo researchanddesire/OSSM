@@ -38,6 +38,7 @@ void ossmDrawHoming() {
 }
 
 void ossmDrawMenu() {
+    forceLimit::rest();
     menu::drawMenu();
 }
 
@@ -237,6 +238,7 @@ void ossmDrawUpdateAvailable() {
 }
 
 void ossmDrawError() {
+    forceLimit::rest();
     pages::drawError();
 }
 

@@ -67,19 +67,24 @@ struct Info {
     uint32_t targetPsramBytes;
     uint32_t flashBytes;
     uint32_t psramBytes;
+    // The factory device ID from eFuse: "1234-5678-9ABC", or "none",
+    // "foreign" or "unreadable" (factoryIdRecord.h). Printed last.
+    const char* factoryId;
 };
 
 inline size_t format(char* output, size_t capacity, const Info& info) {
     if (!safeToken(info.product) || !safeToken(info.model) || !safeToken(info.version) ||
-        !safeToken(info.track) || !safeToken(info.build) || !safeToken(info.deviceId)) return 0;
+        !safeToken(info.track) || !safeToken(info.build) || !safeToken(info.deviceId) ||
+        !safeToken(info.factoryId)) return 0;
     const int size = snprintf(output, capacity,
         "\n%s %s\nRAD_ID {\"schema\":1,\"product\":\"%s\",\"model\":\"%s\","
         "\"version\":\"%s\",\"track\":\"%s\",\"build\":\"%s\",\"device_id\":\"%s\","
-        "\"target_flash_bytes\":%lu,\"target_psram_bytes\":%lu,\"flash_bytes\":%lu,\"psram_bytes\":%lu}\n",
+        "\"target_flash_bytes\":%lu,\"target_psram_bytes\":%lu,\"flash_bytes\":%lu,\"psram_bytes\":%lu,"
+        "\"factory_id\":\"%s\"}\n",
         info.model, info.version, info.product, info.model, info.version, info.track,
         info.build, info.deviceId, static_cast<unsigned long>(info.targetFlashBytes),
         static_cast<unsigned long>(info.targetPsramBytes), static_cast<unsigned long>(info.flashBytes),
-        static_cast<unsigned long>(info.psramBytes));
+        static_cast<unsigned long>(info.psramBytes), info.factoryId);
     return size > 0 && static_cast<size_t>(size) < capacity ? static_cast<size_t>(size) : 0;
 }
 } // namespace serialIdentity

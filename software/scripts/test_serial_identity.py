@@ -59,8 +59,10 @@ int main(int argc, char** argv) {
     return 0;
   }
   serialIdentity::Info info{"DTT","DTT-N4","2.0.94","staging","unknown","123456789ABC",
-      4194304,0,16777216,0};
+      4194304,0,16777216,0,"1234-5678-9ABC"};
   if (std::string(argv[1]) == "injection") info.version = "2.0.4\"\nBAD";
+  if (std::string(argv[1]) == "none") info.factoryId = "none";
+  if (std::string(argv[1]) == "factory_injection") info.factoryId = "1234\",\"x\":\"y";
   char line[640];
   size_t count = serialIdentity::format(line, std::string(argv[1]) == "short" ? 16 : sizeof(line), info);
   if (count) std::cout.write(line, count);
@@ -105,8 +107,20 @@ int main(int argc, char** argv) {
         self.assertEqual(data['flash_bytes'],16777216)
         self.assertEqual(data['device_id'],'123456789ABC')
 
+    def test_factory_id_is_an_extra_last_field(self):
+        # Existing fields keep their names, order and values; parsers that
+        # know only them see the same record.
+        data = json.loads(self.run_probe('format').splitlines()[2].removeprefix('RAD_ID '))
+        self.assertEqual(list(data),['schema','product','model','version','track','build','device_id',
+            'target_flash_bytes','target_psram_bytes','flash_bytes','psram_bytes','factory_id'])
+        self.assertEqual(data['factory_id'],'1234-5678-9ABC')
+        empty = json.loads(self.run_probe('none').splitlines()[2].removeprefix('RAD_ID '))
+        self.assertEqual(empty['factory_id'],'none')
+        self.assertEqual(empty['device_id'],'123456789ABC')
+
     def test_json_injection_and_truncated_frames_are_never_sent(self):
         self.assertEqual(self.run_probe('injection'),'')
+        self.assertEqual(self.run_probe('factory_injection'),'')
         self.assertEqual(self.run_probe('short'),'')
 
 if __name__ == '__main__': unittest.main()

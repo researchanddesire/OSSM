@@ -6,6 +6,7 @@
 #include <WiFi.h>
 
 #include "constants/Menu.h"
+#include "ossm/homing/homing.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -62,8 +63,11 @@ void drawMenuTask(void *context) {
     bool warmUp = !chooser && forceLimit::available();
     int count = visibleMenuOptions(warmUp, options);
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
-    int row = menuRowOf(menuState.currentOption, options, count);
-    if (!chooser) menuState.currentOption = options[row];
+    // Written only when the highlighted entry is not shown (Warm Up Mode
+    // without an OSSM HAT): writing the value back raced a remote's choice.
+    const Menu highlighted = menuState.currentOption;
+    int row = menuRowOf(highlighted, options, count);
+    if (!chooser && options[row] != highlighted) menuState.currentOption = options[row];
     if (chooser) {
         const auto catalog = streaming::getPatternCatalog();
         count = 0;
@@ -94,6 +98,7 @@ void drawMenuTask(void *context) {
     wl_status_t wifi = WL_IDLE_STATUS;
 
     bool firstPass = true;
+    uint32_t referenceCheckedAt = millis();
     ScreenPacer pacer;
     while (ownsMenu(chooser, task)) {
         displayStats::loop();
@@ -102,6 +107,14 @@ void drawMenuTask(void *context) {
         // alone must not hide a frozen menu task.
         if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
         firstPass = false;
+        // A machine that lost its measured home while it sat in the menu
+        // says so at once (`homed` over Bluetooth and in the heartbeat)
+        // instead of at the next mode request. Nothing moves: the home is
+        // only marked as gone.
+        if (!chooser && static_cast<uint32_t>(millis() - referenceCheckedAt) >= 250) {
+            referenceCheckedAt = millis();
+            homing::dropHomeIfReferenceLost(!stateMachine->is("menu.idle"_s));
+        }
         const auto click = encoderClick.snapshot();
         if (!chooser && warmUp != forceLimit::available() && encoderClick.unchangedAndIdle(click)) {
             // The HAT answered (or stopped answering) while the menu is open.

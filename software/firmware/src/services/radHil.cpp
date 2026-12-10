@@ -39,7 +39,14 @@ static_assert(CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN == 16384 &&
 // (staging_probe::evidence), and the Test Rig's play phase checks it stays up
 // while a BLE central drives motion.
 #include "services/communication/mqtt.h"
-#if __has_include("CertificateDateClient.h")
+// The broker session is this observer's only internet evidence on the OSSM,
+// and it opens no TLS session of its own. Its HTTPS probe could run only
+// before MQTT had been asked for, where its first call did no more than ask
+// for the clock, so it never proved anything; what it cost was the 10 KB
+// stack a handshake needs, on a build whose broker waits for internal RAM.
+#define RAD_HIL_BROKER_ONLY
+#if defined(RAD_HIL_BROKER_ONLY)
+#elif __has_include("CertificateDateClient.h")
 #include "CertificateDateClient.h"
 #include <HTTPClient.h>
 #include <time.h>
@@ -111,7 +118,7 @@ bool internet = false;
 staging_probe::Gate probeGate;
 staging_probe::Overlap tlsJobs;
 
-#if defined(RAD_HIL_ARDUINO_HTTP)
+#if defined(RAD_HIL_ARDUINO_HTTP) && !defined(RAD_HIL_BROKER_ONLY)
 #if defined(RAD_HIL_CERTIFICATE_DATE_CLIENT)
 using VerifiedClient = firmware::CertificateDateClient;
 #else
@@ -144,6 +151,17 @@ constexpr uint32_t internalRam = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 unsigned long long uptimeMs() {
     return static_cast<unsigned long long>(esp_timer_get_time() / 1000);
+}
+
+#if !defined(RAD_HIL_BROKER_ONLY)
+// What the probe's handshake must find free.
+constexpr size_t probeMinFree = 36 * 1024;
+constexpr size_t probeMinLargestBlock = 8 * 1024;
+
+bool probeHasRoom() {
+    return staging_probe::room(mqttStartingUp(), heap_caps_get_free_size(internalRam),
+                               heap_caps_get_largest_free_block(internalRam), probeMinFree,
+                               probeMinLargestBlock);
 }
 
 bool checkInternet(uint32_t ticket) {
@@ -197,6 +215,15 @@ bool checkInternet(uint32_t ticket) {
     return result == ESP_OK && status >= 200 && status < 400;
 #endif
 }
+#endif  // !RAD_HIL_BROKER_ONLY
+
+// The observer formats one 768-byte record and reads Wi-Fi state: about 2 KB
+// of stack. With the probe it needed 10 KB for the handshake.
+#if defined(RAD_HIL_BROKER_ONLY)
+constexpr uint32_t observerStack = 5120;
+#else
+constexpr uint32_t observerStack = 10240;
+#endif
 
 void observeTask(void*) {
     // Boot and an immediately scheduled reporter can share one millisecond.
@@ -204,6 +231,7 @@ void observeTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(5000));
     uint32_t previousProbe = 0;
     uint32_t previousJobs = 0;
+    uint32_t leastStack = observerStack;
     for (;;) {
         const uint32_t now = millis();
         const bool wifi = WiFi.status() == WL_CONNECTED;
@@ -223,10 +251,18 @@ void observeTask(void*) {
             lastNetworkMs = millis();
         } else if (source == staging_probe::Evidence::Probe) {
             const uint32_t ticket = probeGate.ticket();
-            if (ticket != 0 && crowded) {
+#if defined(RAD_HIL_BROKER_ONLY)
+            if (ticket != 0) {
+                // No broker session, so nothing proves the network. The last
+                // verdict stands and keeps ageing until the session is back.
+                deferred = !crowded;
+#else
+            if (ticket != 0 && (crowded || !probeHasRoom())) {
                 // The firmware's own TLS job has the heap, or has only just
-                // let go of it: wait for the next tick. The last verdict
-                // stands and keeps ageing.
+                // let go of it, the broker's client is about to use it, or
+                // there is too little: wait for the next tick. The last
+                // verdict stands and keeps ageing.
+                deferred = !crowded;
             } else if (ticket != 0) {
                 previousProbe = now;
                 const bool verified = checkInternet(ticket);
@@ -245,6 +281,7 @@ void observeTask(void*) {
                         internet = false;
                         break;
                 }
+#endif
             } else {
                 // The previous observation has aged out. Continue reporting
                 // its actual age and try again on the first eligible tick.
@@ -279,6 +316,13 @@ void observeTask(void*) {
             static_cast<unsigned>(heap_caps_get_free_size(internalRam)),
             static_cast<unsigned>(heap_caps_get_largest_free_block(internalRam)),
             static_cast<unsigned>(heap_caps_get_minimum_free_size(internalRam)));
+        // Say so when this task's stack gets closer to its end than before.
+        const uint32_t stackLeft = uxTaskGetStackHighWaterMark(nullptr);
+        if (stackLeft + 128 <= leastStack) {
+            leastStack = stackLeft;
+            ESP_LOGW("radHil", "observer stack left=%u of %u", static_cast<unsigned>(stackLeft),
+                     static_cast<unsigned>(observerStack));
+        }
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
@@ -329,7 +373,7 @@ void radHilStart() {
     WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
         disconnects.fetch_add(1, std::memory_order_relaxed);
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-    if (xTaskCreate(observeTask, "radHil", 10240, nullptr, 1, nullptr) != pdPASS) {
+    if (xTaskCreate(observeTask, "radHil", observerStack, nullptr, 1, nullptr) != pdPASS) {
         emitHealth( "RAD_HEALTH observer task creation failed\n");
     }
 }

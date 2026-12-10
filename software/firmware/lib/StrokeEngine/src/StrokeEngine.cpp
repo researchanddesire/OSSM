@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include "drive_cap_logic.h"
 #include "force_limit_logic.h"
 #include "pattern.h"
 
@@ -790,6 +791,9 @@ void StrokeEngine::_stroking() {
         unsigned int index = 0;
         int32_t start = 0;      // where the extension that was cut began
         int32_t stop = 0;       // where the carriage stopped
+        bool waiting = false;   // the next stroke waits until `waitUntil`
+        TickType_t waitFrom = 0;
+        TickType_t waitTicks = 0;
     } afterYield;
 
     while (1) {  // infinite loop
@@ -822,6 +826,7 @@ void StrokeEngine::_stroking() {
             // A yield belongs to the session it happened in.
             afterYield.pending = false;
             afterYield.active = false;
+            afterYield.waiting = false;
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue; // Resume always captures a fresh activation snapshot.
         }
@@ -849,8 +854,33 @@ void StrokeEngine::_stroking() {
                 afterYield.pending = true;
                 afterYield.active = false;
                 afterYield.start = strokeStart;
+                // Pressing at the motor's own cap: stay here for as long as
+                // the pattern would have gone on out and come back to this
+                // point, then retract with it.
+                afterYield.waiting = _strokeYieldWaits != nullptr && _strokeYieldWaits();
+                if (afterYield.waiting) {
+                    const int32_t here = _servo->getCurrentPosition();
+                    afterYield.waitFrom = xTaskGetTickCount();
+                    afterYield.waitTicks = pdMS_TO_TICKS(drive_cap::holdMilliseconds(
+                        static_cast<float>(currentMotion.stroke - here),
+                        static_cast<float>(currentMotion.stroke - strokeStart),
+                        static_cast<float>(currentMotion.speed),
+                        static_cast<float>(currentMotion.acceleration)));
+                }
             }
-            if (_applyUpdate == true) {
+            if (afterYield.pending && afterYield.waiting) {
+                if (xTaskGetTickCount() - afterYield.waitFrom >= afterYield.waitTicks) {
+                    afterYield.waiting = false;
+                } else {
+                    // A setting changed while waiting: the stroke that
+                    // follows asks the pattern afresh, and the one that was
+                    // cut short is not run again.
+                    _applyUpdate = false;
+                }
+            }
+            if (afterYield.pending && afterYield.waiting) {
+                // Nothing to command until the wait is over.
+            } else if (_applyUpdate == true) {
                 // Ask pattern for update on motion parameters
                 currentMotion = pattern->nextTarget(_index);
                 // A live update during the stroke that follows a yield must
