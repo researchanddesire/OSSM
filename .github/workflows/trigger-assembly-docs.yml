@@ -22,19 +22,27 @@ concurrency:
 
 jobs:
   notify:
+    # The version-control App key is an environment secret that only main may
+    # deploy, so the job runs from main alone.
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: version-control
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Create token scoped to the hub
         id: token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.RAD_VERSION_CONTROL_APP_ID }}
           private-key: ${{ secrets.RAD_VERSION_CONTROL_PRIVATE_KEY }}
           owner: researchanddesire
           repositories: rad-app
+          # A repository dispatch needs contents: write and nothing else.
+          permission-contents: write
       - name: Wake hub reconciliation
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           github-token: ${{ steps.token.outputs.token }}
           script: |
