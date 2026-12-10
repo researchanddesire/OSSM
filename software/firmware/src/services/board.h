@@ -11,7 +11,10 @@
 
 extern bool USE_LATENCY_COMPENSATION;
 extern bool USE_SPEED_KNOB_AS_LIMIT;
-void initBoard();
+// With `waitForDisableHold` false the caller must call
+// finishStepperDisableHold() (stepper.h) before anything may enable the drive;
+// setup() does, so that the display comes up during that wait too.
+void initBoard(bool waitForDisableHold = true);
 // Speed knob position, 0..100 %. A board without a knob reads 0.
 // Blocks for 50 ms (50 samples a millisecond apart). For one-off checks.
 float readSpeedKnobPercent();

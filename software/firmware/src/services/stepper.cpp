@@ -25,6 +25,18 @@ void stepperTranslateFrame(StepperFrame to) {
     stepperFrame = to;
 }
 
+namespace {
+constexpr uint32_t disableHoldMs = 600;
+uint32_t disableHoldStartedAt = 0;
+bool disableHoldPending = false;
+}  // namespace
+
+void finishStepperDisableHold() {
+    while (disableHoldPending && millis() - disableHoldStartedAt < disableHoldMs)
+        vTaskDelay(pdMS_TO_TICKS(5));
+    disableHoldPending = false;
+}
+
 void initStepper() {
     stepperEngine.init();
     auto *pulseStepper = stepperEngine.stepperConnectToPin(Pins::Driver::motorStepPin);
@@ -39,8 +51,12 @@ void initStepper() {
 
 #ifndef OSSM_ALT
     // Classic V2 has an ENA output; ALT has no physical enable wire.
+    // The drive is held disabled for 600 ms before anything may enable it.
+    // The wait itself is finishStepperDisableHold(), after the rest of board
+    // start-up, so the search for an OSSM HAT runs during it, not after it.
     digitalWrite(Pins::Driver::motorEnablePin, HIGH);
-    delay(600);
+    disableHoldStartedAt = millis();
+    disableHoldPending = true;
 #endif
     // The motor stays disabled until the appropriate motion mode has passed
     // its safety gate. A reboot must not energize it during HAT discovery.

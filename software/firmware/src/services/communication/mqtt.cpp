@@ -10,6 +10,7 @@
 #include <utils/getEfuseMac.h>
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
+#include "utils/firmware_md5.h"
 #include "constants/Version.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/streaming/drawn_pattern.h"
@@ -82,7 +83,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
     document["provenanceCapability"] = 1;
     document["provenance"] = token;
     document["provenanceId"] = firmware::provenance::currentTokenId();
-    document["imageSha256"] = firmware::provenance::runningImageSha256();
+    document["imageSha256"] = runningImageSha256Hex();
     document["track"] = FIRMWARE_TRACK;
     document["version"] = VERSION;
     document["buildSha"] = FIRMWARE_BUILD_SHA;

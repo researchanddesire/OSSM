@@ -58,6 +58,19 @@ read-only FC03 probe. Successful operation locks the baud. Reconnection searches
 again without changing motor baud or identity. The main state machine waits up
 to ten seconds for initial discovery before selecting its sensor backend.
 
+At start-up the search is quick when the bus is silent
+(`lib/OSSMLogic/src/hat_discovery_logic.h`): 100 ms of listening at each baud
+rate, then the probes with 20 ms between them. A HAT at 19200 baud is found
+0.6 s after the search starts (4.9 s before 2026-12-11), and a board that has
+never had a HAT is done after one round of probes, in about 0.9 s (7.2 s
+before). One byte heard while listening puts the whole search back on the
+earlier timing (0.7 s of listening per baud rate and a second of silence before
+each probe), so a bus with another master is approached as carefully as before.
+A board that has had a HAT (`requireHat` in the motor guard's store) and gets
+no answer keeps probing for 7.2 s, because a servo powered up together with the
+board may not answer the first probes. Searches after a lost link use the
+earlier timing.
+
 GPIO2/22/33 stay reserved during discovery and reconnection, even when no HAT
 answers. Both BLE GPIO interfaces reject writes to these pins, and ADC surface
 reads skip them because `analogRead()` can change UART pin modes. The alternate

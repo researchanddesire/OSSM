@@ -39,7 +39,7 @@ float pollSpeedKnobPercent() {
     return knob.percent();
 }
 
-void initBoard() {
+void initBoard(bool waitForDisableHold) {
     configureSerialIdentityUsb();
     Serial.begin(115200);
     startSerialIdentity();
@@ -75,4 +75,6 @@ void initBoard() {
     }
     initEncoder();
     initLED();
+    // Last: the HAT search started above has been running meanwhile.
+    if (waitForDisableHold) finishStepperDisableHold();
 }
