@@ -731,11 +731,9 @@ carriage that is gaining speed towards the command is now not held
 #### Contact at speed
 
 A fast stroke meets an obstacle with the Force Limit already in force. The
-runs below are from 2026-12-08, when the cap was the same at every speed;
-they are the only wall contacts measured so far, at caps of 14 and 17 %.
-Since 2026-12-10 a pattern's cap starts at the floor above, which is within
-that range for strokes of 65 mm and longer at any speed and above it for
-short, fast strokes (not yet run against a wall). Test Rig Thailand, 2026-12-08, 19 V, 30 % limit as it was then (17 %
+first table is from 2026-12-08, when the cap was the same at every speed (14
+and 17 %). Since 2026-12-10 a pattern's cap starts at the floor above; the
+contacts on that floor follow it. Test Rig Thailand, 2026-12-08, 19 V, 30 % limit as it was then (17 %
 cap, ceiling 0.28 A), Stroke Engine with 80 mm strokes into a
 cushioned pad on a wall, the pad's face about 26 mm before the end of the stroke:
 
@@ -776,6 +774,49 @@ is still on its way out; that was taken for a retraction held in and raised
 the cap to the servo's own value just before two of 25 contacts at 720 to
 810 mm/s (3.3 A). A carriage that is moving is no longer held in.
 
+Contact on the floor of 2026-12-10 (Test Rig Thailand, 2026-12-10, 19.1 V,
+the same pad on the wall, the machine not anchored). Warm Up Mode, Stroke
+Engine with 54 mm strokes, the pad's face about 12 mm before the end of the
+stroke:
+
+| Speed | Arrives at | Cap in force on arrival | Peak supply current | Free travel draws |
+| --- | --- | --- | --- | --- |
+| 10 % | 102 mm/s | 18 % | 0.24 A, held 0.6 s | 0.00 A |
+| 20 % | 200 mm/s | 18 % | 0.23 to 0.24 A, held 0.3 s | 0.00 A |
+| 40 % | 393 mm/s | 19 % | 0.30 to 0.37 A | 0.13 A |
+| 60 % | 555 mm/s | 20 % | 0.34 to 0.52 A | 0.37 A |
+| 80 % | 675 mm/s | 21 % | 0.53 to 0.85 A | 0.58 A |
+| 100 % | 760 to 813 mm/s | 25 % | 0.69 to 0.95 A | 0.95 A |
+
+These are the currents of the flat 17 % cap above: the higher floor at
+speed is spent on moving the carriage, not on the push. The setting grades
+the push, most clearly where the carriage is held (same strokes, Stroke
+Engine):
+
+| Setting | Cap at 10 / 40 / 100 % speed | Held at 10 % speed | Peak at 40 % | Peak at 100 % |
+| --- | --- | --- | --- | --- |
+| 0 % | 15 / 16 / 22 % | 0.13 A | 0.18 to 0.35 A | 0.53 to 0.90 A |
+| 10 % | 16 / 17 / 23 % | 0.16 A | 0.23 to 0.30 A | 0.56 to 0.88 A |
+| 30 % (Warm Up Mode) | 18 / 19 / 25 % | 0.24 A | 0.30 to 0.37 A | 0.69 to 0.95 A |
+| 50 % | 23 / 23 / 28 % | 0.50 A | 0.49 to 0.54 A | 0.61 to 1.19 A |
+
+Short strokes, where the floor is highest (Warm Up Mode, 32 mm strokes): at
+60 % speed the cap was 24 to 25 % and the pad was met at 430 to 490 mm/s with
+0.47 to 0.68 A; at 80 % and 100 % the cap was 28 %, the carriage arrived at
+425 to 627 mm/s, and the peaks were 0.50 to 0.86 A, where free travel in the
+same take drew up to 1.16 A. Simple Penetration at a 30 % setting, strokes
+over the whole travel with the pad 18 mm before their end: 0.24 A at 10 %
+speed (102 mm/s, 18 %, held), 0.63 A at 40 % (399 mm/s, 22 %) and 1.06 A at
+80 % (838 mm/s, 29 %; free travel drew 1.07 to 1.13 A), where the rod went
+13 mm past the pad's face. In all of it there was no alarm and no stroke was
+ended early; a hold was recognised at 10 and 20 % speed and the contact was
+too short for one above that. The cap was written 135 times and 6 of the
+writes were not confirmed. What the cap cannot take away is the momentum of
+a fast carriage: between the homing runs before and after these takes the
+rear stop had moved 6.5 mm on the motor's encoder, so the belt skipped about
+three teeth at some point in the fast contacts (most likely Simple
+Penetration at 838 mm/s), and the machine had slid 5 mm back from the wall.
+
 Free strokes on the floor of 2026-12-10 (Test Rig Thailand, 19.2 V, nothing
 on the carriage, a production build driven over Bluetooth): Stroke Engine's
 Simple Stroke at strokes of 24, 32, 65, 98, 130 and 151 mm (the full range)
@@ -797,11 +838,9 @@ the 19 V supply, with or without a limit and the same on 1.0.78: 146 of
 151 mm at 100 % in Stroke Engine (which keeps 6 mm clear at each end of the
 163 mm that homing measures), 130 of 163 mm in Simple Penetration.
 
-Not yet run on a machine: any contact with the floor of 2026-12-10 (the
-machine it was measured on was left with nothing in its way), a rigid stop
-at speed, a stop in the middle of a fast stroke, contact in Simple
-Penetration, drawn and saved patterns, a supply other than 19 V, and a
-loaded carriage.
+Not yet run on a machine: a rigid stop at speed, a stop in the middle of a
+fast stroke, contact in the six other Stroke Engine patterns, drawn and
+saved patterns, a supply other than 19 V, and a loaded carriage.
 
 ### By the current reading: retract early
 
