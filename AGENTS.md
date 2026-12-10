@@ -42,7 +42,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 - Persistent branches are lowercase `staging` and `main`. Fetch before branching.
 - The firmware directory is `software/firmware/`. `FIRMWARE_PATHS` in `pr-firmware.yml` and `pr-target-policy.yml` and the `publish_firmware.yml` push paths define it; keep them in sync.
 - Firmware feature work enters `staging` first: branch from `origin/staging` and open the PR into `staging`. Promote with a same-repository `staging` → `main` PR.
-- A firmware hotfix goes to `main` directly from a `fix/<issue>` branch (an owner prefix such as `AJ/fix/<issue>` also works) started from `origin/main`. `PR target policy` refuses firmware changes into `main` from any other branch except the `staging` promotion.
+- A firmware hotfix goes to `main` directly from a `fix/<issue>` branch (an owner prefix such as `AJ/fix/<issue>` also works) started from `origin/main`. `PR target policy` refuses firmware changes into `main` from any other branch except the `staging` promotion, and counts both only from branches of this repository, never from a fork.
 - `PR target policy` lets changes outside the firmware directory (documentation, hardware, BOMs, workflows) into either branch, and they need no build or hardware checks. The check does not choose the target for you; the rules above do. Documentation and BOM corrections for what already ships go to `main`, because the documentation site publishes from `main` only (see "Documentation Sync" below); documentation for work that has not reached `main` waits until it has. A workflow or tool that is broken on `main` gets a hotfix. New hardware, workflow and tooling work is feature work for `staging`, and hardware concepts are experimental: keep them as drafts.
 - Drafts are validated like ready pull requests: `pr-firmware.yml` runs when a pull request opens and on every push, not when it is marked ready. Each push to a firmware draft takes a turn on the shared Test Rig, so push a draft when you want it validated.
 - On every push to `main` and once a day, `hotfix-sync.yml` merges `main` back into `staging` directly as `rad-version-control[bot]` (main wins documentation and the firmware version). It opens a non-draft `main` → `staging` PR only when staging changed the same code.
@@ -55,22 +55,32 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 ## Firmware Releases
 
-- `publish_firmware.yml` runs after a firmware merge into `main`.
-  It allocates the next version through the dashboard, builds and tests the
-  firmware, and publishes immutable `validating` releases: V2 (16 MB) and
-  V1 (4 MB), both from the current source: V2 from the `production` profile
-  and V1 from `production-4mb`, which must fit the 4 MB OTA slot and keep
-  Bluetooth. `finalize_release.yml` tags a production release only after its
-  persisted gates pass.
+- `publish_firmware.yml` runs after a firmware merge into `main`, and only
+  from `main`. It allocates the next version through the dashboard, builds
+  and tests the firmware, and publishes immutable `validating` releases: V2
+  (16 MB) and V1 (4 MB), both from the current source: V2 from the
+  `production` profile and V1 from `production-4mb`, which must fit the 4 MB
+  OTA slot and keep Bluetooth. `finalize_release.yml` tags a production
+  release only after its persisted gates pass.
 - Releases reach Supabase only through the dashboard firmware API. Do not add
   GitHub Pages, S3, release-asset, or storage-alias publishing, and do not
   publish or attach release artifacts by hand.
 - `FIRMWARE_PUBLISH_TOKEN` and `FIRMWARE_PROVENANCE_SIGNING_KEY_PEM` exist only
   as secrets of the `firmware-staging` (branch `staging`) and
-  `firmware-production` (branch `main`) environments. Git writes use the
-  `rad-version-control` app token from `vars.RAD_VERSION_CONTROL_APP_ID` and
-  the organization secret `RAD_VERSION_CONTROL_PRIVATE_KEY`; do not add deploy
-  keys or personal access tokens.
+  `firmware-production` (branch `main`) environments. `publish_firmware.yml`
+  and `finalize_release.yml` deploy only `firmware-production`, which also
+  holds `RAD_VERSION_CONTROL_PRIVATE_KEY` for the version bump; no workflow
+  here deploys `firmware-staging`. `version-control` (branch `main`) holds
+  `RAD_VERSION_CONTROL_PRIVATE_KEY` for `hotfix-sync.yml` and
+  `trigger-assembly-docs.yml`, with `deployment: false` so it records no
+  deployments. A job that reads the App key runs only from `main`, declares
+  one of these environments and mints its token with named `permission-*`
+  inputs; pull-request workflows never read it. Each step gets only the
+  secrets it uses: PlatformIO steps see none, and the App token reaches only
+  the version push. Git writes use the `rad-version-control` app token from
+  `vars.RAD_VERSION_CONTROL_APP_ID` and `RAD_VERSION_CONTROL_PRIVATE_KEY`
+  (an organization secret until it moves to these environments); do not add
+  deploy keys or personal access tokens.
 
 ## Supabase
 
@@ -140,3 +150,18 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 - Preserve the dedicated TLS/update task and MQTT pause behavior. Keep update protocol, checksum, reboot, and rollback behavior covered by native tests.
 - Never commit credentials, local build products, or generated secrets.
+
+## Public repository safety
+
+- Pin every workflow action by full commit SHA with its version in a comment,
+  and tools by exact version (PlatformIO as in `pr-firmware.yml`). Pass inputs
+  and step outputs to scripts through `env:`, never `${{ }}` inside `run:`.
+  Every workflow sets `permissions:`. A checkout sets
+  `persist-credentials: false` unless its job pushes with the checkout's
+  credentials; `.github/zizmor.yml` lists each exception with its reason.
+- `public-checks.yml` (not a required check) runs actionlint, zizmor
+  (`.github/zizmor.yml`) and `.github/scripts/test_workflow_secrets.py`, and
+  scans the commits a pull request adds with gitleaks, using the rules in
+  `.gitleaks.toml` (including Wi-Fi build flags). Allowlist only verified
+  false positives, with a comment. Dependabot proposes new pins into
+  `staging`.
