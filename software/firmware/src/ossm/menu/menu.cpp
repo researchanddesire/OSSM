@@ -6,6 +6,7 @@
 #include <WiFi.h>
 
 #include "constants/Menu.h"
+#include "ossm/homing/homing.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -97,6 +98,7 @@ void drawMenuTask(void *context) {
     wl_status_t wifi = WL_IDLE_STATUS;
 
     bool firstPass = true;
+    uint32_t referenceCheckedAt = millis();
     ScreenPacer pacer;
     while (ownsMenu(chooser, task)) {
         displayStats::loop();
@@ -105,6 +107,14 @@ void drawMenuTask(void *context) {
         // alone must not hide a frozen menu task.
         if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
         firstPass = false;
+        // A machine that lost its measured home while it sat in the menu
+        // says so at once (`homed` over Bluetooth and in the heartbeat)
+        // instead of at the next mode request. Nothing moves: the home is
+        // only marked as gone.
+        if (!chooser && static_cast<uint32_t>(millis() - referenceCheckedAt) >= 250) {
+            referenceCheckedAt = millis();
+            homing::dropHomeIfReferenceLost(!stateMachine->is("menu.idle"_s));
+        }
         const auto click = encoderClick.snapshot();
         if (!chooser && warmUp != forceLimit::available() && encoderClick.unchangedAndIdle(click)) {
             // The HAT answered (or stopped answering) while the menu is open.
