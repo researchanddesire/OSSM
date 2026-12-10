@@ -48,6 +48,7 @@ OssmHatStatus publishedStatus;
 OssmHatTelemetry publishedSample;
 OssmHatControlSnapshot publishedControls;
 OssmHatDriveConfig publishedDriveConfig;
+std::atomic<bool> driveConfigReadAsked{false};
 OssmHatStopStatus publishedStop;
 bool pendingStop = false;
 bool stopInFlight = false;
@@ -913,7 +914,9 @@ void reader(void *) {
             // Once a serial position session has been requested, retain full
             // controls in every existing telemetry transaction, even after
             // cancellation/fault while final disabled quiet is being proven.
-            const bool includeControls = getOssmHatEmergencyStatus().available ||
+            const bool fullReadAsked =
+                driveConfigReadAsked.exchange(false, std::memory_order_relaxed);
+            const bool includeControls = getOssmHatEmergencyStatus().available || fullReadAsked ||
                 ossm_hat::fullControlPoll(positionRequested, controlsPolled, now, lastControlPollAt);
             const uint16_t firstRegister = includeControls ? 0 : ossm_hat::telemetryStart;
             const uint16_t registerCount = includeControls ? 26 : ossm_hat::telemetryCount;
@@ -1083,6 +1086,10 @@ bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
     const uint32_t now = millis();
     out.valid = ossm_hat::controlsFresh(out, sample, now);
     return out.valid;
+}
+
+void requestOssmHatDriveConfigRead() {
+    driveConfigReadAsked.store(true, std::memory_order_relaxed);
 }
 
 bool readOssmHatDriveConfig(OssmHatDriveConfig &out) {

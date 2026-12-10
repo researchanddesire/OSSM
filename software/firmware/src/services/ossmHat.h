@@ -106,6 +106,10 @@ inline bool ossmHatCanSelectSerial() {
 // The caller supplies the motion backend's separate serial-selection latch.
 shared_bus::Observation getOssmHatSharedBusObservation();
 bool readOssmHatDriveConfig(OssmHatDriveConfig &out);
+// Ask the UART owner to make its next read the full one (registers 0x00 to
+// 0x19) instead of waiting for the once-a-second one. Does nothing on a bus
+// another master owns: there the full reads are that master's. Never blocks.
+void requestOssmHatDriveConfigRead();
 // Device processing timestamps, independently sampled for fault diagnosis.
 // They do not assert when a byte reached the UART pins.
 struct OssmHatRxProgress {
