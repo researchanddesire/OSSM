@@ -336,7 +336,9 @@ or enabling motion. None of these operations claims physical power removal.
   pulley travel, learns direction from a homing traverse, and preserves Native
   and StrokeEngine coordinate frames without changing the motor's absolute
   encoder. An outage invalidates the reference even if it occurred between
-  telemetry consumers' reads; another home is needed to restore measured position.
+  telemetry consumers' reads; another home is needed to restore measured
+  position, and the machine asks for one before the next mode (see "A servo
+  that lost its reference" below).
 - `getMotorPositionMm()` is in millimetres in the shared counter's current frame
   (`services/stepper.h`). Native reads 0 at the homed rest position and counts
   extension negative; StrokeEngine reads extension minus the 6 mm keepout. The
@@ -365,6 +367,90 @@ Homing requires samples no older than 100 ms, supply at least 18 V, and no fatal
 alarm (AIM battery warning `0x10` is permitted). Lost feedback stops pulses and
 disables output, including during retreat and final reposition. The independent
 guard still enforces the two deliberate contacts and their current/duration limits.
+
+### A servo left pressing on a stop
+
+The servo keeps its STEP target when the processor restarts, and it goes on
+holding that target with the enable pin off. A pattern that ended with the
+carriage against a stop therefore leaves the servo pressing: on Test Rig
+Thailand on 2026-12-10 the reading at rest rose from 1.3 A to 2.5 A and the
+motor went from 35 to 66 C in nine minutes. Up to 1.0.78 a homing run could not
+start from there. On STEP/DIR a pass takes the first reading over
+`Config::Hat::homingCurrentAmps` for the end stop, so both passes "found" a stop
+at once, no traverse taught the encoder's direction, and the run failed with
+"OSSM HAT position reference failed. Re-home before use." A reset repeated it;
+only a motor power cycle cleared it.
+
+A pass on STEP/DIR with an OSSM HAT now frees the carriage first
+(`unloadRestingPress` in `src/ossm/homing/homing.cpp`, decisions in
+`homing_logic::RestUnload`):
+
+- With the outputs enabled and the motor at rest, a reading above 0.3 A means
+  the servo is pushing on something (a free carriage reads 0.004 A).
+- It steps 0.5 mm away from the push and reads again 150 ms after the move has
+  ended. The drive's output (register 0x13) says which way it pushes: positive
+  pushes the encoder up, which is retraction in the Native frame, so the step
+  goes towards extension, and the reverse for a negative output. On the rig one
+  step brought 2.52 A down to 0.13 A.
+- It goes at most 20 mm from where the carriage stood. If the reading has not
+  fallen by then, or rises by 0.2 A (the steps go into the load), it takes the
+  steps back and tries the other way once, because the output's sign follows
+  the encoder's direction and a machine may have that the other way round.
+- If neither way frees it and the reading is still at or over the homing
+  threshold, the run fails with "Motor is pressing on something and could not
+  be freed. Turn the motor power off and on." A steady load under the threshold
+  cannot be taken for a stop, so the pass starts from where the carriage stood.
+- The pass's start reading for the encoder's direction is taken after this, and
+  the contact thresholds are unchanged. A drive in serial position control
+  (this board as master with register 0 = 1), a build in which the onboard
+  guard is required (it accepts one approach and one retreat per pass) and a
+  board without a HAT home as before.
+
+### A servo that lost its reference
+
+The servo's encoder counter starts again when the servo's own power is cycled,
+and the servo forgets its STEP target with it. If the processor stays up
+meanwhile (on USB, for instance), its step count and the measured home both
+describe a carriage that may have been moved since. Up to 1.0.78 only
+`positionSource` showed it (`rs485` became `stepper`): the machine still
+reported `homed: true`, and the next pattern ran in a frame that was off by
+however far the rod had moved. On Test Rig Thailand on 2026-12-10 retractions
+(which have no force limit, by design) met the machine's own rear stop at
+100 mm/s with 4.2 A nine times.
+
+The firmware cannot ask the servo whether it restarted. What it has is the
+telemetry continuity: a number that changes whenever no valid reading arrived
+for more than 250 ms (`ossmHatFreshnessMs`), which is about ten polls in a row
+when this board is the master. One lost reply is asked for again within 40 ms
+and changes nothing. The rule (`home_reference_logic.h`,
+`src/services/motorFeedback.cpp`):
+
+- The measured home stands while the servo's readings are fresh and of the
+  continuity the home was taken in. The first reading that is stale or of
+  another continuity ends it, and the loss is remembered until the next homing
+  run begins (`motorHomeReferenceLost()`). Readings that resume do not bring it
+  back.
+- A homed machine whose measured home is lost gives up its home
+  (`homing::dropHomeIfReferenceLost`): in the menu within a quarter of a
+  second, so `homed` over Bluetooth and in the `OSSM_HEALTH` heartbeat turns
+  false, and in any case where a mode is about to start (the `isNotHomed`
+  guard). The mode request then homes first and ends in the menu, like any
+  request on a machine that is not homed. Nothing moves until a mode is asked
+  for.
+- A pattern that is running is not stopped by this. A gap that long in the
+  middle of a pattern may be a servo that restarted or a reader task that was
+  held up, and the firmware cannot tell them apart; cutting every pattern off
+  for the second would be wrong, and the motion gate already ends a pattern
+  when the servo's controls have not been read for 2 s. The loss stays
+  recorded, so the home goes as soon as the machine is back in its menu, and
+  the next mode homes first.
+- A machine without an OSSM HAT, or one started with `hat off`, never has a
+  measured home and is not affected. Nor is the ALT board, which follows the
+  command counter.
+
+A gap of that length without a servo restart costs one homing run before the
+next mode. It also puts back the measured position that the Force Limit in the
+motor needs (`inMotor`), which until now stayed away until the user homed again.
 
 **The amp threshold, stop dynamics and physical homing behavior require validation
 on the actual fixture before merge.** Native tests establish parsing and math,
@@ -447,7 +533,7 @@ read-only resources arms or resets anything.
 ## Verification
 
 Run native suites `test_ossm_hat`, `test_motor_feedback`, `test_motor_guard`,
-`test_homing_logic`, `test_homing_session`, `test_ossm_hat_position`,
+`test_homing_logic`, `test_homing_session`, `test_home_reference`, `test_ossm_hat_position`,
 `test_serial_axis`, `test_serial_interlock_probe`, `test_hat_emergency`,
 `test_serial_timer_probe`, `test_serial_stop_diagnostics` and `test_state_json`.
 They cover independent fixed protocol vectors, leading zeroes,
