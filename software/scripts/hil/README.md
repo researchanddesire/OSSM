@@ -122,9 +122,14 @@ that stream into `results/video/<variant>.mp4` with an elapsed-time clock, next 
 `manifest.json` (camera, views and a timeline of harness events). The PR job
 `Hardware evidence` turns every recording into an inline GIF and a web MP4,
 stores them in the private `hil-evidence` bucket of Supabase project
-`acjajruwevyyatztbkdf` (through `SUPABASE_ACCESS_TOKEN`), and comments on the
-PR with 1-year signed links, on pass and fail. Video never changes a result; a
-missing camera is reported in the comment.
+`acjajruwevyyatztbkdf`, and comments on the PR with 1-year signed links, on pass
+and fail. The job holds no Supabase credential: the dashboard
+(`/api/internal/firmware/v1/pr-evidence`) signs each upload and link for the
+workflow attempt's GitHub OIDC identity, inside that attempt's own folder. It
+asks production, or staging while production does not serve that endpoint yet;
+the repository variable `FIRMWARE_EVIDENCE_ENV` (`production` or `staging`) pins
+one. Video never changes a result; a missing camera or an unreachable dashboard
+is reported in the comment.
 
 The camera map is host-only, like the fixture: `C:\rad-hil\cameras.json` names
 the ffmpeg binary (`C:\rad-hil\tools\ffmpeg-7.1`), each Brio 100 by serial and
