@@ -137,8 +137,10 @@ def parse(paths):
             elif kind == "RAD_HTASK" and parts and parts[0] == "end":
                 task_set = None
             elif kind == "RAD_HTASK" and len(parts) >= 7:
-                task = Task(parts[0], int(parts[1]), int(parts[2]), int(parts[3]),
-                            int(parts[4], 16), int(parts[5]), int(parts[6], 16))
+                # Task names may hold spaces ("Tmr Svc"): the six numbers are the last fields.
+                name, numbers = " ".join(parts[:-6]), parts[-6:]
+                task = Task(name, int(numbers[0]), int(numbers[1]), int(numbers[2]),
+                            int(numbers[3], 16), int(numbers[4]), int(numbers[5], 16))
                 data["tasks"].append(task)
                 if task_set is None:
                     task_set = {"mark": mark, "after": seq, "tasks": []}
@@ -425,20 +427,33 @@ def report(data, out_dir):
                 lines.append(f"| {gain} | {region} | 0x{b.addr:08x} | {b.size} | {html.escape(b.owner)} | "
                              f"{html.escape(b.detail)} |")
             lines.append("")
-    if data["tasks"]:
-        sizes = {}
-        for snap in data["snapshots"]:
-            for blocks in snap.regions.values():
-                for b in blocks:
-                    sizes[b.addr] = b.size
-        lines += ["## Task stacks", "", "| task | core | prio | stack | never used |", "|---|---|---|---|---|"]
-        seen = set()
-        for t in sorted(data["tasks"], key=lambda t: -sizes.get(t.stack, 0)):
-            if (t.name, t.stack) in seen:
-                continue
-            seen.add((t.name, t.stack))
-            size = sizes.get(t.stack)
-            lines.append(f"| {t.name} | {t.core} | {t.prio} | {size if size else '?'} | {t.left} |")
+    if data["task_sets"]:
+        # A stack's size is its block in a map taken at the same checkpoint (or the next one):
+        # a task that ended leaves its address to whatever is allocated there later.
+        def size_of(task_set, address):
+            for snap in data["snapshots"]:
+                if snap.seq > task_set["after"] or (snap.mark and snap.mark == task_set["mark"]):
+                    for blocks in snap.regions.values():
+                        for b in blocks:
+                            if b.addr == address:
+                                return b.size
+                    return None
+            return None
+
+        lines += ["## Task stacks", "", "Each task once, at the checkpoint where the least of its stack was left.", "",
+                  "| task | core | prio | stack | never used | checkpoint |", "|---|---|---|---|---|---|"]
+        best = {}
+        for task_set in data["task_sets"]:
+            for t in task_set["tasks"]:
+                key = (t.name, t.stack)
+                if key not in best or t.left < best[key][0].left:
+                    best[key] = (t, task_set)
+        rows = []
+        for t, task_set in best.values():
+            rows.append((size_of(task_set, t.stack) or 0, t, task_set["mark"]))
+        for size, t, mark in sorted(rows, key=lambda r: -r[0]):
+            core = "any" if t.core > 1 else t.core
+            lines.append(f"| {html.escape(t.name)} | {core} | {t.prio} | {size or '?'} | {t.left} | {html.escape(mark)} |")
         lines.append("")
     dumps = data["trace_dumps"] or ([{"mark": "", "info": "", "traces": list(data["traces"].values())}]
                                     if data["traces"] else [])

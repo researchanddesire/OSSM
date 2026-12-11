@@ -15,27 +15,32 @@ pio run -e staging-heapdiag
 
 It costs about 0.5 KB of internal data RAM and 4.2 KB of IRAM against
 staging: the trace records live in RTC slow memory and the block maps in the
-IRAM heap, which nothing else uses.
+IRAM heap left after the code, which nothing else uses. (A plain
+`MALLOC_CAP_EXEC` request falls back to the data RAM it is measuring once the
+IRAM heap is full; `heapDiag.cpp` refuses such a buffer.)
 
 ## Console commands
 
 | Command | Prints |
 |---|---|
 | `heapmap` | every internal heap region (`RAD_HREG`) and a block map of all of them now (`RAD_HSNAP now` / `RAD_HMAP`) |
-| `heapmin` | the block maps taken at the lowest free total and the lowest largest block since boot or `heapreset` |
+| `heapmin` | the block maps taken at the lowest largest block (and, if IRAM had room for a third buffer, the lowest free total) since boot or `heapreset` |
 | `heapreset` | starts the lowest-point maps again |
 | `heaptasks` | every task: priority, core, stack address, bytes of stack never used, TCB (`RAD_HTASK`) |
-| `heaptrace start` | traces allocations still held (leak mode), printing and restarting the window before it fills |
+| `heaptrace start` | traces allocations still held (leak mode) in two halves of 64 records: when one is nearly full the trace switches to the other and prints the full one, so nothing goes unrecorded |
 | `heaptrace once` / `all` | one window in leak mode, or every allocation and free (no rolling) |
-| `heaptrace stop` / `dump` | ends the trace / prints its records with six call frames each (`RAD_HTRACE`) |
+| `heaptrace stop` / `dump` | ends the trace / prints its records with six call frames each (`RAD_HTRACE`); a dump of a running trace switches halves first |
 | `heaptrace boot <start_ms> [stop_ms]` / `noboot` | the trace window for the next boot only; by default every boot traces from `setup()` to 90 s |
 | `heaptl on` / `off` | the once-a-second line `RAD_HEAPT ms free largest min_ever alloc_blocks free_blocks failures` (on by default) |
 | `heapdiag` | status of all of the above |
 
 A failed allocation prints `RAD_HFAIL` and a backtrace at once, from any task.
 
-Tracing puts a critical section on every malloc and free: keep it out of
-motion. Each block map holds one heap's lock at a time while it walks it; `RAD_HSNAP` reports the longest hold in microseconds.
+Tracing puts a short critical section on every malloc and free. A block map
+holds one heap's lock (interrupts off on that core) while it walks that heap:
+`RAD_HSNAP` reports the longest hold in microseconds, from about 70 µs at boot
+to about 1 ms with 600 blocks once MQTT is up. The lowest-point maps are taken
+whenever a new low appears, motion included.
 
 ## Reading a log
 

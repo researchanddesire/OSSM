@@ -7,8 +7,8 @@ firmware for block maps, task stacks and heap traces at each checkpoint
 image (normally the current staging build) and parks the OSSM in its ROM loader.
 
 Checkpoints, in order:
-  boot           the trace from setup() runs by itself (rolling windows); a map and
-                 task list at once, while initNimbleTask still runs
+  boot           the trace from setup() runs on to the end (rolling windows); a map,
+                 then task lists every few seconds until initNimbleTask has ended
   wifi-up        Wi-Fi joined, MQTT not yet up
   mqtt-up        15 s after MQTT connected: the long-lived TLS/MQTT blocks
   homed          homed on the main menu, idle
@@ -54,7 +54,6 @@ HEALTH_NUMBERS = ('boot_id', 'uptime_ms', 'disconnects', 'app_age_ms', 'network_
                   'ram_free', 'ram_largest', 'ram_min')
 HEALTH_FLAGS = ('ready', 'wifi', 'bench_wifi', 'internet', 'network_probe_deferred', 'mqtt', 'ble',
                 'main_menu', 'hat', 'homed')
-PROTOCOL_INFO = '522b443a-4f53-534d-0002-420badbabe69'
 BOOT_TIMEOUT_S = 60.0
 NETWORK_TIMEOUT_S = 120.0
 HOMED_TIMEOUT_S = 180.0
@@ -98,6 +97,7 @@ class Session:
         self.budget = None
         self.budget_error = None
         self.dropped = 0
+        self.tasks_building, self.tasks_done = set(), set()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._read, name='ossm-console', daemon=True)
         self._thread.start()
@@ -168,7 +168,13 @@ class Session:
             return line
         match = KEEP.search(line)
         if match:
-            self.write(line[match.start():])
+            kept = line[match.start():]
+            self.write(kept)
+            if kept.startswith('RAD_HTASK '):
+                if kept.startswith('RAD_HTASK end') or kept.startswith('RAD_HTASK none'):
+                    self.tasks_done, self.tasks_building = self.tasks_building, set()
+                else:
+                    self.tasks_building.add(kept.split()[1])
         else:
             self.dropped += 1
         return line
@@ -184,6 +190,10 @@ class Session:
                 self.budget.idle_heartbeat(record)
         except Exception as error:  # noqa: BLE001 - recorded, never fatal: this session measures
             self.budget_error = self.budget_error or str(error)
+
+    def saw_task(self, name):
+        """Whether the last complete heaptasks list named this task."""
+        return name in self.tasks_done
 
     def wait_line(self, pattern, timeout):
         pattern = re.compile(pattern)
@@ -212,12 +222,15 @@ class Session:
         return self.wait_line(done, timeout)
 
     def checkpoint(self, label):
+        """The trace window so far (the trace goes on), a block map and the task list."""
         self.mark(label)
+        self.command('heaptrace dump', r'RAD_HTRACEINFO end')
         self.command('heapmap', r'RAD_HSNAP now (end|none)')
         self.command('heaptasks', r'RAD_HTASK (end|none)')
 
     def trace_stop_and_dump(self):
-        self.command('heaptrace stop', r'RAD_HTRACEINFO stopped|RAD_HDIAG status', timeout=10)
+        self.send('heaptrace stop')
+        self.command('heapdiag', r'RAD_HDIAG status')
         self.command('heaptrace dump', r'RAD_HTRACEINFO end')
 
 
@@ -231,22 +244,28 @@ def check_images(folder, spec, bundle):
 
 
 async def ble_cycles(address, count, session_step):
-    """Connect, read Protocol Info, disconnect: no command is written, so nothing moves."""
+    """Connect, read the state, disconnect: no command is written, so nothing moves.
+
+    A round that fails (Windows sometimes aborts the first read after a
+    reconnect) is recorded and the next one goes on."""
     from bleak import BleakClient, BleakScanner
     from ossm_play import CONNECT_TIMEOUT_S, STATE
-    done = 0
+    done, errors = 0, []
     for _ in range(count):
-        found = await BleakScanner.find_device_by_address(address, timeout=CONNECT_TIMEOUT_S)
-        if found is None:
-            raise RuntimeError(f'the OSSM is not advertising at {address}')
-        async with BleakClient(found, timeout=CONNECT_TIMEOUT_S) as client:
-            await client.read_gatt_char(PROTOCOL_INFO)
-            await client.read_gatt_char(STATE)
-            await asyncio.sleep(2.0)
-        done += 1
+        try:
+            found = await BleakScanner.find_device_by_address(address, timeout=CONNECT_TIMEOUT_S)
+            if found is None:
+                raise RuntimeError(f'the OSSM is not advertising at {address}')
+            async with BleakClient(found, timeout=CONNECT_TIMEOUT_S) as client:
+                await asyncio.sleep(2.0)
+                await client.read_gatt_char(STATE)
+                await asyncio.sleep(2.0)
+            done += 1
+        except Exception as error:  # noqa: BLE001 - counted; the rounds measure memory, not the link
+            errors.append(f'{type(error).__name__}: {error}'[:160])
         await asyncio.sleep(3.0)
         session_step()
-    return done
+    return done, errors
 
 
 def main():
@@ -356,17 +375,27 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
     event(variant, 'reset; homing under the guard')
     session.mark('boot')
     session.wait_line(r'RAD_HDIAG start', BOOT_TIMEOUT_S)
+    # The trace from setup() runs on to the end of the session (no 90 s stop).
+    session.send('heaptrace start')
     session.command('heapdiag', r'RAD_HDIAG status')
-    # While initNimbleTask is still alive: its stack is the boot low point's biggest block.
     session.checkpoint('boot')
+    # initNimbleTask lives for the first seconds only: its stack is the boot low
+    # point's biggest block, and it leaves the hole MQTT later lands in.
+    seen_init = False
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        session.command('heaptasks', r'RAD_HTASK (end|none)')
+        seen_now = session.saw_task('initNimbleTask')
+        if seen_init and not seen_now:
+            break
+        seen_init = seen_init or seen_now
+        session.idle(1.5)
 
     session.wait_until(lambda: session.health.get('wifi') is True, NETWORK_TIMEOUT_S, 'Wi-Fi')
     if session.health.get('mqtt') is not True:
         session.checkpoint('wifi-up')
     session.wait_until(lambda: session.health.get('mqtt') is True, NETWORK_TIMEOUT_S, 'MQTT')
     session.idle(MQTT_SETTLE_S)
-    session.mark('mqtt-up')
-    session.trace_stop_and_dump()
     session.checkpoint('mqtt-up')
 
     session.wait_until(lambda: session.ossm_health.get('homed') is True
@@ -399,23 +428,21 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
         session.checkpoint('after-play')
 
     session.mark('ble-cycles')
-    session.command('heaptrace start', r'RAD_HTRACEINFO started')
-    done = asyncio.run(ble_cycles_fn(address, args.cycles, lambda: session.idle(0.5)))
-    event(variant, f'{done} Bluetooth connect/disconnect rounds')
+    done, errors = asyncio.run(ble_cycles_fn(address, args.cycles, lambda: session.idle(0.5)))
+    summary['ble_cycles'] = dict(done=done, errors=errors)
+    event(variant, f'{done} of {args.cycles} Bluetooth connect/disconnect rounds')
     session.idle(5)
-    session.trace_stop_and_dump()
     session.checkpoint('after-ble-cycles')
 
     session.mark('wifi-rejoin')
-    session.command('heaptrace start', r'RAD_HTRACEINFO started')
     session.command('wifileave', r'RAD_WIFI leave')
     session.wait_until(lambda: session.health.get('mqtt') is False, 30, 'MQTT drop after wifileave')
     session.wait_until(lambda: session.health.get('mqtt') is True, 2 * NETWORK_TIMEOUT_S, 'MQTT back after wifileave')
     session.idle(MQTT_SETTLE_S)
-    session.trace_stop_and_dump()
     session.checkpoint('after-wifi-rejoin')
 
     session.mark('final')
+    session.trace_stop_and_dump()
     session.command('heapmin', r'RAD_HSNAP minlargest (end|none)')
     session.command('heapdiag', r'RAD_HDIAG status')
 

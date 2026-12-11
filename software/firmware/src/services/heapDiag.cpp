@@ -11,6 +11,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <multi_heap.h>
+#include <soc/soc_memory_types.h>
 #include <sys/queue.h>
 
 #include <atomic>
@@ -54,10 +55,15 @@ namespace {
 constexpr uint32_t kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 // --- Block snapshots -------------------------------------------------------
-// The buffers live in IRAM (MALLOC_CAP_EXEC | MALLOC_CAP_32BIT), which nothing
-// else in this firmware allocates from, so a snapshot takes no internal data
-// RAM. IRAM only takes aligned 32-bit loads and stores: every access below is
-// a uint32_t, and nothing calls memcpy/memset on these buffers.
+// The buffers live in the IRAM heap left after the code (about 9 KB at
+// 0x4009xxxx), which nothing else in this firmware allocates from, so a
+// snapshot takes no internal data RAM. They are allocated once at boot and
+// kept. MALLOC_CAP_EXEC alone is not enough: once the IRAM heap is full,
+// ESP-IDF serves EXEC requests from the data RAM that also has an
+// instruction-bus alias (D/IRAM, 0x3FFE0000-0x3FFFFFFF), which is the very
+// heap being measured, so such a buffer is given back. IRAM only takes
+// aligned 32-bit loads and stores: every access below is a uint32_t, and
+// nothing calls memcpy/memset on these buffers.
 //
 // Encoding, one 32-bit word per block, in address order:
 //   region start: kRegion | index, then the region's start address
@@ -169,10 +175,15 @@ void takeSnapshot(Snapshot &s) {
     s.valid = true;
 }
 
+// A map of a busy heap has 600-700 blocks; a smaller buffer would drop some.
 uint32_t *iramWords(uint32_t &capacity) {
-    for (uint32_t words : {1024u, 768u, 512u, 256u}) {
+    for (uint32_t words : {1024u, 896u, 768u}) {
         auto *buffer = static_cast<uint32_t *>(
             heap_caps_malloc(words * sizeof(uint32_t), MALLOC_CAP_EXEC | MALLOC_CAP_32BIT));
+        if (buffer && esp_ptr_in_diram_iram(buffer)) {
+            free(buffer);  // data RAM through its instruction alias: not ours to take
+            continue;
+        }
         if (buffer) {
             capacity = words;
             return buffer;
@@ -182,6 +193,21 @@ uint32_t *iramWords(uint32_t &capacity) {
     return nullptr;
 }
 
+// Free bytes in the IRAM-only heap (not the D/IRAM alias of data RAM).
+uint32_t iramOnlyFree() {
+    uint32_t total = 0;
+    ossm_heap_t *heap;
+    SLIST_FOREACH(heap, &registered_heaps, next) {
+        if (heap->heap && esp_ptr_in_iram(reinterpret_cast<void *>(heap->start)) &&
+            !esp_ptr_in_diram_iram(reinterpret_cast<void *>(heap->start)))
+            total += multi_heap_free_size(heap->heap);
+    }
+    return total;
+}
+
+// In order of value: the map `heapmap` prints, the lowest largest block (what
+// the rig's floor checks), then the lowest free total if IRAM has room left.
+Snapshot nowSnap{"now"};
 Snapshot lowFree{"minfree"};
 Snapshot lowLargest{"minlargest"};
 uint32_t lowFreeSeen = UINT32_MAX;
@@ -292,23 +318,24 @@ void printTasks() {
 
 // --- Heap tracing ------------------------------------------------------------
 // Records live in RTC slow memory: no internal data RAM, and both cores can
-// write it. Leak mode keeps a record only while its block is allocated. A
-// rolling window prints the records and starts again before the buffer is
-// full, because ESP-IDF then drops the oldest record for every new
-// allocation, and the block it described goes unnamed. Tracing adds a
-// critical section to every malloc and free: keep it out of motion.
+// write it. Leak mode keeps a record only while its block is allocated. The
+// records are split in two halves: the trace runs in one while the other,
+// nearly full, is printed, so a rolling trace misses only the allocations of
+// the few microseconds it takes to switch. (A full half would drop its oldest
+// record for every new allocation, and the block it described goes unnamed.)
+// Tracing adds a short critical section to every malloc and free.
 //
 // Every boot traces from setup() until kDefaultBootTraceStopMs (Wi-Fi, MQTT
 // and the first BLE advertising fit), unless the previous boot armed another
 // window (`heaptrace boot`) or none (`heaptrace noboot`).
-constexpr size_t kRecords = 7680 / sizeof(heap_trace_record_t);
+constexpr size_t kRecords = 7680 / sizeof(heap_trace_record_t) / 2;  // per half
 constexpr size_t kRollAt = kRecords - kRecords / 8;
 #ifndef OSSM_HEAP_DIAG_BOOT_TRACE_MS
 #define OSSM_HEAP_DIAG_BOOT_TRACE_MS 90000
 #endif
 constexpr uint32_t kDefaultBootTraceStopMs = OSSM_HEAP_DIAG_BOOT_TRACE_MS;
 constexpr uint32_t kNoBootTrace = UINT32_MAX;
-RTC_NOINIT_ATTR heap_trace_record_t records[kRecords];
+RTC_NOINIT_ATTR heap_trace_record_t records[2][kRecords];
 // A trace the next boot should start by itself (`heaptrace boot`).
 constexpr uint32_t kBootMagic = 0x48545243;  // "HTRC"
 RTC_NOINIT_ATTR uint32_t bootTraceMagic;
@@ -317,14 +344,20 @@ RTC_NOINIT_ATTR uint32_t bootTraceStopMs;
 bool traceReady = false;
 bool tracing = false;
 bool rolling = false;
+int activeHalf = 0;
 uint32_t windows = 0;
 uint32_t pendingStartMs = 0;
 uint32_t pendingStopMs = 0;
 uint32_t traceStartedMs = 0;
 heap_trace_mode_t traceMode = HEAP_TRACE_LEAKS;
 
+bool useHalf(int half) {
+    activeHalf = half;
+    return heap_trace_init_standalone(records[half], kRecords) == ESP_OK;
+}
+
 void traceStart(heap_trace_mode_t mode, bool roll, bool quiet = false) {
-    if (!traceReady) return;
+    if (!traceReady || tracing) return;
     traceMode = mode;
     rolling = roll && mode == HEAP_TRACE_LEAKS;
     if (heap_trace_start(mode) == ESP_OK) {
@@ -344,13 +377,13 @@ void traceStop() {
     say("RAD_HTRACEINFO stopped %u %u\n", unsigned(millis()), unsigned(heap_trace_get_count()));
 }
 
-void traceDump() {
-    const size_t count = heap_trace_get_count();
-    say("RAD_HTRACEINFO dump %u %u %u %s %u\n", unsigned(count), unsigned(traceStartedMs),
-        unsigned(millis()), tracing ? "running" : "stopped", unsigned(windows));
-    for (size_t i = 0; i < count; i++) {
-        heap_trace_record_t r;
-        if (heap_trace_get(i, &r) != ESP_OK) break;
+// Prints one half. Nothing writes it meanwhile: the trace is stopped or runs
+// in the other half.
+void printRecords(int half, size_t count, uint32_t startedMs, uint32_t endedMs, const char *state) {
+    say("RAD_HTRACEINFO dump %u %u %u %s %u\n", unsigned(count), unsigned(startedMs), unsigned(endedMs), state,
+        unsigned(windows));
+    for (size_t i = 0; i < count && i < kRecords; i++) {
+        const heap_trace_record_t &r = records[half][i];
         char text[200];
         int size = snprintf(text, sizeof(text), "RAD_HTRACE %u %08x %08x %u", unsigned(i),
                             unsigned(r.ccount), unsigned(uintptr_t(r.address)), unsigned(r.size));
@@ -366,15 +399,26 @@ void traceDump() {
     say("RAD_HTRACEINFO end\n");
 }
 
-// The window is nearly full: print it and start the next one at once. The
-// allocations made while it prints (about a second at 115200 baud) are not
-// recorded; the RAD_HTRACEINFO lines give the gap.
+// Switches the running trace to the other half and prints the one it left.
 void traceRoll() {
+    const size_t count = heap_trace_get_count();
     heap_trace_stop();
-    tracing = false;
-    traceDump();
-    traceStart(traceMode, true, true);
-    say("RAD_HTRACEINFO rolled %u %u\n", unsigned(millis()), unsigned(windows));
+    const int full = activeHalf;
+    const uint32_t started = traceStartedMs;
+    const uint32_t ended = millis();
+    useHalf(full ^ 1);
+    heap_trace_start(traceMode);
+    traceStartedMs = ended;
+    windows++;
+    printRecords(full, count, started, ended, "rolled");
+}
+
+void traceDump() {
+    if (tracing) {
+        traceRoll();
+        return;
+    }
+    printRecords(activeHalf, heap_trace_get_count(), traceStartedMs, millis(), "stopped");
 }
 
 // --- Failed allocations -------------------------------------------------------
@@ -406,9 +450,10 @@ bool unsignedAfter(const char *command, const char *name, uint32_t &value, const
 
 void heapDiagStart() {
     heap_caps_register_failed_alloc_callback(onAllocFailed);
-    lowFree.words = iramWords(lowFree.capacity);
+    nowSnap.words = iramWords(nowSnap.capacity);
     lowLargest.words = iramWords(lowLargest.capacity);
-    traceReady = heap_trace_init_standalone(records, kRecords) == ESP_OK;
+    lowFree.words = iramWords(lowFree.capacity);
+    traceReady = useHalf(0);
     if (bootTraceMagic == kBootMagic) {
         bootTraceMagic = 0;
         pendingStartMs = bootTraceStartMs;
@@ -423,9 +468,10 @@ void heapDiagStart() {
     } else if (pendingStartMs == kNoBootTrace) {
         pendingStartMs = pendingStopMs = 0;
     }
-    esp_rom_printf("RAD_HDIAG start records=%u snapshot_words=%u,%u iram_free=%u boot_trace=%u..%u tracing=%u\n",
-                   unsigned(kRecords), unsigned(lowFree.capacity), unsigned(lowLargest.capacity),
-                   unsigned(heap_caps_get_free_size(MALLOC_CAP_EXEC | MALLOC_CAP_32BIT)),
+    esp_rom_printf("RAD_HDIAG start records=%u snapshot_words=%u,%u,%u iram_free=%u boot_trace=%u..%u "
+                   "tracing=%u\n",
+                   unsigned(kRecords), unsigned(nowSnap.capacity), unsigned(lowLargest.capacity),
+                   unsigned(lowFree.capacity), unsigned(iramOnlyFree()),
                    unsigned(pendingStartMs), unsigned(pendingStopMs), unsigned(tracing));
 }
 
@@ -473,12 +519,9 @@ bool heapDiagCommand(const char *command) {
     uint32_t value = 0;
     const char *rest = nullptr;
     if (strcmp(command, "heapmap") == 0) {
-        Snapshot now{"now"};
-        now.words = iramWords(now.capacity);
         printRegions("now");
-        takeSnapshot(now);
-        printSnapshot(now);
-        free(now.words);
+        takeSnapshot(nowSnap);
+        printSnapshot(nowSnap);
     } else if (strcmp(command, "heapmin") == 0) {
         printSnapshot(lowFree);
         printSnapshot(lowLargest);
@@ -517,11 +560,10 @@ bool heapDiagCommand(const char *command) {
         say("RAD_HDIAG boot_trace %u %u\n", unsigned(bootTraceStartMs), unsigned(bootTraceStopMs));
     } else if (strcmp(command, "heapdiag") == 0) {
         say("RAD_HDIAG status records=%u tracing=%u rolling=%u windows=%u stop_at=%u count=%u failures=%u "
-            "snapshot_words=%u,%u iram_free=%u\n",
+            "snapshot_words=%u,%u,%u iram_free=%u\n",
             unsigned(kRecords), unsigned(tracing), unsigned(rolling), unsigned(windows), unsigned(pendingStopMs),
-            unsigned(heap_trace_get_count()),
-            unsigned(failures.load()), unsigned(lowFree.capacity), unsigned(lowLargest.capacity),
-            unsigned(heap_caps_get_free_size(MALLOC_CAP_EXEC | MALLOC_CAP_32BIT)));
+            unsigned(heap_trace_get_count()), unsigned(failures.load()), unsigned(nowSnap.capacity),
+            unsigned(lowLargest.capacity), unsigned(lowFree.capacity), unsigned(iramOnlyFree()));
     } else {
         return false;
     }
