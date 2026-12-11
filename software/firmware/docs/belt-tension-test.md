@@ -1,0 +1,135 @@
+# Belt tension test (OSSM HAT, wired remote)
+
+**Status: experimental.** Nothing here has run on a machine yet. The
+thresholds in `lib/OSSMLogic/src/belt_tension_logic.h` (`Tuning`) are first
+guesses to be checked with the procedure below.
+
+The menu entry **Belt Tension** (under Get Help, shown when an OSSM HAT
+answers) presses the carriage against the machine's rear hard stop at rising
+output caps until the belt skips a tooth, and reports the belt's tension as
+the highest cap it held, as a share of the servo's own cap. It then asks the
+user to tighten the tension screw, to dial in on the knob how far they turned
+it, and to press to try again. The next attempt picks up at the cap that
+slipped instead of starting over.
+
+## How it works
+
+- Needs a homed machine with an OSSM HAT, this board the bus's one master and
+  the drive on STEP/DIR (the case where the Force Limit lowers register 0x18).
+  On a bus another master owns (the Test Rig's PC guard), with the drive in
+  serial control, or on the ALT board, it shows why and does nothing.
+- The cap is written to the drive's RAM only, through the Force Limit's
+  writer (`forceLimit::beginFixedCap` / `setFixedCap` / `endFixedCap`), in
+  whole percents, units digit always 0 (no stall alarm). The servo's own cap
+  is recorded first, as a play mode does, so a restart puts it back, and
+  homing puts it back before it seeks.
+- The cap is only raised with the carriage backed off the stop (free), never
+  while it presses.
+- The servo's encoder is on the motor. While the belt holds, the motor stops
+  where the carriage meets the stop, plus a little belt stretch. When the belt
+  skips, the motor turns on and the carriage does not, so the stop seems to
+  move by a tooth (2 mm).
+- Each attempt:
+  1. Contact cap (18 %): one free 5 mm move learns the encoder's direction
+     against the step counter (the first attempt only), then the carriage
+     creeps towards the rear stop at 5 mm/s until the motor lags the command
+     by 0.8 mm. Where the motor settles is the contact point.
+  2. For each level, from 20 % (or the level that slipped last time) in 2 %
+     steps up to the servo's own cap: back off 3 mm, set the level, command
+     3 mm past the contact at 10 mm/s, hold 300 ms, record how deep the motor
+     got (`depthMm`) and the peak current. Back off, drop to the contact cap,
+     touch the stop again (`shiftMm`: how far the stop seems to have moved).
+  3. A slip is a stop that moved 1 mm or more (`shift`), a push 1.2 mm deeper
+     than the level before (`jump`), or a push 6 mm past the stop (`runaway`,
+     stopped at once).
+- Tension = held cap / servo's own cap. 100 % means the belt held everything
+  the motor can push with.
+- The turn advice is a quarter turn at first. Once two attempts at different
+  screw positions exist, it uses the slope between the newest two (tension
+  points per turn), between 1/8 and 1 turn, rounded to 1/8. The slope is kept
+  in NVS (`beltTension`/`slope100`) and blended with each new session's, so
+  the next session on this machine starts from it. The relationship is not
+  linear; the newest pair steers, so it adapts as the screw gets tighter.
+- Every way out (long press, an emergency stop, a remote's menu request)
+  drops the home, because a skipped tooth moves the carriage against the
+  motor's frame. The next mode homes first.
+
+## Console records
+
+Every line starts with `BELT_TENSION` (USB, 115200 baud, every build):
+
+```
+BELT_TENSION polarity steps=-400 counts=-16384 ratio=1.00
+BELT_TENSION contact attempt=1 contactMm=3.12 stopSteps=1250 ownCap=56 polarity=1
+BELT_TENSION level attempt=1 cap=20 depthMm=0.21 shiftMm=0.02 peakA=0.84 volts=19.2 slip=none
+...
+BELT_TENSION level attempt=1 cap=34 depthMm=0.47 shiftMm=2.03 peakA=2.31 volts=19.2 slip=shift
+BELT_TENSION result attempt=1 turnsBefore=0.000 totalTurns=0.000 startCap=0 heldCap=32 slipCap=34 slip=shift ownCap=56 tension=57 heldA=2.10 volts=19.2 sessionSlope=nan storedSlope=nan adviceTurns=0.250
+BELT_TENSION error "Rear stop not found"
+```
+
+`turnsBefore` is what the user dialled in before that attempt, `totalTurns`
+the sum for the session. These lines are the data for learning the screw-turn
+to tension relationship.
+
+## Test procedure (real OSSM)
+
+Use an OSSM with an OSSM HAT, nothing else on the RS-485 bus, the drive on
+STEP/DIR (the usual setup; `hat` on the console shows `busMode` `stepdir`),
+the wired remote, and a USB console open at 115200 baud with logging to a
+file. Keep a hand near the power switch for the first runs.
+
+1. **Entry and refusal.** Boot, let it home, open the menu. Belt Tension sits
+   under Get Help. On a board with `hat off`, the entry is not listed.
+   Expect: a long press on the intro page returns to the menu and the next
+   mode homes first.
+2. **Direction and contact.** Start the test (short press). Watch the first
+   moves: a 5 mm move away from the rear stop and back, then a slow creep
+   towards the rear stop. Expect a `polarity` line with `ratio` near 1.00 and
+   a `contact` line. If the carriage creeps *away* from the rear stop, or the
+   test says "Rear stop not found" or "Encoder scale wrong", long-press at
+   once and send the log.
+3. **False contacts.** Note `contactMm` across attempts. If the contact cap
+   (18 %) is too weak to move the carriage, the creep stalls in free travel
+   and the first pushes then go 3 mm deep with no slip. Look for `depthMm`
+   close to 3.0 at the first levels. If you see that, the contact cap needs
+   raising (`Tuning::contactPercent`).
+4. **Stretch vs slip, tight belt.** With a belt you consider well tensioned,
+   run once. Record each level's `depthMm` and `shiftMm`. Expected: `shiftMm`
+   within about ±0.3 mm on every level, `depthMm` rising slowly, a result of
+   100 % or close. If a level reports `slip=jump` without an audible skip
+   and with `shiftMm` near 0, the jump threshold (1.2 mm) is too tight.
+5. **Slip detection, loose belt.** Loosen the tension screw by about a turn.
+   Run. Expected: an audible tooth skip and a `slip=shift` with `shiftMm`
+   near 2.0 (or 4.0 for two teeth). The screen shows the tension and the
+   advice. Send the log either way: whether the skip was heard at the level
+   reported is the most useful single fact.
+6. **Resume.** On the result page, tighten by the advised amount (or your own
+   choice), dial in what you actually turned (one knob click = 1/8 turn,
+   tightening positive), and press. Expected: the attempt touches the stop
+   again and starts at the cap that slipped, not at 20 %.
+7. **Learning the curve.** Repeat step 6 in small steps (1/8 or 1/4 turn)
+   until the belt holds the servo's own cap. Keep every result line. With the
+   `turnsBefore` and `tension` columns these give the tension curve for this
+   machine; please repeat on a second machine if you can.
+8. **Exit and home.** Long-press on any page. Expected: back in the menu, and
+   the next mode homes first. Run Simple Penetration briefly to confirm the
+   servo's own cap is back (full speed works, strokes are not cut short).
+9. **Mid-push stop.** Start a run and long-press while it pushes. Expected:
+   the motor stops (ENA high). On the next homing run the firmware frees a
+   servo left pressing (`unloadRestingPress`); check the homing completes.
+
+Values to tune from these runs: `contactPercent`, `startPercent`,
+`stepPercent`, `pushMm`, `contactLagMm`, `slipShiftMm`, `slipJumpMm`,
+`holdMs` in `belt_tension::Tuning`.
+
+## Known limits
+
+- The press at the servo's own cap is a full-force static push on the rear
+  stop (about 5 A for 0.3 s on a 56 % servo at 19 V). The homing run only
+  touches the stops at 1.2 A.
+- Bluetooth: a remote's menu request (or its link dropping) ends the test;
+  a mode request is ignored while the test runs. The test has no Bluetooth
+  target.
+- The servo halves its output after 3 s on a stall; each press holds 0.3 s
+  after the command arrives, about 0.6 s in all.

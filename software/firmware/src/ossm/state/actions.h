@@ -20,6 +20,8 @@ void ossmResetSettingsStrokeEngine();
 void ossmResetSettingsSimplePen();
 void ossmArmWarmUp();
 bool ossmHasForceLimit();
+void ossmStartBeltTension();
+void ossmBeltTensionPress();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -66,6 +68,10 @@ namespace actions {
     // Warm Up Mode: Stroke Engine entered with a force ceiling (OSSM HAT).
     constexpr auto armWarmUp = []() { ossmArmWarmUp(); };
     constexpr auto hasForceLimit = []() { return ossmHasForceLimit(); };
+
+    // Belt tension test (src/ossm/belt_tension).
+    constexpr auto startBeltTension = []() { ossmStartBeltTension(); };
+    constexpr auto beltTensionPress = []() { ossmBeltTensionPress(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

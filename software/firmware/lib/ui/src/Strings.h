@@ -31,6 +31,7 @@ namespace ui {
             "Simple Penetration";
         static const char strokeEngine[] PROGMEM = "Stroke Engine";
         static const char warmUp[] PROGMEM = "Warm Up Mode";
+        static const char beltTension[] PROGMEM = "Belt Tension";
         static const char streaming[] PROGMEM = "Streaming (beta)";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
