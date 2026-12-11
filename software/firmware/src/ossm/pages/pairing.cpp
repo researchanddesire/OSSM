@@ -13,6 +13,7 @@
 #include "services/feedbackTiming.h"
 #include "services/motorSafety.h"
 #include "services/radHil.h"
+#include "pairing_logic.h"
 #include "tls_budget_logic.h"
 #include "worker_start_retry.h"
 
@@ -141,9 +142,14 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
         error = "invalid auth response";
         return 0;
     }
+    const char *pairingCode = response["pairingCode"].as<const char *>();
+    if (updatePairingCode && !pairing_logic::isValidPairingCode(pairingCode)) {
+        error = "invalid pairing code";
+        return 0;
+    }
     rememberPaired(response["isPaired"].as<bool>());
     if (updatePairingCode) {
-        networkStatus.pairingCode = response["pairingCode"].as<String>();
+        networkStatus.pairingCode = pairingCode;
     }
     return status;
 }

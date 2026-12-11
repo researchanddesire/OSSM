@@ -5,9 +5,18 @@
 #include <cstring>
 #include <string>
 
+#include "QrCapacity.h"
+
 extern "C" {
 #include "qrcode.h"
 }
+
+#if defined(ESP_PLATFORM)
+#include <esp_log.h>
+#define UI_LOGE(...) ESP_LOGE("UI", __VA_ARGS__)
+#else
+#define UI_LOGE(...) ((void)0)
+#endif
 
 namespace ui {
 
@@ -135,7 +144,11 @@ namespace ui {
         u8g2_SetMaxClipWindow(u8g2);
 
         int qrPixelWidth = 0;
-        if (page.qrUrl) {
+        if (page.qrUrl && !qr::fitsLow(page.qrUrl, page.qrVersion)) {
+            // Too long for the symbol: no QR code, the text still shows.
+            UI_LOGE("QR text (%u bytes) does not fit QR version %u",
+                    (unsigned)strlen(page.qrUrl), (unsigned)page.qrVersion);
+        } else if (page.qrUrl) {
             QRCode qrcode;
             uint8_t qrcodeData[qrcode_getBufferSize(page.qrVersion)];
             qrcode_initText(&qrcode, qrcodeData, page.qrVersion, 0, page.qrUrl);
@@ -181,7 +194,12 @@ namespace ui {
                     int len = strlen(page.subtitle);
                     int half = len / 2;
                     char firstHalf[32] = {0};
-                    strncpy(firstHalf, page.subtitle, half);
+                    // An overlong subtitle is cut short on screen.
+                    if (half > (int)sizeof(firstHalf) - 1) {
+                        half = sizeof(firstHalf) - 1;
+                    }
+                    snprintf(firstHalf, sizeof(firstHalf), "%.*s", half,
+                             page.subtitle);
                     u8g2_DrawUTF8(u8g2, 0, y + ascent, firstHalf);
                     y += ascent + 2;
                     u8g2_DrawUTF8(u8g2, 0, y + ascent, page.subtitle + half);
@@ -453,6 +471,10 @@ namespace ui {
 
     void drawQR(u8g2_t* u8g2, const char* text, int originX, int originY,
                 uint8_t version, int scale) {
+        if (!qr::fitsLow(text, version)) {
+            UI_LOGE("QR text does not fit QR version %u", (unsigned)version);
+            return;
+        }
         QRCode qrcode;
         uint8_t qrcodeData[qrcode_getBufferSize(version)];
         qrcode_initText(&qrcode, qrcodeData, version, 0, text);
