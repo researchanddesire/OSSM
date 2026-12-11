@@ -99,7 +99,7 @@ void stiffnessTask(void *parameter) {
         if (encoderClick.unchangedAndIdle(click) && click == lastClick) {
             const int value = stiffness::clampPercent(static_cast<float>(encoder.readEncoder()));
             if (encoderClick.unchangedAndIdle(click) && onPage() && value != stiffness::percent())
-                stiffness::setPercent(value);
+                stiffness::setPercent(value, false);
         } else {
             lastClick = click;
         }

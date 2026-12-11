@@ -116,6 +116,7 @@ void runPlay() {
                 update([&](Status &s) { s.failed = true; ++s.failures; });
                 break;
             }
+            store();
             Serial.printf("STIFFNESS,session,own07=%u,own05=%u,own06=%u\n", own.position, own.speed,
                           own.integral);
             update([&](Status &s) { s.session = true; s.own = own; s.applied = own; });
@@ -161,6 +162,8 @@ void runPlay() {
         forceLimit::setLoopGainShares(gainShare(applied.position, own.position),
                                       gainShare(applied.speed, own.speed));
         if (ok && applied == want) {
+            // A change made during play survives a reset or a power cut.
+            store();
             Serial.printf("STIFFNESS,applied,percent=%d,p07=%u,p05=%u,p06=%u,lagScale=%.2f\n", target,
                           applied.position, applied.speed, applied.integral, scale);
             update([&](Status &s) { s.applied = applied; s.failed = false; s.lagScale = scale; ++s.changes; });
@@ -229,7 +232,7 @@ void begin() {
 
 int percent() { return wanted.load(); }
 
-void setPercent(int value) {
+void setPercent(int value, bool storeNow) {
     const int clamped = clampPercent(static_cast<float>(value));
     wanted = clamped;
     update([&](Status &s) {
@@ -237,6 +240,10 @@ void setPercent(int value) {
         s.failed = false;
     });
     ensureTask();
+    // Kept across a restart without waiting for the menu to open again.
+    // During play the task stores it once it is applied; with no task
+    // (back to 100 before anything was written) it is stored here.
+    if (storeNow && (!playing.load() || !taskRunning.load())) store();
 }
 
 void store() {

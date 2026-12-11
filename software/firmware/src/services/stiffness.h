@@ -33,9 +33,12 @@ void begin();
 
 // The setting, 0-100.
 int percent();
-// Set it (the wired remote's page, Bluetooth). Never blocks; stored in NVS
-// when play ends or the page closes (store()).
-void setPercent(int value);
+// Set it (the wired remote's page, Bluetooth, the serial console).
+// `storeNow` writes it to NVS at once when no play mode runs (a flash
+// write); during play the service's task stores it once it is applied, and
+// the menu stores it when it opens. The page passes false: it changes the
+// value on every click of the knob, and the menu it returns to stores it.
+void setPercent(int value, bool storeNow = true);
 // Write the setting to NVS if it changed. Blocks for a flash write.
 void store();
 
