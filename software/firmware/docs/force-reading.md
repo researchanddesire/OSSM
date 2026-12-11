@@ -156,6 +156,36 @@ standstill, then while running Simple Stroke at speed 20 with a hand on the
 rod. A winding-current register moves with the push while `rpm` is 0 and
 while `supplyA` barely moves; send the `RAD_REGW` logs back.
 
+## Stall test (development builds only)
+
+Is 0x0F the supply current or the winding current? At a stall the winding
+current rises in step with the output cap (0x18) and the supply current with
+its square (the 2026-12-07 rig fit, `(0.0468 x (cap - 6.3))^2`, is a square).
+`stalltest` presses the rear end stop at standstill at chosen caps and logs
+what the drive reports.
+
+- `stalltest [cap,cap,...] [holdMs]`: default `20,40,60` and 2000 ms. Caps
+  are whole percents from 5 to 60 (the drive settings layer's 0x18 range,
+  never above the drive's own); hold 200 to 2500 ms from contact (the drive
+  halves its output after 3 s of stall). From the menu, homed, with an OSSM
+  HAT as the bus's only master and the drive on STEP/DIR.
+- For each cap: travel to 3 mm out at 10 mm/s, write 0x18 through the drive
+  settings layer (RAM only, read back), press 5 mm past the stop at 20 mm/s,
+  hold from contact (command more than 1 mm ahead of the carriage), come
+  straight back to 3 mm, rest 1.5 s. Stops if the carriage goes more than
+  3 mm past the stop, the machine leaves the menu, or on `stalltest stop`.
+  The drive's own 0x18 goes back at the end (and on any Stop or homing).
+- Lines: `RAD_STALL_START`, `RAD_STALL_COLUMNS`, then
+  `RAD_STALL,cap,tMs,supplyA,duty,volts,rpm,feCounts,depthMm,lagMm` per
+  reading during the hold, `RAD_STALL_SUMMARY,cap=..,n=..,supplyA=..,duty=..,volts=..,lagMm=..,aOverDuty=..`
+  (means from 500 ms after contact), `RAD_STALL_ERROR ...`,
+  `RAD_STALL_DONE,own18Back=1`.
+
+Reading it: plot the summary `supplyA` against the cap. A straight line
+through about the stall offset means 0x0F is winding current; a curve that
+doubles twice as fast (4x for 2x the cap) means supply current. `aOverDuty`
+(0x0F over the duty share) is then the winding current if 0x0F is supply.
+
 ## Bench checklist
 
 Run on a development build (`pio run -e development`, the only build this
