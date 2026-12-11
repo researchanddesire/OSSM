@@ -1,249 +1,108 @@
 # CLAUDE.md - OSSM Firmware
 
-## Overview
+PlatformIO firmware for the OSSM. An ESP32 drives the motor over STEP/DIR
+(FastAccelStepper) and, with an OSSM HAT, also talks to the servo over RS-485. It
+shows a 128x64 OLED, reads a rotary encoder and a speed knob, takes Bluetooth
+remotes, and talks to the RAD Dashboard over HTTPS and MQTT. Branch, release, Test Rig, serial
+identity and screen capture rules are in the repository's `AGENTS.md`.
 
-OSSM (Open Source Sex Machine) is an ESP32-based stepper motor device firmware. It drives a linear actuator with pattern-based motion control, BLE remote control, an OLED display, and rotary encoder UI. Built with PlatformIO, Arduino framework, and Boost.SML state machine. Communicates with the RAD Dashboard via BLE and WiFi.
+## Stack
 
-## Tech Stack
+- `platform = espressif32@6.12.0`, `framework = arduino, espidf`, board `esp32dev`
+  (`esp32-s3-devkitc-1` for `ossm-alt`), C++17 (`-std=gnu++17`)
+- Boost.SML state machine (`include/boost/sml.hpp`) on FreeRTOS tasks
+- Pinned libraries (`[common] lib_deps`): RAD BLE (`researchanddesire/rad-ble`),
+  NimBLE-Arduino 2.4.0, WiFiManager, FastAccelStepper 1.2.5, ArduinoJson 7.4.3,
+  FastLED 3.10.3, U8g2 2.36.18 (SSD1306), QRCode 0.0.1, Ai Esp32 Rotary
+  Encoder 1.7.0, OneButton 2.6.2
+- Project libraries in `lib/`: `OSSMLogic` (header-only logic with native tests),
+  `StrokeEngine` (patterns and motion), `FirmwareUpdateProtocol` (update check and
+  signed provenance), `ui` (display constants, pages, logos), `AimFrame` (Modbus RTU
+  frames for the AIM servo, imported; see its `PROVENANCE.md`)
 
-- **MCU:** ESP32 (esp32dev, platform espressif32@6.3.2)
-- **Framework:** Arduino + FreeRTOS
-- **C++ Standard:** C++17 (gnu++17)
-- **State Machine:** Boost.SML (header-only, `include/boost/sml.hpp`)
-- **Motor:** FastAccelStepper (stepper motor with trapezoidal acceleration)
-- **Display:** U8g2 (128x64 SSD1306 OLED)
-- **BLE:** NimBLE-Arduino 2.1.2
-- **LED:** FastLED (WS2812B status indicator)
-- **Build:** PlatformIO with 5 environments (development, developmentAJ, staging, production, test)
+## Commands
 
-## Quick Commands
-
-Run from `software/firmware/` (this directory):
+Run from `software/firmware/`:
 
 ```bash
-pio run -e development            # Build development
-pio run -e development -t upload  # Build + upload
-pio run -e development -t monitor # Serial monitor (115200 baud)
-pio run -e test -t test           # Run unit tests (native platform)
-pio check                         # Run clang-tidy static analysis
+pio run -e development                   # build, upload and monitor (its targets)
+pio run -e staging                       # staging build
+pio test -e test                         # every native suite
+pio test -e test -f test_remote_request  # one native suite
+pio test -e hw_test -f test_hw_smoke     # one on-device suite (OSSM on USB)
 ```
 
-## Project Structure
+Developer Wi-Fi goes in the shell or an untracked `platformio_override.ini`, never
+in a tracked file (`README.md`).
+
+## Environments
+
+| Environment | Use |
+| --- | --- |
+| `development`, `development-4mb`, `development-16mb` | Local services (`http://localhost:3000`, `mqtt://localhost`; `pre_build_script.py` swaps `localhost` for this machine's LAN address), `CORE_DEBUG_LEVEL=4`, the USB `screen` command |
+| `staging`, `staging-4mb`, `staging-16mb` | Staging dashboard, `CORE_DEBUG_LEVEL=3`, the `RAD_HEALTH` rig observer (`firmware_build_metadata.py`). The Test Rig runs `staging-4mb` (V1) and `staging-16mb` (V2) |
+| `production`, `production-4mb`, `production-16mb` | Production dashboard, `CORE_DEBUG_LEVEL=2`. Releases build V2 from `production` and V1 from `production-4mb`, which must fit the 4 MB OTA slot |
+| `ossm-alt` | OSSM ALT Edition v3.4 (ESP32-S3, 8 MB), staging track |
+| `hat-validation-16mb` | Bench profile that requires the OSSM HAT for safety (`OSSM_HAT_REQUIRE_SAFETY`) |
+| `hw_test` | On-device suites `test/test_hw_*` (extends `development`) |
+| `test` | Native unit tests (`native@1.2.1`, ArduinoFake); skips `test_hw_*`, `test_measurements` and `test_display` |
+
+Partition tables: `min_spiffs.csv` (16 MB, the default), `partitions-4mb.csv`,
+`partitions-8mb.csv`. `pre_build_script.py` sets `SW_VERSION`;
+`firmware_build_metadata.py` stamps the build SHA and serial identity
+(`serial_identity_build.py`).
+
+## Layout
 
 ```
 software/firmware/
-├── platformio.ini               # Build config (5 environments)
-├── pre_build_script.py          # Build-time version injection
 ├── src/
-│   ├── main.cpp                 # Entry point, FreeRTOS task creation
-│   ├── ossm/                    # Core state machine & operation modes
-│   │   ├── OSSM.h               # Main class + Boost.SML state machine (~515 lines)
-│   │   ├── OSSM.cpp             # Constructor, display tasks
-│   │   ├── OSSM.StrokeEngine.cpp    # Pattern-based motion control loop
-│   │   ├── OSSM.SimplePenetration.cpp # Linear back-and-forth mode
-│   │   ├── OSSM.Homing.cpp     # Home switch calibration
-│   │   ├── OSSM.PlayControls.cpp    # STROKE→DEPTH→SENSATION cycling
-│   │   ├── OSSM.PatternControls.cpp # Pattern selection UI
-│   │   ├── OSSM.Menu.cpp       # Menu navigation
-│   │   ├── OSSM.WiFi.cpp       # WiFi portal
-│   │   ├── OSSM.Update.cpp     # OTA firmware updates
-│   │   ├── OSSM.Preflight.cpp  # Safety checks (knob at zero)
-│   │   └── OSSM.Help.cpp       # Help screen
-│   ├── services/                # Hardware abstraction
-│   │   ├── board.h/cpp          # Board init (GPIO, stepper, encoder, LED)
-│   │   ├── stepper.h/cpp        # FastAccelStepper motor init
-│   │   ├── display.h/cpp        # OLED display (mutex-protected)
-│   │   ├── encoder.h/cpp        # Rotary encoder (interrupt-driven)
-│   │   ├── led.h/cpp            # FastLED status indicators
-│   │   ├── wm.h/cpp             # WiFiManager
-│   │   └── communication/
-│   │       ├── nimble.cpp       # BLE server implementation
-│   │       └── queue.h          # Streaming position queue
-│   ├── constants/
-│   │   ├── Pins.h               # All GPIO pin definitions
-│   │   ├── Config.h             # System parameters
-│   │   ├── Menu.h               # Menu options enum
-│   │   └── UserConfig.h         # Language, metric, knob config
-│   ├── command/
-│   │   └── commands.hpp         # BLE command parsing
-│   ├── structs/
-│   │   └── SettingPercents.h    # Global settings (speed, stroke, depth, sensation, pattern)
-│   ├── utils/
-│   │   ├── RecursiveMutex.h     # Thread-safe state machine mutex
-│   │   ├── StateLogger.h        # Boost.SML debug logger
-│   │   ├── StrokeEngineHelper.h # Sensation calc, deadzone detection
-│   │   ├── analog.h             # Potentiometer smoothing
-│   │   └── ble.h                # BLE utilities
-│   └── extensions/              # Library extensions
-├── lib/
-│   └── StrokeEngine/            # Custom motion control library
-│       └── src/
-│           ├── StrokeEngine.h   # Motion engine API (~438 lines)
-│           └── pattern.h        # Pattern base class
-├── include/
-│   └── boost/sml.hpp            # State machine library
-└── test/                        # Unit tests (Unity + ArduinoFake)
+│   ├── main.cpp
+│   ├── ossm/
+│   │   ├── state/            Boost.SML table (machine.h), actions, guards, settings, session, calibration
+│   │   ├── homing/ menu/ pages/ pattern_controls/ play_controls/
+│   │   ├── simple_penetration/ stroke_engine/
+│   │   ├── streaming/        streamed positions, drawn and saved patterns
+│   │   └── OSSM.h/.cpp       compatibility shim (Bluetooth commands, current state)
+│   ├── services/             board, display, encoder, LED, motor, OSSM HAT, force limit,
+│   │   │                     Wi-Fi (wm), health records, serial identity, rig observer
+│   │   └── communication/    Bluetooth (nimble, rad_ble), MQTT, remote_request.h, commands
+│   ├── command/ components/ constants/ structs/ utils/
+├── lib/                      OSSMLogic, StrokeEngine, FirmwareUpdateProtocol, ui, AimFrame
+├── include/boost/sml.hpp
+├── test/                     native suites test_<name>/, on-device suites test_hw_*/
+└── docs/                     ossm-hat.md, drawn-patterns.md, LED_Status.md, PlatformIO.md
 ```
 
-## Hardware Pin Map
+Pins for the ESP32 reference board and `OSSM_ALT` are in `src/constants/Pins.h`.
 
-| Function          | Pin(s)  | Notes                          |
-|-------------------|---------|--------------------------------|
-| STEP signal       | 14      | Stepper pulse output           |
-| DIR signal        | 27      | Stepper direction              |
-| Motor Enable      | 26      | Stepper enable (active low)    |
-| Home Switch       | 12      | Homing/calibration endstop     |
-| Display SCL       | 19      | I2C clock (shared with E-stop) |
-| Display SDA       | 21      | I2C data                       |
-| RGB LED           | 25      | WS2812B status LED             |
-| Speed Pot (ADC)   | 34      | Analog speed knob              |
-| Current Sensor    | 36      | Analog current monitoring      |
-| Encoder Switch    | 35      | Rotary encoder button          |
-| Encoder A         | 18      | Rotary encoder phase A         |
-| Encoder B         | 5       | Rotary encoder phase B         |
-| WiFi Reset        | 23      | WiFi config reset button       |
-| Expansion         | 2, 15, 22, 33 | Unused GPIO              |
+## Behaviour
 
-## Key Patterns
+- States (`src/ossm/state/machine.h`): `idle` → `homing` → `menu`, then the modes
+  `simplePenetration`, `strokeEngine` and `streaming` (each with `preflight` and
+  `idle`), plus `savedPatterns`, `pairing`, `wifi`, `update`, `help`, `error` and
+  `restart`. A mode request on an unhomed machine homes first (`isNotHomed`).
+- Stroke Engine patterns (`lib/StrokeEngine/src/pattern.h`, `StrokePatterns` in
+  `src/structs/SettingPercents.h`): SimpleStroke, TeasingPounding, RoboStroke,
+  HalfnHalf, Deeper, StopNGo, Insist.
+- Bluetooth: the OSSM service (`522b443a-4f53-534d-0001-420badbabe69`, text commands
+  `go:`, `set:` and `stream:`) in `services/communication/nimble.cpp`, and the RAD BLE
+  service in `rad_ble.cpp`.
 
-### State Machine (Boost.SML)
-
-The core logic lives in `src/ossm/OSSM.h`. States flow through:
-
-```
-idle → homing → menu → operation modes → error
-```
-
-- **Operation Modes:** `simplePenetration`, `strokeEngine`, `streaming`
-- **Support States:** `update`, `wifi`, `error`, `help`
-- **Thread Safety:** `sml::thread_safe<ESP32RecursiveMutex>`
-- **Logging:** `StateLogger` traces all events, guards, actions, and state changes
-- Guards validate stroke length and speed knob position before transitions
-
-### FreeRTOS Tasks
-
-| Task           | Priority | Purpose                                   |
-|----------------|----------|-------------------------------------------|
-| Button polling | High     | 25ms interval input processing            |
-| NimBLE init    | Normal   | Deferred BLE start (waits for menu.idle)  |
-| Motor control  | Normal   | Separate task per operation mode           |
-| Display header | Normal   | Icon status, LED, slow panel re-send      |
-
-### Motor Control
-
-Three operation modes:
-
-**StrokeEngine Mode** — 7 built-in patterns:
-- SimpleStroke, TeasingPounding, RoboStroke, HalfnHalf, Deeper, StopNGo, Insist
-- Speed: BLE 0-100% × 3 = strokes per minute
-- Stroke/Depth: percentage → converted to mm via calibrated stroke length
-- Sensation: pattern-specific modifier (-100 to 100)
-
-**SimplePenetration Mode** — Pure linear oscillation, no pattern logic
-
-**Streaming Mode** — Real-time position from BLE (`stream:POS:TIME`)
-
-### StrokeEngine Library (`lib/StrokeEngine/`)
-
-Custom motion control library with its own state machine:
-
-```
-UNDEFINED → READY → PATTERN / SETUPDEPTH / STREAMING
-```
-
-- Trapezoidal acceleration profiles
-- Machine geometry: `physicalTravel` (mm) + `keepoutBoundary` (mm)
-- Motor properties: `maxSpeed`, `maxAcceleration`, `stepsPerMillimeter`
-
-### BLE Protocol
-
-- **Service UUID:** `522b443a-4f53-534d-0001-420badbabe69`
-- **Characteristics:**
-  - Command (0x1000) — Write
-  - State (0x2000) — Read/Notify
-  - Patterns (0x3000) — Read
-  - GPIO (0x4000) — Read
-- **Command Format:** `go:{mode}`, `set:{param}:{value}`, `stream:{pos}:{time}`
-- **Safety:** Speed ramps down over 2s on BLE disconnect
-
-### Settings (SettingPercents)
-
-```cpp
-struct SettingPercents {
-    float speed;       // 0-100%
-    float stroke;      // 0-100%
-    float sensation;   // 0-100%
-    float depth;       // 0-100%
-    StrokePatterns pattern;
-    float speedKnob;   // Physical pot reading
-    std::optional<float> speedBLE; // BLE override
-};
-```
-
-### Safety Features
+## Safety
 
 - **Preflight check:** Speed knob must be at zero before operation starts. One exception: a mode started by a Bluetooth command while the controller has taken the knob out of the speed path (`USE_SPEED_KNOB_AS_LIMIT` false, which the Radar and the Dashboard set on connecting) starts at Bluetooth speed 0 and does not wait for the knob (`guard_logic::startsUnderBluetoothSpeed`). A start from the button, or over Bluetooth with the knob as the speed limit, still waits. As in any Bluetooth session, the knob takes the speed back only when it is turned to a value below the current speed.
-- **Emergency stop:** Long button press kills motor immediately
-- **BLE disconnect:** Speed ramps down over 2s (not instant stop)
-- **Keepout boundaries:** Soft endstops prevent travel beyond safe range
-- **Home switch:** Calibration required before any operation mode
-
-## Build Configuration
-
-### Environments
-
-| Env           | Debug | Platform         | Notable Flags                        |
-|---------------|-------|------------------|--------------------------------------|
-| development   | 4     | espressif32@6.3.2| `DEBUG_TALKATIVE`, `PRETEND_TO_BE_FLESHY_THRUST_SYNC` |
-| developmentAJ | 4     | espressif32      | Custom hardware, hardcoded WiFi      |
-| staging       | 1     | espressif32      | `PRETEND_TO_BE_FLESHY_THRUST_SYNC`   |
-| production    | 0     | espressif32      | `PRETEND_TO_BE_FLESHY_THRUST_SYNC`   |
-| test          | 0     | native           | `UNITY_INCLUDE_DOUBLE`, ArduinoFake  |
-
-### Build Script
-
-`pre_build_script.py` runs before compilation:
-- Sets `SW_VERSION` from environment or GITHUB_ENV
-
-### Flash Partitions
-
-Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
-
-## Libraries
-
-| Library                        | Version  | Purpose                    |
-|--------------------------------|----------|----------------------------|
-| NimBLE-Arduino                 | ^2.1.2   | BLE stack                  |
-| FastAccelStepper               | ^0.30.13 | Stepper motor control      |
-| U8g2                           | ^2.35.8  | OLED display (SSD1306)     |
-| FastLED                        | ^3.6.0   | RGB LED status             |
-| ArduinoJson                    | latest   | JSON parsing               |
-| QRCode                         | ^0.0.1   | QR code generation         |
-| Ai Esp32 Rotary Encoder        | ^1.6     | Rotary encoder             |
-| OneButton                      | ^2.5.0   | Button debouncing          |
-| WiFiManager (git)              | latest   | WiFi config portal         |
-| ArduinoFake                    | ^0.4.0   | Test mocking (test only)   |
-
-## Testing
-
-### Unit tests (native, no hardware)
-
-- Framework: Unity (PlatformIO native)
-- Mocking: ArduinoFake
-- Run: `pio test -e test`
-
-### Hardware tests (on-device, USB-connected OSSM)
-
-- Environment: `hw_test` (extends `development`, builds full `src/`)
-- Run all: `pio test -e hw_test`
-- Run one: `pio test -e hw_test -f test_hw_smoke`
-- Available suites: `test_hw_smoke`, `test_hw_homing`, `test_hw_homing_error`, `test_hw_pairing`, `test_hw_state_machine`, `test_hw_wifi`
-- `test_hw_homing` moves the motor — keep the rail clear
+- **Long press:** stops the motor and returns to the menu (`emergencyStop`) while
+  homing or running
+- **Bluetooth disconnect:** keeps the speed for 1 s, then eases it to zero over 2 s
+  (`motion_link::DisconnectSpeed`), never an instant stop
+- **Keepout boundaries:** soft endstops (`keepoutBoundary`) keep travel inside the
+  safe range
 
 ## Important Rules
 
-- Never commit credentials or WiFi passwords
-- State machine (`OSSM.h`) is the single source of truth for device behavior
+- Never commit credentials or Wi-Fi passwords (developer Wi-Fi: `README.md`)
+- The state machine (`src/ossm/state/machine.h`) is the single source of truth for device behavior
 - Display access must use mutex protection
 - A page draws its whole picture into U8g2's buffer and calls `flushDisplay()` (`src/services/display.cpp`), which draws the header icons on top and sends only the 8x8 tiles that changed. Never call `sendBuffer()`/`updateDisplayArea()` from a page, and never use `clearBuffer()` to clear a region: it ignores the clip window and wipes the whole buffer (that left stale and missing regions on the panel before 2026-12-04)
 - A state-machine action that shows a page calls `claimScreen()` (or `beginPage()`/`endPage()` for a one-shot page); a page task checks `ownsScreen()` under the display mutex before it draws, so a task whose page was replaced cannot draw over the new one
@@ -257,7 +116,7 @@ Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
 - What the Force Limit setting means (AJ, 2026-12-10): 0 % is the least that completes a stroke with nothing on the carriage, for the pattern that is running; 100 % is full power; and between them the allowance grows exponentially (`force_limit::shareOfPercent`), so the low end moves in small steps. The motor-side cap is `floor + (own - floor) x share` (`drive_cap::select`), with the floor from `drive_cap::runningPercent`. The floor is a measurement, not a formula to tune by eye (Test Rig Thailand, 19.2 V, bare carriage, 2026-12-10; tables in `docs/ossm-hat.md`): up to about 75 mm/s register 0x18 clamps the drive's output outright, so a pattern that asks for more speed than the cap drives crawls at about 70 mm/s with its strokes cut short; above that speed the drive adds its own allowance for speed and the cap bounds only what is left for pushing; and one to three percent above the clamp is a band where the carriage falls behind and then races at two to four times the power of a clean stroke. Where that band ends depends on the pattern's ramps, not on its speed alone: 14 % ran 130 mm strokes at 60 % speed, 65 mm strokes needed 16 % and 32 mm strokes 20 %. A floor by speed alone (tried first) left short strokes racing. Before 2026-12-10 the cap came from the setting alone: every setting under about 20 % was in the clamp or the band at speed, and Warm Up Mode's 17 % was scaled into the band at high speed. Don't lower the floor without a machine run at every speed and at short and long strokes. Don't raise it either: until 2026-12-08 the cap rose to the servo's own 56 % by 40 % speed, on a measurement at a 12 % cap, and a fast stroke met a padded wall with 3.3 to 3.9 A against a 0.28 A ceiling. The wall contacts measured since were at flat caps of 14 and 17 % (0.23 to 0.91 A at 100 to 810 mm/s); the floor is 15 to 17 % for strokes of 65 mm and longer and goes to 27 % only for short strokes at high speed. Contact on that floor (same pad, Test Rig Thailand, 2026-12-10; tables in `docs/ossm-hat.md`): Warm Up Mode drew 0.24 A held at 10 and 20 % speed and 0.69 to 0.95 A at 100 % (cap 18 to 25 %), 32 mm strokes at 80 to 100 % (cap 28 %) 0.50 to 0.86 A, and a setting of 0 held the pad with 0.13 A: the currents of the flat 17 % cap, because the higher floor at speed is spent on moving the carriage. The cap does not take away a fast carriage's momentum: the belt skipped about three teeth somewhere in those takes, most likely in Simple Penetration at 838 mm/s into the pad
 - Size a move's ramp once, where the move starts (`drive_cap::Controller`, `rampPeak_`), and a move that replaces one in progress as a ramp to its full speed. Sized from what is left of a move, a speed change that landed near the end of a stroke looked like a ramp of a few milliseconds and held the cap four percent too high for the next four seconds (98 mm strokes at 100 % ran at 21 % instead of 17 %, Test Rig Thailand, 2026-12-10)
 - The floor never moves while the carriage is held (`drive_cap::FloorLevel`): turning the speed up against an obstacle must not raise the cap. It follows the pattern up at once (a ramped move reports its top speed and acceleration before it gets there) and down only after four seconds
-- Readings are judged after what free travel draws at the carriage's speed is taken off (`force_limit::aboveFreeTravel`, table `force_limit::freeTravel` from the same rig run): the gauge, the play screen's trace and the ceiling of the retract-early method. A bare carriage at 800 mm/s draws 13 to 17 W, more than a firm push at warm-up speed; without the subtraction every fast stroke read as load and was cut short under a low ceiling. Look the table up at the faster of the carriage's speed and the commanded one (`force_limit::travelSpeedMmS`): a short fast stroke never reaches its commanded speed but draws what that speed costs (32 mm at 100 %: 680 mm/s and 18 W), and by the carriage's speed alone the gauge read 10 to 38 % with nothing on the carriage. `inMotor: false` with `lagMm: 0` in `motion.forceLimit` on a machine whose HAT is the bus master means there is no measured carriage position (`readMotorPositionSample` fails; `invalidateHome` drops it when the feedback continuity changes): the limit then works by the reading until the next homing run. Seen in one boot in about a dozen on Test Rig Thailand, 2026-12-10, with four `RAD_FEEDBACK` stalls logged in that boot; the cause was not established and a reset cleared it. Don't take such a run for a test of the motor-side cap: check `inMotor` first
+- Readings are judged after what free travel draws at the carriage's speed is taken off (`force_limit::aboveFreeTravel`, table `force_limit::freeTravel` from the same rig run): the gauge, the play screen's trace and the ceiling of the retract-early method. A bare carriage at 800 mm/s draws 13 to 17 W, more than a firm push at warm-up speed; without the subtraction every fast stroke read as load and was cut short under a low ceiling. Look the table up at the faster of the carriage's speed and the commanded one (`force_limit::travelSpeedMmS`): a short fast stroke never reaches its commanded speed but draws what that speed costs (32 mm at 100 %: 680 mm/s and 18 W), and by the carriage's speed alone the gauge read 10 to 38 % with nothing on the carriage. `inMotor: false` with `lagMm: 0` in `motion.forceLimit` on a machine whose HAT is the bus master means there is no measured carriage position (`readMotorPositionSample` fails; `home_reference::Anchor` gives it up when the feedback continuity changes): the limit then works by the reading until the next homing run. Seen in one boot in about a dozen on Test Rig Thailand, 2026-12-10, with four `RAD_FEEDBACK` stalls logged in that boot; the cause was not established and a reset cleared it. Don't take such a run for a test of the motor-side cap: check `inMotor` first
 - The servo keeps its STEP target when the processor restarts, and loses its position reference when its own power is cycled while the processor stays up (on USB, for instance). Both were traps on Test Rig Thailand on 2026-12-10 after the machine had been moved by hand, and both are handled in the firmware since (`docs/ossm-hat.md`, "A servo left pressing on a stop" and "A servo that lost its reference"; rad-app#3256). Keep these rules. First, a servo left pressing on a stop goes on pressing, enable pin or not (1.3 A rising to 2.5 A, motor from 35 to 66 C in nine minutes), and a homing pass read that press as an end stop on its first sample: both passes "found" a stop at once and the run failed with "OSSM HAT position reference failed". A STEP/DIR pass with an OSSM HAT now takes the servo's target back to the carriage before it seeks (`unloadRestingPress` in `homing.cpp`, `homing_logic::RestUnload`): a carriage that reads above 0.3 A at rest has its following error read (drive registers 0x0C and 0x0D, the target's place minus the carriage's; the HAT reader makes its next read the full one on `requestOssmHatDriveConfigRead`), and above 0.2 mm one move takes the target back by that error and 1 mm more, then 0.5 mm steps while the reading is still loaded, and a failure that names the cause if that does not free it. A free carriage starts at once. Don't find the way out by the current: a 57AIM30 that has pressed for a few seconds halves its own output (register 0x18 from 560 to 280 with nothing written, a 3.99 A press reading 0.86 A), and puts it back when the cap is written or the carriage moves. The first version stepped by the reading's rise and fall, took the restored output for "wrong way", went 20 mm into the stop and let the pass start on the halved reading; it failed its first run on a machine (Test Rig Thailand, 2026-12-11). Don't solve this by raising the contact thresholds, and take the pass's start reading (`beginMotorFeedbackHomingPass`) after the unload, not before. Second, a measured home stands only while the servo's readings are fresh and of the telemetry continuity it was taken in (`home_reference::Anchor`; the continuity changes after 250 ms without a valid reading, so one lost reply changes nothing). When it is lost, a homed machine gives up its home: in the menu at once, and where a mode starts (`homing::dropHomeIfReferenceLost`, called by the `isNotHomed` guard), so the mode request homes first. Before that the machine stayed `homed: true` with `positionSource: stepper`, and the next pattern ran in a frame that was off by however far the rod had been moved: retractions (which have no limit, by design) met the machine's own rear stop at 100 mm/s with 4.2 A nine times. A running pattern is never stopped by this (the firmware cannot tell a restarted servo from a reader task that was held up for a quarter of a second); it loses its home when it ends. Never set `calibration.isHomed` back to true anywhere but at the end of a homing run, and never revive a measured home because readings resumed
 - Under a flat cap a fast pattern runs half a stroke ahead of the carriage. Anything that judges the carriage by the command's direction must also look at the carriage's own speed: `RetractDetector` counts a retraction as held in only when the carriage stands still. Before that it raised the cap to the servo's own value while the carriage was still flying out, just before two of 25 wall contacts at 720 to 810 mm/s (2026-12-08)
 - Scale the cap by the settled supply voltage (`drive_cap::SupplyAverage`), not by each reading. A fast pattern pumps a 19 V supply to 25 V at each turn-round; following it rewrote the cap four times a second, lost 7 of 196 writes and slowed the encoder readings from 42 to 31 a second. Nor by a plain average of the readings: a two-second average sat at 20.3 to 21.4 V under an 80 to 90 % pattern on a 19.2 V supply and took one to two percent off the cap where a fast stroke has least to spare (2026-12-10). The tracker falls to a lower reading in 0.25 s and rises to a higher one over 8 s, so it reads the level between turn-rounds (19.1 to 19.3 V in the same recording), and the cap moves only when that level has changed by 4 % (`stepped()`)
@@ -271,6 +130,7 @@ Uses `min_spiffs.csv` (PlatformIO built-in minimal SPIFFS partition).
 - What a Bluetooth remote may do in each state is decided in `src/services/communication/remote_request.h` (native tests in `test/test_remote_request`). A menu request (`go:menu`, RAD BLE `target.menu`, the last link dropping) never cancels homing: homing ends in the menu by itself. Before 2026-12-09 each of them cancelled it, and the remote's next mode request homed the machine again (32 of 32 on the test rigs). A mode request (`go:strokeEngine` and the others) is a press of the button, so it is sent only from `menu.idle`: on the error page two of them restarted the processor (6 of 6), and on "update available" one starts the install. Stops stay stops: a long press, `target.emergencyStop` and the emergency-stop events still cancel homing. The state machine itself has no `ReturnToMenu` transition out of `homing.forward`/`homing.backward`, so no sender can cancel a home by racing the state check; code that must end a home (a direct OTA about to start, a restart a remote asked for: `remote_request::restartStopsHoming`) posts `EmergencyStop`
 - A remote that selects a menu entry calls `pressMenuEntryForRemote(option)` (`src/ossm/OSSM.cpp`); never write `menuState.currentOption` and send `ButtonPress` yourself. The menu's task runs on the other core and writes the highlighted entry too (when it starts, when the encoder turns, when an OSSM HAT appears). A text `go:restart` during `homing.backward` stopped the homing run, entered the menu and pressed, and the menu's start-up had written "Simple Penetration" back in between: the machine homed again instead of restarting (Test Rig Thailand, 2026-12-09). The press now carries the remote's choice (`remote_request::RemotePick`, read by the `isOption` guard), and the menu writes the highlighted entry at start only when that entry is not shown
 - Internal RAM cannot hold the pairing-status check (9 KB worker stack, of which a round uses 4.8 KB, plus a TLS handshake that takes 35 to 37 KB at its peak) beside the MQTT client, a Bluetooth central and a homing run. The boot therefore runs the check first and creates the MQTT client when its first round is over (`requestMqttStart`, `settleFirstRound`); a round that does not fit is skipped before its worker is created (`tls_budget_logic.h`; `OSSM_TLS_MIN_FREE_BACKGROUND` is 43 KB so that a running round leaves about 7 KB free: at 38 KB it left 2.0 to 4.9 KB; the worker's own second look, `OSSM_TLS_MIN_FREE_IN_WORKER`, asks for 1 KB less, because a round that was let in was once skipped inside its worker for 52 bytes and the boot's first round is the only one that fits), and it waits while the machine homes. Never let background TLS work start below its budget "to see if it fits": on 1.0.77 it started with 16 KB free, failed in 15 of 16 boots, took free RAM down to 56 to 560 bytes, and in that window a failed `String` allocation crashed the processor (`String::operator=(String&&)` copies from a source with no buffer), MQTT's task could not be created, and a homing pass could not start its task (the "Homing took too long" error after 4.5 s is `createHomingTask` giving up, not the 40 s timeout). Because the check so rarely fits (never with an OSSM HAT fitted on the staging build: 49.5 KB free against the 53 KB it needs; without one it fits by about 2 KB and only with no remote connected), the dashboard's last answer is stored in NVS (`pairing`/`paired`, `rememberPaired` in `src/ossm/pages/pairing.cpp`) and loaded at boot. A stored "paired" is confirmed once per boot if a round can run before MQTT comes up and is trusted otherwise; the pairing page pauses MQTT and updates the stored answer too, but it does not always fit either: with a 15 KB task stack a staging build with an OSSM HAT had 29 to 30 KB when the check began, its handshake failed 2 of 2 and left 996 and 1,692 bytes, and production builds on the same machine completed from 34.2 and 37.5 KB but were left with 2.1 and 2.8 KB (Test Rig Thailand, 2026-12-09). The page's task now has a 9 KB stack (it uses 4.4 to 5.3 KB), and below `OSSM_TLS_MIN_FREE_PAIRING_PAGE` (37 KB, which leaves at least 3 KB at the largest cost measured, 34.7 KB) the page is refused before the handshake and shows a failure. Every `is-paired` poll after that is a handshake of its own, so each one checks the same floor first and is skipped (`is-paired poll skipped:`) when a remote that connected meanwhile has taken the room. So the page still does not work on a staging build with an OSSM HAT. On production builds with one (Test Rig Thailand, 2026-12-09, a RADR having opened Stroke Engine in that boot) it splits by image: on V2 (`production`, 16 MB) it was refused 3 of 3 on the block floor, not the free floor (42.8 KB free, largest block 7,424 B against the 8 KB a handshake needs); on V1 (`production-4mb`) it was let in 3 of 3 and left 9.2, 9.0 and, after two minutes of play, 4.5 KB (that handshake took 34.8 KB). Don't lower the 8 KB block floor to let V2 in without measuring it: handshakes have failed on `alloc(4451 bytes)` and `alloc(4770 bytes)` with the largest block at 4.6 to 5.9 KB. The round timer keeps ticking once a minute on a paired machine and starts nothing, so the rounds resume when the pairing page learns that the dashboard has unpaired it
+- Each OSSM signs in to the dashboard with a secret of its own (`src/services/deviceIdentity.cpp`, NVS namespace `identity`, key `secret`: 32 random bytes as base64url, `lib/OSSMLogic/src/broker_identity.h`). It is made at the first sign-in, while Wi-Fi is up (the random generator then has the radio's entropy), and is stored and read back before it is ever sent: never send a secret NVS did not keep, and never log it. The dashboard binds it at that sign-in and from then on refuses this OSSM's `/api/ossm/auth` and `/api/ossm/is-paired` requests without it while the OSSM is paired, so an NVS erase means the owner unpairs it in the dashboard before it can pair again. A sign-in answer can carry `mqtt: {username, password}`, a broker login of the OSSM's own (`ossm-<uuid>`). It is stored in one key (`broker`, `<username>:<password>`), and MQTT signs in with it from its next start: username and client id are the login, and the OSSM publishes under `ossm/<login>` instead of `ossm/<MAC>` (state, last will, `/firmware` record). Build every topic with `mqttTopic()`. A change of login is applied to the stopped client just before a start and after the start's RAM check, with the whole configuration (`clientConfig` in `mqtt.cpp`: `esp_mqtt_set_config` puts every field it is not given back to its default, automatic reconnect included); a failed `esp_mqtt_set_config` discards the client's configuration, and the client is then created again. Three refusals of the own login in a row (CONNACK 4 or 5) send that boot back to the build's login until a new login arrives (`broker_identity::useOwnLogin`), so a login the broker does not know yet never keeps an OSSM off the broker. The MQTT service never reads NVS: `loadDeviceIdentity()` reads it on the boot task
 - Start and stop MQTT only through `mqttPause()`/`mqttResume()` and `requestMqttStart()` (`src/services/communication/mqtt.cpp`). Pauses are counted, so a homing run and a TLS job can overlap, and a start that fails because the client's 6 KB task stack does not fit is tried again every 5 s. Calling `esp_mqtt_client_start` directly left MQTT down for the whole session in 8 of 10 boots with a RADR connecting during start-up (2026-12-09). `esp_mqtt_client_stop` can refuse and stop nothing (task created but not yet running); `mqttPause()` asks again and keeps the client recorded as running if it still refuses. A background TLS round waits while `mqttStartingUp()` is true (MQTT asked for, no session yet): heap readings taken before the round cannot see a handshake that is about to start. A task that is started after `pauseMqttForTls()` builds its `TlsSession` before any early return, or the pause is never released. Every TLS job holds a counted pause of its own (`tls_budget::PauseHandoff`): the action's `pauseMqttForTls()` offers one, the task's `TlsSession` takes it over, and MQTT comes back when the last job ends. With one shared flag, a pairing task that was still ending released MQTT under an update check that had just started
 - The broker's handshake is budgeted like any other TLS work (`tls_budget::brokerFits`, `mqtt.cpp`: `OSSM_MQTT_MIN_FREE_START` 32.5 KB with no central linked, `OSSM_MQTT_MIN_FREE_START_LINKED` 38 KB with one; `mqttCentralLinked()` is told by the Bluetooth server. From the check, client created and its task not yet, a start takes at most 28.6 KB with no remote and 28.2 to 31.6 KB with a RADR linked, once 33.7 KB; the `MQTT started:` line logs what each start had, which with the `lowest ever` of `MQTT connected` gives the cost whenever the handshake set a new low). The client is started only when that much internal RAM is free on two looks 3 s apart (`tls_budget::Settled`); otherwise `mqttService` looks again every 5 s. The numbers that fix the budgets: a staging build with an OSSM HAT has 38.8 KB at the check after boot, 33.9 KB once a remote has played Stroke Engine and gone (the first play leaves its 3 KB motion task and patterns behind, for good), and 31 to 32 KB with a RADR linked, where it must wait. With the staging observer's 5 KB stack (below) the same machine has 37 KB with a RADR linked and Stroke Engine open and 43 KB with the RADR linked in the menu; a 36 KB linked budget let the start go ahead in Stroke Engine and left 3.3 to 8.7 KB (7 boots, Test Rig Thailand, 2026-12-09), so with a remote in a play mode it waits for the menu. Every client creation costs 6.2 KB, measured at the check, and the init task's stack is already back by then. A 38 KB budget with no central linked missed the first by 24 to 136 bytes and MQTT never started on 11 of 12 boots; one budget of 35 KB kept MQTT down for good after a play session (3 of 3). Measure both rigs before moving either. Two looks, because one can land in a moment that does not last: a reconnect let in 1.1 s after a RADR linked ran out of RAM 3.4 s later with the RADR in Stroke Engine and left 940 bytes. The start is checked by `mqttService` a moment after the init task has ended, not inside it (its 6 KB stack made the budget miss on every boot of a machine with an OSSM HAT). A start that waits clears `mqttConnected`, so the heartbeat and the play telemetry do not count a client that is not running. A lost session is never reconnected in place. The client's own automatic reconnect is off (`disable_auto_reconnect`): it tried every 10 s whatever was free, and on a staging build with an OSSM HAT and a RADR driving Stroke Engine five attempts in a row failed with `alloc(... bytes) failed` and the first left 384 bytes of internal RAM. `esp_mqtt_client_reconnect` on the waiting client is not used either: a waiting client keeps its 6 KB task and about 4 KB more, which left that machine 26.3 to 27.3 KB with no remote, too little for a handshake with a margin, and MQTT never came back. Instead `mqttService` has the waiting client stopped on a short task of its own (`mqttRestartTask`; the stop waits for the client's task, and the service runs on the esp_timer task) and started again through the same check as the first start. So with a remote connected on such a machine MQTT waits until there is room; that is intended. Don't turn automatic reconnect back on, and don't hold a connection attempt inside the `BEFORE_CONNECT` handler to wait for RAM: the client's task holds its API lock there and `esp_mqtt_client_stop` (every pause) would block behind it (Test Rig Thailand, 2026-12-09)
 - The start-up task that brings up Bluetooth and Wi-Fi (`initNimbleTask`, 24.5 KB stack) must end as soon as both are started. The wait for the boot homing run lives on the small `bootWait` task. Held through that wait, the big stack left 23 KB of internal RAM during homing (17 KB with an OSSM HAT), and a remote connecting in that window took it down to 1.0 to 5.8 KB: the window in which the second homing pass could not create its task
