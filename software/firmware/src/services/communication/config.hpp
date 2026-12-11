@@ -3,6 +3,7 @@
 
 #include <NimBLECharacteristic.h>
 #include <NimBLEService.h>
+#include "ble_pairing.h"
 #include <NimBLEUUID.h>
 
 #include "Arduino.h"
@@ -62,8 +63,8 @@ inline NimBLECharacteristic* initSpeedKnobConfigCharacteristic(NimBLEService* pS
     // XToys disables the knob limit with a write without response; accept
     // both write types, as the command characteristic does.
     NimBLECharacteristic* pSpeedKnobConfigChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
-                  NIMBLE_PROPERTY::READ);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
+                                   NIMBLE_PROPERTY::READ));
 
     pSpeedKnobConfigChar->setCallbacks(&speedKnobConfigCallbacks);
     // Use PROGMEM strings for initial value
@@ -129,8 +130,8 @@ class LatencyCompensationConfigCallbacks : public NimBLECharacteristicCallbacks 
 inline NimBLECharacteristic* initLatencyCompensationConfigCharacteristic(NimBLEService* pService,
                                                         NimBLEUUID uuid) {
     NimBLECharacteristic* pLatencyCompensationConfigChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
-                  NIMBLE_PROPERTY::READ);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
+                                   NIMBLE_PROPERTY::READ));
 
     pLatencyCompensationConfigChar->setCallbacks(&latencyCompensationConfigCallbacks);
     // Use PROGMEM strings for initial value

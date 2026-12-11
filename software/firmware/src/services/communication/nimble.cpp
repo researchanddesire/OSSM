@@ -14,6 +14,7 @@
 #include "config.hpp"
 #include "gpio.hpp"
 #include "advertising_watch.h"
+#include "ble_pairing.h"
 #include "fts_logic.h"
 #include "motion_link.h"
 #include "mqtt.h"
@@ -290,6 +291,17 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         ESP_LOGD(NIMBLE_TAG, "MTU changed to: %d for connection: %s", MTU,
                  connInfo.getAddress().toString().c_str());
     }
+
+    // Bluetooth pairing (ble_pairing.h): RAD BLE decides each step.
+    uint32_t onPassKeyDisplay() override { return radBleServer.onPassKeyDisplay(); }
+
+    void onConfirmPassKey(NimBLEConnInfo& connInfo, uint32_t pin) override {
+        radBleServer.onConfirmPassKey(connInfo, pin);
+    }
+
+    void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
+        radBleServer.onAuthenticationComplete(connInfo);
+    }
 } serverCallbacks;
 
 #ifdef PRETEND_TO_BE_FLESHY_THRUST_SYNC
@@ -539,9 +551,9 @@ void initNimble() {
         NimBLEUUID("0000ffe0-0000-1000-8000-00805f9b34fb"));
     NimBLECharacteristic* pFTSCharacteristic = pFTS->createCharacteristic(
         NimBLEUUID("0000ffe1-0000-1000-8000-00805f9b34fb"),
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
-            NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::INDICATE |
-            NIMBLE_PROPERTY::WRITE_NR);
+        ble_pairing::protect(NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
+                             NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::INDICATE |
+                             NIMBLE_PROPERTY::WRITE_NR));
     pFTSCharacteristic->setCallbacks(&ftsCallbacks);
     pFTS->start();
 #endif

@@ -3,6 +3,7 @@
 
 #include <NimBLECharacteristic.h>
 #include <NimBLEService.h>
+#include "ble_pairing.h"
 #include <NimBLEUUID.h>
 #include <ArduinoJson.h>
 
@@ -86,7 +87,7 @@ class WiFiConfigCallbacks : public NimBLECharacteristicCallbacks {
 inline NimBLECharacteristic* initWiFiConfigCharacteristic(NimBLEService* pService,
                                                     NimBLEUUID uuid) {
     NimBLECharacteristic* pWiFiConfigChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ));
 
     pWiFiConfigChar->setCallbacks(&wifiConfigCallbacks);
 

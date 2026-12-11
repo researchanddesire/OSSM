@@ -1,4 +1,5 @@
 #include "rad_ble.h"
+#include "ble_pairing.h"
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
@@ -1215,6 +1216,31 @@ String snapshot(radble::Surface surface, void*) {
 // remaining stack after a request.
 constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 
+// Each RAD BLE request queue entry holds one message (about 520 bytes of
+// internal RAM), and there are two queues. With Bluetooth pairing the staging
+// build on the Test Rig kept 26.1 KB of internal RAM free with MQTT up and only
+// a 6.9 KB largest block while playing, under the rig's 8 KB floor; staging
+// without pairing kept 30.5 KB. Eight entries each (the library default is 16)
+// give back about 8 KB. The app and the Radar send one request at a time.
+constexpr uint8_t kRadBleQueueDepth = 8;
+
+// Direct OTA installs only signed releases (RAD BLE 2), and only of this
+// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
+// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
+// no published releases yet.
+#if defined(OSSM_ALT)
+constexpr const char* kOtaHardwareVariant = "alt";
+#elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
+constexpr const char* kOtaHardwareVariant = "v1";
+#else
+constexpr const char* kOtaHardwareVariant = "v2";
+#endif
+#if defined(VERSIONDEV)
+constexpr const char* kOtaTrack = nullptr;  // either track
+#else
+constexpr const char* kOtaTrack = FIRMWARE_TRACK;
+#endif
+
 radble::Result handleCommand(JsonObjectConst request, void*) {
     radble::Result result = handleCommandOnServerTask(request);
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -1286,9 +1312,17 @@ bool initRadBle(NimBLEServer* server) {
                 return ossm == nullptr ? String(R"({"state":"starting"})")
                                        : ossm->getCurrentState();
             },
+            .otaVerifyHandler = nullptr,
+            .authorizeHandler = nullptr,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,
+        .otaVerification = {.hardwareVariant = kOtaHardwareVariant, .track = kOtaTrack},
+        .queueDepth = kRadBleQueueDepth,
+        // Must begin before advertising starts: it also protects every
+        // subscription (CCCD) registered when the services start.
+        .security = ble_pairing::security(),
+        .pairing = ble_pairing::callbacks(),
     };
     return radBleServer.begin(server, config);
 }

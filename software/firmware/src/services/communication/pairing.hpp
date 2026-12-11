@@ -3,6 +3,7 @@
 
 #include <NimBLECharacteristic.h>
 #include <NimBLEService.h>
+#include "ble_pairing.h"
 #include <NimBLEUUID.h>
 #include <WiFi.h>
 
@@ -91,7 +92,7 @@ class PairingCallbacks : public NimBLECharacteristicCallbacks {
 inline NimBLECharacteristic* initPairingCharacteristic(NimBLEService* pService,
                                                  NimBLEUUID uuid) {
     NimBLECharacteristic* pPairingChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE));
     pPairingChar->setCallbacks(&pairingCallbacks);
     return pPairingChar;
 }

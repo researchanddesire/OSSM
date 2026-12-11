@@ -312,8 +312,9 @@ class PlayBudgetTests(unittest.TestCase):
 
 class FakeBle:
     """Stands in for bleak: an OSSM that follows go:/set: commands."""
-    def __init__(self, mac='aa:bb:cc:00:00:01', preflight=False, found=True):
+    def __init__(self, mac='aa:bb:cc:00:00:01', preflight=False, found=True, security=None, bonded=True):
         self.mac, self.preflight, self.found = mac, preflight, found
+        self.security, self.bonded = security, bonded
         self.writes, self.state, self.speed = [], 'menu.idle', 0
         self.connected = False
 
@@ -332,6 +333,13 @@ class FakeBle:
             async def __aexit__(self, *exc):
                 fake.connected = False
             async def read_gatt_char(self, uuid):
+                if uuid == ossm_play.PROTOCOL_INFO:
+                    info = dict(protocol='rad-ble', version=1)
+                    if fake.security:
+                        info['security'] = fake.security
+                    return json.dumps(info).encode()
+                if fake.security == 'paired' and not fake.bonded:
+                    raise OSError('Protocol Error 0x05: Insufficient Authentication')
                 if uuid == ossm_play.PAIRING:
                     return (fake.mac + ';ESP32;1;md5;1.0').encode()
                 return json.dumps(dict(state=fake.state, speed=fake.speed, position='40.00',
@@ -413,6 +421,24 @@ class OssmPlayTests(unittest.TestCase):
         record = play.result()
         self.assertEqual(record['rest_margin_mm'], 8.6)
         self.assertEqual(record['stop_margin_mm'], 8.6)
+
+    def test_a_paired_build_plays_once_this_pc_is_paired(self):
+        fake = FakeBle(security='paired')
+        play, _ = self.run_play(fake)
+        self.assertIsNone(play.error)
+        self.assertEqual(play.result()['security'], 'paired')
+        self.assertTrue(play.result()['identity'])
+
+    def test_a_paired_build_that_refuses_this_pc_says_so_and_gets_no_command(self):
+        fake = FakeBle(security='paired', bonded=False)
+        play, _ = self.run_play(fake)
+        self.assertEqual(play.error, ossm_play.PAIRING_NEEDED)
+        self.assertEqual(fake.writes, [])
+
+    def test_an_open_build_reports_open(self):
+        play, _ = self.run_play(FakeBle(security='open'))
+        self.assertIsNone(play.error)
+        self.assertEqual(play.result()['security'], 'open')
 
     def test_a_missing_ossm_fails_without_connecting(self):
         play, _ = self.run_play(FakeBle(found=False))

@@ -35,6 +35,8 @@ namespace ui {
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
         static const char pairing[] PROGMEM = "Pairing";
+        static const char bluetoothPairing[] PROGMEM = "Bluetooth Pairing";
+        static const char forgetBluetooth[] PROGMEM = "Forget Bluetooth";
         static const char update[] PROGMEM = "Update";
         static const char wifi[] PROGMEM = "Wi-Fi";
 
@@ -130,6 +132,33 @@ namespace ui {
         static const char pairedTitle[] PROGMEM = "Paired!";
         static const char pairedBody[] PROGMEM =
             "Your OSSM is now\nlinked to your\naccount.";
+
+        // ============================================================
+        // Bluetooth pairing pages
+        // ============================================================
+        static const char blePairWaiting[] PROGMEM =
+            "Connect your phone,\ncomputer or remote.";
+        static const char blePairWindow[] PROGMEM = "Open for 2 minutes";
+        static const char blePairCode[] PROGMEM =
+            "Type this code on the\ndevice that connects.";
+        static const char blePairedTitle[] PROGMEM = "Paired!";
+        static const char blePairedBody[] PROGMEM =
+            "It can now use this\nOSSM over Bluetooth.";
+        static const char blePairFailedTitle[] PROGMEM = "Pairing Failed";
+        static const char blePairFailedBody[] PROGMEM =
+            "Wrong code or\ncancelled. Connect\nagain to retry.";
+        static const char blePairClosedBody[] PROGMEM =
+            "Pairing closed.\nChoose Bluetooth\nPairing to try again.";
+        static const char blePairUnavailable[] PROGMEM =
+            "Could not start\npairing.";
+        static const char bleForgetBody[] PROGMEM =
+            "Hold the button to\nforget them all.";
+        static const char bleForgetting[] PROGMEM = "Forgetting...";
+        static const char bleForgottenTitle[] PROGMEM = "Forgotten";
+        static const char bleForgottenBody[] PROGMEM =
+            "Also remove OSSM in\nyour phone's or\ncomputer's Bluetooth.";
+        static const char bleForgetFailed[] PROGMEM =
+            "Could not forget.\nPlease try again.";
 
         // ============================================================
         // Stroke Engine pattern names

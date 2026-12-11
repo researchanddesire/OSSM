@@ -7,6 +7,7 @@
 #include "ossm/menu/menu.h"
 #include "actions.h"
 #include "guards.h"
+#include "bluetooth.h"
 #include "../Events.h"
 #include "../streaming/saved_pattern.h"
 #include "../../utils/update.h"
@@ -48,6 +49,8 @@ struct OSSMStateMachine {
             "update.failed"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "wifi.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (stopWifiPortal, setNotHomed) = "error"_s,
             "help.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "blePairing.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (closeBluetoothPairing, setNotHomed) = "error"_s,
+            "bleForget.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "error.idle"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
             "error.help"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
 #ifdef AJ_DEVELOPMENT_HARDWARE
@@ -95,6 +98,9 @@ struct OSSMStateMachine {
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::UpdateOSSM))] = "update"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::WiFiSetup))] = "wifi"_s,
+            // Bluetooth pairing opens only from the OSSM's own button.
+            "menu.idle"_s + buttonPress[isOption(Menu::BluetoothPairing) && pressedOnDevice] = "blePairing"_s,
+            "menu.idle"_s + buttonPress[isOption(Menu::ForgetBluetooth) && pressedOnDevice] = "bleForget"_s,
             "menu.idle"_s + buttonPress[isOption(Menu::Help)] = "help"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Restart))] = "restart"_s,
             "menu.idle"_s + home / setNotHomed = "homing"_s,
@@ -189,6 +195,16 @@ struct OSSMStateMachine {
             "wifi.idle"_s + buttonPress / stopWifiPortal = "menu"_s,
             "wifi.idle"_s + longPress / resetWiFi = "restart"_s,
             "wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
+
+            "blePairing"_s / (openBluetoothPairing, drawBluetoothPairing) = "blePairing.idle"_s,
+            "blePairing.idle"_s + buttonPress / closeBluetoothPairing = "menu"_s,
+            "blePairing.idle"_s + longPress / closeBluetoothPairing = "menu"_s,
+            "blePairing.idle"_s + returnToMenu / closeBluetoothPairing = "menu"_s,
+
+            "bleForget"_s / drawForgetBluetooth = "bleForget.idle"_s,
+            "bleForget.idle"_s + longPress[pressedOnDevice] / forgetBluetooth,
+            "bleForget.idle"_s + buttonPress = "menu"_s,
+            "bleForget.idle"_s + returnToMenu = "menu"_s,
 
             "help"_s / drawHelp = "help.idle"_s,
             "help.idle"_s + buttonPress = "menu"_s,
