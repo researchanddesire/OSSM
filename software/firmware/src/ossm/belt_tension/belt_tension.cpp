@@ -145,9 +145,9 @@ class Run {
             const int now = static_cast<int>(encoder.readEncoder());
             if (now != shown) {
                 shown = now;
-                char turns[12];
+                char turns[40];
                 belt_tension::formatTurns(now, turns, sizeof(turns));
-                snprintf(screen.lines[3], sizeof(screen.lines[3]), "Turned: %s", turns);
+                snprintf(screen.lines[3], sizeof(screen.lines[3]), "Turned: %.20s", turns);
                 show(screen);
             }
             if (presses.load() != since) {
@@ -569,9 +569,9 @@ void testTask(void *parameter) {
             slippedEver = true;
             resume = result.slipPercent;
             snprintf(a, sizeof(a), "Tension %d%% slip@%d", tension, result.slipPercent);
-            char turns[12];
+            char turns[40];
             belt_tension::formatTurns(static_cast<int>(lroundf(advice * 8.0f)), turns, sizeof(turns));
-            snprintf(b, sizeof(b), "Tighten %s turn", turns);
+            snprintf(b, sizeof(b), "Tighten %.12s turn", turns);
             snprintf(c, sizeof(c), "Dial turns you made");
         } else {
             resume = 0;
