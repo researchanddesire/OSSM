@@ -287,6 +287,23 @@ void test_the_power_balance_is_the_winding_current_above_the_dead_band() {
     TEST_ASSERT_FLOAT_WITHIN(1e-3f, windingAmps(c, 9.76f, 22.78f, 0), e.windingAmps);
 }
 
+void test_a_moving_carriage_uses_the_power_balance_at_low_duty() {
+    Input in;
+    in.volts = 23.2f;
+    in.speedRpm = 300;
+    in.dutyPercent = 8.0f;
+    in.supplyAmps = 0.004f;
+    Estimate e = estimate(c, in);
+    TEST_ASSERT_TRUE(e.fromBalance);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.05f, e.windingAmps);
+    // Under the minimum duty it divides by the minimum.
+    in.dutyPercent = 1.0f;
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 0.004f / (c.balanceMinDutyPercent / 100.0f), estimate(c, in).windingAmps);
+    // Slow: the model.
+    in.speedRpm = 30;
+    TEST_ASSERT_FALSE(estimate(c, in).fromBalance);
+}
+
 void test_a_turn_round_is_not_a_push() {
     // Bench, 2026-12-11: at a turn-round the carriage is slow but still
     // trails a command that has turned; its error read 200-380 N.
@@ -351,6 +368,7 @@ int main(int, char **) {
     RUN_TEST(test_source_names);
     RUN_TEST(test_power_balance_signal_and_the_model_below_the_dead_band);
     RUN_TEST(test_a_turn_round_is_not_a_push);
+    RUN_TEST(test_a_moving_carriage_uses_the_power_balance_at_low_duty);
     RUN_TEST(test_the_power_balance_is_the_winding_current_above_the_dead_band);
     RUN_TEST(test_lag_while_leaving_a_turn_round_is_not_a_push);
     RUN_TEST(test_an_error_read_at_speed_does_not_count_once_slow);

@@ -77,11 +77,12 @@ Every constant is a named starting point (`force_estimate::Constants`):
 | Ke, back-EMF | 0.015 V/rpm | free strokes on the R+D bench OSSM fitted 0.012 to 0.0175 with R 2.0 (2026-12-11); the datasheet's Kt gives 0.0228 | `ke` |
 | R, effective winding resistance | 1.5 ohm | stall test: 1.79 / 1.50 / 1.41 ohm at caps 20 / 30 / 40 | `r` |
 | Duty at which the power balance is used | 15 % | stall test dead band | `trust` |
+| Motor speed above which the power balance is used at any duty | 60 rpm | bench rerun: the R/Ke fallback gave the whole free-travel p95 (110 N) | `moving` |
 | Push per winding amp | 34 N/A | Kt over the 6.37 mm pulley radius | `npa` |
 | Push per mm of following error at own gains | 20 N/mm | guess | `fe` |
-| Friction | 4 N | guess | `friction` |
-| Drag | 2 N per m/s | guess | `drag` |
-| Carriage + rotor mass at the belt | 1.0 kg | rotor inertia ~0.3e-4 kg m2 over r^2, plus carriage | `mass` |
+| Friction | 0 N | bench fit -2.6 N (rod free, duty >= 15 %) | `friction` |
+| Drag | 20 N per m/s | bench fit 20.1 | `drag` |
+| Carriage + rotor mass at the belt | 0.5 kg | bench fit 0.47 (poorly pinned: small accelerations) | `mass` |
 | Following error full weight below / none above | 20 / 80 mm/s | guess | `fefull` / `fenone` |
 | Following error max age | 60 ms (was 150; a 9 mm error read at speed was counted 116 ms later) | an error read at or above `fenone` never counts | `feage` |
 | Extra free lag while gaining speed towards the target | 0.00025 mm per mm/s2 | bench rerun: 0.54-0.83 mm at 1000-3400 mm/s2 leaving turn-rounds | `acclag` |
@@ -134,7 +135,9 @@ the H-bridge, so winding amps = supply amps / duty (`balanceA`, `balanceN` =
 `balanceA` x `npa`). It needs no R or Ke, but it divides by duty, so it is
 blank below 5 % duty (`balanceMinDutyPercent`) and noisy near it, and it
 counts bridge and driver losses as winding current. Since the stall test it is
-the winding current the estimate uses at or above 15 % duty (see the top).
+the winding current the estimate uses at or above 15 % duty, and at any duty
+while the motor turns at 60 rpm or more (dividing by at least 5 %); the R/Ke
+model is left for a slow or still carriage at low duty.
 
 ## Register scan (development builds only)
 
