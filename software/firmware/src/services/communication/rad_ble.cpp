@@ -1216,6 +1216,14 @@ String snapshot(radble::Surface surface, void*) {
 // remaining stack after a request.
 constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 
+// Each RAD BLE request queue entry holds one message (about 520 bytes of
+// internal RAM), and there are two queues. With Bluetooth pairing the staging
+// build on the Test Rig kept 26.1 KB of internal RAM free with MQTT up and only
+// a 6.9 KB largest block while playing, under the rig's 8 KB floor; staging
+// without pairing kept 30.5 KB. Eight entries each (the library default is 16)
+// give back about 8 KB. The app and the Radar send one request at a time.
+constexpr uint8_t kRadBleQueueDepth = 8;
+
 // Direct OTA installs only signed releases (RAD BLE 2), and only of this
 // hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
 // a production build cannot be moved to staging over Bluetooth. OSSM ALT has
@@ -1310,6 +1318,7 @@ bool initRadBle(NimBLEServer* server) {
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,
         .otaVerification = {.hardwareVariant = kOtaHardwareVariant, .track = kOtaTrack},
+        .queueDepth = kRadBleQueueDepth,
         // Must begin before advertising starts: it also protects every
         // subscription (CCCD) registered when the services start.
         .security = ble_pairing::security(),
