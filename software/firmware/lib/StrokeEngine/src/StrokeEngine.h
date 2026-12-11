@@ -64,21 +64,6 @@ typedef struct {
 
 /**************************************************************************/
 /*!
-  @brief  Struct defining the endstop properties like pin, pinmode, polarity
-  and homing direction.
-*/
-/**************************************************************************/
-typedef struct {
-    bool homeToBack; /*> Set to true to home to the back of the machine
-                      *  Set to false to home to the front of the machine */
-    bool activeLow;  /*> Polarity of the homing signal. True for active low. */
-    int endstopPin;  /*> Pin connected to home switch */
-    uint8_t pinMode; /*> Pinmode of the switch INPUT, INPUT_PULLUP,
-                        INPUT_PULLDOWN */
-} endstopProperties;
-
-/**************************************************************************/
-/*!
   @brief  Enum containing the states of the state machine
 */
 /**************************************************************************/
@@ -268,28 +253,6 @@ class StrokeEngine {
 
     /**************************************************************************/
     /*!
-      @brief  Enable the servo/stepper and do the homing procedure. Drives
-      towards the endstop with HOMING_SPEED. Function is non-blocking and backed
-      by a task. Optionally a callback can be given to receive feedback if
-      homing succeeded going in state READY. If homing switch is not found after
-      traveling MAX_TRAVEL it times out, disables the servo and goes into
-      UNDEFINED.
-      @param endstop Pointer to a endstopProperties struct defining all relevant
-                    properties like pin, pinmode, homing direction & signal
-                    polarity.
-      @param speed  Speed in mm/s used for finding the homing switch.
-                    Defaults to 5.0 mm/s
-      @param callBackHoming Callback function is called after homing is done.
-                    Function parametere holds a bool containing the success
-      (TRUE) or failure (FALSE) of homing.
-    */
-    /**************************************************************************/
-    void enableAndHome(endstopProperties *endstop, float speed = 5.0);
-    void enableAndHome(endstopProperties *endstop, void (*callBackHoming)(bool),
-                       float speed = 5.0);
-
-    /**************************************************************************/
-    /*!
       @brief  If no homing switch is present homing can be done manually. Push
       the endeffector all the way in and call thisIsHome(). This enables the
       the servo and sets the position to -KEEPOUT_BOUNDARY
@@ -301,60 +264,11 @@ class StrokeEngine {
 
     /**************************************************************************/
     /*!
-      @brief  In state PATTERN, SETUPDEPTH and READY this
-      moves the endeffector to TRAVEL. Can be used for adjustments. Stops any
-      running pattern and ends in state READY.
-      @param speed  Speed in mm/s used for driving to max.
-                    Defaults to 10.0 mm/s
-      @return TRUE on success, FALSE if state does not allow this.
-    */
-    /**************************************************************************/
-    bool moveToMax(float speed = 10.0);
-
-    /**************************************************************************/
-    /*!
-      @brief  In state PATTERN, SETUPDEPTH and READY this
-      moves the endeffector to 0. Can be used for adjustments. Stops any running
-      pattern and ends in state READY.
-      @param speed  Speed in mm/s used for driving to min.
-                    Defaults to 10.0 mm/s
-      @return TRUE on success, FALSE if state does not allow this.
-    */
-    /**************************************************************************/
-    bool moveToMin(float speed = 10.0);
-
-    /**************************************************************************/
-    /*!
-      @brief  In state PATTERN and READY this moves the endeffector
-      to DEPTH and enters state SETUPDEPTH. Follows the DEPTH postion
-      whenever setDepth() is called. Can be used for adjustments. Stops any
-      running pattern.
-      @param speed  Speed in mm/s used for driving to min.
-                    Defaults to 10.0 mm/s
-      @param fancy  In fancy mode sensation allows to adjust both, depth and
-                    stroke. +100 adjusts the depth position, -100 adjusts the
-                    stroke position. 0 adjusts the midpoint depth-stroke/2.
-      @return TRUE on success, FALSE if state does not allow this.
-    */
-    /**************************************************************************/
-    bool setupDepth(float speed = 10.0, bool fancy = false);
-
-    /**************************************************************************/
-    /*!
       @brief  Retrieves the current servo state from the internal state machine.
       @return Current state of the state machine
     */
     /**************************************************************************/
     ServoState getState();
-
-    /**************************************************************************/
-    /*!
-      @brief  Disables the servo motor instantly and deletes any motion task.
-      Sets state machine to UNDEFINED. Must be followed by homing to enable
-      servo again.
-    */
-    /**************************************************************************/
-    void disable();
 
     /**************************************************************************/
     /*!
@@ -445,10 +359,6 @@ class StrokeEngine {
     float _sensation;
     bool _applyUpdate = false;
     void _recalcTimeOfStroke();
-    static void _homingProcedureImpl(void *_this) {
-        static_cast<StrokeEngine *>(_this)->_homingProcedure();
-    }
-    void _homingProcedure();
     static void _strokingImpl(void *_this) {
         static_cast<StrokeEngine *>(_this)->_stroking();
     }
@@ -458,16 +368,9 @@ class StrokeEngine {
     }
     void _streaming();
     TaskHandle_t _taskStrokingHandle = NULL;
-    TaskHandle_t _taskHomingHandle = NULL;
     TaskHandle_t _taskStreamingHandle = NULL;
     SemaphoreHandle_t _patternMutex = xSemaphoreCreateMutex();
     void _applyMotionProfile(motionParameter *motion, motion_owner::Ticket owner);
-    void (*_callBackHomeing)(bool) = NULL;
     void (*_callbackTelemetry)(float, float, bool) = NULL;
     int _homeingSpeed;
-    int _homeingPin;
-    int _homeingToBack;
-    bool _homeingActiveLow; /*> Polarity of the homing signal*/
-    bool _fancyAdjustment;
-    void _setupDepths();
 };
