@@ -25,6 +25,8 @@ from monitor import EvidenceError
 from ossm_guard import COUNTS_PER_MM, read_status
 
 SERVICE = '522b443a-4f53-534d-0001-420badbabe69'
+# RAD BLE Protocol Info: readable without pairing, names the security mode.
+PROTOCOL_INFO = '522b443a-4f53-534d-0002-420badbabe69'
 PAIRING = '522b443a-4f53-534d-0010-420badbabe69'
 COMMAND = '522b443a-4f53-534d-1000-420badbabe69'
 SPEED_KNOB_AS_LIMIT = '522b443a-4f53-534d-1010-420badbabe69'
@@ -80,6 +82,19 @@ def pairing_mac(value):
     text = bytes(value).decode('ascii', errors='replace')
     mac = text.split(';', 1)[0].replace(':', '').strip().upper()
     return mac if len(mac) == 12 and all(c in '0123456789ABCDEF' for c in mac) else None
+
+
+def security_mode(value):
+    """'paired' or 'open' from Protocol Info; firmware without the field is open."""
+    try:
+        info = json.loads(bytes(value).decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return 'open'
+    return 'paired' if isinstance(info, dict) and info.get('security') == 'paired' else 'open'
+
+
+PAIRING_NEEDED = ('the OSSM requires Bluetooth pairing and refused this rig PC: pair the PC once from the '
+                  'desktop session (ossm_ble_pair.py, README "Bluetooth pairing"); no command was sent')
 
 
 def state_summary(value):
@@ -202,7 +217,7 @@ class OssmPlay:
         self.play_s = play_s
         self.address = ble_address(device['device_id'])
         self.error = None
-        self.record = dict(address=self.address, identity=False, states=[], speed_seen=0,
+        self.record = dict(address=self.address, security=None, identity=False, states=[], speed_seen=0,
                            travel_mm=None, rest_margin_mm=None, stop_margin_mm=None, stopped=False)
         self._abort = threading.Event()
         self._thread = None
@@ -301,7 +316,19 @@ class OssmPlay:
         if found is None:
             raise EvidenceError(f'the OSSM is not advertising over BLE at {self.address}')
         async with BleakClient(found, timeout=CONNECT_TIMEOUT_S) as client:
-            if pairing_mac(await client.read_gatt_char(PAIRING)) != self.device['device_id']:
+            try:
+                self.record['security'] = security_mode(await client.read_gatt_char(PROTOCOL_INFO))
+            except Exception:  # noqa: BLE001 - firmware without RAD BLE has no Protocol Info
+                self.record['security'] = 'open'
+            try:
+                identity = await client.read_gatt_char(PAIRING)
+            except Exception as error:  # noqa: BLE001
+                # A paired build refuses an unpaired link (insufficient
+                # authentication); Windows encrypts with a stored pairing.
+                if self.record['security'] == 'paired':
+                    raise EvidenceError(PAIRING_NEEDED) from error
+                raise
+            if pairing_mac(identity) != self.device['device_id']:
                 raise EvidenceError('the BLE peer did not report the enrolled factory MAC; no command was sent')
             self.record['identity'] = True
             self.event(self.device.get('variant', 'ossm'), 'BLE connected; identity matches')

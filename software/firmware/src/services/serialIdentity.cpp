@@ -12,6 +12,9 @@
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/wm.h"
+#if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
+#include "services/communication/ble_pairing.h"
+#endif
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
@@ -342,6 +345,11 @@ void console(void*) {
 #endif
 #if defined(RAD_HIL_VARIANT)
             else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
+#endif
+#if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
+            // Test Rig pairing: opens the Bluetooth pairing window and
+            // prints its code here (never in production builds).
+            else if (strcmp(command, "blepair") == 0) ble_pairing::openWindowFromConsole();
 #endif
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef VERSIONDEV

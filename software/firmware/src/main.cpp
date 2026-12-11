@@ -17,6 +17,7 @@
 #include "services/encoder.h"
 #include "services/led.h"
 #include "services/stepper.h"
+#include "services/tasks.h"
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/wm.h"
@@ -156,7 +157,7 @@ void __attribute__((weak)) setup() {
             }
         },
         "buttonTask", 4 * configMINIMAL_STACK_SIZE, nullptr,
-        configMAX_PRIORITIES - 1, nullptr, 0);
+        configMAX_PRIORITIES - 1, &Tasks::buttonTaskH, 0);
 
     // Communication must remain available while homing and in motor-power
     // error states. This also makes diagnostics and recovery possible when the

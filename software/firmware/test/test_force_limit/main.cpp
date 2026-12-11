@@ -650,14 +650,14 @@ void test_force_joins_the_stroke_engine_click_cycle_only_when_offered() {
 void test_warm_up_mode_is_listed_only_with_a_hat() {
     Menu rows[Menu::NUM_OPTIONS];
     const int without = visibleMenuOptions(false, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, without);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 3, without);
     for (int row = 0; row < without; ++row) {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
         // Without a HAT the menu is exactly what it was before.
         TEST_ASSERT_EQUAL(row, rows[row]);
     }
     const int with = visibleMenuOptions(true, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, with);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 2, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
     TEST_ASSERT_EQUAL(Menu::StrokeEngine, rows[1]);
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
@@ -669,6 +669,27 @@ void test_warm_up_mode_is_listed_only_with_a_hat() {
     TEST_ASSERT_EQUAL(0, menuRowOf(Menu::WarmUp, rows, gone));
 }
 
+void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
+    Menu rows[Menu::NUM_OPTIONS];
+    // Builds without pairing (development, OSSM ALT) list neither row.
+    const int open = visibleMenuOptions(true, rows, false);
+    for (int row = 0; row < open; ++row) {
+        TEST_ASSERT_TRUE(rows[row] != Menu::BluetoothPairing);
+        TEST_ASSERT_TRUE(rows[row] != Menu::ForgetBluetooth);
+    }
+    const int paired = visibleMenuOptions(false, rows, true);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, paired);
+    const int wifi = menuRowOf(Menu::WiFiSetup, rows, paired);
+    TEST_ASSERT_EQUAL(Menu::BluetoothPairing, rows[wifi + 1]);
+    TEST_ASSERT_EQUAL(Menu::ForgetBluetooth, rows[wifi + 2]);
+    TEST_ASSERT_EQUAL(Menu::Help, rows[wifi + 3]);
+    TEST_ASSERT_EQUAL_STRING("Bluetooth Pairing", menuStrings[Menu::BluetoothPairing]);
+    TEST_ASSERT_EQUAL_STRING("Forget Bluetooth", menuStrings[Menu::ForgetBluetooth]);
+    // Every option fits, with a HAT too.
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, visibleMenuOptions(true, rows, true));
+    TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
+}
+
 void test_existing_menu_values_did_not_move() {
     // These values are also sent over BLE.
     TEST_ASSERT_EQUAL(0, Menu::SimplePenetration);
@@ -676,6 +697,8 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(2, Menu::Streaming);
     TEST_ASSERT_EQUAL(8, Menu::SavedPatterns);
     TEST_ASSERT_EQUAL(9, Menu::WarmUp);
+    TEST_ASSERT_EQUAL(10, Menu::BluetoothPairing);
+    TEST_ASSERT_EQUAL(11, Menu::ForgetBluetooth);
 }
 
 int main() {
@@ -716,6 +739,7 @@ int main() {
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
     RUN_TEST(test_warm_up_mode_is_listed_only_with_a_hat);
+    RUN_TEST(test_bluetooth_rows_follow_wifi_setup_only_when_pairing);
     RUN_TEST(test_existing_menu_values_did_not_move);
     return UNITY_END();
 }

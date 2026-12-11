@@ -4,6 +4,7 @@
 #include "Arduino.h"
 #include "NimBLECharacteristic.h"
 #include "NimBLEService.h"
+#include "ble_pairing.h"
 #include "NimBLEUUID.h"
 #include "constants/LogTags.h"
 #include "constants/Pins.h"
@@ -93,7 +94,7 @@ class GPIOCallbacks : public NimBLECharacteristicCallbacks {
 inline NimBLECharacteristic* initGPIOCharacteristic(NimBLEService* pService,
                                              NimBLEUUID uuid) {
     NimBLECharacteristic* pChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ));
     pChar->setCallbacks(&gpioCallbacks);
     // Seed with capabilities text on init
     static const char caps[] PROGMEM = "pins:[1,2,3,4]";
