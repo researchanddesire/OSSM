@@ -5,27 +5,23 @@
 
 #include <cstdint>
 
-// Bluetooth passkey pairing (RAD BLE Security::Paired).
+// Bluetooth passkey pairing (RAD BLE Security::Paired), off by default.
 //
-// Staging and production builds pair: a phone, computer or remote can use the
-// OSSM over Bluetooth only after it paired by typing the six-digit code the
-// OSSM shows. The code is offered only while a pairing window is open, and the
-// window opens only from a press on the OSSM's own button (main menu,
-// "Bluetooth Pairing"). Pairings are kept (bonded) until "Forget Bluetooth".
-//
-// Development builds stay open so bench tools keep working; build one with
-// -D OSSM_BLE_PAIRING=1 to try pairing. OSSM ALT boards have no button or
-// screen to pair with, so they stay open too.
+// Every build is open: a phone, computer or remote can use the OSSM over
+// Bluetooth without pairing, and the menu has no Bluetooth Pairing or Forget
+// Bluetooth entries. Build with -D OSSM_BLE_PAIRING=1 to require pairing:
+// then a client can use the OSSM only after it paired by typing the six-digit
+// code the OSSM shows. The code is offered only while a pairing window is
+// open, and the window opens only from a press on the OSSM's own button (main
+// menu, "Bluetooth Pairing"). Pairings are kept (bonded) until "Forget
+// Bluetooth". OSSM ALT boards have no button or screen to pair with, so they
+// are always open.
 #ifndef OSSM_BLE_PAIRING
-#if defined(OSSM_ALT) || defined(VERSIONDEV)
 #define OSSM_BLE_PAIRING 0
-#else
-#define OSSM_BLE_PAIRING 1
-#endif
 #endif
 
-#if !OSSM_BLE_PAIRING && !defined(OSSM_ALT) && !defined(VERSIONDEV)
-#error "Staging and production OSSM builds use Bluetooth pairing"
+#if OSSM_BLE_PAIRING && defined(OSSM_ALT)
+#error "OSSM ALT boards have no button or screen to pair with"
 #endif
 
 // The library's serial code log prints every code. These builds print one
