@@ -158,6 +158,14 @@ inline Gains gainsFor(int percent, const Gains &own) {
 
 // How much further a free carriage trails its command than at the drive's
 // own position gain: the position loop's lag goes as 1 / KP. At least 1.
+// A gain the drive holds as a share of its own, for the force reading
+// (force_estimate_logic.h: push per millimetre of following error). 1 when
+// either is unknown; never above 1 (nothing is set firmer than own).
+inline float gainShare(uint16_t applied, uint16_t own) {
+    if (applied == 0 || own == 0 || applied >= own) return 1.0f;
+    return static_cast<float>(applied) / own;
+}
+
 inline float lagScale(const Gains &applied, const Gains &own) {
     if (applied.position == 0 || own.position == 0 || applied.position >= own.position) return 1.0f;
     return static_cast<float>(own.position) / applied.position;

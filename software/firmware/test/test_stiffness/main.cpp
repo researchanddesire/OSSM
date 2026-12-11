@@ -225,8 +225,17 @@ void test_changes_wait_for_rest_until_live_writes_are_known_safe() {
     TEST_ASSERT_TRUE(mayWrite(true, false));
 }
 
+void test_gain_share_for_the_force_reading() {
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, stiffness::gainShare(500, 1000));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, stiffness::gainShare(1000, 1000));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, stiffness::gainShare(1200, 1000));  // never firmer than own
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, stiffness::gainShare(0, 1000));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, stiffness::gainShare(500, 0));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_gain_share_for_the_force_reading);
     RUN_TEST(test_percent_is_clamped_and_rounded);
     RUN_TEST(test_the_table_is_sorted_and_ends_at_the_drives_own);
     RUN_TEST(test_one_hundred_is_exactly_the_drives_own_values);

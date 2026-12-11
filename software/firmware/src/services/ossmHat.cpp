@@ -51,6 +51,7 @@ OssmHatTelemetry publishedSample;
 OssmHatControlSnapshot publishedControls;
 OssmHatDriveConfig publishedDriveConfig;
 std::atomic<bool> driveConfigReadAsked{false};
+std::atomic<bool> followingErrorWanted{false};
 // Whether this board has had a HAT before (read once, before the reader starts).
 bool hatExpectedAtBoot = false;
 OssmHatStopStatus publishedStop;
@@ -1062,8 +1063,11 @@ void reader(void *) {
                 driveConfigReadAsked.exchange(false, std::memory_order_relaxed);
             const bool includeControls = getOssmHatEmergencyStatus().available || fullReadAsked ||
                 ossm_hat::fullControlPoll(positionRequested, controlsPolled, now, lastControlPollAt);
-            const uint16_t firstRegister = includeControls ? 0 : ossm_hat::telemetryStart;
-            const uint16_t registerCount = includeControls ? 26 : ossm_hat::telemetryCount;
+            const bool widen = followingErrorWanted.load(std::memory_order_relaxed);
+            const uint16_t firstRegister = includeControls ? 0
+                : widen ? ossm_hat::widenedTelemetryStart : ossm_hat::telemetryStart;
+            const uint16_t registerCount = includeControls ? 26
+                : widen ? ossm_hat::widenedTelemetryCount : ossm_hat::telemetryCount;
             const size_t length = AimFrame::buildRead(
                 request, ossm_hat::motorId, firstRegister, registerCount);
             decoder.reset();
@@ -1243,6 +1247,10 @@ bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
     const uint32_t now = millis();
     out.valid = ossm_hat::controlsFresh(out, sample, now);
     return out.valid;
+}
+
+void requestOssmHatFollowingError(bool wanted) {
+    followingErrorWanted.store(wanted, std::memory_order_relaxed);
 }
 
 void requestOssmHatDriveConfigRead() {

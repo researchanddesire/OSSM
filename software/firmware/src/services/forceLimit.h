@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "force_estimate_logic.h"
+
 // Force Limit ("Warm Up Mode") for machines with an OSSM HAT. The setting is
 // settings.force (0-100 %, 100 = off). It is enforced in one of two ways:
 //
@@ -91,6 +93,59 @@ int loadPercent();
 // 1 = the drive's own gains. Never blocks.
 void setLagScale(float scale);
 
+// The Stiffness setting's gains in the drive now, as shares of the drive's
+// own: position gain 0x07 and speed gain 0x05 (1 = own). The force reading
+// scales the following error's push by them. Never blocks.
+void setLoopGainShares(float position, float speed);
+
+// The force reading (lib/OSSMLogic/src/force_estimate_logic.h). Every
+// reading above (the gauge, the play screen's trace, the ceiling of the
+// retract-early method) is the push the blend estimates, on the supply-current
+// scale those were measured on. Source::Supply goes back to the supply
+// current above free travel, for comparison on the bench.
+force_estimate::Source source();
+void setSource(force_estimate::Source source);
+// The estimate's constants (not measured yet; RAM only, back to the
+// defaults at restart). Development builds set them over USB serial.
+force_estimate::Constants constants();
+void setConstants(const force_estimate::Constants &constants);
+
+struct ForceReading {
+    bool available = false;
+    force_estimate::Source source = force_estimate::Source::Blend;
+    uint32_t sequence = 0;     // telemetry reading it came from
+    uint32_t atMs = 0;
+    // What the drive reported.
+    float dutyPercent = 0;
+    float volts = 0;
+    float speedRpm = 0;
+    float supplyAmps = 0;
+    float accelMmS2 = 0;
+    bool followingErrorKnown = false;
+    int32_t followingErrorCounts = 0;
+    uint32_t followingErrorAgeMs = UINT32_MAX;
+    bool followingErrorWanted = false;  // the reads are widened for it
+    float positionShare = 1;
+    float speedShare = 1;
+    force_estimate::Estimate estimate;
+    float supplyLoadAmps = 0;  // the supply current above free travel
+    float loadAmps = 0;        // what the readings use, by source
+    int percent = 0;           // loadAmps on the Force Limit's 0-100 scale
+    // Calibration from this reading alone; NAN when it does not qualify.
+    float fitOhms = NAN;
+    float fitKe = NAN;
+};
+ForceReading forceReading();
+
+// USB serial (services/serialIdentity.cpp): `force` prints RAD_FORCE {...};
+// `force stream <hz>` prints a FORCE,... line per new reading, at most that
+// often (0 stops); development builds also take `force blend|supply` and
+// `force <constant> <value>` (docs/force-reading.md). True when the command
+// was one of these.
+bool consoleCommand(const char *command);
+// From the console task, every pass: the stream's lines.
+void consolePoll();
+
 struct Status {
     bool available = false;
     int percent = 100;
@@ -109,6 +164,9 @@ struct Status {
     uint32_t holds = 0;      // strokes that waited at the cap
     uint32_t capWrites = 0;
     uint32_t capFailures = 0;
+    // The force reading (see ForceReading).
+    force_estimate::Source source = force_estimate::Source::Blend;
+    float pushNewtons = 0;
 };
 Status status();
 

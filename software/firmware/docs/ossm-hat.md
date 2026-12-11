@@ -643,6 +643,17 @@ A push shows up as mechanical power (push x speed) plus winding heat, which
 grows with the square of the push. The push itself has not been measured with
 a force gauge; the percentage is not newtons.
 
+Since the force-reading change (`force-reading.md`) the gauge, the play
+screen's trace and the retract-early ceiling no longer use the supply current
+directly. They use an estimate of the push itself, blended from the winding
+current (duty 0x13 x supply 0x11 less back-EMF from speed 0x10, over the
+winding resistance) and, at low speed, the drive's following error
+(0x0C/0x0D) scaled by the loop gains Stiffness applied. The estimate is put
+back on this supply-current scale as the current a carriage held still at
+that push would draw, so the ceilings and the tables below keep their
+meaning. Its constants are not measured yet; development builds can switch
+back to the supply current with `force supply` for comparison.
+
 ### What a free stroke needs
 
 The no-load baseline, Test Rig Thailand (57AIM30, 19.2 V supply, nothing on

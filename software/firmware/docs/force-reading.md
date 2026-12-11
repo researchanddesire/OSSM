@@ -1,0 +1,205 @@
+# Force reading
+
+How hard the rod is pushing, for the force gauge, the play screen's trace and
+the Force Limit's retract-early method. Until this change all three read the
+drive's supply current (register 0x0F) above what free travel draws. The
+supply current follows electrical power, not push: it is near zero while the
+rod pushes slowly, rises with speed cubed on a free carriage, and trails the
+motor by about 40 ms (`docs/ossm-hat.md`, "Force Limit and Warm Up Mode").
+
+The reading is now a blend of two signals that follow the push itself
+(`lib/OSSMLogic/src/force_estimate_logic.h`, native tests
+`test/test_force_estimate`; wired in `src/services/forceLimit.cpp`):
+
+| Signal | Registers | Good at |
+| --- | --- | --- |
+| Winding current = (duty x supply - Ke x speed) / R | 0x13, 0x11, 0x10 (every telemetry read) | any speed; noisy at high speed, where it is the difference of two large voltages |
+| Following error x applied gains | 0x0C/0x0D (target minus carriage, encoder counts), 0x07 and 0x05 as Stiffness set them | low speed: shows contact before the current rises |
+
+- The winding current's push is `|I| x newtonsPerAmp`, less what free travel
+  takes: friction, a drag per m/s, and carriage-plus-rotor mass times the
+  carriage's acceleration (from successive 0x10 readings).
+- The following error's push is `feNewtonsPerMm x (|error| - free lag) x
+  positionShare x speedShare`. The free lag is `speed x 17 ms / positionShare`
+  (a softer position gain trails further; `stiffness_logic.h`). Its weight is
+  1 below 20 mm/s and 0 above 80 mm/s. The reading takes the larger of the
+  current's push and the weighted following error's push, so a steady hold,
+  whose error the speed loop's integral works away, is not halved.
+- Everything downstream keeps its scale: the push is converted to the supply
+  current a carriage held still at that push draws (`I^2 x R / 19.2 V`), the
+  scale the Force Limit's ceilings, `drive_cap::heldAmps`, the gauge and the
+  trace were measured on. On a held carriage the old and new readings agree.
+- No duty, supply or speed: the supply-current reading is used as before.
+
+## Bus time
+
+The following error is not in the 10-register telemetry read (0x0E to 0x17).
+While the force reading wants it (source `blend`, carriage under 100 mm/s,
+which is 1.25 x the speed where its weight reaches 0) each telemetry read
+starts at 0x0C instead: 12 registers, four bytes more, about 2.1 ms at 19200
+baud and 0.35 ms at 115200, roughly a tenth of the reading rate on a 19200
+bus. Above that speed the reads are the usual ten registers. The
+once-a-second full read (0x00 to 0x19) also carries it. On a bus another
+master owns, the following error is used only when that master's reads
+cover it. The ALT board's reader does not read it; there the reading is the
+winding current alone.
+
+The estimate is worked out once per telemetry reading on the Force Limit's
+5 ms timer (the shared esp_timer task), not on every pass.
+
+## Not measured yet
+
+Every constant is a named starting point (`force_estimate::Constants`):
+
+| Constant | Default | Where it comes from | Serial name |
+| --- | --- | --- | --- |
+| Ke, back-EMF | 0.0228 V/rpm | datasheet Kt 0.96 N m / 4.4 A in SI units | `ke` |
+| R, effective winding resistance | 2.0 ohm | guess | `r` |
+| Push per winding amp | 34 N/A | Kt over the 6.37 mm pulley radius | `npa` |
+| Push per mm of following error at own gains | 20 N/mm | guess | `fe` |
+| Friction | 4 N | guess | `friction` |
+| Drag | 2 N per m/s | guess | `drag` |
+| Carriage + rotor mass at the belt | 1.0 kg | rotor inertia ~0.3e-4 kg m2 over r^2, plus carriage | `mass` |
+| Following error full weight below / none above | 20 / 80 mm/s | guess | `fefull` / `fenone` |
+| Following error max age | 150 ms | | `feage` |
+| Free lag at own gains | 17 ms | `stiffness_logic.h` (measured 2026-12) | `lag` |
+
+Also unverified: that 0x13's sign matches 0x10's (the winding current reads
+small on a free carriage at steady speed if so), and that 0x0C/0x0D read
+target minus carriage in STEP/DIR control during motion (the Drive Tuning
+Lab's "Follow error 0x0C" test, `drive-tuning-lab.md`).
+
+R and Ke can be fitted from telemetry alone: a carriage held still against a
+stop gives `R = duty^2 x volts / supply amps`, and one at steady speed gives
+`Ke = (duty x volts - R x supply amps / duty) / rpm`. `RAD_FORCE` prints both
+fits (`fitR`, `fitKe`) for every reading that qualifies.
+
+## Serial commands
+
+All builds with a HAT:
+
+- `force`: one line, `RAD_FORCE {...}`: the source, the raw registers (duty,
+  volts, rpm, supply amps, acceleration), the following error (`known`,
+  `counts`, `ageMs`, `wanted`), the Stiffness gain shares, the estimate
+  (`windingA`, `currentN`, `freeN`, `feMm`, `feN`, `feWeight`, `pushN`,
+  `heldA`), the supply-current reading (`supplyLoadA`), the one in use
+  (`loadA`) and its 0-100 `percent`, `fitR`, `fitKe`, and the constants.
+- `force stream <hz>`: a CSV line per new telemetry reading, at most `hz` a
+  second (50 at most); `force stream 0` stops. Columns:
+  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent`
+
+Development builds only (RAM only, back to the defaults on restart):
+
+- `force blend` / `force supply`: which reading the gauge, trace and
+  retract-early ceiling use. `supply` is the old reading, for comparison.
+- `force <name> <value>`: set one constant (names in the table above).
+- `force defaults`: all constants back.
+
+Bluetooth: RAD BLE `motion.forceLimit` adds `pushNewtons` and `forceSource`.
+The wired remote shows the reading where it did: the play screen's force
+trace and the Force Limit's ceiling line.
+
+## Bench checklist
+
+Run on a development build (`pio run -e development`, the only build this
+needs) with an OSSM HAT as the bus's only master, STEP/DIR drive, Stiffness
+from PR 122 present, the USB serial log kept, and a Bluetooth central for
+play commands as in `stiffness.md`'s checklist (legacy command
+characteristic, `setting.speedKnobAsLimit` false first). Each test runs from
+a script: send the commands, collect the lines named, apply the pass rule.
+Before and after the run send `driveconfig` and `force` and keep the
+replies. Tests 4 and 5 need a reference force gauge (load cell under or in
+front of the rod, logged with a timestamp) and a padded stop.
+
+1. **Signals present.**
+   Setup: boot, home, menu.
+   Steps: `force`; `force stream 20` for 5 s; `force stream 0`.
+   Log: `RAD_FORCE`, `FORCE,` lines.
+   Pass: `available:true`, `estimate.valid:true`, `fe.known:true`,
+   `fe.wanted:true` at rest, `fe.ageMs` under 60 in most lines, `pushN`
+   under 3 N at rest with nothing on the rod, sequence numbers rising with no
+   gap larger than 5.
+
+2. **Fit R (held still).**
+   Setup: Warm Up Mode off, padded or hard stop in reach.
+   Steps: drive the rod slowly into the stop (Simple Penetration at speed 5
+   with depth past the stop, or by hand with the rod held) and hold 2 s,
+   five times; `force stream 50` throughout.
+   Log: `FORCE,` lines; `RAD_FORCE` during each hold (its `fitR`).
+   Pass: `fitR` from the five holds within 15 % of each other. Set
+   `force r <median>`; record it for the constants.
+   Note: after 3 s of stall the drive halves its output (0x18 units digit 0);
+   keep holds under 3 s or drop the samples after the halving.
+
+3. **Fit Ke and the sign of 0x13 (free travel).**
+   Steps: Stroke Engine Simple Stroke, 130 mm, nothing on the rod, speeds 20,
+   40, 60, 80, 100, 15 s each; `force stream 50`.
+   Log: `FORCE,` lines.
+   Pass: during the cruise part of each stroke `duty` has the sign of `rpm`
+   (if not, report it: the sign convention is wrong); `fitKe` (from
+   `RAD_FORCE` sent mid-cruise, or computed from the columns) consistent
+   within 15 % across speeds. Set `force ke <median>`. Then with the fitted
+   R and Ke: the 95th percentile of `pushN` over each run under 10 N, else
+   tune `friction`, `drag` and `mass` (cruise sets friction and drag,
+   turn-rounds set mass) and repeat.
+
+4. **Against a reference gauge, by speed.**
+   Setup: load cell in front of the rod, fitted constants.
+   Steps: for speeds 5, 20, 50, 100, 200, 400 mm/s (Stroke Engine with depth
+   just past the gauge; Force Limit 100 % or Warm Up Mode at 50 %), 20
+   contacts each; `force stream 50`; gauge logged.
+   Log: `FORCE,` lines and the gauge, aligned by contact onset.
+   Pass: peak `pushN` within 25 % of the gauge's peak below 100 mm/s and
+   within 35 % above; onset of `pushN` (first line above 5 N) no later than
+   the gauge's + 30 ms. Compare with `force supply` on the same runs: the
+   blend's error should be smaller at every speed under 200 mm/s. Fit `fe`
+   from the low-speed runs (`feN` against the gauge at contact onset).
+
+5. **Against a reference gauge, by Stiffness.**
+   Steps: test 4 at 20 and 100 mm/s with `stiffness 0`, `50`, `100` (wait
+   for `STIFFNESS,applied` before each run).
+   Log: as test 4, plus `RAD_STIFFNESS` and `force` (its `gains`).
+   Pass: `gains` in `RAD_FORCE` equal the applied shares (0x07 and 0x05
+   applied over own); peak `pushN` within 25 % of the gauge at every
+   setting; free-travel `pushN` stays under 10 N at Stiffness 0 (the free
+   lag grows with a soft gain and must not read as push).
+
+6. **Bus time.**
+   Steps: `hat` and `feedback` at rest (widened reads) and in Stroke Engine
+   at speed 60 (plain reads above 100 mm/s, widened at the turn-rounds), 20 s
+   each; also Simple Penetration at speed 100 for 25 s.
+   Repeat all three with `force supply` (plain reads throughout) for the
+   baseline.
+   Log: `RAD_HAT` `sampleRateHz`, `RAD_FEEDBACK` stalls, `FORCE,` `feKnown`
+   and `feAgeMs`.
+   Pass: `sampleRateHz` with `blend` at least 85 % of the `supply` baseline
+   at rest and no lower than the baseline while cruising; no new
+   `RAD_FEEDBACK` stalls; no pattern stopping on its own; `fe.wanted:false`
+   while cruising above 100 mm/s.
+
+7. **Force Limit and the trace with the blend.**
+   Steps: Warm Up Mode, padded stop, speeds 20 and 60, 20 contacts each,
+   once with `force blend` and once with `force supply`. Read RAD BLE
+   `motion.forceLimit` once a second.
+   Pass: with the cap in the motor (`inMotor:true`), holds and held currents
+   as in the Warm Up figures in `docs/ossm-hat.md` for both sources (the cap
+   does the limiting; only the gauge, trace and `pushNewtons` change); the
+   play screen's trace reaches the ceiling line at contact and stays near 0
+   in free travel at both speeds.
+
+8. **Retract early with the blend (no motor-side cap).**
+   Setup: HAT receive-only or a shared bus, or any board where `inMotor` stays
+   false; padded stop.
+   Steps: Stroke Engine at speed 30 and 80 with Force Limit 30 %, 20 strokes
+   into the pad and 20 free, with `force blend`.
+   Pass: every stroke into the pad ends early (`yields` rises by one per
+   stroke) and no free stroke does; at speed 80, no more free-stroke yields
+   than with `force supply`.
+
+9. **RAM and timer stack.** Repeat test 3 at speed 100 with a RADR linked.
+   Log: `RAD_HEALTH` (`ram_free`, `ram_min`), any esp_timer stack warning.
+   Pass: `ram_min` inside the budget in `software/scripts/hil/ossm_play.py`;
+   no crash or watchdog reset.
+
+Send the logs back; the constants, the following-error speed band and the
+pass thresholds are updated from them.

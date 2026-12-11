@@ -158,6 +158,8 @@ void runPlay() {
         }
         const float scale = lagScale(applied, own);
         forceLimit::setLagScale(scale);
+        forceLimit::setLoopGainShares(gainShare(applied.position, own.position),
+                                      gainShare(applied.speed, own.speed));
         if (ok && applied == want) {
             Serial.printf("STIFFNESS,applied,percent=%d,p07=%u,p05=%u,p06=%u,lagScale=%.2f\n", target,
                           applied.position, applied.speed, applied.integral, scale);
@@ -181,6 +183,7 @@ void runPlay() {
                           own.integral);
     }
     forceLimit::setLagScale(1.0f);
+    forceLimit::setLoopGainShares(1.0f, 1.0f);
     update([&](Status &s) {
         s.session = false;
         s.pending = false;

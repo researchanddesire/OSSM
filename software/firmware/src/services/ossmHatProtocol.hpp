@@ -15,6 +15,10 @@ namespace ossm_hat {
 constexpr uint8_t motorId = 1;
 constexpr uint16_t telemetryStart = 0x0E;
 constexpr uint16_t telemetryCount = 10;
+// The telemetry read widened to carry the following error (0x0C/0x0D).
+constexpr uint16_t followingErrorRegister = 0x0C;
+constexpr uint16_t widenedTelemetryStart = followingErrorRegister;
+constexpr uint16_t widenedTelemetryCount = telemetryCount + (telemetryStart - followingErrorRegister);
 constexpr uint32_t replyTimeoutMs = 100;
 
 // How long the bus's one master waits for the reply to a telemetry read
@@ -274,6 +278,14 @@ class Decoder {
         sample_.speedRpm = static_cast<int16_t>(word(0x10)) / 10.0f;
         sample_.temperatureC = static_cast<float>(word(0x12));
         sample_.outputPercent = static_cast<int16_t>(word(0x13)) * (100.0f / 32768.0f);
+        if (start_ <= followingErrorRegister && start_ + count_ >= followingErrorRegister + 2) {
+            // Low word first, like the position.
+            const uint32_t error = static_cast<uint32_t>(word(followingErrorRegister)) |
+                                   (static_cast<uint32_t>(word(followingErrorRegister + 1)) << 16);
+            sample_.followingErrorCounts = static_cast<int32_t>(error);
+            sample_.followingErrorKnown = true;
+            sample_.followingErrorAtMs = now;
+        }
         sample_.updatedAtMs = now;
         ++sample_.sequence;
         if (sample_.sequence == 0) ++sample_.sequence;

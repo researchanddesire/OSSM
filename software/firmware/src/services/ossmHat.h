@@ -27,6 +27,13 @@ struct OssmHatTelemetry {
     float temperatureC = 0;
     float outputPercent = 0;
     uint16_t alarm = 0;
+    // Following error (registers 0x0C/0x0D, target minus carriage, encoder
+    // counts), from the last read that covered them: the full read, or a
+    // telemetry read widened by requestOssmHatFollowingError. Known stays true
+    // once read; followingErrorAtMs says how old it is.
+    bool followingErrorKnown = false;
+    int32_t followingErrorCounts = 0;
+    uint32_t followingErrorAtMs = 0;
     uint32_t updatedAtMs = 0;
     uint32_t sequence = 0;
     // Changes after any telemetry gap longer than freshness. Position
@@ -111,6 +118,13 @@ bool readOssmHatDriveConfig(OssmHatDriveConfig &out);
 // 0x19) instead of waiting for the once-a-second one. Does nothing on a bus
 // another master owns: there the full reads are that master's. Never blocks.
 void requestOssmHatDriveConfigRead();
+// Widen every telemetry read to start at 0x0C, so the following error
+// (0x0C/0x0D) arrives with each reading, while `wanted`. Costs four bytes a
+// read: about 2 ms at 19200 baud, a tenth of the reading rate. The force
+// reading asks for it only while the carriage is slow, where the following
+// error counts (lib/OSSMLogic/src/force_estimate_logic.h). Does nothing on a
+// bus another master owns. Never blocks; safe from a timer callback.
+void requestOssmHatFollowingError(bool wanted);
 // Device processing timestamps, independently sampled for fault diagnosis.
 // They do not assert when a byte reached the UART pins.
 struct OssmHatRxProgress {

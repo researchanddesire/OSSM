@@ -36,6 +36,9 @@ std::vector<uint8_t> reply(uint16_t start = 0x0E, uint16_t count = 12,
     words[0x11] = 7848;  // 24 V
     words[0x12] = 42;  // degrees C
     words[0x13] = static_cast<uint16_t>(-16384);  // -50% output
+    // Following error -1234 counts, low word first.
+    words[0x0C] = static_cast<uint32_t>(-1234) & 0xFFFF;
+    words[0x0D] = static_cast<uint32_t>(-1234) >> 16;
     words[0x16] = static_cast<uint32_t>(position) & 0xFFFF;
     words[0x17] = static_cast<uint32_t>(position) >> 16;
     std::vector<uint8_t> result{id, 3, static_cast<uint8_t>(2 * count)};
@@ -425,8 +428,35 @@ void test_priority_readback_cannot_reuse_a_previous_encoder_epoch() {
     TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 503));
 }
 
+// The force reading widens the telemetry read to 0x0C so the following
+// error comes with each reading; a plain read leaves the last one in place.
+void test_widened_read_carries_the_following_error() {
+    Decoder decoder;
+    decoder.expectRead(1, ossm_hat::telemetryStart, ossm_hat::telemetryCount, 100);
+    TEST_ASSERT_EQUAL(Decoder::Telemetry,
+                      feed(decoder, reply(ossm_hat::telemetryStart, ossm_hat::telemetryCount), 101));
+    TEST_ASSERT_FALSE(decoder.sample().followingErrorKnown);
+    TEST_ASSERT_EQUAL_UINT16(0x0C, ossm_hat::widenedTelemetryStart);
+    TEST_ASSERT_EQUAL_UINT16(12, ossm_hat::widenedTelemetryCount);
+    decoder.expectRead(1, ossm_hat::widenedTelemetryStart, ossm_hat::widenedTelemetryCount, 120);
+    TEST_ASSERT_EQUAL(Decoder::Telemetry,
+                      feed(decoder, reply(ossm_hat::widenedTelemetryStart, ossm_hat::widenedTelemetryCount), 121));
+    TEST_ASSERT_TRUE(decoder.sample().followingErrorKnown);
+    TEST_ASSERT_EQUAL_INT32(-1234, decoder.sample().followingErrorCounts);
+    TEST_ASSERT_EQUAL_UINT32(121, decoder.sample().followingErrorAtMs);
+    // Every other field still lands where it did.
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.75f, decoder.sample().currentAmps);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -50.0f, decoder.sample().outputPercent);
+    TEST_ASSERT_EQUAL_INT32(-87259, decoder.sample().positionCounts);
+    decoder.expectRead(1, ossm_hat::telemetryStart, ossm_hat::telemetryCount, 140);
+    feed(decoder, reply(ossm_hat::telemetryStart, ossm_hat::telemetryCount), 141);
+    TEST_ASSERT_TRUE(decoder.sample().followingErrorKnown);
+    TEST_ASSERT_EQUAL_UINT32(121, decoder.sample().followingErrorAtMs);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_widened_read_carries_the_following_error);
     RUN_TEST(test_manual_read_vector_and_captured_glitch_reply);
     RUN_TEST(test_a_lost_telemetry_reply_is_asked_for_again_inside_the_freshness_window);
     RUN_TEST(test_passive_guard_block_decodes_all_fields);
