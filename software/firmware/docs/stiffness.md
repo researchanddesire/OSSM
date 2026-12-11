@@ -60,7 +60,8 @@ serial control or the ALT board the setting is kept but nothing is written.
 - Wired remote: menu entry **Stiffness** (under Warm Up Mode, with an OSSM
   HAT). Turn to set, press (or double or long press) to go back. The page shows
   the value each register will get against the drive's own. The setting is
-  stored when the menu opens.
+  stored when the menu opens; a Bluetooth or serial change is stored at once
+  outside play, and during play once it has been applied.
 - Bluetooth: legacy text command `set:stiffness:<0-100>` (does not take motion
   ownership, like `set:force`); RAD BLE setting `motion.stiffness` (value,
   available, active, pending, waitingForRest, failed, the applied and own
