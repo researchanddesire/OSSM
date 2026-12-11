@@ -32,4 +32,8 @@ bool mqttStartingUp();
 // broker's start budget is higher while a central is linked.
 void mqttCentralLinked(bool linked);
 
+// Where this OSSM publishes its state: ossm/<login> while the client signs in
+// with the OSSM's own broker login, ossm/<MAC> with the build's login.
+String mqttTopic();
+
 #endif  // LOCKBOX_MQTT_H
