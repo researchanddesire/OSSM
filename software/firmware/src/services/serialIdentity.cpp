@@ -11,6 +11,7 @@
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/heapDiag.h"
 #include "services/wm.h"
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
 #include "services/communication/ble_pairing.h"
@@ -352,6 +353,9 @@ void console(void*) {
             else if (strcmp(command, "blepair") == 0) ble_pairing::openWindowFromConsole();
 #endif
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
+#ifdef OSSM_HEAP_DIAG_ACTIVE
+            else if (heapDiagCommand(command)) {}
+#endif
 #ifdef VERSIONDEV
             else if (const auto handler = developmentCommand.load()) handler(command);
 #endif
@@ -361,6 +365,9 @@ void console(void*) {
 #endif
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
+#ifdef OSSM_HEAP_DIAG_ACTIVE
+        heapDiagPoll();
+#endif
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }

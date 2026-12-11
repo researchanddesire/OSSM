@@ -15,6 +15,7 @@
 #include "services/communication/nimble.h"
 #include "services/display.h"
 #include "services/encoder.h"
+#include "services/heapDiag.h"
 #include "services/led.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
@@ -77,6 +78,9 @@ static void startPairingAfterBootHoming() {
 void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
+#ifdef OSSM_HEAP_DIAG_ACTIVE
+    heapDiagStart();  // before anything else allocates
+#endif
 
     /** Board setup */
     initBoard(false);  // the drive-disable hold is finished below

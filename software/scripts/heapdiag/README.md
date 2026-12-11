@@ -1,0 +1,59 @@
+# OSSM heap diagnostics
+
+Tools for finding out where the OSSM's internal RAM goes and why its largest
+free block shrinks. They read the `staging-heapdiag` build
+(`software/firmware/src/services/heapDiag.cpp`), which is staging plus block
+maps, heap tracing and task stacks on the USB console. Every other build
+compiles none of it, and it is never released.
+
+## Build
+
+```sh
+cd software/firmware
+pio run -e staging-heapdiag
+```
+
+It costs about 0.5 KB of internal data RAM and 4.2 KB of IRAM against
+staging: the trace records live in RTC slow memory and the block maps in the
+IRAM heap, which nothing else uses.
+
+## Console commands
+
+| Command | Prints |
+|---|---|
+| `heapmap` | every internal heap region (`RAD_HREG`) and a block map of all of them now (`RAD_HSNAP now` / `RAD_HMAP`) |
+| `heapmin` | the block maps taken at the lowest free total and the lowest largest block since boot or `heapreset` |
+| `heapreset` | starts the lowest-point maps again |
+| `heaptasks` | every task: priority, core, stack address, bytes of stack never used, TCB (`RAD_HTASK`) |
+| `heaptrace start` | traces allocations still held (leak mode), printing and restarting the window before it fills |
+| `heaptrace once` / `all` | one window in leak mode, or every allocation and free (no rolling) |
+| `heaptrace stop` / `dump` | ends the trace / prints its records with six call frames each (`RAD_HTRACE`) |
+| `heaptrace boot <start_ms> [stop_ms]` / `noboot` | the trace window for the next boot only; by default every boot traces from `setup()` to 90 s |
+| `heaptl on` / `off` | the once-a-second line `RAD_HEAPT ms free largest min_ever alloc_blocks free_blocks failures` (on by default) |
+| `heapdiag` | status of all of the above |
+
+A failed allocation prints `RAD_HFAIL` and a backtrace at once, from any task.
+
+Tracing puts a critical section on every malloc and free: keep it out of
+motion. Each block map holds one heap's lock at a time while it walks it; `RAD_HSNAP` reports the longest hold in microseconds.
+
+## Reading a log
+
+```sh
+python software/scripts/heapdiag/heapdiag.py LOG... --elf .pio/build/staging-heapdiag/firmware.elf --out report/
+```
+
+It writes `report/report.md`, one SVG map per snapshot (16 bytes per pixel,
+coloured by owner: task stacks and TCBs from `heaptasks`, everything else from
+the traced call sites) and `report/timeline.svg`. For each snapshot it lists
+the used blocks that split free space, ranked by the hole their release would
+leave. It needs only Python 3 and the Xtensa `addr2line` from PlatformIO.
+
+## On the Test Rig
+
+`rig_session.py` runs the standard scenarios (boot, Wi-Fi and MQTT up, homed,
+two minutes of Stroke Engine over Bluetooth, Bluetooth reconnects, Wi-Fi
+rejoin) as a manual, preemptible bench session under the RS-485 guard, keeps
+only the diagnostic lines and heartbeat numbers, then writes the restore image
+and parks the OSSM. Its docstring has the command line. Run it from the
+desktop session, as `ossm_ble_pair.py`, because Windows Bluetooth needs it.
