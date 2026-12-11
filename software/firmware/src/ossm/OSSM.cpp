@@ -1,5 +1,6 @@
 #include "OSSM.h"
 
+#include <cmath>
 #include <mutex>
 
 #include "FirmwareProvenance.h"
@@ -19,6 +20,7 @@
 #include "services/board.h"
 #include "services/forceLimit.h"
 #include "services/stiffness.h"
+#include "services/driveGuard.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
 #include "services/communication/remote_request.h"
@@ -287,6 +289,13 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.hat = forceLimit::available();
     input.force = force_limit::clampPercent(settings.force);
     input.stiffness = stiffness::percent();
+    if (input.hat) {
+        const auto health = driveGuard::status();
+        if (health.available && std::isfinite(health.temperatureC))
+            input.tempC = static_cast<int>(lroundf(health.temperatureC));
+        input.guard = health.available ? drive_guard::noticeId(health.notice) : nullptr;
+        input.alarm = health.available ? health.alarm : 0;
+    }
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;

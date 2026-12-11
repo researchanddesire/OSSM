@@ -5,6 +5,7 @@
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
 #include "ossm/pages/stiffness.h"
+#include "ossm/pages/health.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/pages/hello.h"
 #include "ossm/pages/help.h"
@@ -25,6 +26,7 @@
 #include "services/encoder.h"
 #include "services/driveTuning.h"
 #include "services/stiffness.h"
+#include "services/driveGuard.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
@@ -42,6 +44,7 @@ void ossmDrawHoming() {
 }
 
 void ossmDrawMenu() {
+    driveGuard::setPlaying(false);
     forceLimit::rest();
     stiffness::rest();
     driveTuning::restore();
@@ -73,6 +76,8 @@ void ossmDrawPlayControls() {
 }
 
 void ossmStartStreaming() {
+    // The drive guard limits moves while play runs (services/driveGuard.h).
+    driveGuard::setPlaying(true);
     streaming::startStreaming();
     // The Stiffness setting is written once the carriage rests.
     stiffness::play();
@@ -208,18 +213,23 @@ void ossmIncrementControlStreaming() {
 };
 
 void ossmStartSimplePenetration() {
+    // The drive guard limits moves while play runs (services/driveGuard.h).
+    driveGuard::setPlaying(true);
     simple_penetration::startSimplePenetration();
     // The Stiffness setting is written once the carriage rests.
     stiffness::play();
 }
 
 void ossmStartStrokeEngine() {
+    // The drive guard limits moves while play runs (services/driveGuard.h).
+    driveGuard::setPlaying(true);
     stroke_engine::startStrokeEngine();
     // The Stiffness setting is written once the carriage rests.
     stiffness::play();
 }
 
 void ossmEmergencyStop() {
+    driveGuard::setPlaying(false);
     cancelMotorHomingSession();
     stiffness::rest();
     driveTuning::restore();
@@ -254,6 +264,7 @@ void ossmDrawUpdateAvailable() {
 }
 
 void ossmDrawError() {
+    driveGuard::setPlaying(false);
     forceLimit::rest();
     stiffness::rest();
     driveTuning::restore();
@@ -302,6 +313,16 @@ void ossmRestart() {
 }
 
 void ossmDrawStiffness() { pages::drawStiffness(); }
+
+void ossmDrawHealth() { pages::drawHealth(false); }
+
+void ossmDrawCoolDown() {
+    driveGuard::setPlaying(false);
+    forceLimit::rest();
+    stiffness::rest();
+    driveTuning::restore();
+    pages::drawHealth(true);
+}
 
 void ossmStartDriveLab() { drive_lab::start(); }
 

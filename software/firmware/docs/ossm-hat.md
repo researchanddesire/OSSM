@@ -511,6 +511,19 @@ menu; selecting an operating mode requires a new user action. This cancellation
 contract covers homing. Normal-mode task creation captures the control revision;
 stale startup/fault events cannot adopt a newer Home request's revision.
 
+## Temperature, supply and alarms (drive guard)
+
+The servo's temperature (0x12), supply (0x11) and alarm (0x0E) come with every
+telemetry read. The drive guard (`drive-guard.md`) reads them and, during
+play, slows the moves and lowers the Force Limit's setting in force when the
+motor runs hot, caps each move's top speed at what the settled supply can
+reach, softens braking when turn-round pumps near the over-voltage alarm,
+ends play on a cool-down page when the motor is too hot, and ends it on the
+error page with a plain message and recovery step when the servo stops on
+an alarm. It writes nothing to the drive and works on every bus mode. The
+wired remote's Menu > Motor Health (under Help) shows it all; RAD BLE has
+`motor.health`; USB serial has `guard`. Its thresholds are not measured yet.
+
 ## Inspecting the running ESP32
 
 The existing USB input reader accepts the read-only `hat` command on every track.

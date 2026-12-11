@@ -8,6 +8,7 @@
 #include "constants/Config.h"
 #include "serial_axis_logic.h"
 #include "ossm/state/calibration.h"
+#include "services/driveGuard.h"
 #include "services/motorSafety.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
@@ -83,17 +84,41 @@ public:
     // owns mode1/output-bit proof; a GPIO level alone is never that proof.
     bool enableOutputs() override { return pulse_->enableOutputs(); }
     bool disableOutputs() override { return pulse_->disableOutputs(); }
+    // While a play mode runs, the drive guard (services/driveGuard.h) holds
+    // every move under its speed ceiling and scales its acceleration; the
+    // values asked for are kept, so the next move puts them back the moment
+    // the guard lets go. The pulse engine is given the guarded values; the
+    // serial backend stores them.
     int8_t setSpeedInHz(uint32_t value) override {
-        if (!serialSelected()) return pulse_->setSpeedInHz(value);
-        portENTER_CRITICAL(&mux_); speed_ = value; portEXIT_CRITICAL(&mux_);
+        wantedSpeedHz_ = value;
+        const uint32_t guarded = drive_guard::clampSpeedHz(value, driveGuard::speedCeilingHz());
+        if (!serialSelected()) return pulse_->setSpeedInHz(guarded);
+        portENTER_CRITICAL(&mux_); speed_ = guarded; portEXIT_CRITICAL(&mux_);
         return value == 0 ? -1 : 0;
     }
     int8_t setAcceleration(int32_t value) override {
-        if (!serialSelected()) return pulse_->setAcceleration(value);
-        portENTER_CRITICAL(&mux_); acceleration_ = value; portEXIT_CRITICAL(&mux_);
+        wantedAcceleration_ = value;
+        // The Force Limit's brake against a body is never softened.
+        const int32_t guarded = driveGuard::braking() ? value
+                                                      : drive_guard::scaleAcceleration(value, driveGuard::accelShare());
+        if (!serialSelected()) return pulse_->setAcceleration(guarded);
+        portENTER_CRITICAL(&mux_); acceleration_ = guarded; portEXIT_CRITICAL(&mux_);
         return value <= 0 ? -1 : 0;
     }
+    // A move about to start: if the guard's limits changed since the speed
+    // and acceleration were put (Simple Penetration puts them only when the
+    // knob moves), put them again under the new limits.
+    void applyGuardLimits() {
+        const uint32_t generation = driveGuard::limitsGeneration();
+        if (generation == guardGeneration_) return;
+        guardGeneration_ = generation;
+        if (wantedSpeedHz_ != 0) setSpeedInHz(wantedSpeedHz_);
+        if (wantedAcceleration_ > 0) setAcceleration(wantedAcceleration_);
+    }
     uint32_t getAcceleration() override {
+        // What the mode asked for, before the drive guard scaled it, so a
+        // caller that puts it back later does not scale it twice.
+        if (wantedAcceleration_.load() > 0) return static_cast<uint32_t>(wantedAcceleration_.load());
         if (!serialSelected()) return pulse_->getAcceleration();
         portENTER_CRITICAL(&mux_); const auto value = acceleration_; portEXIT_CRITICAL(&mux_);
         return value > 0 ? value : 0;
@@ -110,6 +135,7 @@ public:
     int8_t moveToForOwner(int32_t logical, uint64_t ownerRevision,
                          bool (*ownerValidator)(uint64_t), bool blocking = false) override {
         if (ownerValidator != nullptr && !ownerValidator(ownerRevision)) return -1;
+        applyGuardLimits();
         if (!serialSelected()) {
             const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
             const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
@@ -539,6 +565,10 @@ private:
     serial_axis::Trajectory::Proposal pendingProposal_;
     uint32_t speed_ = 0;
     int32_t acceleration_ = 0;
+    // What the mode asked for, before the drive guard's limits.
+    std::atomic<uint32_t> wantedSpeedHz_{0};
+    std::atomic<int32_t> wantedAcceleration_{0};
+    uint32_t guardGeneration_ = 0;
     int32_t seedLogical_ = 0;
     int32_t commandTarget_ = 0;
     uint64_t commandSession_ = 0;

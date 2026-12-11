@@ -139,6 +139,26 @@ struct OSSMStateMachine {
             "strokeEngine.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
             "strokeEngine.pattern"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 
+            // The drive guard (services/driveGuard.h, docs/drive-guard.md):
+            // a servo alarm ends play on the error page with the alarm's
+            // message and recovery step; a motor too hot ends it on the
+            // cool-down page, which goes back to the menu once it cooled.
+            "simplePenetration.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "strokeEngine.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "strokeEngine.pattern"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "streaming.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "simplePenetration.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "strokeEngine.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "strokeEngine.pattern"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "streaming.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "coolDown"_s / drawCoolDown = "coolDown.idle"_s,
+            "coolDown.idle"_s + buttonPress = "menu"_s,
+            "coolDown.idle"_s + doublePress = "menu"_s,
+            "coolDown.idle"_s + longPress = "menu"_s,
+            "coolDown.idle"_s + returnToMenu = "menu"_s,
+            "coolDown.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "coolDown.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+
             "streaming"_s [isNotHomed] = "homing"_s,
             "streaming"_s [isPreflightSafe] / (resetSettingsStreaming, drawPlayControls, startStreaming) = "streaming.idle"_s,
             "streaming"_s / drawPreflight = "streaming.preflight"_s,
@@ -232,6 +252,17 @@ struct OSSMStateMachine {
             "stiffness.idle"_s + returnToMenu = "menu"_s,
             "stiffness.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "stiffness.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+
+            // Motor Health: temperature, supply and alarms (a readout; press
+            // to go back). It writes nothing.
+            "menu.idle"_s + buttonPress[isOption(Menu::MotorHealth) && hasForceLimit] = "health"_s,
+            "health"_s / drawHealth = "health.idle"_s,
+            "health.idle"_s + buttonPress = "menu"_s,
+            "health.idle"_s + doublePress = "menu"_s,
+            "health.idle"_s + longPress = "menu"_s,
+            "health.idle"_s + returnToMenu = "menu"_s,
+            "health.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "health.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
 
             "help"_s / drawHelp = "help.idle"_s,
             "help.idle"_s + buttonPress = "menu"_s,

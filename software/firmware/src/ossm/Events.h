@@ -35,6 +35,12 @@ struct MotorSafetyFault { uint64_t revision; };
 struct MotorSafetyReviewed {};
 struct InspectBoot {};
 
+// Posted by the play screen for the drive guard (services/driveGuard.h): the
+// servo stopped on an alarm (errorState.message holds its text), or the
+// motor is too hot to go on and the cool-down page takes over.
+struct DriveAlarm {};
+struct ThermalStop {};
+
 struct BleClick {};
 struct ReturnToMenu {};
 
