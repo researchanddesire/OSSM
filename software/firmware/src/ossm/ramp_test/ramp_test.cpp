@@ -36,6 +36,7 @@ void skipStep() {}
 #include "services/screenPacer.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
+#include "structs/SettingPercents.h"
 #include "ui.h"
 #include "utils/StrokeEngineHelper.h"
 #include "utils/analog.h"
