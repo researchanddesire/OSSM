@@ -27,7 +27,7 @@ IRAM heap is full; `heapDiag.cpp` refuses such a buffer.)
 | `heapmin` | the block maps taken at the lowest largest block (and, if IRAM had room for a third buffer, the lowest free total) since boot or `heapreset` |
 | `heapreset` | starts the lowest-point maps again |
 | `heaptasks` | every task: priority, core, stack address, bytes of stack never used, TCB (`RAD_HTASK`) |
-| `heaptrace start` | traces allocations still held (leak mode) in two halves of 64 records: when one is nearly full the trace switches to the other and prints the full one, so nothing goes unrecorded |
+| `heaptrace start` | traces allocations still held (leak mode) in two halves of 64 records: when one is half full the trace switches to the other and prints it. A dump that shows 64 records overflowed and lost its oldest records (busy Wi-Fi or TLS starts can do that) |
 | `heaptrace once` / `all` | one window in leak mode, or every allocation and free (no rolling) |
 | `heaptrace stop` / `dump` | ends the trace / prints its records with six call frames each (`RAD_HTRACE`); a dump of a running trace switches halves first |
 | `heaptrace boot <start_ms> [stop_ms]` / `noboot` | the trace window for the next boot only; by default every boot traces from `setup()` to 90 s |

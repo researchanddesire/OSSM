@@ -355,6 +355,7 @@ def main():
                 finally:
                     summary['console_lines_not_kept'] = session.dropped
                     session.close()
+            port.close()  # esptool needs the port to park the OSSM
             park_ossm()
             event(variant, 'parked in its ROM loader')
     except Preempted as error:

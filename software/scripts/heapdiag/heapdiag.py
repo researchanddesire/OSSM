@@ -264,6 +264,9 @@ def label_blocks(data, symbolizer):
         tasks = tasks_for(data, snap)
         stacks = {t.stack: t for t in tasks}
         tcbs = {t.tcb: t for t in tasks}
+        # A low-point snapshot is printed after the fact, next to a task list taken
+        # later: a task that has ended since may have left its address to another.
+        maybe = "" if snap.tag == "now" else "?"
         for blocks in snap.regions.values():
             for b in blocks:
                 if not b.used:
@@ -271,10 +274,10 @@ def label_blocks(data, symbolizer):
                     continue
                 if b.addr in stacks:
                     t = stacks[b.addr]
-                    b.category, b.owner = "stack", f"stack {t.name}"
-                    b.detail = f"{t.left} B never used"
+                    b.category, b.owner = "stack", f"stack{maybe} {t.name}"
+                    b.detail = f"{t.left} B never used" if not maybe else "task list taken later"
                 elif b.addr in tcbs:
-                    b.category, b.owner = "tcb", f"TCB {tcbs[b.addr].name}"
+                    b.category, b.owner = "tcb", f"TCB{maybe} {tcbs[b.addr].name}"
                 elif b.addr in traces and traces[b.addr].size <= b.size <= traces[b.addr].size + SIZE_SLACK:
                     b.category, b.owner = classify(traces[b.addr].frames)
                     b.detail = " <- ".join(f.split(" at ")[0] for f in traces[b.addr].frames[:4])
@@ -436,7 +439,8 @@ def report(data, out_dir):
                     for blocks in snap.regions.values():
                         for b in blocks:
                             if b.addr == address:
-                                return b.size
+                                # A free block there means the map predates the task (or outlived it).
+                                return b.size if b.used else None
                     return None
             return None
 

@@ -319,17 +319,20 @@ void printTasks() {
 // --- Heap tracing ------------------------------------------------------------
 // Records live in RTC slow memory: no internal data RAM, and both cores can
 // write it. Leak mode keeps a record only while its block is allocated. The
-// records are split in two halves: the trace runs in one while the other,
-// nearly full, is printed, so a rolling trace misses only the allocations of
-// the few microseconds it takes to switch. (A full half would drop its oldest
-// record for every new allocation, and the block it described goes unnamed.)
+// records are split in two halves: the trace runs in one while the other is
+// printed, so a rolling trace misses only the allocations of the few
+// microseconds it takes to switch. A half switches at half full: printing it
+// takes about 0.3 s, and the low-priority task that switches can wait longer
+// than that during a TLS handshake, so the other half needs the room. (A full
+// half drops its oldest record for every new allocation, and the block it
+// described goes unnamed; the dump line then shows 64 records.)
 // Tracing adds a short critical section to every malloc and free.
 //
 // Every boot traces from setup() until kDefaultBootTraceStopMs (Wi-Fi, MQTT
 // and the first BLE advertising fit), unless the previous boot armed another
 // window (`heaptrace boot`) or none (`heaptrace noboot`).
 constexpr size_t kRecords = 7680 / sizeof(heap_trace_record_t) / 2;  // per half
-constexpr size_t kRollAt = kRecords - kRecords / 8;
+constexpr size_t kRollAt = kRecords / 2;
 #ifndef OSSM_HEAP_DIAG_BOOT_TRACE_MS
 #define OSSM_HEAP_DIAG_BOOT_TRACE_MS 90000
 #endif
