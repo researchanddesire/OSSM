@@ -25,7 +25,9 @@ no bus time), and acts through what the firmware already controls:
   the Force page keep what the user set; RAD BLE `motion.forceLimit` reports
   the guard's ceiling as `guardPercent`.
 - **Stops.** Too hot, or a halting alarm: the play screen ends play (a cool-down
-  page, or the error page with the alarm's message).
+  page, or the error page with the alarm's message). While the motor is too
+  hot a remote's mode request (BLE `go:` or `target.*`) is refused and prints
+  `RAD_DRIVE_GUARD_REFUSED`, so the cool-down page stays up.
 
 It works on every bus mode and on the ALT board, because it only reads.
 
@@ -36,7 +38,7 @@ It works on every bus mode and on the ALT board, because it only reads.
 | below 60 C | nothing |
 | 60 C (`warn`) | play header "Motor warm 62C" |
 | 65 C (`derate`) to 75 C (`full`) | top speed from 100 % down to 50 % (`minspeed`) of the machine's 1000 mm/s, and the Force Limit setting in force from 100 (off) down to 50 % (`mincap`), in proportion; header "Hot 68C: slowed" |
-| 80 C (`stop`) | play ends on the cool-down page ("Motor cooling down"); a new play start stops again at once |
+| 80 C (`stop`) | play ends on the cool-down page ("Motor cooling down"); a remote's mode request is refused; a play start from the wired remote (after a press leaves the page) stops again at once |
 | back to 60 C (`resume`) | the cool-down page goes back to the menu by itself (a press leaves it earlier) |
 
 The register reads whole degrees; the guard smooths it over 2 s (a time
@@ -160,8 +162,8 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    Log: `RAD_DRIVE_GUARD_STOP`, `RAD_DRIVE_GUARD_END_PLAY cause=hot`, BLE
    `state`.
    Pass: within 5 s of 90 the state is `coolDown.idle` and the carriage
-   stops (rpm 0); the restart attempt ends in `coolDown.idle` again within
-   1 s; after 55 the state goes to `menu.idle` by itself; the machine is
+   stops (rpm 0); the restart attempt prints `RAD_DRIVE_GUARD_REFUSED` and
+   the state stays `coolDown.idle` (no Stroke Engine start); after 55 the state goes to `menu.idle` by itself; the machine is
    still homed (a new `go:strokeEngine` runs without homing).
 
 4. **Alarm messages (simulated).**
