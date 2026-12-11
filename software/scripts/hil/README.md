@@ -108,6 +108,14 @@ Wi-Fi settings or their existing setup portal. Verify saved connectivity before
 starting the run. Flashing preserves NVS. Do not enable BLE on the public Trainer
 to make provisioning easier.
 
+Pull-request firmware from any branch of this repository runs on the bench
+units, and because flashing preserves NVS it can read the data they store: the
+bench Wi-Fi settings and each unit's staging identity. Only people with push
+access can start such a run; fork pull requests never reach the rig. Treat rig
+device identities and the bench network as disposable: keep the bench network
+isolated from every other network and device, and rotate both the bench Wi-Fi
+password and the units' identities after any suspicious run.
+
 Firmware artifacts expire after 14 days. Evidence expires after 30 days and is
 uploaded on success and failure: redacted serial/flash logs, per-device JSON,
 aggregate JSON, JUnit and workflow diagnostics. Raw serial output can contain
@@ -123,14 +131,17 @@ that stream into `results/video/<variant>.mp4` with an elapsed-time clock, next 
 `manifest.json` (camera, views and a timeline of harness events). The PR job
 `Hardware evidence` turns every recording into an inline GIF and a web MP4,
 stores them in the private `hil-evidence` bucket of Supabase project
-`acjajruwevyyatztbkdf`, and comments on the PR with 1-year signed links, on pass
-and fail. The job holds no Supabase credential: the dashboard
+`acjajruwevyyatztbkdf`, and comments on the PR with signed links that last 30
+days, on pass and fail. The job holds no Supabase credential: the dashboard
 (`/api/internal/firmware/v1/pr-evidence`) signs each upload and link for the
 workflow attempt's GitHub OIDC identity, inside that attempt's own folder. It
 asks production, or staging while production does not serve that endpoint yet;
 the repository variable `FIRMWARE_EVIDENCE_ENV` (`production` or `staging`) pins
-one. Video never changes a result; a missing camera or an unreachable dashboard
-is reported in the comment.
+one. It uploads only media files that sit directly in the run's `results/video`
+folder (plain names, `.mp4` recordings and `.jpg` stills, size-limited, never a
+symbolic link) and names each device by its variant, such as "16MB bench unit",
+never by its device ID. Video never changes a result; a missing camera or an
+unreachable dashboard is reported in the comment.
 
 The camera map is host-only, like the fixture: `C:\rad-hil\cameras.json` names
 the ffmpeg binary (`C:\rad-hil\tools\ffmpeg-7.1`), each Brio 100 by serial and

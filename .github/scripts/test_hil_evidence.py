@@ -4,9 +4,10 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
 import hil_evidence as evidence
@@ -102,6 +103,143 @@ class RecordingTests(unittest.TestCase):
             for name in ('../../secret.mp4', '../secret.mp4', 'notes.txt', 'missing.mp4', '..\\secret.mp4',
                          '/etc/passwd', '', None, 7, 'r8.mp4/'):
                 self.assertIsNone(evidence.recording(videos, name, ('.mp4', '.jpg')), name)
+
+    def test_refuses_parent_steps_absolute_paths_and_bad_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            videos = root / 'results' / 'video'
+            videos.mkdir(parents=True)
+            (videos / 'r8.mp4').write_bytes(b'x')
+            (root / 'results' / 'results.json').write_bytes(b'{}')
+            for name in ('..', '../results.json', '../video/r8.mp4', str(videos / 'r8.mp4'), str(root / 'x.mp4'),
+                         '.r8.mp4', '-r8.mp4', 'r8 copy.mp4', 'r8.MP4', 'r8.mp4.sh', 'r8.gif', 'r8;x.mp4',
+                         'r8\x00.mp4', 'r8\n.mp4', 'a' * 100 + '.mp4', 'r8.mp4\n'):
+                self.assertIsNone(evidence.recording(videos, name, ('.mp4',)), repr(name))
+            self.assertIsNone(evidence.recording(None, 'r8.mp4', ('.mp4',)))
+
+    def test_refuses_links_even_to_files_inside_the_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            videos = root / 'results' / 'video'
+            videos.mkdir(parents=True)
+            (videos / 'r8.mp4').write_bytes(b'x')
+            (root / 'outside.mp4').write_bytes(b'x')
+            (videos / 'r2.mp4').symlink_to(root / 'outside.mp4')
+            (videos / 'copy.mp4').symlink_to(videos / 'r8.mp4')
+            (videos / 'loop.mp4').symlink_to(videos / 'loop.mp4')
+            (videos / 'folder.mp4').mkdir()
+            for name in ('r2.mp4', 'copy.mp4', 'loop.mp4', 'folder.mp4'):
+                self.assertIsNone(evidence.recording(videos, name, ('.mp4',)), name)
+            self.assertEqual(evidence.recording(videos, 'r8.mp4', ('.mp4',)), videos / 'r8.mp4')
+
+    def test_refuses_empty_and_oversized_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            videos = Path(temp)
+            (videos / 'empty.mp4').write_bytes(b'')
+            (videos / 'large.jpg').write_bytes(b'x' * 11)
+            (videos / 'small.jpg').write_bytes(b'x' * 10)
+            with patch.dict(evidence.MEDIA_BYTES, {'.jpg': 10}):
+                self.assertIsNone(evidence.recording(videos, 'empty.mp4', ('.mp4',)))
+                self.assertIsNone(evidence.recording(videos, 'large.jpg', ('.jpg',)))
+                self.assertEqual(evidence.recording(videos, 'small.jpg', ('.jpg',)), videos / 'small.jpg')
+
+    def test_the_evidence_folder_is_a_real_folder_inside_the_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertIsNone(evidence.evidence_folder(root / 'evidence'))
+            evidence_root = root / 'evidence'
+            (evidence_root / 'results' / 'video').mkdir(parents=True)
+            self.assertEqual(evidence.evidence_folder(evidence_root),
+                             (evidence_root / 'results' / 'video').resolve())
+            elsewhere = root / 'elsewhere'
+            (elsewhere / 'video').mkdir(parents=True)
+            linked_video = root / 'linked-video'
+            (linked_video / 'results').mkdir(parents=True)
+            (linked_video / 'results' / 'video').symlink_to(elsewhere / 'video')
+            linked_results = root / 'linked-results'
+            linked_results.mkdir()
+            (linked_results / 'results').symlink_to(elsewhere)
+            for candidate in (linked_video, linked_results):
+                self.assertIsNone(evidence.evidence_folder(candidate), candidate.name)
+
+
+class CommentTests(unittest.TestCase):
+    """The public comment names rig units by variant and publishes only evidence-folder media."""
+
+    def run_main(self, root, results, manifest):
+        (root / 'results' / 'video').mkdir(parents=True, exist_ok=True)
+        (root / 'results' / 'results.json').write_text(json.dumps(results))
+        (root / 'results' / 'video' / 'manifest.json').write_text(json.dumps(manifest))
+        published, calls = [], []
+
+        class Storage:
+            def __init__(self, environment=None):
+                pass
+
+            def publish(self, name, file, content_type):
+                published.append((name, file))
+                return f'https://storage.example/read/{name}'
+
+        def run(command, **kwargs):
+            calls.append((command, kwargs))
+            return MagicMock(stdout='')
+
+        def preview(video, target):
+            target.write_bytes(b'GIF89a')
+            return 4.0
+
+        environment = {'GITHUB_REPOSITORY': 'researchanddesire/lkbx', 'GITHUB_RUN_ID': '2',
+                       'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': 'a' * 40}
+        argv = ['hil_evidence.py', '--evidence', str(root), '--pr', '1', '--hardware-result', 'success']
+        with patch.dict(os.environ, environment), patch.object(sys, 'argv', argv), \
+                patch.object(evidence, 'Storage', Storage), patch.object(evidence.subprocess, 'run', run), \
+                patch.object(evidence, 'preview', preview), patch.object(evidence, 'duration', lambda _: 60.0), \
+                patch.object(evidence, 'web_video', lambda video, target: target.write_bytes(b'mp4')), \
+                patch('builtins.print'):
+            self.assertEqual(evidence.main(), 0)
+        body = json.loads(next(kwargs['input'] for _, kwargs in calls if 'input' in kwargs))['body']
+        return body, published
+
+    def test_names_each_unit_by_its_variant_never_its_device_id(self):
+        results = {'devices': [
+            {'variant': 'r2', 'device_id': 'AABBCC000001', 'status': 'passed', 'heartbeats': 40},
+            {'variant': 'r8', 'device_id': 'AABBCC000002', 'status': 'failed', 'error': 'readiness not reached'},
+            {'variant': 'AABBCC000003', 'device_id': 'AABBCC000003', 'status': 'failed'}]}
+        manifest = {'product': 'lockbox', 'views': [
+            {'variant': 'r2', 'label': 'Lockbox R2 AABBCC000001', 'file': 'r2.mp4'},
+            {'variant': 'r8', 'label': 'Lockbox R8 AABBCC000002', 'file': 'r8.mp4'}],
+            'events': [{'t': 1, 'variant': 'r2', 'event': 'flashing'},
+                       {'t': 2, 'variant': 'AABBCC000001', 'event': 'flashing'}]}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'results' / 'video').mkdir(parents=True)
+            for name in ('r2.mp4', 'r8.mp4'):
+                (root / 'results' / 'video' / name).write_bytes(b'video')
+            body, published = self.run_main(root, results, manifest)
+        self.assertNotIn('AABBCC', body)
+        for label in ('R2 bench unit', 'R8 bench unit', 'Bench unit'):
+            self.assertIn(f'| {label} |', body)
+        self.assertEqual(sorted(name for name, _ in published), ['r2.gif', 'r2.mp4', 'r8.gif', 'r8.mp4'])
+
+    def test_publishes_nothing_from_outside_the_evidence_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'evidence'
+            (root / 'results' / 'video').mkdir(parents=True)
+            (Path(temp) / 'outside.jpg').write_bytes(b'jpeg')
+            (root / 'results' / 'video' / 'linked.jpg').symlink_to(Path(temp) / 'outside.jpg')
+            (root / 'results' / 'video' / 'motor-before.jpg').write_bytes(b'jpeg')
+            manifest = {'product': 'ossm', 'views': [{'variant': '16mb', 'file': '../../../outside.mp4'}],
+                        'context': [{'label': 'Motor', 'file': str(Path(temp) / 'outside.jpg')},
+                                    {'label': 'Motor', 'file': '../../../outside.jpg'},
+                                    {'label': 'Motor', 'file': 'linked.jpg'},
+                                    {'label': 'Motor (before)', 'file': 'motor-before.jpg'}]}
+            results = {'devices': [{'variant': '16mb', 'device_id': 'AABBCC000001', 'status': 'passed'}]}
+            (root / 'results' / 'rs485-guard.json').write_text('{"preflight": "ready"}')
+            body, published = self.run_main(root, results, manifest)
+        self.assertEqual([(name, file.name) for name, file in published], [('motor-before.jpg', 'motor-before.jpg')])
+        self.assertIn('Skipped the 16MB bench unit video', body)
+        self.assertEqual(body.count('Skipped a still'), 3)
+        self.assertNotIn('outside', body)
 
 
 class WorkflowTests(unittest.TestCase):
