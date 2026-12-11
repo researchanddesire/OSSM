@@ -69,7 +69,7 @@ void drawMenuTask(void *context) {
     Menu options[Menu::NUM_OPTIONS]{};
     const char *optionRows[Menu::NUM_OPTIONS]{};
     bool warmUp = !chooser && forceLimit::available();
-    int count = visibleMenuOptions(warmUp, options, ble_pairing::required(), warmUp && driveLabBuild);
+    int count = visibleMenuOptions(warmUp, options, ble_pairing::required(), warmUp && driveLabBuild, warmUp);
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
     // Written only when the highlighted entry is not shown (Warm Up Mode
     // without an OSSM HAT): writing the value back raced a remote's choice.
@@ -128,7 +128,7 @@ void drawMenuTask(void *context) {
             // The HAT answered (or stopped answering) while the menu is open.
             const Menu selected = options[row];
             warmUp = !warmUp;
-            count = visibleMenuOptions(warmUp, options, ble_pairing::required(), warmUp && driveLabBuild);
+            count = visibleMenuOptions(warmUp, options, ble_pairing::required(), warmUp && driveLabBuild, warmUp);
             for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
             row = menuRowOf(selected, options, count);
             menuState.currentOption = options[row];

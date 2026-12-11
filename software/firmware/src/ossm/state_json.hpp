@@ -34,6 +34,8 @@ struct StateJsonInput {
     // Force Limit, 0-100 % (100 = off), and is only sent with a HAT.
     bool hat = false;
     int force = 100;
+    // Stiffness, 0-100 (100 = the drive's own gains), sent with `force`.
+    int stiffness = 100;
 };
 
 // includePairingCode false leaves `pairingCode` out: MQTT telemetry does not
@@ -60,10 +62,11 @@ inline String buildStateJson(const StateJsonInput& in,
     if (in.hat) {
         doc["hat"] = true;
         doc["force"] = in.force;
+        doc["stiffness"] = in.stiffness;
     }
     // Fixed buffer: serializing straight into an Arduino String needs
     // Print::write, which the native test harness's String lacks.
-    char out[416];
+    char out[448];
     serializeJson(doc, out, sizeof(out));
     return String(out);
 }

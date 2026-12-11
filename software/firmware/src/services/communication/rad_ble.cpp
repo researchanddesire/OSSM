@@ -34,6 +34,7 @@
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
+#include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 #include "services/motorFeedback.h"
@@ -126,6 +127,10 @@ const radble::Resource RESOURCES[] = {
     // Force Limit: 100 is off. Takes effect only with an OSSM HAT.
     {"force_limit", "motion.forceLimit", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100,\"off\":100}"},
+    // Stiffness: 100 is the drive's own gains. Takes effect only with an
+    // OSSM HAT that owns the bus (services/stiffness.h).
+    {"stiffness", "motion.stiffness", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100,\"default\":100}"},
     {"pattern", "motion.pattern", "setting", "int", "index", RWT,
      "{\"min\":0,\"max\":6}"},
     {"speed_ble", "motion.speedBle", "setting", "float", "percent", RW,
@@ -246,6 +251,22 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
+    else if (path == "motion.stiffness") {
+        const auto st = stiffness::status();
+        document["value"] = st.percent;
+        document["available"] = st.available;
+        document["active"] = st.session;
+        document["pending"] = st.pending;
+        document["waitingForRest"] = st.waitingForRest;
+        document["failed"] = st.failed;
+        document["positionGain"] = st.applied.position;
+        document["speedGain"] = st.applied.speed;
+        document["integralMs"] = st.applied.integral;
+        document["ownPositionGain"] = st.own.position;
+        document["ownSpeedGain"] = st.own.speed;
+        document["ownIntegralMs"] = st.own.integral;
+        document["lagScale"] = st.lagScale;
+    }
     else if (path == "motion.forceLimit") {
         const auto force = forceLimit::status();
         document["value"] = force.percent;
@@ -868,6 +889,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             }
             else if (path == "motion.buffer") command = "set:buffer:" + String(value);
             else if (path == "motion.forceLimit") command = "set:force:" + String(value);
+            else if (path == "motion.stiffness") command = "set:stiffness:" + String(value);
             else return radble::Result::failure("unknown_path", "Unknown setting path");
         }
         noteBleMotionCommand(radBleServer.currentRequestConnection(),

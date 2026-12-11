@@ -49,6 +49,8 @@ force_limit::RecentSpeed recentSpeed;
 // the settled supply voltage, as the cap controller sees them.
 std::atomic<float> floorPercentNow{NAN};
 std::atomic<float> supplyVoltsNow{NAN};
+// Stiffness: how much further a free carriage trails its command (1 = stock).
+std::atomic<float> lagScaleNow{1.0f};
 
 // Enforcement in the motor (drive_cap_logic.h). Only the reading timer
 // touches the controller; everything else goes through these.
@@ -283,6 +285,7 @@ void watch(void *) {
             in.volts = measured.voltageVolts;
         }
         if (restarting) capController.reset();
+        capController.setLagScale(lagScaleNow.load());
         const auto out = capController.tick(in);
         floorPercentNow = capController.floorPercent();
         supplyVoltsNow = capController.supplyVolts();
@@ -534,6 +537,10 @@ Status status() {
     out.capFailures = bus.failures;
 #endif
     return out;
+}
+
+void setLagScale(float scale) {
+    lagScaleNow = std::isfinite(scale) && scale > 1 ? scale : 1.0f;
 }
 
 }  // namespace forceLimit

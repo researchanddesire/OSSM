@@ -4,6 +4,7 @@
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
+#include "ossm/pages/stiffness.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/pages/hello.h"
 #include "ossm/pages/help.h"
@@ -23,6 +24,7 @@
 #include "services/communication/mqtt.h"
 #include "services/encoder.h"
 #include "services/driveTuning.h"
+#include "services/stiffness.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
@@ -41,7 +43,10 @@ void ossmDrawHoming() {
 
 void ossmDrawMenu() {
     forceLimit::rest();
+    stiffness::rest();
     driveTuning::restore();
+    // A Stiffness change made over Bluetooth during play (or here) is kept.
+    stiffness::store();
     menu::drawMenu();
 }
 
@@ -69,6 +74,8 @@ void ossmDrawPlayControls() {
 
 void ossmStartStreaming() {
     streaming::startStreaming();
+    // The Stiffness setting is written once the carriage rests.
+    stiffness::play();
 }
 
 void ossmDrawPatternControls() {
@@ -202,14 +209,19 @@ void ossmIncrementControlStreaming() {
 
 void ossmStartSimplePenetration() {
     simple_penetration::startSimplePenetration();
+    // The Stiffness setting is written once the carriage rests.
+    stiffness::play();
 }
 
 void ossmStartStrokeEngine() {
     stroke_engine::startStrokeEngine();
+    // The Stiffness setting is written once the carriage rests.
+    stiffness::play();
 }
 
 void ossmEmergencyStop() {
     cancelMotorHomingSession();
+    stiffness::rest();
     driveTuning::restore();
 }
 
@@ -243,6 +255,7 @@ void ossmDrawUpdateAvailable() {
 
 void ossmDrawError() {
     forceLimit::rest();
+    stiffness::rest();
     driveTuning::restore();
     pages::drawError();
 }
@@ -287,6 +300,8 @@ void ossmResetWiFi() {
 void ossmRestart() {
     ESP.restart();
 }
+
+void ossmDrawStiffness() { pages::drawStiffness(); }
 
 void ossmStartDriveLab() { drive_lab::start(); }
 

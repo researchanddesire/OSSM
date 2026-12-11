@@ -35,6 +35,9 @@ enum class Commands {
     setBuffer,
     // Force Limit, 0-100 %; 100 switches it off. Needs an OSSM HAT.
     setForce,
+    // Stiffness, 0-100 %; 100 is the drive's own gains. Needs an OSSM HAT
+    // that owns the bus (services/stiffness.h).
+    setStiffness,
 
     // STREAMING
     streamPosition,
@@ -86,6 +89,8 @@ inline CommandValue setCommandValue(const String& str) {
         return {Commands::setBuffer, value, 0};
     } else if (command == "force") {
         return {Commands::setForce, value, 0};
+    } else if (command == "stiffness") {
+        return {Commands::setStiffness, value, 0};
     } else {
         return {Commands::ignore, 0, 0};
     }

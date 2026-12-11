@@ -1,0 +1,162 @@
+# Stiffness
+
+Stiffness (0 to 100) sets how much the rod gives when it meets a body. It is
+separate from the Force Limit: the Force Limit caps the peak push (register
+0x18), Stiffness changes how hard the servo fights an offset from its target
+at any force. 100 is the drive's own loop gains (stock, firm). Lower settings
+soften three 57AIM30 registers, written to the drive's RAM only:
+
+| Register | What it is | Softer means |
+| --- | --- | --- |
+| 0x07 | position loop KP | less pull per mm of offset: the rod yields like a spring |
+| 0x05 | speed loop P | the motor fights a push less hard |
+| 0x06 | speed loop integral time, ms | a steady offset builds force more slowly (2000 ms is the softest) |
+
+Code: rules and table in `lib/OSSMLogic/src/stiffness_logic.h` (native tests
+`test/test_stiffness`), the service in `src/services/stiffness.h`, the page in
+`src/ossm/pages/stiffness.cpp`. Writes go through the drive tuning layer
+(`src/services/driveTuning.h`, `docs/drive-tuning-lab.md`).
+
+## Where it works
+
+Only where this board is the RS-485 bus's one master and the drive runs on
+STEP/DIR, as the Force Limit's motor-side cap. On a shared bus, a drive in
+serial control or the ALT board the setting is kept but nothing is written.
+
+## How it is applied
+
+- The setting is mapped to a table of (0x07, 0x05, 0x06) rows, as shares of
+  the drive's own values, interpolated between rows (the integral time
+  geometrically). Rows at 0/25/50/75/100: position share 0.35/0.50/0.65/0.82/1,
+  speed share 0.50/0.62/0.75/0.88/1, integral at least 2000/1000/400/150 ms/own.
+  **None of this is measured yet**; the rows come from the manual's ranges and
+  are to be replaced from the Drive Tuning Lab's sweeps and the checklist below.
+- Floors: never under 35 % of the own position gain or 40 % of the own speed
+  gain; never firmer than the drive's own values; 0x05/0x07 keep the parity of
+  their units digit; everything clamped to the tuning layer's ranges.
+- Only during play. When a play mode starts with a setting under 100, a
+  tuning session records the drive's own 0x05/0x06/0x07 (never 0x18 or 0x03),
+  then the change is written once the commanded carriage has stood still for
+  250 ms: at the start of play (speed 0), or when the pattern is stopped with
+  the speed at 0. A change during a running pattern waits for such a pause.
+  Live writes while moving wait for test 4 below
+  (`stiffness::liveWritesKnownSafe`).
+- Write order keeps the inner loop at least as stiff as the outer one: softer
+  writes 0x07, then 0x05, then 0x06; firmer the reverse.
+- The drive's own values go back on every way out of play: menu, long press,
+  emergency stop, error page, before homing, after a processor restart (all
+  the tuning layer's own paths); the service then ends its session.
+- The Force Limit's hold detection allows for the softer drive: a free
+  carriage trails its command by about 17 ms of travel at the own gains and
+  by (own 0x07 / applied 0x07) times that when softer, so the press and
+  retract tests' allowance for speed grows by the same factor
+  (`drive_cap::Controller::setLagScale`). Without that, a soft drive at
+  200 mm/s reads as held.
+- The 1 mm following envelope belongs to serial (Modbus) motion only, where
+  Stiffness does nothing.
+
+## Controls and readouts
+
+- Wired remote: menu entry **Stiffness** (under Warm Up Mode, with an OSSM
+  HAT). Turn to set, press (or double or long press) to go back. The page shows
+  the value each register will get against the drive's own. The setting is
+  stored when the menu opens.
+- Bluetooth: legacy text command `set:stiffness:<0-100>` (does not take motion
+  ownership, like `set:force`); RAD BLE setting `motion.stiffness` (value,
+  available, active, pending, waitingForRest, failed, the applied and own
+  gains, lagScale). The state JSON carries `stiffness` beside `force` when a
+  HAT answers.
+- USB serial: `stiffness` prints one `RAD_STIFFNESS {...}` line (all builds
+  with the serial backend). Development builds also take `stiffness <0-100>`,
+  which sets it as the page would and prints the line. The service prints
+  `STIFFNESS,session,...`, `STIFFNESS,applied,...`, `STIFFNESS,failed,...`,
+  `STIFFNESS,restored,...` and `STIFFNESS,stack,free=...`. `driveconfig`
+  shows registers 0x05, 0x06, 0x07 as the drive holds them.
+
+## Bench checklist
+
+Run on a development build (`pio run -e development`) with an OSSM HAT as the
+bus's only master, STEP/DIR drive, the serial monitor logging, and a Bluetooth
+central for the play commands (the legacy command characteristic
+`522b443a-4f53-534d-1000-420badbabe69`, as `software/scripts/hil/ossm_play.py`
+uses it; set `setting.speedKnobAsLimit` false first, so a Bluetooth start does
+not wait for the knob). Each test can run unattended from a script: send the
+serial and BLE commands, collect the lines named, and apply the pass rule.
+Before and after the whole run, send `driveconfig` and keep both replies.
+
+1. **Defaults change nothing.**
+   Setup: boot, home, `stiffness 100`.
+   Steps: `go:strokeEngine`, `set:speed:30` for 20 s, `set:speed:0`, `go:menu`.
+   Log: all `STIFFNESS,` lines, `driveconfig` before and after.
+   Pass: no `STIFFNESS,session` line; 0x05/0x06/0x07 identical in both
+   `driveconfig` replies.
+
+2. **Apply at rest, restore on stop.**
+   Setup: `stiffness 0`.
+   Steps: `go:strokeEngine` with speed 0, wait 2 s, `stiffness`, then
+   `driveconfig`; `go:menu`, wait 3 s, `stiffness`, `driveconfig`.
+   Log: `STIFFNESS,session`, `STIFFNESS,applied`, `STIFFNESS,restored`, both
+   `RAD_STIFFNESS` lines, both `driveconfig` replies.
+   Pass: `applied` within 1.5 s of play start, its p07/p05/p06 equal to the
+   `RAD_STIFFNESS` `target`, and `driveconfig` shows them during play; after
+   the menu, `restored` and `driveconfig` back to the own values.
+   Repeat with a long press and with `go:menu` sent mid-pattern (speed 40):
+   same pass rule.
+
+3. **Feel and lag across speeds.** At 0, 25, 50, 75 and 100:
+   Steps: `stiffness N`; `go:strokeEngine`; wait for `STIFFNESS,applied`
+   (none at 100); `set:speed:` 10, 30, 60, 90 for 15 s each; RAD BLE
+   `motion.forceLimit` read once a second (`lagMm`, `pressing`, `holds`).
+   Log: those readings, `RAD_STIFFNESS`, drive alarm (`hat`).
+   Pass: no drive alarm (0x0E), no hold or `pressing` with nothing touching
+   the rod, peak `lagMm` within 1.5x of `0.017 x lagScale x speed` mm.
+   By hand (optional): push the rod at rest at each setting and note the
+   give; record deflection with the Drive Tuning Lab's push test.
+
+4. **Live writes (decides `liveWritesKnownSafe`).**
+   Steps: in Stroke Engine at speed 40, use the Drive Tuning Lab's Manual
+   tune (or a build with `liveWritesKnownSafe = true`) to step 0x07 between
+   own and 35 % of own every 2 s for 60 s, then 0x05 and 0x06 likewise.
+   Log: `DRIVELAB` lines, alarms, any audible clunk, carriage position.
+   Pass for "safe": no alarm, no jump of more than 1 mm in the carriage
+   position at a write, every write read back. Until this passes, changes
+   wait for rest.
+
+5. **Change during play waits for rest.**
+   Steps: `stiffness 100`, `go:strokeEngine`, `set:speed:40`, then
+   `stiffness 20`; after 5 s `set:speed:0`; after 2 s `stiffness`.
+   Pass: while moving `RAD_STIFFNESS` shows `pending:true,
+   waitingForRest:true` and no `applied` line; `applied` within 1 s of the
+   speed reaching 0.
+
+6. **Stability at both ends.**
+   Steps: at 0 and at 100, Simple Penetration at speed 100 and Stroke Engine
+   Deeper at 100, 30 s each, rod free.
+   Pass: no alarm, no oscillation heard or seen at the turn-rounds, the
+   stroke reaches within 5 mm of its depth at 0 (soft lag shortens it), and
+   no `RAD_FEEDBACK` stall.
+
+7. **Force Limit together.**
+   Steps: Warm Up Mode with `stiffness 30`, padded stop in reach, speed 20
+   and 60, 20 contacts each.
+   Pass: holds counted only at contact, `motion.forceLimit` held currents
+   within the Warm Up figures in `docs/ossm-hat.md`, and 0x18 never written
+   by Stiffness (`STIFFNESS` lines never name 0x18).
+
+8. **Restart and homing.**
+   Steps: `stiffness 0`, start play, wait for `applied`, press reset.
+   Pass: the boot log says the drive's own values go back, homing succeeds,
+   `driveconfig` shows the own 0x05/0x06/0x07, and `RAD_STIFFNESS` still reads
+   0 (stored setting).
+
+9. **Not this bus.** With the HAT in receive-only or a shared bus (`hat`
+   shows `passive`), `stiffness 0` and play.
+   Pass: no `STIFFNESS,session`; `RAD_STIFFNESS` `available:false`.
+
+10. **RAM.** Repeat test 3 at 0 with a RADR linked.
+    Log: `RAD_HEALTH` (`ram_free`, `ram_min`) and `STIFFNESS,stack,free`.
+    Pass: `ram_min` inside the budget in `software/scripts/hil/ossm_play.py`;
+    stack free above 512 bytes.
+
+Send the logs back; the table rows, the 250 ms rest time, the floors and
+`liveWritesKnownSafe` are updated from them.

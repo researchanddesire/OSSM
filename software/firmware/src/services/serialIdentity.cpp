@@ -11,6 +11,7 @@
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/stiffness.h"
 #include "services/heapDiag.h"
 #include "services/wm.h"
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -107,6 +108,24 @@ void announce() {
 }
 
 #if OSSM_HAT_SERIAL_BACKEND
+// The Stiffness setting and what the drive holds for it, one line of JSON
+// (docs/stiffness.md). Read-only; adds no RS-485 traffic.
+void announceStiffness() {
+    const auto st = stiffness::status();
+    Serial.printf("RAD_STIFFNESS {\"percent\":%d,\"available\":%s,\"playing\":%s,\"session\":%s,"
+                  "\"pending\":%s,\"waitingForRest\":%s,\"failed\":%s,"
+                  "\"own\":[%u,%u,%u],\"applied\":[%u,%u,%u],\"target\":[%u,%u,%u],"
+                  "\"lagScale\":%.2f,\"changes\":%lu,\"failures\":%lu}\n",
+                  st.percent, st.available ? "true" : "false", st.playing ? "true" : "false",
+                  st.session ? "true" : "false", st.pending ? "true" : "false",
+                  st.waitingForRest ? "true" : "false", st.failed ? "true" : "false",
+                  st.own.position, st.own.speed, st.own.integral,
+                  st.applied.position, st.applied.speed, st.applied.integral,
+                  st.target.position, st.target.speed, st.target.integral,
+                  st.lagScale, static_cast<unsigned long>(st.changes),
+                  static_cast<unsigned long>(st.failures));
+}
+
 void announceDriveConfig() {
     OssmHatDriveConfig config;
     if (!readOssmHatDriveConfig(config)) {
@@ -343,6 +362,15 @@ void console(void*) {
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
+            else if (strcmp(command, "stiffness") == 0) announceStiffness();
+#endif
+#if OSSM_HAT_SERIAL_BACKEND && defined(VERSIONDEV)
+            // Development builds only: set the Stiffness setting for the
+            // bench checklist (docs/stiffness.md), as the wired remote would.
+            else if (serialIdentity::unsignedArgument(command, "stiffness", argument) && argument <= 100) {
+                stiffness::setPercent(static_cast<int>(argument));
+                announceStiffness();
+            }
 #endif
 #if defined(RAD_HIL_VARIANT)
             else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
