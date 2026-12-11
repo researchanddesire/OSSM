@@ -88,6 +88,16 @@ struct Constants {
     float feNoneAboveMmS = 80.0f;
     // A following error older than this does not count.
     uint32_t feMaxAgeMs = 150;
+    // A carriage gaining speed towards its target faster than this is
+    // catching up (a turn-round, or a motor at the end of its supply), not
+    // held: its following error does not count, for feCatchUpHoldMs after
+    // too. Same threshold as the Force Limit's hold detection
+    // (drive_cap::PressTuning::catchingUpMmS2). On the R+D bench OSSM
+    // (2026-12-11) the following error read 200 to 380 N at turn-rounds with
+    // nothing on the rod: the carriage passes through low speed there while
+    // still trailing the command that has already turned.
+    float feCatchUpMmS2 = 5000.0f;
+    uint32_t feCatchUpHoldMs = 60;
     // A free carriage trails by this much travel at the drive's own gains.
     float stockLagSeconds = 0.017f;
     // Readings outside this are not believed (clipped).
@@ -107,6 +117,8 @@ struct Input {
     float volts = NAN;        // 0x11
     float speedRpm = NAN;     // 0x10, signed
     float accelMmS2 = 0;      // the carriage's, from successive speeds (AccelFilter)
+    // CatchUp::excused(): the following error is lag being made up.
+    bool catchingUp = false;
     bool haveFollowingError = false;
     int32_t followingErrorCounts = 0;  // 0x0C/0x0D
     uint32_t followingErrorAgeMs = UINT32_MAX;
@@ -186,7 +198,7 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     float push = out.currentNewtons - out.freeNewtons;
     if (push < 0) push = 0;
 
-    out.feWeight = feWeight(c, out.speedMmS);
+    out.feWeight = in.catchingUp ? 0.0f : feWeight(c, out.speedMmS);
     if (in.haveFollowingError && in.followingErrorAgeMs <= c.feMaxAgeMs && out.feWeight > 0 &&
         c.countsPerMm > 0) {
         const float position = clampShare(in.positionShare);
@@ -245,6 +257,36 @@ class AccelFilter {
     bool have_ = false;
     float speed_ = 0;
     float accel_ = 0;
+    uint32_t atMs_ = 0;
+};
+
+// Whether the carriage is catching up with its target: accelerating along
+// the following error (towards the target) faster than feCatchUpMmS2, now
+// or within feCatchUpHoldMs. A carriage held by a body cannot gain speed
+// towards its target; one turning round or trailing a fast command does.
+// `accelMmS2` and the error must be signed in the same frame (both follow
+// the motor shaft: 0x10 and 0x0C/0x0D).
+class CatchUp {
+  public:
+    void reset() { have_ = false; }
+
+    bool update(const Constants &c, float accelMmS2, int32_t followingErrorCounts, uint32_t nowMs) {
+        if (std::isfinite(accelMmS2) && followingErrorCounts != 0) {
+            const float towards = followingErrorCounts > 0 ? accelMmS2 : -accelMmS2;
+            if (towards > c.feCatchUpMmS2) {
+                have_ = true;
+                atMs_ = nowMs;
+            }
+        }
+        return excused(c, nowMs);
+    }
+
+    bool excused(const Constants &c, uint32_t nowMs) const {
+        return have_ && nowMs - atMs_ <= c.feCatchUpHoldMs;
+    }
+
+  private:
+    bool have_ = false;
     uint32_t atMs_ = 0;
 };
 

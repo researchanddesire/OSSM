@@ -66,6 +66,7 @@ portMUX_TYPE estimateMux = portMUX_INITIALIZER_UNLOCKED;
 force_estimate::Constants estimateConstants;
 force_estimate::AccelFilter accelFilter;
 force_estimate::DutyOffset dutyOffset;
+force_estimate::CatchUp catchUp;
 uint32_t estimatedSequence = 0;  // the telemetry reading last estimated
 float blendLoad = NAN;            // ...and its push, as held supply amps
 bool followingErrorAsked = false;
@@ -384,6 +385,8 @@ void watch(void *) {
         in.volts = reading.volts;
         in.speedRpm = reading.speedRpm;
         in.accelMmS2 = accelFilter.mmS2();
+        in.catchingUp = catchUp.update(constants, in.accelMmS2,
+                                       reading.followingErrorKnown ? reading.followingErrorCounts : 0, now);
         in.haveFollowingError = reading.followingErrorKnown;
         in.followingErrorCounts = reading.followingErrorCounts;
         in.followingErrorAgeMs = reading.followingErrorKnown ? now - reading.followingErrorAtMs : UINT32_MAX;
@@ -420,6 +423,7 @@ void watch(void *) {
         out.followingErrorCounts = reading.followingErrorCounts;
         out.followingErrorAgeMs = in.followingErrorAgeMs;
         out.followingErrorWanted = followingErrorAsked;
+        out.catchingUp = in.catchingUp;
         out.positionShare = in.positionShare;
         out.speedShare = in.speedShare;
         out.estimate = estimate;
@@ -714,10 +718,10 @@ void announce() {
                   "\"supplyA\":%.3f,\"accel\":%.0f,",
                   r.dutyPercent, r.dutyOffsetPercent, flag(r.dutyOffsetLearned), r.volts, r.speedRpm, r.supplyAmps,
                   r.accelMmS2);
-    Serial.printf("\"fe\":{\"known\":%s,\"counts\":%ld,\"ageMs\":%lu,\"wanted\":%s},", flag(r.followingErrorKnown),
-                  static_cast<long>(r.followingErrorCounts),
+    Serial.printf("\"fe\":{\"known\":%s,\"counts\":%ld,\"ageMs\":%lu,\"wanted\":%s,\"catchingUp\":%s},",
+                  flag(r.followingErrorKnown), static_cast<long>(r.followingErrorCounts),
                   static_cast<unsigned long>(r.followingErrorKnown ? r.followingErrorAgeMs : 0),
-                  flag(r.followingErrorWanted));
+                  flag(r.followingErrorWanted), flag(r.catchingUp));
     Serial.printf("\"gains\":[%.3f,%.3f],", r.positionShare, r.speedShare);
     Serial.printf("\"estimate\":{\"valid\":%s,\"clipped\":%s,\"speedMmS\":%.1f,\"windingA\":%.3f,"
                   "\"currentN\":%.2f,\"freeN\":%.2f,\"feMm\":%.3f,\"feN\":%.2f,\"feWeight\":%.2f,"
@@ -736,14 +740,14 @@ void streamLine(const ForceReading &r) {
     const auto &e = r.estimate;
     // One line per reading; columns in docs/force-reading.md.
     Serial.printf("FORCE,%lu,%lu,%s,%.2f,%.2f,%.1f,%.3f,%.0f,%d,%ld,%lu,%.3f,%.3f,%.3f,%.2f,%.2f,%.3f,%.2f,"
-                  "%.2f,%.2f,%.3f,%.3f,%d,%.2f\n",
+                  "%.2f,%.2f,%.3f,%.3f,%d,%.2f,%d\n",
                   static_cast<unsigned long>(r.atMs), static_cast<unsigned long>(r.sequence),
                   force_estimate::sourceName(r.source), r.dutyPercent, r.volts, r.speedRpm, r.supplyAmps,
                   r.accelMmS2, r.followingErrorKnown ? 1 : 0, static_cast<long>(r.followingErrorCounts),
                   static_cast<unsigned long>(r.followingErrorKnown ? r.followingErrorAgeMs : 0),
                   r.positionShare, r.speedShare, e.windingAmps, e.currentNewtons, e.freeNewtons, e.feMm,
                   e.feNewtons, e.feWeight, e.pushNewtons, e.heldAmps, r.supplyLoadAmps, r.percent,
-                  r.dutyOffsetPercent);
+                  r.dutyOffsetPercent, r.catchingUp ? 1 : 0);
 }
 
 #if defined(VERSIONDEV)
@@ -762,6 +766,8 @@ bool setConstant(const char *name, float value) {
     else if (strcmp(name, "fenone") == 0 && value >= 0) c.feNoneAboveMmS = value;
     else if (strcmp(name, "feage") == 0 && value >= 0) c.feMaxAgeMs = static_cast<uint32_t>(value);
     else if (strcmp(name, "lag") == 0 && value >= 0) c.stockLagSeconds = value;
+    else if (strcmp(name, "catchup") == 0 && value >= 0) c.feCatchUpMmS2 = value;
+    else if (strcmp(name, "catchuphold") == 0 && value >= 0) c.feCatchUpHoldMs = static_cast<uint32_t>(value);
     else return false;
     setConstants(c);
     return true;

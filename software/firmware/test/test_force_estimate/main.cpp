@@ -233,6 +233,34 @@ void test_the_duty_at_rest_is_learned_and_only_at_rest() {
     TEST_ASSERT_TRUE(estimate(c, in).pushNewtons > 10);
 }
 
+void test_a_turn_round_is_not_a_push() {
+    // Bench, 2026-12-11: at a turn-round the carriage is slow but still
+    // trails a command that has turned; its error read 200-380 N.
+    Input in = held(0);
+    in.haveFollowingError = true;
+    in.followingErrorCounts = static_cast<int32_t>(15.0f * c.countsPerMm);
+    in.followingErrorAgeMs = 10;
+    TEST_ASSERT_TRUE(estimate(c, in).pushNewtons > 200);
+    in.catchingUp = true;
+    const Estimate e = estimate(c, in);
+    TEST_ASSERT_EQUAL_FLOAT(0, e.feWeight);
+    TEST_ASSERT_EQUAL_FLOAT(0, e.pushNewtons);
+
+    CatchUp catchUp;
+    TEST_ASSERT_FALSE(catchUp.update(c, 0, 1000, 0));
+    // Gaining speed towards the target (error and acceleration agree).
+    TEST_ASSERT_TRUE(catchUp.update(c, 9000, 1000, 100));
+    TEST_ASSERT_TRUE(catchUp.update(c, -9000, -1000, 110));
+    // Held for a while after, then not.
+    TEST_ASSERT_TRUE(catchUp.update(c, 0, 1000, 110 + c.feCatchUpHoldMs));
+    TEST_ASSERT_FALSE(catchUp.update(c, 0, 1000, 111 + c.feCatchUpHoldMs));
+    // Slowing against the error (a body stopping the carriage) is not.
+    CatchUp held;
+    TEST_ASSERT_FALSE(held.update(c, -9000, 1000, 0));
+    TEST_ASSERT_FALSE(held.update(c, 3000, 1000, 20));  // gentle
+    TEST_ASSERT_FALSE(held.update(c, NAN, 1000, 40));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_winding_current_is_duty_voltage_less_back_emf_over_r);
@@ -251,6 +279,7 @@ int main(int, char **) {
     RUN_TEST(test_resistance_fits_from_a_held_carriage);
     RUN_TEST(test_back_emf_fits_at_a_steady_speed);
     RUN_TEST(test_source_names);
+    RUN_TEST(test_a_turn_round_is_not_a_push);
     RUN_TEST(test_the_duty_at_rest_is_learned_and_only_at_rest);
     return UNITY_END();
 }

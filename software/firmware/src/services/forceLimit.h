@@ -127,6 +127,7 @@ struct ForceReading {
     int32_t followingErrorCounts = 0;
     uint32_t followingErrorAgeMs = UINT32_MAX;
     bool followingErrorWanted = false;  // the reads are widened for it
+    bool catchingUp = false;            // the error is lag being made up: not counted
     float positionShare = 1;
     float speedShare = 1;
     force_estimate::Estimate estimate;
