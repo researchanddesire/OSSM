@@ -49,25 +49,36 @@ String imageIdentity() {
 }
 }  // namespace
 
+bool loadStoredImageHashes() {
+    if (cached) return true;
+    const String identity = imageIdentity();
+    if (identity.length() == 0) return false;
+    String md5;
+    String sha256;
+    Preferences prefs;
+    if (prefs.begin(store, true)) {
+        if (prefs.getString("image", "") == identity) {
+            md5 = prefs.getString("md5", "");
+            sha256 = prefs.getString("sha256", "");
+        }
+        prefs.end();
+    }
+    if (!hexOfLength(md5, 32) || !hexOfLength(sha256, 64)) return false;
+    cachedMd5 = md5;
+    cachedSha256 = sha256;
+    cached = true;
+    ESP_LOGW("MD5", "Sketch MD5 from store: %s", cachedMd5.c_str());
+    return true;
+}
+
+bool imageHashesReady() { return cached; }
+
 void cacheSketchMd5() {
     if (cached) return;
+    if (loadStoredImageHashes()) return;
     cached = true;
     const uint32_t startedAt = millis();
     const String identity = imageIdentity();
-    if (identity.length() != 0) {
-        Preferences prefs;
-        if (prefs.begin(store, true)) {
-            if (prefs.getString("image", "") == identity) {
-                cachedMd5 = prefs.getString("md5", "");
-                cachedSha256 = prefs.getString("sha256", "");
-            }
-            prefs.end();
-        }
-        if (hexOfLength(cachedMd5, 32) && hexOfLength(cachedSha256, 64)) {
-            ESP_LOGW("MD5", "Sketch MD5 from store: %s", cachedMd5.c_str());
-            return;
-        }
-    }
     cachedMd5 = ESP.getSketchMD5();
     cachedSha256 = firmware::provenance::runningImageSha256().c_str();
     ESP_LOGW("MD5", "Sketch MD5 cached: %s (hashed in %lu ms)", cachedMd5.c_str(),
