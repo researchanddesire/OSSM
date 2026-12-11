@@ -67,8 +67,10 @@ enum class ModeRequest {
 /// remote asked for.
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
+    // The belt tension test is run from the wired remote; a remote's mode
+    // request would end it mid-press.
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart"))
+        startsWith(state, "restart") || startsWith(state, "beltTension"))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }

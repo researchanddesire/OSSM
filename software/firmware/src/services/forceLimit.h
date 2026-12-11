@@ -79,6 +79,23 @@ void endStroke(uint64_t owner, bool (*validator)(uint64_t));
 // A new play session: forget earlier yields and the eased speed.
 void restart();
 
+// Belt tension test (src/ossm/belt_tension): hold the servo's cap at exact
+// values instead of the Force Limit's choice. beginFixedCap() records the
+// servo's own cap for a restart, as a play mode does, and is false where
+// the cap cannot be written (no OSSM HAT, another master on the bus, a drive
+// in serial control, or its own cap not read yet). setFixedCap() asks for a
+// register value (tenths of a percent, units digit 0); the caller raises it
+// only while the carriage is free. endFixedCap() hands the cap back: the
+// servo's own value returns once the carriage is not held (as after play).
+// Never blocks.
+bool beginFixedCap();
+void setFixedCap(uint16_t registerValue);
+void endFixedCap();
+// The servo's own cap (register value), 0 until read.
+uint16_t ownCapRegister();
+// The cap the servo holds now, as last read or confirmed (0 = not read).
+uint16_t knownCapRegister();
+
 // For a remote's force gauge: the highest recent reading on the Force
 // Limit's own 0-100 scale (lib/OSSMLogic/src/force_gauge_logic.h), so it
 // meets the setting where the machine backs off. Reading it changes

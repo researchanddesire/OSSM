@@ -1,5 +1,6 @@
 #include "actions.h"
 
+#include "ossm/belt_tension/belt_tension.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -108,6 +109,10 @@ void ossmResetSettingsStrokeEngine() {
 void ossmArmWarmUp() { session.warmUp = true; }
 
 bool ossmHasForceLimit() { return forceLimit::available(); }
+
+void ossmStartBeltTension() { belt_tension_test::start(); }
+
+void ossmBeltTensionPress() { belt_tension_test::press(); }
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();

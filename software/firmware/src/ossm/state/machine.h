@@ -51,6 +51,7 @@ struct OSSMStateMachine {
             "help.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "blePairing.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (closeBluetoothPairing, setNotHomed) = "error"_s,
             "bleForget.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "beltTension.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "error.idle"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
             "error.help"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
 #ifdef AJ_DEVELOPMENT_HARDWARE
@@ -93,6 +94,8 @@ struct OSSMStateMachine {
             // Warm Up Mode is Stroke Engine with a force ceiling: same states.
             "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
+            // Belt tension test: wired remote only (no Bluetooth target).
+            "menu.idle"_s + buttonPress[(isOption(Menu::BeltTension)) && hasForceLimit] = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
@@ -153,6 +156,16 @@ struct OSSMStateMachine {
             "streaming.preflight"_s + home / setNotHomed = "homing"_s,
             "streaming.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "streaming.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+
+            // Every way out drops the home: a belt that skipped a tooth moved
+            // the carriage against the motor's frame.
+            "beltTension"_s [isNotHomed] = "homing"_s,
+            "beltTension"_s / startBeltTension = "beltTension.idle"_s,
+            "beltTension.idle"_s + buttonPress / beltTensionPress,
+            "beltTension.idle"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + event<ReturnToMenu> / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 
             "pairing"_s / checkPairing = "pairing.idle"_s,
             "pairing.idle"_s + done = "pairing.success"_s,
