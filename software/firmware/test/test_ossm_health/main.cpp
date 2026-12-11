@@ -112,10 +112,10 @@ void test_wifi_record() {
 void test_mqtt_record_reports_the_configured_broker() {
     char frame[224];
     const auto doc = parseRecord(frame, ossm_health::formatMqttConnected(
-        frame, sizeof(frame), 7, 8, "mqtts://te9acc16.ala.us-east-1.emqxsl.com"));
+        frame, sizeof(frame), 7, 8, "mqtts://broker.example.com"));
     assertKeys(doc, {"event", "boot_id", "uptime_ms", "broker"});
     TEST_ASSERT_EQUAL_STRING("mqtt_connected", doc["event"]);
-    TEST_ASSERT_EQUAL_STRING("mqtts://te9acc16.ala.us-east-1.emqxsl.com", doc["broker"]);
+    TEST_ASSERT_EQUAL_STRING("mqtts://broker.example.com", doc["broker"]);
     TEST_ASSERT_EQUAL_UINT32(7, doc["boot_id"].as<uint32_t>());
 }
 
