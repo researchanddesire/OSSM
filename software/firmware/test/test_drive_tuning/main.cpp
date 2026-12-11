@@ -21,11 +21,12 @@ void frameWith(uint8_t frame[configFrameBytes], uint16_t reg, uint16_t value) {
 }  // namespace
 
 void test_only_the_tuning_registers_are_ever_writable() {
-    const uint16_t allowed[] = {0x03, 0x05, 0x06, 0x07, 0x18};
+    const uint16_t allowed[] = {0x03, 0x05, 0x06, 0x07, 0x18, 0x01};
     for (uint16_t reg : allowed) TEST_ASSERT_TRUE(tunable(reg));
     // Save to EEPROM, control mode, factory internals, gear, direction,
-    // power-up homing, the output enable, address and positions: never.
-    const uint16_t never[] = {0x00, 0x01, 0x02, 0x04, 0x08, 0x09, 0x0A, 0x0B,
+    // power-up homing, address and positions: never. (0x01, the output
+    // enable, is only ever switched off: see the test below.)
+    const uint16_t never[] = {0x00, 0x02, 0x04, 0x08, 0x09, 0x0A, 0x0B,
                               0x0C, 0x0D, 0x14, 0x15, 0x16, 0x17, 0x19};
     for (uint16_t reg : never) {
         TEST_ASSERT_FALSE(tunable(reg));
@@ -107,13 +108,63 @@ void test_the_nvs_record_round_trips_and_refuses_damage() {
     TEST_ASSERT_FALSE(back.any());
     TEST_ASSERT_FALSE(decode(bytes, sizeof(bytes) - 1, back));
     std::memcpy(damaged, bytes, sizeof(bytes));
-    damaged[1] = 2;
+    damaged[1] = 3;
     TEST_ASSERT_FALSE(decode(damaged, sizeof(damaged), back));
     // A value that cannot be the drive's own is refused even with a good CRC.
     Record bad;
     bad.set(indexOf(0x07), 5);
     encode(bad, bytes);
     TEST_ASSERT_FALSE(decode(bytes, sizeof(bytes), back));
+}
+
+// Teach by hand switches the drive's output off (0x01 = 0) and puts the
+// drive's own value back exactly; nothing else is ever written there.
+void test_the_output_enable_is_only_ever_switched_off_and_put_back() {
+    TEST_ASSERT_TRUE(tunable(outputEnableRegister));
+    TEST_ASSERT_EQUAL(registerCount - 1, static_cast<size_t>(indexOf(outputEnableRegister)));
+    // Whatever is asked for, the setting is 0.
+    TEST_ASSERT_EQUAL_UINT16(0, shape(outputEnableRegister, 1, 7));
+    TEST_ASSERT_EQUAL_UINT16(0, shape(outputEnableRegister, 7, 7));
+    TEST_ASSERT_TRUE(writable(outputEnableRegister, 0, 7));
+    TEST_ASSERT_FALSE(writable(outputEnableRegister, 1, 7));
+    TEST_ASSERT_FALSE(writable(outputEnableRegister, 7, 6));
+    // Only an enabled output is a value to put back.
+    TEST_ASSERT_TRUE(originalUsable(outputEnableRegister, 7));
+    TEST_ASSERT_TRUE(originalUsable(outputEnableRegister, 1));
+    TEST_ASSERT_FALSE(originalUsable(outputEnableRegister, 0));
+    TEST_ASSERT_FALSE(originalUsable(outputEnableRegister, 6));
+    TEST_ASSERT_FALSE(originalUsable(outputEnableRegister, 0x101));
+    // The registers that are never written stay that way.
+    TEST_ASSERT_FALSE(tunable(0x00));
+    TEST_ASSERT_FALSE(tunable(0x14));
+    TEST_ASSERT_FALSE(tunable(0x16));
+    TEST_ASSERT_FALSE(tunable(0x19));
+}
+
+// A record that firmware before 0x01 stored (version 1, five registers) is
+// still put back after a restart into this firmware.
+void test_a_version_1_record_is_still_read() {
+    uint8_t old[recordBytes1] = {recordMagic, recordVersion1, 0};
+    old[2] = static_cast<uint8_t>(1u << indexOf(0x06));
+    old[3 + 2 * indexOf(0x06)] = 0x00;
+    old[4 + 2 * indexOf(0x06)] = 0x0A;  // 10 ms
+    old[recordBytes1 - 1] = recordChecksum(old, recordBytes1 - 1);
+    Record back;
+    TEST_ASSERT_TRUE(decode(old, sizeof(old), back));
+    TEST_ASSERT_TRUE(back.has(indexOf(0x06)));
+    TEST_ASSERT_EQUAL_UINT16(10, back.values[indexOf(0x06)]);
+    TEST_ASSERT_FALSE(back.has(indexOf(outputEnableRegister)));
+    // A version 1 record cannot claim the sixth register.
+    old[2] = static_cast<uint8_t>(1u << 5);
+    old[recordBytes1 - 1] = recordChecksum(old, recordBytes1 - 1);
+    TEST_ASSERT_FALSE(decode(old, sizeof(old), back));
+    // The output enable round-trips in a version 2 record.
+    Record record;
+    record.set(indexOf(outputEnableRegister), 7);
+    uint8_t bytes[recordBytes];
+    encode(record, bytes);
+    TEST_ASSERT_TRUE(decode(bytes, sizeof(bytes), back));
+    TEST_ASSERT_EQUAL_UINT16(7, back.values[indexOf(outputEnableRegister)]);
 }
 
 void test_sweeps_bracket_the_drives_own_value() {
@@ -224,6 +275,8 @@ int main(int, char **) {
     RUN_TEST(test_values_are_clamped_to_the_safe_ranges);
     RUN_TEST(test_full_read_decodes_registers_and_following_error);
     RUN_TEST(test_the_nvs_record_round_trips_and_refuses_damage);
+    RUN_TEST(test_the_output_enable_is_only_ever_switched_off_and_put_back);
+    RUN_TEST(test_a_version_1_record_is_still_read);
     RUN_TEST(test_sweeps_bracket_the_drives_own_value);
     RUN_TEST(test_presets_soften_and_stiffen_around_the_drives_gains);
     RUN_TEST(test_a_step_reports_lag_overshoot_and_settling);

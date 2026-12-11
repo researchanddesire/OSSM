@@ -179,7 +179,9 @@ bool openSession(uint32_t timeoutMs, uint8_t registerMask) {
 }  // namespace
 
 bool beginSession(uint32_t timeoutMs, Owner owner, uint8_t registerMask) {
-    if (owner == Owner::None || (registerMask & allRegisters) == 0) return false;
+    if (owner == Owner::None || (registerMask & (allRegisters | outputEnableBit)) == 0) return false;
+    // Only teach by hand switches the drive's output off.
+    if ((registerMask & outputEnableBit) && owner != Owner::Teach) return false;
     if (!claim(owner)) {
         ESP_LOGW(tag, "Another tuning session is open");
         return false;

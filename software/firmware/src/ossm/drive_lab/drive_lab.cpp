@@ -466,6 +466,8 @@ void Lab::registerCheck() {
     int line = 0;
     for (uint16_t reg : drive_tuning::registers) {
         if (!inLab()) return;
+        // The output enable belongs to teach by hand, not to the Lab.
+        if (reg == drive_tuning::outputEnableRegister) continue;
         const uint16_t own = driveTuning::original(reg);
         if (own == 0) {
             setLine(line++, "%02X not read", static_cast<unsigned>(reg));

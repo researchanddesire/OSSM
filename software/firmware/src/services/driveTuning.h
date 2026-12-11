@@ -32,12 +32,17 @@ void begin();
 // drive on STEP/DIR, and a full read of its registers in the last 3 s.
 bool available();
 
-// Who holds a session. One at a time: the Drive Tuning Lab (bench tests) or
-// the Stiffness setting during play.
-enum class Owner : uint8_t { None, Lab, Stiffness };
+// Who holds a session. One at a time: the Drive Tuning Lab (bench tests),
+// the Stiffness setting during play, or teach by hand while it records.
+enum class Owner : uint8_t { None, Lab, Stiffness, Teach };
 
-// Bit i stands for drive_tuning::registers[i].
-constexpr uint8_t allRegisters = (1u << drive_tuning::registerCount) - 1;
+// Bit i stands for drive_tuning::registers[i]. allRegisters is the five
+// tuning registers (0x03, 0x05, 0x06, 0x07, 0x18), not 0x01: only teach by
+// hand asks for the output enable, with outputEnableBit.
+constexpr uint8_t allRegisters = (1u << drive_tuning::tuningRegisterCount) - 1;
+constexpr uint8_t outputEnableBit = 1u << (drive_tuning::registerCount - 1);
+static_assert(drive_tuning::registers[drive_tuning::registerCount - 1] == drive_tuning::outputEnableRegister,
+              "0x01 is the last register");
 
 // Start a session (from a task, never a state-machine action): takes a fresh
 // full read and records the drive's own values (RAM and NVS) of the registers
