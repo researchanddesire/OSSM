@@ -1,3 +1,5 @@
+#include <atomic>
+
 #include "Arduino.h"
 #include "OneButton.h"
 #include "components/HeaderBar.h"
@@ -69,6 +71,16 @@ static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
 // (first start of a new image, hashing included); it logs what was left.
 static constexpr uint32_t commsStartStackBytes = 8192;
 
+// Work that waits for the boot homing run, so that its stack is not taken
+// from internal RAM while the machine homes (the window in which a homing
+// pass has failed to create its task). Called from the first task to see the
+// boot homing run end; later calls do nothing.
+static void startAfterBootHoming() {
+    static std::atomic<bool> started{false};
+    if (started.exchange(true)) return;
+    startHeaderBarTask();
+}
+
 static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
         const bool bootHomingPending =
@@ -87,6 +99,7 @@ static void waitForBootHoming() {
 static void hashNewImageAfterBootHoming() {
     if (imageHashesReady()) return;
     waitForBootHoming();
+    startAfterBootHoming();
     const UBaseType_t priority = uxTaskPriorityGet(nullptr);
     vTaskPrioritySet(nullptr, 1);
     cacheSketchMd5();
@@ -96,6 +109,7 @@ static void hashNewImageAfterBootHoming() {
 
 static void startPairingAfterBootHoming() {
     waitForBootHoming();
+    startAfterBootHoming();
     // Only schedules the pairing-status check: a timer starts each round,
     // and retries if it cannot. MQTT's client is created when the first
     // round is over; internal RAM cannot hold both at once (see
@@ -132,7 +146,8 @@ void __attribute__((weak)) setup() {
     // (initStepper). The HAT search and the display start ran during it.
     finishStepperDisableHold();
 
-    // Initialize header bar task
+    // The header icons. Their task starts when the boot homing run is over
+    // (startAfterBootHoming).
     initHeaderBar();
 
     // Create OSSM instance for backward compatibility (BLE command handling)
