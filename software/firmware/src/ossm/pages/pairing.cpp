@@ -174,7 +174,7 @@ static void drawPairingScreen() {
     showHeaderIcons = false;
 
     String qrUrl = String(RAD_SERVER) + "?ossm=" + networkStatus.pairingCode;
-    ESP_LOGI("PAIRING", "QR URL: %s (len=%d)", qrUrl.c_str(), qrUrl.length());
+    ESP_LOGD("PAIRING", "QR URL: %s (len=%d)", qrUrl.c_str(), qrUrl.length());
 
     ui::TextPage page = ui::pages::pairingPage;
     page.subtitle = networkStatus.pairingCode.c_str();
@@ -242,7 +242,7 @@ static void runPairing() {
                     error.isEmpty() ? "HTTP " + String(status) : error);
         return;
     }
-    ESP_LOGI("PAIRING", "Auth response: code=%s isPaired=%d",
+    ESP_LOGD("PAIRING", "Auth response: code=%s isPaired=%d",
              networkStatus.pairingCode.c_str(), networkStatus.isPaired);
 
     if (networkStatus.isPaired) {
