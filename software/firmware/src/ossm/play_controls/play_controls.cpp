@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "Strings.h"
+#include "constants/Config.h"
 #include "constants/Menu.h"
 #include "constants/Pins.h"
 #include "services/board.h"
@@ -18,6 +19,7 @@
 #include "services/display.h"
 #include "services/displayStats.h"
 #include "services/screenPacer.h"
+#include "guard_logic.h"
 #include "knob_filter.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
@@ -186,6 +188,15 @@ static void drawPlayControlsTask(void *pvParameters) {
         // Turning the knob down takes the speed back from Bluetooth.
         if (knobTurn.turned(next.speedKnob, millis()) &&
             next.speedKnob < requestedSpeed) {
+            ::resetLastSpeedCommandWasFromBLE();
+        }
+
+        // A Bluetooth controller that left holds the speed at zero. With the
+        // knob at zero too, the knob sets the speed again.
+        if (guard_logic::knobTakesSpeedBack(::hasActiveBLE(), settings.speedBLE.has_value(),
+                                            settings.speedBLE.value_or(0), next.speedKnob,
+                                            Config::Advanced::commandDeadZonePercentage)) {
+            settings.speedBLE = std::nullopt;
             ::resetLastSpeedCommandWasFromBLE();
         }
 
