@@ -1,5 +1,6 @@
 #include "actions.h"
 
+#include "ossm/drive_lab/drive_lab.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -21,6 +22,7 @@
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
 #include "services/encoder.h"
+#include "services/driveTuning.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
@@ -39,6 +41,7 @@ void ossmDrawHoming() {
 
 void ossmDrawMenu() {
     forceLimit::rest();
+    driveTuning::restore();
     menu::drawMenu();
 }
 
@@ -207,6 +210,7 @@ void ossmStartStrokeEngine() {
 
 void ossmEmergencyStop() {
     cancelMotorHomingSession();
+    driveTuning::restore();
 }
 
 void ossmDrawHelp() {
@@ -239,6 +243,7 @@ void ossmDrawUpdateAvailable() {
 
 void ossmDrawError() {
     forceLimit::rest();
+    driveTuning::restore();
     pages::drawError();
 }
 
@@ -282,3 +287,9 @@ void ossmResetWiFi() {
 void ossmRestart() {
     ESP.restart();
 }
+
+void ossmStartDriveLab() { drive_lab::start(); }
+
+void ossmDriveLabPress() { drive_lab::press(); }
+
+void ossmDriveLabBack() { drive_lab::back(); }
