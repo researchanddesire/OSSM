@@ -1,9 +1,9 @@
 #ifndef OSSM_VERSION_H
 #define OSSM_VERSION_H
 
-#define VERSION "1.0.78"
+#define VERSION "1.0.80"
 #define MAJOR_VERSION 1
 #define MINOR_VERSION 0
-#define PATCH_VERSION 78
+#define PATCH_VERSION 80
 
 #endif  // OSSM_VERSION_H
