@@ -2,6 +2,7 @@
 #include "board.h"
 
 #include "services/forceLimit.h"
+#include "ossm/ramp_test/ramp_test.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
 #include "services/motorSafety.h"
@@ -67,6 +68,7 @@ void initBoard(bool waitForDisableHold) {
     motor::begin();
     initMotorSafety();
     forceLimit::begin();
+    ramp_test::begin();
     // A HAT owns IO2/IO22/IO33; otherwise the expansion pins are outputs.
     const int expansionPins[] = {Pins::GPIO::pin1, Pins::GPIO::pin2,
                                  Pins::GPIO::pin3, Pins::GPIO::pin4};

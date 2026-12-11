@@ -1064,3 +1064,12 @@ at 2 A a second (`force_gauge::Meter`): a stroke's peak is shorter than the
 time between two notifications. A read of `motion.forceLimit` reports the
 same number as `load`. The RADR draws it as a bar with a tick at the limit.
 It is the supply current described above, not newtons.
+
+## Ramp Test (tuning-test images)
+
+The `tuning-tests-16mb` and `tuning-tests-4mb` images add a wired-remote
+**Ramp Test** that runs Stroke Engine patterns at a list of values of the
+drive's internal acceleration register (0x03). It writes the register in RAM
+only, only as the bus's one master with the drive on STEP/DIR, and puts the
+drive's own value back afterwards. Procedure, safety limits and log format:
+[ramp-test.md](ramp-test.md).

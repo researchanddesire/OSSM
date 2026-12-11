@@ -11,6 +11,7 @@
 #include "../Events.h"
 #include "../streaming/saved_pattern.h"
 #include "../../utils/update.h"
+#include "../ramp_test/ramp_test.h"
 
 namespace sml = boost::sml;
 
@@ -19,6 +20,8 @@ struct OSSMStateMachine {
         using namespace sml;
         using namespace actions;
         using namespace guards;
+        // Tuning-test builds with an OSSM HAT (false everywhere else).
+        auto rampTestOffered = [] { return ramp_test::offered(); };
 
         return make_transition_table(
         // clang-format off
@@ -51,6 +54,10 @@ struct OSSMStateMachine {
             "help.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "blePairing.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (closeBluetoothPairing, setNotHomed) = "error"_s,
             "bleForget.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.choose"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.preflight"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.running"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.finished"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "error.idle"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
             "error.help"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
 #ifdef AJ_DEVELOPMENT_HARDWARE
@@ -93,6 +100,8 @@ struct OSSMStateMachine {
             // Warm Up Mode is Stroke Engine with a force ceiling: same states.
             "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
+            // Tuning-test builds only (src/ossm/ramp_test, docs/ramp-test.md).
+            "menu.idle"_s + buttonPress[(isOption(Menu::RampTest)) && rampTestOffered] = "rampTest"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
@@ -153,6 +162,31 @@ struct OSSMStateMachine {
             "streaming.preflight"_s + home / setNotHomed = "homing"_s,
             "streaming.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "streaming.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+
+            // Ramp Test: pick a program, pass the knob preflight, run. Stops
+            // as Stroke Engine does; the run puts register 0x03 back itself.
+            "rampTest"_s [isNotHomed] = "homing"_s,
+            "rampTest"_s / [] { ramp_test::drawChooser(); } = "rampTest.choose"_s,
+            "rampTest.choose"_s + buttonPress / [] { ramp_test::choose(); } = "rampTest.check"_s,
+            "rampTest.choose"_s + longPress = "menu"_s,
+            "rampTest.choose"_s + returnToMenu = "menu"_s,
+            "rampTest.choose"_s + emergencyStopEvent / setNotHomed = "menu"_s,
+            "rampTest.check"_s [isPreflightSafe] / [] { ramp_test::start(); } = "rampTest.running"_s,
+            "rampTest.check"_s / drawPreflight = "rampTest.preflight"_s,
+            "rampTest.preflight"_s + done / [] { ramp_test::start(); } = "rampTest.running"_s,
+            "rampTest.preflight"_s + longPress = "menu"_s,
+            "rampTest.preflight"_s + returnToMenu = "menu"_s,
+            "rampTest.preflight"_s + emergencyStopEvent / setNotHomed = "menu"_s,
+            "rampTest.preflight"_s + home / setNotHomed = "homing"_s,
+            "rampTest.running"_s + buttonPress / [] { ramp_test::skipStep(); },
+            "rampTest.running"_s + done = "rampTest.finished"_s,
+            "rampTest.running"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "rampTest.running"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
+            "rampTest.running"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "rampTest.running"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "rampTest.finished"_s + buttonPress = "menu"_s,
+            "rampTest.finished"_s + longPress = "menu"_s,
+            "rampTest.finished"_s + returnToMenu = "menu"_s,
 
             "pairing"_s / checkPairing = "pairing.idle"_s,
             "pairing.idle"_s + done = "pairing.success"_s,
