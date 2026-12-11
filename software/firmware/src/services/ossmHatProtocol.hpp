@@ -86,13 +86,30 @@ class SampleRate {
 // to replies so a random FC03 response cannot be assigned the wrong registers.
 class Decoder {
   public:
-    enum Event : uint8_t { None = 0, ExternalRequest = 1, Telemetry = 2, Controls = 4 };
+    enum Event : uint8_t { None = 0, ExternalRequest = 1, Telemetry = 2, Controls = 4, Captured = 8 };
+
+    // Development register scan (src/services/registerScan.cpp): keep the
+    // words of the next correlated reply, or the exception code of the next
+    // exception reply, and report it as Captured. At most capturedMax words.
+    static constexpr uint16_t capturedMax = 16;
+    void captureNext() {
+        capture_ = true;
+        capturedException_ = 0;
+        capturedCount_ = 0;
+    }
+    void cancelCapture() { capture_ = false; }
+    uint16_t capturedStart() const { return capturedStart_; }
+    uint16_t capturedCount() const { return capturedCount_; }
+    uint16_t capturedWord(uint16_t index) const { return index < capturedMax ? captured_[index] : 0; }
+    // 0 for a normal reply; the Modbus exception code otherwise.
+    uint8_t capturedException() const { return capturedException_; }
 
     explicit Decoder(OssmHatDriveConfig *driveConfig = nullptr) : driveConfig_(driveConfig) {}
 
     void reset() {
         used_ = 0;
         pending_ = false;
+        capture_ = false;
     }
 
     void expectRead(uint8_t id, uint16_t start, uint16_t count, uint32_t now) {
@@ -172,6 +189,14 @@ class Decoder {
                                 decode(now);
                                 events |= Telemetry;
                             }
+                            if (capture_ && id == motorId) {
+                                capture_ = false;
+                                capturedStart_ = start_;
+                                capturedCount_ = count_ < capturedMax ? count_ : capturedMax;
+                                for (uint16_t i = 0; i < capturedCount_; ++i)
+                                    captured_[i] = AimFrame::be16(buffer_ + 3 + 2 * i);
+                                events |= Captured;
+                            }
                             if (id == motorId && start_ == 0 && count_ >= 2) {
                                 acceptControlReadback(word(0), word(1), now);
                                 if (driveConfig_ && count_ == 26) {
@@ -231,6 +256,13 @@ class Decoder {
             } else if (fc == (AimFrame::fcReadHolding | 0x80)) {
                 if (used_ < 5) break;
                 if (crcOk(5)) {
+                    if (capture_ && pending_ && id == pendingId_) {
+                        capture_ = false;
+                        capturedStart_ = start_;
+                        capturedCount_ = 0;
+                        capturedException_ = buffer_[2] ? buffer_[2] : 0xFF;
+                        events |= Captured;
+                    }
                     pending_ = false;
                     ++validFrames_;
                     discard(5);
@@ -301,6 +333,11 @@ class Decoder {
     OssmHatTelemetry sample_;
     OssmHatControlSnapshot controls_;
     OssmHatDriveConfig *driveConfig_;
+    bool capture_ = false;
+    uint16_t capturedStart_ = 0;
+    uint16_t capturedCount_ = 0;
+    uint8_t capturedException_ = 0;
+    uint16_t captured_[capturedMax] = {};
     uint32_t validFrames_ = 0;
     uint32_t crcErrors_ = 0;
 };

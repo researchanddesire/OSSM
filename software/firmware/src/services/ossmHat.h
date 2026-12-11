@@ -134,6 +134,29 @@ OssmHatRxProgress getOssmHatRxProgress();
 #endif
 
 #if OSSM_HAT_SERIAL_BACKEND
+// Development builds only (src/services/registerScan.cpp): one read-only
+// FC03 read of `count` (1-16) registers from `start`, sent by the UART owner
+// in place of one telemetry read, under the same conditions as the output
+// cap (this board the bus's one master, HAT detected, no serial position
+// session, no stop on the bus). Registers below 0x1A are refused: the
+// decoder treats a read of those as another master's request if its echo
+// is heard. Never writes anything. Never blocks.
+struct OssmHatRegisterRead {
+    enum class Outcome : uint8_t { Pending, Words, Exception, NoReply, Refused };
+    uint32_t serial = 0;  // which request this answers
+    Outcome outcome = Outcome::Pending;
+    uint16_t start = 0;
+    uint16_t count = 0;
+    uint16_t words[16] = {};
+    uint8_t exception = 0;
+    uint32_t atMs = 0;
+};
+// Returns the request's serial, 0 when refused at once.
+uint32_t requestOssmHatRegisterRead(uint16_t start, uint16_t count);
+OssmHatRegisterRead getOssmHatRegisterRead();
+#endif
+
+#if OSSM_HAT_SERIAL_BACKEND
 // The servo's output cap (register 0x18, tenths of a percent), which the
 // Force Limit lowers so the motor itself bounds its push
 // (lib/OSSMLogic/src/drive_cap_logic.h). Written to the drive's RAM only,

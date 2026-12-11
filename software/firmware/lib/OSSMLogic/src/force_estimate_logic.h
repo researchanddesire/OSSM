@@ -102,6 +102,9 @@ struct Constants {
     float stockLagSeconds = 0.017f;
     // Readings outside this are not believed (clipped).
     float maxWindingAmps = 12.0f;
+    // The power-balance signal (balanceAmps) is worked out only above this
+    // duty: below it the division by the duty runs away.
+    float balanceMinDutyPercent = 5.0f;
     // The supply voltage the Force Limit's scale was measured at
     // (drive_cap::Model::referenceVolts).
     float referenceVolts = 19.2f;
@@ -116,6 +119,7 @@ struct Input {
     float dutyPercent = NAN;
     float volts = NAN;        // 0x11
     float speedRpm = NAN;     // 0x10, signed
+    float supplyAmps = NAN;   // 0x0F, for the power-balance signal only
     float accelMmS2 = 0;      // the carriage's, from successive speeds (AccelFilter)
     // CatchUp::excused(): the following error is lag being made up.
     bool catchingUp = false;
@@ -139,7 +143,25 @@ struct Estimate {
     float feWeight = 0;
     float pushNewtons = 0;     // the reading
     float heldAmps = 0;        // ...on the Force Limit's supply-current scale
+    // A third signal, logged for comparison and not used in pushNewtons yet:
+    // the winding current from measured values alone (balanceAmps). NAN
+    // below balanceMinDutyPercent or without a supply reading.
+    float balanceAmps = NAN;
+    float balanceNewtons = NAN;
 };
+
+// Winding current from the power balance: the supply delivers supply volts
+// x supply amps, the winding takes duty x supply volts x winding amps, so
+// with small losses the winding current is supply amps / duty. Measured
+// values only (no R, no Ke), but 0x0F trails the motor by about 40 ms and is
+// filtered by the drive, and the division runs away near zero duty: NAN
+// below `minDutyPercent`. Signed like the duty.
+inline float balanceAmps(float dutyPercent, float supplyAmps, float minDutyPercent) {
+    if (!std::isfinite(dutyPercent) || !std::isfinite(supplyAmps) || std::fabs(dutyPercent) < minDutyPercent ||
+        !(minDutyPercent > 0))
+        return NAN;
+    return std::fabs(supplyAmps) / (dutyPercent / 100.0f);
+}
 
 inline bool usableVolts(float volts) { return std::isfinite(volts) && volts >= 12.0f && volts <= 60.0f; }
 
@@ -216,6 +238,8 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     }
     out.pushNewtons = push;
     out.heldAmps = heldAmpsOfNewtons(c, push);
+    out.balanceAmps = balanceAmps(in.dutyPercent, in.supplyAmps, c.balanceMinDutyPercent);
+    if (std::isfinite(out.balanceAmps)) out.balanceNewtons = std::fabs(out.balanceAmps) * c.newtonsPerAmp;
     return out;
 }
 

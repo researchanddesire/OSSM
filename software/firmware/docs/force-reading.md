@@ -95,10 +95,11 @@ All builds with a HAT:
   `counts`, `ageMs`, `wanted`), the Stiffness gain shares, the estimate
   (`windingA`, `currentN`, `freeN`, `feMm`, `feN`, `feWeight`, `pushN`,
   `heldA`), the supply-current reading (`supplyLoadA`), the one in use
-  (`loadA`) and its 0-100 `percent`, `fitR`, `fitKe`, and the constants.
+  (`loadA`) and its 0-100 `percent`, `fitR`, `fitKe`, the power-balance
+  signal (`balanceA`, `balanceN`, see below), and the constants.
 - `force stream <hz>`: a CSV line per new telemetry reading, at most `hz` a
   second (50 at most); `force stream 0` stops. Columns:
-  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent,dutyOffset,catchingUp`
+  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent,dutyOffset,catchingUp,balanceA`
   (`duty` is as the drive reported it; the estimate uses `duty - dutyOffset`)
 
 Development builds only (RAM only, back to the defaults on restart):
@@ -111,6 +112,48 @@ Development builds only (RAM only, back to the defaults on restart):
 Bluetooth: RAD BLE `motion.forceLimit` adds `pushNewtons` and `forceSource`.
 The wired remote shows the reading where it did: the play screen's force
 trace and the Force Limit's ceiling line.
+
+## Power-balance signal (logged only)
+
+The drive publishes no winding-current register (manual registers 0x00 to
+0x19; 0x0F is the supply, "System", current). A third signal works the
+winding current out of measured values alone: power in equals power out of
+the H-bridge, so winding amps = supply amps / duty (`balanceA`, `balanceN` =
+`balanceA` x `npa`). It needs no R or Ke, but it divides by duty, so it is
+blank below 5 % duty (`balanceMinDutyPercent`) and noisy near it, and it
+counts bridge and driver losses as winding current. It feeds nothing: it is
+in `force` and the `FORCE` stream so bench logs can compare it with
+`windingA` (the R/Ke model) and the reference gauge. If it tracks the gauge
+better than the model, it can replace the current half of the estimate.
+
+## Register scan (development builds only)
+
+To look for an undocumented register that reports winding current (or
+anything else useful), development builds have a read-only scan above the
+documented range. It sends plain FC03 reads only, never a write, and only on
+a bus this board owns (detected HAT, not receive-only or shared); the HAT
+task takes a scan read only in a free poll slot, behind stops, position
+reads and the controls snapshot, at most one every 50 ms.
+
+- `regscan [start [end]]`: read `start`..`end` (hex or decimal; default
+  0x1A to 0xFF; with only `start`, 16 registers from it; start at least
+  0x1A) in blocks of 16; a block the drive
+  refuses or ignores is retried one register at a time. Lines:
+  `RAD_REG_START,start,end`, then `RAD_REG,0xADDR,unsigned,signed,0xHEX` per
+  answered register, `RAD_REG_BLOCK,addr,outcome,exception=n` for a refused
+  block, `RAD_REG_NONE,addr,outcome,exception=n` for a register with no
+  answer, and `RAD_REG_DONE,answered=n`. `RAD_REG_ERROR ...` if refused.
+- `regwatch <start> [count]`: read `count` registers (1 to 16, default 1)
+  every 100 ms and print
+  `RAD_REGW,ms,start,supplyA,duty,rpm,word1,...` (header line
+  `RAD_REGW_COLUMNS`, misses as `RAD_REGW_MISS,outcome`); `regwatch off`
+  stops.
+
+Bench use: at rest in the menu, `regscan` and keep the log. Then for each
+block that answered, `regwatch <block> 16` while pushing the rod by hand at
+standstill, then while running Simple Stroke at speed 20 with a hand on the
+rod. A winding-current register moves with the push while `rpm` is 0 and
+while `supplyA` barely moves; send the `RAD_REGW` logs back.
 
 ## Bench checklist
 
@@ -216,6 +259,13 @@ front of the rod, logged with a timestamp) and a padded stop.
    Log: `RAD_HEALTH` (`ram_free`, `ram_min`), any esp_timer stack warning.
    Pass: `ram_min` inside the budget in `software/scripts/hil/ossm_play.py`;
    no crash or watchdog reset.
+
+10. **Power balance and register scan.**
+   Steps: during tests 2 to 4 keep the `balanceA` column; at rest run
+   `regscan`, then `regwatch` as in "Register scan" above.
+   Log: `FORCE,` lines, `RAD_REG*` lines.
+   Pass: nothing to pass; report how `balanceA` and `windingA` compare with
+   the gauge, and any register that follows the push at standstill.
 
 Send the logs back; the constants, the following-error speed band and the
 pass thresholds are updated from them.

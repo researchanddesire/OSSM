@@ -261,6 +261,22 @@ void test_a_turn_round_is_not_a_push() {
     TEST_ASSERT_FALSE(held.update(c, NAN, 1000, 40));
 }
 
+void test_power_balance_signal_is_logged_not_used() {
+    // Held at 30 % on 19.2 V: winding = 0.3 x 19.2 / R, supply = 0.3 x winding.
+    const float winding = 0.3f * 19.2f / c.ohms;
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, winding, balanceAmps(30, 0.3f * winding, 5));
+    TEST_ASSERT_TRUE(balanceAmps(-30, 0.3f * winding, 5) < 0);     // signed like the duty
+    TEST_ASSERT_TRUE(std::isnan(balanceAmps(4, 0.01f, 5)));        // near zero duty
+    TEST_ASSERT_TRUE(std::isnan(balanceAmps(30, NAN, 5)));
+    Input in = held(1.0f);
+    in.supplyAmps = 5.0f;  // disagrees on purpose
+    const Estimate e = estimate(c, in);
+    TEST_ASSERT_TRUE(std::isfinite(e.balanceNewtons));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f * c.newtonsPerAmp - c.frictionNewtons, e.pushNewtons);
+    in.supplyAmps = NAN;
+    TEST_ASSERT_TRUE(std::isnan(estimate(c, in).balanceAmps));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_winding_current_is_duty_voltage_less_back_emf_over_r);
@@ -279,6 +295,7 @@ int main(int, char **) {
     RUN_TEST(test_resistance_fits_from_a_held_carriage);
     RUN_TEST(test_back_emf_fits_at_a_steady_speed);
     RUN_TEST(test_source_names);
+    RUN_TEST(test_power_balance_signal_is_logged_not_used);
     RUN_TEST(test_a_turn_round_is_not_a_push);
     RUN_TEST(test_the_duty_at_rest_is_learned_and_only_at_rest);
     return UNITY_END();
