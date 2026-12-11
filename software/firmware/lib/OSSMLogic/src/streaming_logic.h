@@ -26,11 +26,28 @@ inline int32_t calculateDepthOffset(float measuredStrokeSteps,
 }
 
 /// Scale a BLE position percentage (0-100) into a native-frame stepper target
-/// (services/stepper.h: extension is negative counts).
+/// (services/stepper.h: extension is negative counts). A percentage outside
+/// 0-100 is taken as the nearer end.
 ///
 inline int32_t scaleStreamPosition(int posPercent, int32_t maxStroke,
                                    int32_t depth) {
+    posPercent = std::min(std::max(posPercent, 0), 100);
     return -(1 - (static_cast<float>(posPercent) / 100.0f)) * maxStroke - depth;
+}
+
+/// Keep a streamed target inside the homed travel. Homing leaves the counter
+/// at 0, the retracted end, and the calibrated rail extends from there to
+/// -measuredStrokeSteps (native frame: extension is negative counts). Without
+/// a measured travel the only target inside it is 0.
+inline int32_t clampToHomedTravel(int32_t target, float measuredStrokeSteps) {
+    int32_t deepest = 0;
+    if (std::isfinite(measuredStrokeSteps)) {
+        const double travel = std::fabs(static_cast<double>(measuredStrokeSteps));
+        deepest = travel >= static_cast<double>(INT32_MAX)
+                      ? -INT32_MAX
+                      : -static_cast<int32_t>(travel);
+    }
+    return std::max(deepest, std::min(target, int32_t{0}));
 }
 
 /// Result of motion profile planning.

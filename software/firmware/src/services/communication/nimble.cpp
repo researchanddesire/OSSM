@@ -14,6 +14,7 @@
 #include "config.hpp"
 #include "gpio.hpp"
 #include "advertising_watch.h"
+#include "fts_logic.h"
 #include "motion_link.h"
 #include "mqtt.h"
 #include "disconnect_speed.h"
@@ -298,10 +299,15 @@ class FTSCallbacks : public NimBLECharacteristicCallbacks {
         std::string value = pCharacteristic->getValue();
 
         // Expected format: [position, timeHigh, timeLow]
-        // position: uint8 (0-180), convert to 100
+        // position: uint8 (0-180), convert to 100; above 180 is dropped
         // time: uint16 big-endian (MSB first)
         if (value.length() >= 3) {
-            uint8_t position = static_cast<uint8_t>(value[0]/1.8);
+            uint8_t position = 0;
+            if (!fts_logic::decodePosition(static_cast<uint8_t>(value[0]), position)) {
+                ESP_LOGW("NIMBLE", "FTS write - Position byte %u above 180, dropped",
+                         static_cast<unsigned>(static_cast<uint8_t>(value[0])));
+                return;
+            }
             uint16_t time = (static_cast<uint8_t>(value[1]) << 8) |
                             static_cast<uint8_t>(value[2]);
 

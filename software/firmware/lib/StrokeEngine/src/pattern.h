@@ -16,7 +16,11 @@
 
 #include "PatternMath.h"
 
-#define DEBUG_PATTERN  // Print some debug informations over Serial
+// Print some debug informations over Serial, in development builds only: the
+// patterns print on every stroke.
+#ifdef VERSIONDEV
+#define DEBUG_PATTERN
+#endif
 
 #ifndef STRING_LEN
 #define STRING_LEN \
@@ -59,7 +63,11 @@ class Pattern {
     /*!
       @param str String containing the name of a pattern
     */
-    Pattern(const char *str) { strcpy(_name, str); }
+    Pattern(const char *str) {
+        // Bounded copy: a name longer than the buffer is cut short.
+        strncpy(_name, str != nullptr ? str : "", sizeof(_name) - 1);
+        _name[sizeof(_name) - 1] = '\0';
+    }
 
     //! Virtual destructor for proper polymorphic cleanup
     virtual ~Pattern() = default;
@@ -124,9 +132,13 @@ class Pattern {
     }
 
   protected:
-    int _stroke;
-    int _depth;
-    float _timeOfStroke;
+    // Until StrokeEngine hands over its settings, a pattern asked for a
+    // target makes no stroke: no stroke length, no depth, and the stroke time
+    // StrokeEngine uses at a speed setting of 0. No pattern divides by the
+    // stroke or the depth.
+    int _stroke = 0;
+    int _depth = 0;
+    float _timeOfStroke = 120.0f;
     float _sensation = 0.0;
     int _index = -1;
     char _name[STRING_LEN];
