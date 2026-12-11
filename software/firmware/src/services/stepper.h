@@ -30,6 +30,10 @@ extern StepperFrame stepperFrame;
 void stepperTranslateFrame(StepperFrame to);
 
 void initStepper();
+// initStepper() holds the drive disabled for 600 ms. This waits out what is
+// left of that time; initBoard() calls it last (setup() later still), so the
+// search for an OSSM HAT, started right after initStepper, runs during the wait.
+void finishStepperDisableHold();
 bool enableMotorOutputs();
 
 // Unset callbacks keep serial motion fail-closed. Serial output/mode changes

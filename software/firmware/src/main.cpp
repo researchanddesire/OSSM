@@ -78,7 +78,7 @@ void __attribute__((weak)) setup() {
     esp_log_level_set("gpio", ESP_LOG_WARN);
 
     /** Board setup */
-    initBoard();
+    initBoard(false);  // the drive-disable hold is finished below
     radHilStart();
 
     // Why the previous run ended (panic, task watchdog, brownout, ...), so an
@@ -95,6 +95,9 @@ void __attribute__((weak)) setup() {
            millis() - discoveryStarted < 10000) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    // What is left of the 600 ms the drive is held disabled at start-up
+    // (initStepper). The HAT search and the display start ran during it.
+    finishStepperDisableHold();
 
     // Initialize header bar task
     initHeaderBar();
@@ -104,7 +107,9 @@ void __attribute__((weak)) setup() {
 
     // Before BLE/Wi-Fi/MQTT (getSketchMD5 needs a big buffer) and before the
     // state machine can start homing: hashing the image stalls everything
-    // outside IRAM, including the OSSM HAT readings homing stops on.
+    // outside IRAM, including the OSSM HAT readings homing stops on. The
+    // image is hashed only on its first start; after that both values come
+    // from NVS (utils/firmware_md5.h).
     cacheSketchMd5();
     streaming::loadSavedPattern();
 

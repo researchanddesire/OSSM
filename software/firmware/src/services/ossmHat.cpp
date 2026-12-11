@@ -24,6 +24,8 @@
 #include "shared_bus_logic.h"
 #include "motor_supply.h"
 #include "drive_cap_logic.h"
+#include "hat_discovery_logic.h"
+#include <Preferences.h>
 
 namespace {
 
@@ -49,6 +51,8 @@ OssmHatTelemetry publishedSample;
 OssmHatControlSnapshot publishedControls;
 OssmHatDriveConfig publishedDriveConfig;
 std::atomic<bool> driveConfigReadAsked{false};
+// Whether this board has had a HAT before (read once, before the reader starts).
+bool hatExpectedAtBoot = false;
 OssmHatStopStatus publishedStop;
 bool pendingStop = false;
 bool stopInFlight = false;
@@ -405,15 +409,27 @@ void reader(void *) {
     uint32_t requestAt = slotAt;
     status.baudRate = bauds[baudIndex];
     bool uartReady = startUart(status.baudRate);
+    // The search at start-up: quick on a silent bus (hat_discovery_logic.h).
+    hat_discovery::BootSearch bootSearch(hatExpectedAtBoot);
+    const uint32_t searchStartedAt = slotAt;
 
     auto advanceBaud = [&]() {
         baudIndex = (baudIndex + 1) % baudCount;
         if (baudIndex == 0) {
             if (listeningSweep) {
                 listeningSweep = false;
+                bootSearch.listeningDone();
                 if (status.passive) status.discoveryComplete = true;
+            } else if (!bootSearch.sweepEndsSearch(millis() - searchStartedAt)) {
+                // A servo powered up with the board may not answer yet:
+                // probe every baud rate again.
             } else {
+                if (!status.discoveryComplete)
+                    ESP_LOGW(tag, "No HAT found %lu ms into the search%s",
+                             static_cast<unsigned long>(millis() - searchStartedAt),
+                             bootSearch.quick() ? " (silent bus)" : "");
                 status.discoveryComplete = true;
+                bootSearch.finished();
                 listeningSweep = true;
             }
         }
@@ -687,6 +703,7 @@ void reader(void *) {
         auto consume = [&](const uint8_t *chunk, size_t count) {
             now = millis();
             lastByteAt = now;
+            if (count != 0) bootSearch.heardByte();
             for (size_t i = 0; i < count; ++i) {
                 const uint8_t byte = chunk[i];
                 const bool lateCap = lateCapEchoByte(byte, now);
@@ -708,6 +725,7 @@ void reader(void *) {
                         ESP_LOGI(tag, "External RS485 master detected; receive only until reboot");
                     }
                     status.passive = true;
+                    bootSearch.finished();
                     lockedBaud = true;
                     lastFrameAt = now;
                     portENTER_CRITICAL(&stateMux);
@@ -725,11 +743,14 @@ void reader(void *) {
                         status.stepDirDrive = !status.passive &&
                             (events & ossm_hat::Decoder::Controls) &&
                             decoder.controls().modbusEnable == 0;
-                        ESP_LOGI(tag, "HAT AIM telemetry detected at %lu baud (%s)%s",
+                        ESP_LOGW(tag, "HAT AIM telemetry detected at %lu baud (%s)%s, %lu ms into the search%s",
                                  static_cast<unsigned long>(status.baudRate),
                                  status.passive ? "passive" : "polled",
-                                 status.stepDirDrive ? "; drive in STEP/DIR control" : "");
+                                 status.stepDirDrive ? "; drive in STEP/DIR control" : "",
+                                 static_cast<unsigned long>(now - searchStartedAt),
+                                 bootSearch.quick() ? " (silent bus)" : "");
                     }
+                    bootSearch.finished();
                     status.detected = true;
                     status.discoveryComplete = true;
                     lockedBaud = true;
@@ -789,7 +810,8 @@ void reader(void *) {
             advanceBaud();
         } else if (!lockedBaud && ossm_hat_emergency::configurationAllowed()) {
             const uint32_t slotAge = now - slotAt;
-            if ((listeningSweep || status.passive) && slotAge >= listenSlotMs) {
+            if ((listeningSweep || status.passive) &&
+                slotAge >= (status.passive ? listenSlotMs : bootSearch.listenSlotMs(listenSlotMs))) {
                 advanceBaud();
             } else if (!listeningSweep && !status.passive) {
                 if (slotAge >= probeSlotMs ||
@@ -905,7 +927,7 @@ void reader(void *) {
             (lockedBaud || !attempted) &&
             static_cast<uint32_t>(now - lastPollAt) >= pollIntervalMs &&
             static_cast<uint32_t>(now - lastByteAt) >=
-                (lockedBaud ? 3U : quietBeforeProbeMs);
+                (lockedBaud ? 3U : bootSearch.quietBeforeProbeMs(quietBeforeProbeMs));
         if (standalonePoll) {
             uint8_t request[8];
             portENTER_CRITICAL(&stateMux);
@@ -988,6 +1010,15 @@ void initOssmHat() {
     // Hold the transmitter off from the first initialization instruction.
     pinMode(Pins::Hat::direction, OUTPUT);
     digitalWrite(Pins::Hat::direction, LOW);
+    {
+        // The motor guard stores this the first time a HAT is seen
+        // (motorSafety.cpp); it is never cleared.
+        Preferences prefs;
+        if (prefs.begin("motorGuard", true)) {
+            hatExpectedAtBoot = prefs.getBool("requireHat", false);
+            prefs.end();
+        }
+    }
     initialized = true;
     if (xTaskCreatePinnedToCore(reader, "ossmHat", 4096, nullptr,
                               Tasks::hatReaderPriority, nullptr, Tasks::stepperCore) != pdPASS) {
