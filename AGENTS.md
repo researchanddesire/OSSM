@@ -149,6 +149,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 ## Development Safety
 
+- The OSSM holds its MQTT session only for play: the client starts when Stroke Engine or Simple Penetration opens and stops 45 s after the last one closed (`lib/OSSMLogic/src/mqtt_play_policy.h`, `services/communication/mqtt.cpp`). In the menu it holds no client task and no TLS session, and `mqtt` in the health records is false there. The OSSM subscribes to no topic. Do not start the client at boot again, and do not make play wait for the broker.
 - Preserve the dedicated TLS/update task and MQTT pause behavior. Keep update protocol, checksum, reboot, and rollback behavior covered by native tests.
 - Never commit credentials, local build products, or generated secrets.
 

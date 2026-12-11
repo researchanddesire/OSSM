@@ -26,6 +26,10 @@
 #include "utils/firmware_md5.h"
 #include "utils/update.h"
 
+// mbedTLS port (bignum_impl.h): takes and returns the RSA accelerator.
+extern "C" void esp_mpi_enable_hardware_hw_op(void);
+extern "C" void esp_mpi_disable_hardware_hw_op(void);
+
 namespace sml = boost::sml;
 using namespace sml;
 
@@ -133,6 +137,12 @@ void __attribute__((weak)) setup() {
     // has been freed around them.
     (void)messageQueue.empty();
     (void)targetQueue.empty();
+    // So is the RSA accelerator's lock, by the first TLS handshake. That can
+    // now be the broker's, at the first play with the motion tasks already
+    // in place: 92 bytes that then stay in the middle of the free internal
+    // RAM for good (heap diagnostics on the Test Rig, 2026-12-11).
+    esp_mpi_enable_hardware_hw_op();
+    esp_mpi_disable_hardware_hw_op();
 
     // The image's MD5 and SHA-256 come from NVS. On the first start of a new
     // image there are none yet: hashing stalls everything outside IRAM,

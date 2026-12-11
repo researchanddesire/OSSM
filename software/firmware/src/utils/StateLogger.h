@@ -9,6 +9,9 @@
 #include "constants/LogTags.h"
 #include "services/radHil.h"
 
+// services/communication/mqtt.h: the broker session follows the play modes.
+void mqttStateChanged(const char *state);
+
 namespace sml = boost::sml;
 using namespace sml;
 
@@ -54,6 +57,7 @@ struct StateLogger {
     [[gnu::used]] void log_state_change(const TSrcState& src,
                                         const TDstState& dst) {
         radHilStateChanged(dst.c_str());
+        mqttStateChanged(dst.c_str());
         ESP_LOGV(STATE_MACHINE_TAG, "%s", sml::aux::get_type_name<SM>());
         ESP_LOGD(STATE_MACHINE_TAG, "%s -> %s", src.c_str(), dst.c_str());
     }
