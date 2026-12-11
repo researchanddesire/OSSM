@@ -145,7 +145,9 @@ struct ForceReading {
     uint32_t sequence = 0;     // telemetry reading it came from
     uint32_t atMs = 0;
     // What the drive reported.
-    float dutyPercent = 0;
+    float dutyPercent = 0;        // as the drive reported it
+    float dutyOffsetPercent = 0;  // what it reports at rest, taken off (DutyOffset)
+    bool dutyOffsetLearned = false;
     float volts = 0;
     float speedRpm = 0;
     float supplyAmps = 0;
@@ -154,6 +156,7 @@ struct ForceReading {
     int32_t followingErrorCounts = 0;
     uint32_t followingErrorAgeMs = UINT32_MAX;
     bool followingErrorWanted = false;  // the reads are widened for it
+    bool catchingUp = false;            // the error is lag being made up: not counted
     float positionShare = 1;
     float speedShare = 1;
     force_estimate::Estimate estimate;

@@ -16,13 +16,24 @@ The reading is now a blend of two signals that follow the push itself
 | Winding current = (duty x supply - Ke x speed) / R | 0x13, 0x11, 0x10 (every telemetry read) | any speed; noisy at high speed, where it is the difference of two large voltages |
 | Following error x applied gains | 0x0C/0x0D (target minus carriage, encoder counts), 0x07 and 0x05 as Stiffness set them | low speed: shows contact before the current rises |
 
+- The drive reports a duty with nothing to push: -4.13 % at rest with 0.004 A
+  of supply current on the R+D bench OSSM (2026-12-11), which read as 12 N
+  of push at rest. That offset is learned while the carriage stands still
+  and the supply current is under 0.02 A, and taken off every reading
+  (`force_estimate::DutyOffset`; `dutyOffset` in `RAD_FORCE`).
 - The winding current's push is `|I| x newtonsPerAmp`, less what free travel
   takes: friction, a drag per m/s, and carriage-plus-rotor mass times the
   carriage's acceleration (from successive 0x10 readings).
 - The following error's push is `feNewtonsPerMm x (|error| - free lag) x
   positionShare x speedShare`. The free lag is `speed x 17 ms / positionShare`
   (a softer position gain trails further; `stiffness_logic.h`). Its weight is
-  1 below 20 mm/s and 0 above 80 mm/s. The reading takes the larger of the
+  1 below 20 mm/s and 0 above 80 mm/s, and 0 while the carriage is catching
+  up: gaining speed towards its target at more than 5000 mm/s2, and for 60 ms
+  after (`force_estimate::CatchUp`, the same threshold as the Force Limit's
+  `catchingUpMmS2`). On the R+D bench OSSM (2026-12-11) the error read 200
+  to 380 N at turn-rounds with nothing on the rod: the carriage passes
+  through low speed there while still trailing a command that has turned. A
+  carriage held by a body cannot gain speed towards its target. The reading takes the larger of the
   current's push and the weighted following error's push, so a steady hold,
   whose error the speed loop's integral works away, is not halved.
 - Everything downstream keeps its scale: the push is converted to the supply
@@ -53,7 +64,7 @@ Every constant is a named starting point (`force_estimate::Constants`):
 
 | Constant | Default | Where it comes from | Serial name |
 | --- | --- | --- | --- |
-| Ke, back-EMF | 0.0228 V/rpm | datasheet Kt 0.96 N m / 4.4 A in SI units | `ke` |
+| Ke, back-EMF | 0.015 V/rpm | free strokes on the R+D bench OSSM fitted 0.012 to 0.0175 with R 2.0 (2026-12-11); the datasheet's Kt gives 0.0228 | `ke` |
 | R, effective winding resistance | 2.0 ohm | guess | `r` |
 | Push per winding amp | 34 N/A | Kt over the 6.37 mm pulley radius | `npa` |
 | Push per mm of following error at own gains | 20 N/mm | guess | `fe` |
@@ -62,6 +73,7 @@ Every constant is a named starting point (`force_estimate::Constants`):
 | Carriage + rotor mass at the belt | 1.0 kg | rotor inertia ~0.3e-4 kg m2 over r^2, plus carriage | `mass` |
 | Following error full weight below / none above | 20 / 80 mm/s | guess | `fefull` / `fenone` |
 | Following error max age | 150 ms | | `feage` |
+| Catch-up excuse: acceleration towards the target / hold | 5000 mm/s2 / 60 ms | the Force Limit's `catchingUpMmS2` | `catchup` / `catchuphold` |
 | Free lag at own gains | 17 ms | `stiffness_logic.h` (measured 2026-12) | `lag` |
 
 Also unverified: that 0x13's sign matches 0x10's (the winding current reads
@@ -86,7 +98,8 @@ All builds with a HAT:
   (`loadA`) and its 0-100 `percent`, `fitR`, `fitKe`, and the constants.
 - `force stream <hz>`: a CSV line per new telemetry reading, at most `hz` a
   second (50 at most); `force stream 0` stops. Columns:
-  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent`
+  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent,dutyOffset,catchingUp`
+  (`duty` is as the drive reported it; the estimate uses `duty - dutyOffset`)
 
 Development builds only (RAM only, back to the defaults on restart):
 
@@ -115,7 +128,8 @@ front of the rod, logged with a timestamp) and a padded stop.
    Setup: boot, home, menu.
    Steps: `force`; `force stream 20` for 5 s; `force stream 0`.
    Log: `RAD_FORCE`, `FORCE,` lines.
-   Pass: `available:true`, `estimate.valid:true`, `fe.known:true`,
+   Pass: `offsetLearned:true` within 2 s of boot, `available:true`,
+   `estimate.valid:true`, `fe.known:true`,
    `fe.wanted:true` at rest, `fe.ageMs` under 60 in most lines, `pushN`
    under 3 N at rest with nothing on the rod, sequence numbers rising with no
    gap larger than 5.
@@ -163,6 +177,8 @@ front of the rod, logged with a timestamp) and a padded stop.
    applied over own); peak `pushN` within 25 % of the gauge at every
    setting; free-travel `pushN` stays under 10 N at Stiffness 0 (the free
    lag grows with a soft gain and must not read as push).
+   Also, in every free-stroke run (tests 3 and 5): `feN x feWeight` under
+   10 N at the turn-rounds (lines with `catchingUp` 1 count as 0).
 
 6. **Bus time.**
    Steps: `hat` and `feedback` at rest (widened reads) and in Stroke Engine
