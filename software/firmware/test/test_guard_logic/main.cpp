@@ -34,6 +34,21 @@ void test_a_bluetooth_start_with_the_knob_out_of_the_speed_path_does_not_wait_fo
     TEST_ASSERT_TRUE(guard_logic::isPreflightSafeLogic(0.5f, 1.0f, false));
 }
 
+void test_the_knob_takes_the_speed_back_once_a_bluetooth_controller_has_gone(void) {
+    // The controller left, its speed came down to zero and the knob is at
+    // zero: the knob sets the speed again.
+    TEST_ASSERT_TRUE(guard_logic::knobTakesSpeedBack(false, true, 0.0f, 0.5f, 1.0f));
+    // A knob left up would make the machine jump, so it waits for zero.
+    TEST_ASSERT_FALSE(guard_logic::knobTakesSpeedBack(false, true, 0.0f, 40.0f, 1.0f));
+    TEST_ASSERT_FALSE(guard_logic::knobTakesSpeedBack(false, true, 0.0f, 1.0f, 1.0f));
+    // The speed the controller left is still coming down.
+    TEST_ASSERT_FALSE(guard_logic::knobTakesSpeedBack(false, true, 12.0f, 0.0f, 1.0f));
+    // A connected controller keeps the speed, even at zero.
+    TEST_ASSERT_FALSE(guard_logic::knobTakesSpeedBack(true, true, 0.0f, 0.0f, 1.0f));
+    // No Bluetooth speed was ever set: nothing to take back.
+    TEST_ASSERT_FALSE(guard_logic::knobTakesSpeedBack(false, false, 0.0f, 0.0f, 1.0f));
+}
+
 // ─── isNotHomedLogic ───
 
 void test_isNotHomed_when_homed(void) {
@@ -53,6 +68,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_isPreflightSafe_knob_too_high);
     RUN_TEST(test_isPreflightSafe_knob_at_deadzone);
     RUN_TEST(test_a_bluetooth_start_with_the_knob_out_of_the_speed_path_does_not_wait_for_the_knob);
+    RUN_TEST(test_the_knob_takes_the_speed_back_once_a_bluetooth_controller_has_gone);
 
     RUN_TEST(test_isNotHomed_when_homed);
     RUN_TEST(test_isNotHomed_when_not_homed);
