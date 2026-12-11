@@ -201,7 +201,7 @@ class Symbolizer:
 
 
 # Frames inside the allocator and its wrappers say nothing about the owner.
-GENERIC = re.compile(r"^(heap_caps_|multi_heap|malloc|calloc|realloc|free|_malloc_r|_calloc_r|_realloc_r|"
+GENERIC = re.compile(r"^(heap_caps_|__wrap_|ossm_heapdiag_|multi_heap|malloc|calloc|realloc|free|_malloc_r|_calloc_r|_realloc_r|"
                      r"operator new|pvPortMalloc|xQueueGenericCreate|xTaskCreate|prvCreate|esp_mbedtls_mem_calloc|"
                      r"mbedtls_calloc|wifi_malloc|wifi_calloc|wifi_zalloc|calloc_internal|zalloc_internal|"
                      r"nimble_platform_mem|os_mempool|strdup|__ssprint|_svfprintf|std::__|__gnu_cxx|String::|"

@@ -36,6 +36,14 @@ IRAM heap is full; `heapDiag.cpp` refuses such a buffer.)
 
 A failed allocation prints `RAD_HFAIL` and a backtrace at once, from any task.
 
+ESP-IDF 4.4 traces only malloc, realloc, free and heap_caps_malloc/realloc/free.
+This build also wraps `heap_caps_calloc`, `heap_caps_malloc_prefer` and
+`heap_caps_calloc_prefer` (mbedTLS, NimBLE, lwIP and the Wi-Fi driver allocate
+through them) and routes them through the traced `heap_caps_malloc`; their
+records start with a `__wrap_` frame, so they keep five frames of the caller.
+Still untraced: `heap_caps_aligned_alloc`, `heap_caps_realloc_prefer` and
+anything allocated before `setup()`.
+
 Tracing puts a short critical section on every malloc and free. A block map
 holds one heap's lock (interrupts off on that core) while it walks that heap:
 `RAD_HSNAP` reports the longest hold in microseconds, from about 70 µs at boot

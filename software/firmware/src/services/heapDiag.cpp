@@ -14,7 +14,10 @@
 #include <soc/soc_memory_types.h>
 #include <sys/queue.h>
 
+#include <strings.h>
+
 #include <atomic>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -449,9 +452,68 @@ bool unsignedAfter(const char *command, const char *name, uint32_t &value, const
     rest = end;
     return true;
 }
+// Capabilities that some registered heap has (0 until heapDiagStart()).
+DRAM_ATTR uint32_t heldCaps = 0;
 }  // namespace
 
+// --- Allocations the IDF trace would miss -------------------------------------
+// ESP-IDF 4.4 traces only what goes through malloc, realloc, free and
+// heap_caps_malloc/realloc/free (components/heap wraps those at link time).
+// heap_caps_calloc and the "prefer" variants call heap_caps.c's own static
+// functions, so mbedTLS, NimBLE, lwIP and the Wi-Fi driver would allocate
+// untraced. This build wraps them as well (-Wl,--wrap in platformio.ini) and
+// sends them through heap_caps_malloc, which is traced. The result is the
+// same: the same heaps in the same order, zeroed for calloc, NULL when
+// nothing fits. A preference for a capability no heap has (PSRAM and 8-bit
+// IRAM on this board) is skipped, so a miss there is not reported to the
+// failed-allocation hook; any other preference that fails is reported.
+extern "C" {
+static inline __attribute__((always_inline)) void *ossm_heapdiag_prefer(size_t bytes, size_t num, va_list args) {
+    void *result = nullptr;
+    while (num--) {
+        const uint32_t caps = va_arg(args, uint32_t);
+        if (num > 0 && heldCaps != 0 && (caps & ~heldCaps) != 0) continue;
+        result = heap_caps_malloc(bytes, caps);
+        if (result != nullptr || bytes == 0) break;
+    }
+    return result;
+}
+
+IRAM_ATTR void *__wrap_heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
+    size_t bytes;
+    if (__builtin_mul_overflow(n, size, &bytes)) return nullptr;
+    void *result = heap_caps_malloc(bytes, caps);
+    if (result != nullptr) bzero(result, bytes);
+    return result;
+}
+
+IRAM_ATTR void *__wrap_heap_caps_malloc_prefer(size_t size, size_t num, ...) {
+    va_list args;
+    va_start(args, num);
+    void *result = ossm_heapdiag_prefer(size, num, args);
+    va_end(args);
+    return result;
+}
+
+IRAM_ATTR void *__wrap_heap_caps_calloc_prefer(size_t n, size_t size, size_t num, ...) {
+    size_t bytes;
+    if (__builtin_mul_overflow(n, size, &bytes)) return nullptr;
+    va_list args;
+    va_start(args, num);
+    void *result = ossm_heapdiag_prefer(bytes, num, args);
+    va_end(args);
+    if (result != nullptr) bzero(result, bytes);
+    return result;
+}
+}
+
 void heapDiagStart() {
+    uint32_t held = 0;
+    ossm_heap_t *heap;
+    SLIST_FOREACH(heap, &registered_heaps, next) {
+        for (uint32_t caps : heap->caps) held |= caps;
+    }
+    heldCaps = held;
     heap_caps_register_failed_alloc_callback(onAllocFailed);
     nowSnap.words = iramWords(nowSnap.capacity);
     lowLargest.words = iramWords(lowLargest.capacity);
