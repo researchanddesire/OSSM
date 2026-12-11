@@ -172,28 +172,12 @@ void wifiLeaveForTest() {
 }
 #endif
 
+// Read over Bluetooth (wifi.hpp). Setup needs only whether the station is
+// connected; the network's name, the address and the signal stay on the
+// machine.
 String getWiFiStatus() {
     JsonDocument doc;
-
-    bool connected = (WiFi.status() == WL_CONNECTED);
-    doc["connected"] = connected;
-
-    if (connected) {
-        doc["ssid"] = WiFi.SSID();
-        doc["ip"] = WiFi.localIP().toString();
-        doc["rssi"] = WiFi.RSSI();
-    } else {
-        // Try to read saved SSID from NVS
-        if (wifiPrefs.begin("wifi", true)) {
-            String savedSSID = wifiPrefs.getString("ssid", "");
-            if (savedSSID.length() > 0) {
-                doc["ssid"] = savedSSID;
-            }
-            wifiPrefs.end();
-        }
-        doc["ip"] = "";
-        doc["rssi"] = 0;
-    }
+    doc["connected"] = WiFi.status() == WL_CONNECTED;
 
     String output;
     serializeJson(doc, output);

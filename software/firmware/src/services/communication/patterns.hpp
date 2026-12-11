@@ -3,6 +3,7 @@
 
 #include "ArduinoJson.h"
 #include "NimBLEService.h"
+#include "ble_pairing.h"
 #include "Strings.h"
 #include "constants/LogTags.h"
 #include "esp_log.h"
@@ -11,7 +12,7 @@ inline NimBLECharacteristic* initPatternsCharacteristic(NimBLEService* pService,
                                                  NimBLEUUID uuid) {
     // Patterns characteristic (read-only list of all patterns)
     NimBLECharacteristic* pPatternsChar =
-        pService->createCharacteristic(uuid, NIMBLE_PROPERTY::READ);
+        pService->createCharacteristic(uuid, ble_pairing::protect(NIMBLE_PROPERTY::READ));
     // Use ArduinoJson to construct the patterns JSON
     JsonDocument doc;
     JsonArray arr = doc.to<JsonArray>();
@@ -74,7 +75,7 @@ class PatternDataCallbacks : public NimBLECharacteristicCallbacks {
 inline NimBLECharacteristic* initPatternDataCharacteristic(NimBLEService* pService,
                                                     NimBLEUUID uuid) {
     NimBLECharacteristic* pPatternDataChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ));
 
     pPatternDataChar->setCallbacks(&patternDataCallbacks);
     return pPatternDataChar;

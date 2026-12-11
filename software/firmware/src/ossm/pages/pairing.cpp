@@ -10,9 +10,11 @@
 #include <ArduinoJson.h>
 
 #include "FirmwareProvenance.h"
+#include "services/deviceIdentity.h"
 #include "services/feedbackTiming.h"
 #include "services/motorSafety.h"
 #include "services/radHil.h"
+#include "pairing_logic.h"
 #include "tls_budget_logic.h"
 #include "worker_start_retry.h"
 
@@ -116,7 +118,10 @@ static HttpsHeaders provenanceHeaders() {
 
 // POST /api/ossm/auth. Caller holds a TlsSession. Returns the HTTP status
 // (0 on transport failure, error filled). Updates `paired`; updates
-// networkStatus.pairingCode when asked.
+// networkStatus.pairingCode when asked. Sends this OSSM's secret
+// (services/deviceIdentity.h), and stores the broker login of its own that a
+// dashboard which knows the secret answers with; MQTT signs in with it from
+// its next start.
 static int requestDeviceAuth(bool updatePairingCode, String &error) {
     JsonDocument doc;
     doc["mac"] = WiFi.macAddress();
@@ -124,6 +129,8 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
     doc["md5"] = sketchMd5();
     doc["device"] = "OSSM";
     doc["version"] = VERSION;
+    const String secret = deviceSecret();
+    if (!secret.isEmpty()) doc["secret"] = secret;
     String body;
     serializeJson(doc, body);
 
@@ -141,9 +148,18 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
         error = "invalid auth response";
         return 0;
     }
+    const char *pairingCode = response["pairingCode"].as<const char *>();
+    if (updatePairingCode && !pairing_logic::isValidPairingCode(pairingCode)) {
+        error = "invalid pairing code";
+        return 0;
+    }
     rememberPaired(response["isPaired"].as<bool>());
+    const JsonObjectConst login = response["mqtt"].as<JsonObjectConst>();
+    if (!login.isNull()) {
+        offerBrokerLogin(login["username"] | "", login["password"] | "");
+    }
     if (updatePairingCode) {
-        networkStatus.pairingCode = response["pairingCode"].as<String>();
+        networkStatus.pairingCode = pairingCode;
     }
     return status;
 }
@@ -164,7 +180,7 @@ static void drawPairingScreen() {
     showHeaderIcons = false;
 
     String qrUrl = String(RAD_SERVER) + "?ossm=" + networkStatus.pairingCode;
-    ESP_LOGI("PAIRING", "QR URL: %s (len=%d)", qrUrl.c_str(), qrUrl.length());
+    ESP_LOGD("PAIRING", "QR URL: %s (len=%d)", qrUrl.c_str(), qrUrl.length());
 
     ui::TextPage page = ui::pages::pairingPage;
     page.subtitle = networkStatus.pairingCode.c_str();
@@ -232,7 +248,7 @@ static void runPairing() {
                     error.isEmpty() ? "HTTP " + String(status) : error);
         return;
     }
-    ESP_LOGI("PAIRING", "Auth response: code=%s isPaired=%d",
+    ESP_LOGD("PAIRING", "Auth response: code=%s isPaired=%d",
              networkStatus.pairingCode.c_str(), networkStatus.isPaired);
 
     if (networkStatus.isPaired) {
@@ -245,6 +261,10 @@ static void runPairing() {
 #if OSSM_PAIRING_POLL_INTERVAL_MS > 0
     JsonDocument pollDoc;
     pollDoc["macAddress"] = WiFi.macAddress();
+    // Once the dashboard holds this OSSM's secret it answers only polls that
+    // carry it.
+    const String pollSecret = deviceSecret();
+    if (!pollSecret.isEmpty()) pollDoc["secret"] = pollSecret;
     String pollBody;
     serializeJson(pollDoc, pollBody);
     const String pollUrl = String(RAD_SERVER) + "/api/ossm/is-paired";
@@ -513,6 +533,8 @@ static void startPairingStatusRound(void *) {
 void startPairingStatusCheck() {
     if (pairingStatusTimer != nullptr) return;  // already scheduled
     loadStoredPaired();
+    // Read here, on the boot task, so the MQTT service never reads NVS.
+    loadDeviceIdentity();
 
     esp_timer_create_args_t timerArgs = {};
     timerArgs.callback = startPairingStatusRound;

@@ -3,6 +3,7 @@
 
 #include <NimBLECharacteristic.h>
 #include <NimBLEService.h>
+#include "ble_pairing.h"
 #include <NimBLEUUID.h>
 #include <Preferences.h>
 
@@ -79,7 +80,7 @@ class RenameConfigCallbacks : public NimBLECharacteristicCallbacks {
 
 NimBLECharacteristic* initRenameConfigCharacteristic(NimBLEService* pService, NimBLEUUID uuid) {
     NimBLECharacteristic* pRenameConfigChar = pService->createCharacteristic(
-                        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ);
+                        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ));
 
     pRenameConfigChar->setCallbacks(&renameConfigCallbacks);
     pRenameConfigChar->setValue(getDeviceName());

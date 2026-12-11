@@ -17,7 +17,6 @@
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "utils/StrokeEngineHelper.h"
-#include "utils/getEfuseMac.h"
 
 namespace sml = boost::sml;
 using namespace sml;
@@ -190,8 +189,8 @@ static void publishStateTask(void *pvParameters) {
 
         vTaskDelayUntil(&lastWakeTime, publishInterval);
 
-        String payload = ossm->getCurrentState();
-        String topic = "ossm/" + getMacAddress();
+        String payload = ossm->getCurrentState(/*includePairingCode=*/false);
+        String topic = mqttTopic();
 
         int result = esp_mqtt_client_publish(
             mqttClient, topic.c_str(), payload.c_str(), payload.length(), 0,

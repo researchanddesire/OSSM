@@ -10,10 +10,13 @@
 #include <utils/getEfuseMac.h>
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
+#include "broker_identity.h"
+#include "utils/firmware_md5.h"
 #include "constants/Version.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "services/feedbackTiming.h"
+#include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
 #include "tls_budget_logic.h"
 
@@ -66,6 +69,33 @@ static std::atomic<uint32_t> attemptBeganMs{0};
 static std::atomic<bool> attemptHeld{false};
 static void lookAtReconnectSoon();
 
+// Which login the client is configured with (services/deviceIdentity.h):
+// this OSSM's own broker login, used as its client id and in its topic
+// ossm/<login>, or the build's login with ossm/<MAC>. Written only while the
+// client is stopped (initMQTT, applyIdentityLocked); publishers read the
+// topic through mqttTopic().
+static std::mutex topicLock;
+static char activeIdentity[broker_identity::kLoginChars + 1] = {};  // topicLock
+static std::atomic<bool> activeOwn{false};
+static uint32_t activeGeneration = 0;  // clientLock
+// Refusals of the own login in a row (broker_identity::refusalsAfter).
+// Written by the client's task, and reset under clientLock while the client
+// is stopped.
+static std::atomic<uint8_t> ownRefusals{0};
+
+static void setActiveIdentity(const char *identity, bool own) {
+    std::lock_guard<std::mutex> lock(topicLock);
+    strncpy(activeIdentity, identity, sizeof activeIdentity - 1);
+    activeIdentity[sizeof activeIdentity - 1] = '\0';
+    activeOwn = own;
+}
+
+String mqttTopic() {
+    std::lock_guard<std::mutex> lock(topicLock);
+    if (activeIdentity[0] == '\0') return "ossm/" + getMacAddress();
+    return String("ossm/") + activeIdentity;
+}
+
 void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
     ESP_LOGD("MQTT", "Connected to MQTT broker");
@@ -82,15 +112,51 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
     document["provenanceCapability"] = 1;
     document["provenance"] = token;
     document["provenanceId"] = firmware::provenance::currentTokenId();
-    document["imageSha256"] = firmware::provenance::runningImageSha256();
+    document["imageSha256"] = runningImageSha256Hex();
     document["track"] = FIRMWARE_TRACK;
     document["version"] = VERSION;
     document["buildSha"] = FIRMWARE_BUILD_SHA;
     String payload;
     serializeJson(document, payload);
-    const String topic = "ossm/" + getMacAddress() + "/firmware";
+    const String topic = mqttTopic() + "/firmware";
     esp_mqtt_client_publish(mqttClient, topic.c_str(), payload.c_str(),
                             payload.length(), 1, true);
+
+    const bool own = activeOwn.load();
+    ownRefusals = broker_identity::refusalsAfter(ownRefusals.load(), own, true, 0);
+    static int8_t loggedOwn = -1;
+    if (loggedOwn != (own ? 1 : 0)) {
+        loggedOwn = own ? 1 : 0;
+        ESP_LOGW("MQTT", "MQTT session signed in with %s",
+                 own ? "this OSSM's own broker login" : "the build's broker login");
+    }
+}
+
+// A broker that answers CONNECT with a refusal. Only refusals of the login
+// itself count, and only while the OSSM's own login is in use: after
+// broker_identity::kRefusalsBeforeBuildLogin of them in a row the next start
+// goes back to the build's login for the rest of this boot (a login handed
+// out before the broker knew it must not keep the OSSM off the broker).
+void event_error_handler(void* handler_args, esp_event_base_t base, int32_t event_id,
+                         void* event_data) {
+    const auto event = static_cast<esp_mqtt_event_handle_t>(event_data);
+    if (event == nullptr || event->error_handle == nullptr ||
+        event->error_handle->error_type != MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
+        return;
+    }
+    const int code = event->error_handle->connect_return_code;
+    const bool own = activeOwn.load();
+    const uint8_t before = ownRefusals.load();
+    const uint8_t after = broker_identity::refusalsAfter(before, own, false, code);
+    ownRefusals = after;
+    ESP_LOGW("MQTT", "Broker refused %s (CONNACK %d)",
+             own ? "this OSSM's own broker login" : "the build's broker login", code);
+    if (own && !broker_identity::useOwnLogin(true, after) &&
+        broker_identity::useOwnLogin(true, before)) {
+        ESP_LOGW("MQTT", "Own broker login refused %u times in a row; the build's login is used "
+                 "until a new login arrives or the OSSM restarts",
+                 (unsigned)after);
+    }
 }
 
 void event_disconnected_handler(void* handler_args, esp_event_base_t base,
@@ -210,6 +276,87 @@ static void armService(uint32_t delayMs) {
 
 static void lookAtReconnectSoon() { armService(OSSM_MQTT_RECONNECT_MS); }
 
+static const char lastWill[] = "{\"state\": \"disconnected\"}";
+
+// The client's whole configuration for one identity. esp_mqtt_set_config
+// puts every field it is not given back to its default (automatic reconnect
+// included), so a change of login passes all of them again. The strings are
+// copied by the client.
+static esp_mqtt_client_config_t clientConfig(const char *identity, const char *username,
+                                             const char *password, const char *willTopic) {
+    esp_mqtt_client_config_t mqtt_cfg = {
+        .uri = MQTT_SERVER,
+        .port = MQTT_PORT,
+        .client_id = identity,
+        .username = username,
+        .password = password,
+        .lwt_topic = willTopic,
+        .lwt_msg = lastWill,
+        .lwt_qos = 2,
+        .lwt_retain = true,
+        .keepalive = 15,
+        // A lost session is restarted by mqttService, when the handshake fits.
+        .disable_auto_reconnect = true,
+        .buffer_size = 1024,
+        .cert_pem = root_ca,
+        // Only how often a waiting client looks up (half of this), so that
+        // a stop does not wait 5 s for it.
+        .reconnect_timeout_ms = 1000};
+    return mqtt_cfg;
+}
+
+// What the next connection signs in with: the OSSM's own login unless the
+// broker has refused it this boot (broker_identity::useOwnLogin).
+struct IdentityStep {
+    bool initialize;  // create the client (initMQTT) rather than reconfigure it
+    bool newLogin;    // a different login was stored since the client was configured
+    esp_mqtt_client_handle_t client;
+    bool changed;
+    bool ok;
+};
+
+static void configureForLogin(const BrokerLogin *login, void *context) {
+    auto *step = static_cast<IdentityStep *>(context);
+    const bool own = broker_identity::useOwnLogin(login != nullptr, ownRefusals.load());
+    if (!step->initialize && !(own && step->newLogin) && own == activeOwn.load()) {
+        std::lock_guard<std::mutex> lock(topicLock);
+        if (!own || strcmp(activeIdentity, login->username) == 0) return;  // as configured
+    }
+    const String mac = own ? String() : getMacAddress();
+    const char *identity = own ? login->username : mac.c_str();
+    char willTopic[sizeof "ossm/" + broker_identity::kLoginChars];
+    snprintf(willTopic, sizeof willTopic, "ossm/%s", identity);
+    const esp_mqtt_client_config_t config =
+        clientConfig(identity, own ? login->username : MQTT_USERNAME,
+                     own ? login->password : MQTT_PASSWORD, willTopic);
+    step->changed = true;
+    if (step->initialize) {
+        step->client = esp_mqtt_client_init(&config);
+        step->ok = step->client != nullptr;
+    } else {
+        step->ok = esp_mqtt_set_config(mqttClient, &config) == ESP_OK;
+    }
+    if (step->ok) setActiveIdentity(identity, own);
+}
+
+// Brings the stopped client's login up to date before a start: a new login
+// from the dashboard, or the build's login after the own one was refused.
+// Runs once the start's RAM check has passed, because a failed
+// esp_mqtt_set_config discards the client's whole configuration. Its frame
+// stays small (the login is not copied): it can run on the esp_timer task.
+static bool __attribute__((noinline)) applyIdentityLocked(bool &changed) {
+    const uint32_t generation = brokerLoginGeneration();
+    const bool newLogin = generation != activeGeneration;
+    if (newLogin) {
+        activeGeneration = generation;
+        ownRefusals = 0;  // a new login is tried afresh
+    }
+    IdentityStep step{false, newLogin, nullptr, false, true};
+    withBrokerLogin(configureForLogin, &step);
+    changed = step.changed;
+    return step.ok;
+}
+
 static void tryStartLocked() {
     if (mqttClient == nullptr || clientRunning || pauseCount > 0) return;
     if (WiFi.status() != WL_CONNECTED) {
@@ -248,6 +395,22 @@ static void tryStartLocked() {
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const size_t lowestAtStart =
         heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    bool identityChanged = false;
+    if (!applyIdentityLocked(identityChanged)) {
+        // The client lost its whole configuration: make a new one.
+        ESP_LOGE("MQTT", "MQTT client could not take its new login; creating it again");
+        esp_mqtt_client_destroy(mqttClient);
+        mqttClient = nullptr;
+        startDue = false;
+        mqttConnected = false;
+        roomSettled.forget();
+        armService(OSSM_MQTT_START_RETRY_MS);
+        return;
+    }
+    if (identityChanged) {
+        ESP_LOGW("MQTT", "MQTT client now signs in with %s",
+                 activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
+    }
     if (esp_mqtt_client_start(mqttClient) == ESP_OK) {
         ESP_LOGW("MQTT", "MQTT started: internal free=%u largest=%u lowest ever=%u, central %s",
                  (unsigned)freeAtStart, (unsigned)largestAtStart, (unsigned)lowestAtStart,
@@ -339,34 +502,13 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
 bool initMQTT() {
     ESP_LOGD("MQTT", "Initializing MQTT");
 
-    String lwt = "{\"state\": \"disconnected\"}";
-    String macAddress = getMacAddress();
-    String lwtTopic = "ossm/" + macAddress;
-
     // this will be used to identify sessions to the
     sessionId = uuid();
 
-    // Create new config with updated credentials
-    esp_mqtt_client_config_t mqtt_cfg = {
-        .uri = MQTT_SERVER,
-        .port = MQTT_PORT,
-        .client_id = macAddress.c_str(),
-        .username = MQTT_USERNAME,
-        .password = MQTT_PASSWORD,
-        .lwt_topic = lwtTopic.c_str(),
-        .lwt_msg = lwt.c_str(),
-        .lwt_qos = 2,
-        .lwt_retain = true,
-        .keepalive = 15,
-        // A lost session is restarted by mqttService, when the handshake fits.
-        .disable_auto_reconnect = true,
-        .buffer_size = 1024,
-        .cert_pem = root_ca,
-        // Only how often a waiting client looks up (half of this), so that
-        // a stop does not wait 5 s for it.
-        .reconnect_timeout_ms = 1000};
-
-    esp_mqtt_client_handle_t client = esp_mqtt_client_init(&mqtt_cfg);
+    activeGeneration = brokerLoginGeneration();
+    IdentityStep step{true, false, nullptr, false, false};
+    withBrokerLogin(configureForLogin, &step);
+    esp_mqtt_client_handle_t client = step.client;
     if (client == nullptr) {
         ESP_LOGW("MQTT", "MQTT client could not be created (internal free=%u largest=%u)",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
@@ -381,6 +523,9 @@ bool initMQTT() {
                                    event_disconnected_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
+    esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    ESP_LOGW("MQTT", "MQTT client signs in with %s",
+             activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);
     mqttClient = client;
     // Started by mqttService once this task has ended and its 6 KB stack is

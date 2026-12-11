@@ -4,6 +4,7 @@
 #include "Arduino.h"
 #include "NimBLECharacteristic.h"
 #include "NimBLEService.h"
+#include "ble_pairing.h"
 #include "NimBLEUUID.h"
 #include "constants/LogTags.h"
 #include "constants/Pins.h"
@@ -57,13 +58,14 @@ class GPIOCallbacks : public NimBLECharacteristicCallbacks {
         String stateStr = levelText;
 
         int targetPin = mapGpioIndexToPin(index);
-        if (targetPin < 0 || motor::reservesPin(targetPin)) {
+        if (targetPin < 0) {
             static const char err[] PROGMEM = "error:pin_out_of_range";
             ESP_LOGW(NIMBLE_TAG, "GPIO write out of range index: %d", index);
             pCharacteristic->setValue(String(FPSTR(err)));
             return;
         }
         if (motor::reservesPin(targetPin)) {
+            ESP_LOGW(NIMBLE_TAG, "GPIO write to RS-485 pin refused: index %d", index);
             pCharacteristic->setValue("error:pin_reserved_for_rs485");
             return;
         }
@@ -93,7 +95,7 @@ class GPIOCallbacks : public NimBLECharacteristicCallbacks {
 inline NimBLECharacteristic* initGPIOCharacteristic(NimBLEService* pService,
                                              NimBLEUUID uuid) {
     NimBLECharacteristic* pChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ));
     pChar->setCallbacks(&gpioCallbacks);
     // Seed with capabilities text on init
     static const char caps[] PROGMEM = "pins:[1,2,3,4]";

@@ -6,6 +6,7 @@
 #include <WiFi.h>
 
 #include "constants/Menu.h"
+#include "ossm/homing/homing.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -14,6 +15,7 @@
 #include "services/screenPacer.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
+#include "services/communication/ble_pairing.h"
 #include "services/radHil.h"
 #include "services/tasks.h"
 #include "ui.h"
@@ -60,7 +62,7 @@ void drawMenuTask(void *context) {
     Menu options[Menu::NUM_OPTIONS]{};
     const char *optionRows[Menu::NUM_OPTIONS]{};
     bool warmUp = !chooser && forceLimit::available();
-    int count = visibleMenuOptions(warmUp, options);
+    int count = visibleMenuOptions(warmUp, options, ble_pairing::required());
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
     // Written only when the highlighted entry is not shown (Warm Up Mode
     // without an OSSM HAT): writing the value back raced a remote's choice.
@@ -97,6 +99,7 @@ void drawMenuTask(void *context) {
     wl_status_t wifi = WL_IDLE_STATUS;
 
     bool firstPass = true;
+    uint32_t referenceCheckedAt = millis();
     ScreenPacer pacer;
     while (ownsMenu(chooser, task)) {
         displayStats::loop();
@@ -105,12 +108,20 @@ void drawMenuTask(void *context) {
         // alone must not hide a frozen menu task.
         if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
         firstPass = false;
+        // A machine that lost its measured home while it sat in the menu
+        // says so at once (`homed` over Bluetooth and in the heartbeat)
+        // instead of at the next mode request. Nothing moves: the home is
+        // only marked as gone.
+        if (!chooser && static_cast<uint32_t>(millis() - referenceCheckedAt) >= 250) {
+            referenceCheckedAt = millis();
+            homing::dropHomeIfReferenceLost(!stateMachine->is("menu.idle"_s));
+        }
         const auto click = encoderClick.snapshot();
         if (!chooser && warmUp != forceLimit::available() && encoderClick.unchangedAndIdle(click)) {
             // The HAT answered (or stopped answering) while the menu is open.
             const Menu selected = options[row];
             warmUp = !warmUp;
-            count = visibleMenuOptions(warmUp, options);
+            count = visibleMenuOptions(warmUp, options, ble_pairing::required());
             for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
             row = menuRowOf(selected, options, count);
             menuState.currentOption = options[row];

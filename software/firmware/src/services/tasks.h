@@ -12,6 +12,9 @@ namespace Tasks {
     extern TaskHandle_t drawPatternControlsTaskH;
     extern TaskHandle_t wmTaskH;
     extern TaskHandle_t drawPreflightTaskH;
+    // The task that runs the OSSM's own button (main.cpp). Bluetooth pairing
+    // opens only from a press handled on it, never from a remote's request.
+    extern TaskHandle_t buttonTaskH;
 
     extern TaskHandle_t runHomingTaskH;
     extern TaskHandle_t runSimplePenetrationTaskH;

@@ -1,7 +1,9 @@
 name: Publish immutable firmware candidate
 
 on:
-  # Manual runs republish the current branch head after a failed candidate.
+  # Manual runs from main republish its head after a failed candidate. Other
+  # branches never publish: allocate_version.sh refuses them, and only main may
+  # deploy firmware-production.
   workflow_dispatch:
   push:
     # Versions are allocated and candidates published only for merges into main.
@@ -14,9 +16,7 @@ on:
       - "software/firmware/**"
 
 permissions:
-  actions: read
-  contents: write
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: firmware-publish-${{ github.ref_name }}
@@ -28,8 +28,10 @@ jobs:
     outputs:
       skip: ${{ steps.detect.outputs.skip }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Detect current-track auto-version commit
@@ -45,50 +47,54 @@ jobs:
 
   publish:
     needs: detect_auto_version
-    if: ${{ needs.detect_auto_version.outputs.skip != 'true' }}
+    if: ${{ github.ref == 'refs/heads/main' && needs.detect_auto_version.outputs.skip != 'true' }}
     # The QRCode library in the native tests requires a compiler with a pre-C23 default.
     runs-on: ubuntu-24.04
+    # The version bump is pushed with the App token, not this one.
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    # Holds the publish token, the signing key and the version-control App key.
     environment:
-      name: ${{ github.ref_name == 'main' && 'firmware-production' || 'firmware-staging' }}
-    env:
-      FIRMWARE_PUBLISH_TOKEN: ${{ secrets.FIRMWARE_PUBLISH_TOKEN }}
-      FIRMWARE_PROVENANCE_SIGNING_KEY_PEM: ${{ secrets.FIRMWARE_PROVENANCE_SIGNING_KEY_PEM }}
+      name: firmware-production
+    # Secrets are passed only to the steps that use them, never to the
+    # PlatformIO steps.
     steps:
+      # Fails before a version is allocated. Only whether each secret is set
+      # reaches this step, never its value.
       - name: Check publishing credentials
         shell: bash
+        env:
+          FIRMWARE_PUBLISH_TOKEN_SET: ${{ secrets.FIRMWARE_PUBLISH_TOKEN != '' }}
+          FIRMWARE_PROVENANCE_SIGNING_KEY_PEM_SET: ${{ secrets.FIRMWARE_PROVENANCE_SIGNING_KEY_PEM != '' }}
         run: |
           missing=0
           for credential in FIRMWARE_PUBLISH_TOKEN FIRMWARE_PROVENANCE_SIGNING_KEY_PEM; do
-            if [[ -z "${!credential}" ]]; then
-              echo "::error::Configure $credential in this track's GitHub environment."
+            flag="${credential}_SET"
+            if [[ "${!flag}" != true ]]; then
+              echo "::error::Configure $credential in the firmware-production environment."
               missing=1
             fi
           done
           exit "$missing"
 
-      - name: Generate version-control token
-        id: version_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.RAD_VERSION_CONTROL_APP_ID }}
-          private-key: ${{ secrets.RAD_VERSION_CONTROL_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-
-      - uses: actions/checkout@v4
+      # No credentials stay in .git/config: only the version push below uses
+      # the App token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 2
-          token: ${{ steps.version_token.outputs.token }}
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
       - name: Resolve merged PR title
         id: pull_request
-        uses: actions/github-script@v7
+        # Reads with the job's own token (pull-requests: read).
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
-          github-token: ${{ steps.version_token.outputs.token }}
           script: |
             const { data: pulls } =
               await github.rest.repos.listPullRequestsAssociatedWithCommit({
@@ -106,6 +112,18 @@ jobs:
               pull.merged_at && pull.base.ref === process.env.GITHUB_REF_NAME && pull.merge_commit_sha === context.sha);
             if (source) core.exportVariable("FIRMWARE_MERGED_PR", String(source.number));
 
+      # Minted just before the push that needs it.
+      - name: Generate version-control token
+        id: version_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.RAD_VERSION_CONTROL_APP_ID }}
+          private-key: ${{ secrets.RAD_VERSION_CONTROL_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          # Push the version bump to main; nothing else uses this token.
+          permission-contents: write
+
       - name: Allocate and commit next version
         id: version
         env:
@@ -113,9 +131,21 @@ jobs:
           DEVICE_TYPE: ossm
           VERSION_HEADER: software/firmware/src/constants/Version.h
           RELEASE_VERSION: software/scripts/release_version.py
-        run: bash .github/scripts/allocate_version.sh
+          FIRMWARE_PUBLISH_TOKEN: ${{ secrets.FIRMWARE_PUBLISH_TOKEN }}
+          VERSION_CONTROL_TOKEN: ${{ steps.version_token.outputs.token }}
+        # The token reaches git through this step's environment only.
+        run: |
+          basic="$(printf 'x-access-token:%s' "$VERSION_CONTROL_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basic"
+          unset VERSION_CONTROL_TOKEN
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          bash .github/scripts/allocate_version.sh
+
       - name: Install PlatformIO
-        run: python -m pip install --upgrade platformio
+        # The same release as pr-firmware.yml, so PR and release builds match.
+        run: python -m pip install platformio==6.2.0
 
       - name: Test publisher
         run: |
@@ -144,11 +174,13 @@ jobs:
         # V1 (4 MB) builds from the same source as V2, from its production-4mb
         # profile, with the allocated version and build SHA.
         working-directory: software/firmware
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           pio run -e production-4mb
           build=.pio/build/production-4mb
           grep -aFq "$RELEASE_BUILD_SHA" "$build/firmware.bin"
-          grep -aFq "${{ steps.version.outputs.version }}" "$build/firmware.bin"
+          grep -aFq "$VERSION" "$build/firmware.bin"
           # The application must fit its 4 MB OTA slot (partitions-4mb.csv).
           test "$(stat --format=%s "$build/firmware.bin")" -le $((0x1E0000 - 0x4000))
           grep -qx 'CONFIG_BT_ENABLED=y' .pio/sdkconfig.production-4mb
@@ -165,7 +197,7 @@ jobs:
             --output "software/firmware/.pio/build/$PIO_ENV/web-installer.bin"
 
       - name: Link the build and test logs
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         continue-on-error: true
         with:
           script: |
@@ -187,6 +219,9 @@ jobs:
 
       - name: Publish validating release
         id: publish
+        env:
+          FIRMWARE_PUBLISH_TOKEN: ${{ secrets.FIRMWARE_PUBLISH_TOKEN }}
+          FIRMWARE_PROVENANCE_SIGNING_KEY_PEM: ${{ secrets.FIRMWARE_PROVENANCE_SIGNING_KEY_PEM }}
         run: |
           python .github/scripts/publish_immutable_firmware.py \
             --device-type ossm \
@@ -203,6 +238,9 @@ jobs:
       - name: Publish validating V1 release
         if: github.ref_name == 'main'
         id: publish_v1
+        env:
+          FIRMWARE_PUBLISH_TOKEN: ${{ secrets.FIRMWARE_PUBLISH_TOKEN }}
+          FIRMWARE_PROVENANCE_SIGNING_KEY_PEM: ${{ secrets.FIRMWARE_PROVENANCE_SIGNING_KEY_PEM }}
         run: |
           python .github/scripts/publish_immutable_firmware.py \
             --device-type ossm --hardware-variant v1 --track "$TRACK" \
@@ -215,10 +253,17 @@ jobs:
             --artifact "web-installer:software/firmware/.pio/build/production-4mb/web-installer.bin:4:false"
 
       - name: Candidate summary
+        env:
+          V2_RELEASE_ID: ${{ steps.publish.outputs.release_id }}
+          V1_RELEASE_ID: ${{ steps.publish_v1.outputs.release_id }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_SHA: ${{ steps.version.outputs.release_build_sha }}
         run: |
-          echo "V2 release ${{ steps.publish.outputs.release_id }} is waiting for hardware validation" >> "$GITHUB_STEP_SUMMARY"
-          if [[ -n "${{ steps.publish_v1.outputs.release_id }}" ]]; then
-            echo "V1 release ${{ steps.publish_v1.outputs.release_id }} is waiting for hardware validation" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          echo "Version: ${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Build: ${{ steps.version.outputs.release_build_sha }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "V2 release $V2_RELEASE_ID is waiting for hardware validation"
+            if [[ -n "$V1_RELEASE_ID" ]]; then
+              echo "V1 release $V1_RELEASE_ID is waiting for hardware validation"
+            fi
+            echo "Version: $VERSION"
+            echo "Build: $BUILD_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"

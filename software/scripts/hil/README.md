@@ -89,10 +89,11 @@ protocols are unchanged. Boot evidence binds the runtime image digest and build
 SHA to product/variant, factory MAC, physical flash and staging track. The normal
 menu/state task supplies progress, independently of the heartbeat task. Lockbox
 readiness also retains the existing requirement for a live staging MQTT connection. Health
-requires an idle application, a usable IPv4 address on `IoT_PHB`, and a successful
-certificate-verified HTTPS request to staging. Readiness must arrive within 180
-seconds, followed by 180 continuous seconds measured by both host time and device
-uptime. A heartbeat gap over 20 seconds, stalled progress, network loss, reset,
+requires an idle application, a usable IPv4 address on the bench Wi-Fi network
+(`bench-network`), and a successful certificate-verified HTTPS request to
+staging. Readiness must arrive within 180 seconds, followed by 180 continuous
+seconds measured by both host time and device uptime. A heartbeat gap over 20
+seconds, stalled progress, network loss, reset,
 panic, watchdog, brownout or serial error fails permanently. There is no crash
 retry or restarted observation window. Keep Lockboxes unlocked and all devices
 idle before starting. No test issues lock commands, and only the OSSM play
@@ -106,6 +107,14 @@ workflow inputs, artifacts or command-line logs. BLE-disabled Trainers use saved
 Wi-Fi settings or their existing setup portal. Verify saved connectivity before
 starting the run. Flashing preserves NVS. Do not enable BLE on the public Trainer
 to make provisioning easier.
+
+Pull-request firmware from any branch of this repository runs on the bench
+units, and because flashing preserves NVS it can read the data they store: the
+bench Wi-Fi settings and each unit's staging identity. Only people with push
+access can start such a run; fork pull requests never reach the rig. Treat rig
+device identities and the bench network as disposable: keep the bench network
+isolated from every other network and device, and rotate both the bench Wi-Fi
+password and the units' identities after any suspicious run.
 
 Firmware artifacts expire after 14 days. Evidence expires after 30 days and is
 uploaded on success and failure: redacted serial/flash logs, per-device JSON,
@@ -122,9 +131,17 @@ that stream into `results/video/<variant>.mp4` with an elapsed-time clock, next 
 `manifest.json` (camera, views and a timeline of harness events). The PR job
 `Hardware evidence` turns every recording into an inline GIF and a web MP4,
 stores them in the private `hil-evidence` bucket of Supabase project
-`acjajruwevyyatztbkdf` (through `SUPABASE_ACCESS_TOKEN`), and comments on the
-PR with 1-year signed links, on pass and fail. Video never changes a result; a
-missing camera is reported in the comment.
+`acjajruwevyyatztbkdf`, and comments on the PR with signed links that last 30
+days, on pass and fail. The job holds no Supabase credential: the dashboard
+(`/api/internal/firmware/v1/pr-evidence`) signs each upload and link for the
+workflow attempt's GitHub OIDC identity, inside that attempt's own folder. It
+asks production, or staging while production does not serve that endpoint yet;
+the repository variable `FIRMWARE_EVIDENCE_ENV` (`production` or `staging`) pins
+one. It uploads only media files that sit directly in the run's `results/video`
+folder (plain names, `.mp4` recordings and `.jpg` stills, size-limited, never a
+symbolic link) and names each device by its variant, such as "16MB bench unit",
+never by its device ID. Video never changes a result; a missing camera or an
+unreachable dashboard is reported in the comment.
 
 The camera map is host-only, like the fixture: `C:\rad-hil\cameras.json` names
 the ffmpeg binary (`C:\rad-hil\tools\ffmpeg-7.1`), each Brio 100 by serial and
@@ -134,10 +151,10 @@ rotation:
 
 | Camera | Serial | Views |
 | --- | --- | --- |
-| 1 | 2548APP4WY98 | DTT V1 (right, 180°) and V2 (left, 180°) |
-| 2 | 2606APJMNM48 | OSSM motor and rail, before/after stills |
-| 3 | 2613APHG9948 | Lockbox R2 (left, 180°) and R8 (right, 180°) |
-| 4 | 2613APNG9C58 | RADR (left, 90°) and OSSM screen (right, 270°) |
+| 1 | CAM-SERIAL-1 | DTT V1 (right, 180°) and V2 (left, 180°) |
+| 2 | CAM-SERIAL-2 | OSSM motor and rail, before/after stills |
+| 3 | CAM-SERIAL-3 | Lockbox R2 (left, 180°) and R8 (right, 180°) |
+| 4 | CAM-SERIAL-4 | RADR (left, 90°) and OSSM screen (right, 270°) |
 
 The USB topology supports one streaming camera at a time, so a product's
 devices share one camera. The recorder uses the bench camera service on
@@ -231,6 +248,26 @@ after-play lows of each memory figure next to its floor. Speed, window and budge
 installed harness; nothing in a pull request or bundle sets them. The harness
 venv needs `bleak`, which `install.ps1` installs from `requirements.txt`; BLE
 works from the runner's `NETWORK SERVICE` account.
+
+### Bluetooth pairing
+
+OSSM staging and production firmware takes Bluetooth control only from a client
+that paired with it (passkey pairing; its Protocol Info reports
+`"security":"paired"`). The play phase cannot pair: Windows pairs only from a
+signed-in desktop session, and the runner's `NETWORK SERVICE` account has none.
+A pairing belongs to the whole PC, though, and the OSSM keeps its side in NVS,
+which flashing preserves. So the rig PC is paired once, from the desktop
+session, with `software/scripts/ossm_ble_pair.py` (OSSM repository). A rig run
+leaves the OSSM parked, so the script starts it the way a run does: OSSM and
+Radar locks, the Radar held in its ROM loader, the RS-485 guard required and an
+empty homing session, then a reset and homing under the guard. On the homed
+main menu it sends the staging-only `blepair` command, types the code the OSSM
+prints (`RAD_BLE_PASSKEY`) and reads the identity over the pairing, then parks
+the OSSM and releases the Radar. After that the play phase connects with the
+stored pairing. When the OSSM refuses the PC (its NVS was erased, or someone
+chose Forget Bluetooth on it), the play phase fails before any command, saying
+so; pair again. Firmware without pairing (`main` until it ships, development
+builds) is played exactly as before.
 
 The firmware reports `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in
 every staging `RAD_HEALTH` heartbeat. An OSSM build without them fails the soak,

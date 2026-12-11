@@ -24,12 +24,30 @@ void test_setting_is_clamped_and_100_is_off() {
     TEST_ASSERT_FALSE(enabled(100));
 }
 
+void test_the_setting_rises_gently_at_the_low_end() {
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.0f, shareOfPercent(0));
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 1.0f, shareOfPercent(100));
+    // A tenth of the dial is a fiftieth of the range, half of it under a fifth.
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.018f, shareOfPercent(10));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.076f, shareOfPercent(30));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.182f, shareOfPercent(50));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.727f, shareOfPercent(90));
+    // Every step is larger than the one before it.
+    for (int percent = 2; percent <= 100; ++percent)
+        TEST_ASSERT_TRUE(shareOfPercent(percent) - shareOfPercent(percent - 1) >
+                         shareOfPercent(percent - 1) - shareOfPercent(percent - 2));
+    for (int percent = 0; percent <= 100; ++percent)
+        TEST_ASSERT_EQUAL(percent, percentOfShare(shareOfPercent(percent)));
+    TEST_ASSERT_EQUAL(0, percentOfShare(-0.2f));
+    TEST_ASSERT_EQUAL(100, percentOfShare(3.0f));
+    TEST_ASSERT_EQUAL(0, percentOfShare(NAN));
+}
+
 void test_ceiling_scales_between_the_two_currents() {
     TEST_ASSERT_FLOAT_WITHIN(0.0005f, 0.03f, ceilingAmps(0, 0.03f, 2.8f));
-    // Squared: half the setting is a quarter of the way up the range.
-    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 0.2793f, ceilingAmps(30, 0.03f, 2.8f));
-    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 0.7225f, ceilingAmps(50, 0.03f, 2.8f));
-    TEST_ASSERT_FLOAT_WITHIN(0.0005f, 2.7449f, ceilingAmps(99, 0.03f, 2.8f));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.242f, ceilingAmps(30, 0.03f, 2.8f));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.535f, ceilingAmps(50, 0.03f, 2.8f));
+    TEST_ASSERT_FLOAT_WITHIN(0.005f, 2.714f, ceilingAmps(99, 0.03f, 2.8f));
     for (int percent = 1; percent < 100; ++percent)
         TEST_ASSERT_TRUE(ceilingAmps(percent, 0.03f, 2.8f) > ceilingAmps(percent - 1, 0.03f, 2.8f));
     // Off, or a range that makes no sense: no ceiling at all.
@@ -45,9 +63,75 @@ void test_a_reading_maps_back_onto_the_settings_scale() {
         TEST_ASSERT_INT_WITHIN(1, percent, percentOfAmps(ceilingAmps(percent, 0.03f, 2.8f), 0.03f, 2.8f));
     TEST_ASSERT_EQUAL(0, percentOfAmps(0.004f, 0.03f, 2.8f));   // at rest
     TEST_ASSERT_EQUAL(100, percentOfAmps(3.5f, 0.03f, 2.8f));   // stalled
-    TEST_ASSERT_EQUAL(30, percentOfAmps(-0.2793f, 0.03f, 2.8f)); // sign does not matter
+    TEST_ASSERT_EQUAL(30, percentOfAmps(-ceilingAmps(30, 0.03f, 2.8f), 0.03f, 2.8f)); // sign does not matter
     TEST_ASSERT_EQUAL(0, percentOfAmps(NAN, 0.03f, 2.8f));
     TEST_ASSERT_EQUAL(0, percentOfAmps(1.0f, 2.8f, 0.03f));
+}
+
+void test_free_travel_is_not_load() {
+    // Standing still, all of a reading but the drive's own idle draw is load.
+    TEST_ASSERT_FLOAT_WITHIN(0.006f, 0.2f, aboveFreeTravel(0.2f, 0.0f, 19.2f));
+    TEST_ASSERT_FLOAT_WITHIN(0.006f, 0.2f, aboveFreeTravel(-0.2f, 0.0f, 19.2f));
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.0f, aboveFreeTravel(0.004f, 0.0f, 19.2f));
+    // The baseline of 2026-12-10: 13.4 W at full speed, 4.0 W at half.
+    TEST_ASSERT_TRUE(freeTravelWatts(815.0f) > 13.4f);
+    // A 32 mm stroke at 100 % gets to 680 mm/s and draws 18.3 W: looked up
+    // at the commanded speed, that is free travel.
+    TEST_ASSERT_TRUE(freeTravelWatts(680.0f) < 18.3f);
+    TEST_ASSERT_TRUE(freeTravelWatts(travelSpeedMmS(680.0f, 1000.0f)) > 18.3f);
+    TEST_ASSERT_TRUE(freeTravelWatts(travelSpeedMmS(-443.0f, 500.0f)) > 5.7f);
+    TEST_ASSERT_EQUAL_FLOAT(700.0f, travelSpeedMmS(-700.0f, 300.0f));
+    TEST_ASSERT_EQUAL_FLOAT(300.0f, travelSpeedMmS(NAN, -300.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, travelSpeedMmS(NAN, NAN));
+    // The most seen with the command above 850 mm/s was 23.5 W.
+    TEST_ASSERT_TRUE(freeTravelWatts(1000.0f) > 23.5f);
+    TEST_ASSERT_TRUE(freeTravelWatts(498.0f) > 4.0f);
+    // The faster the carriage, the more of a reading is only travel.
+    float last = 0;
+    for (int speed = 50; speed <= 1000; speed += 50) {
+        const float watts = freeTravelWatts(static_cast<float>(speed));
+        TEST_ASSERT_TRUE(watts >= last);
+        last = watts;
+    }
+    TEST_ASSERT_TRUE(freeTravelWatts(800.0f) > 5.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, freeTravelWatts(600.0f), freeTravelWatts(-600.0f));
+    // What a bare carriage draws at full speed leaves nothing over.
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.0f,
+                             aboveFreeTravel(0.9f * freeTravelWatts(700.0f) / 19.2f, 700.0f, 19.2f));
+    // The same power at a higher supply voltage is less current.
+    TEST_ASSERT_TRUE(aboveFreeTravel(0.5f, 500.0f, 24.0f) > aboveFreeTravel(0.5f, 500.0f, 19.2f));
+    // No voltage reading: the voltage the table was measured at.
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, aboveFreeTravel(0.5f, 500.0f, 19.2f), aboveFreeTravel(0.5f, 500.0f, NAN));
+    TEST_ASSERT_TRUE(std::isnan(aboveFreeTravel(NAN, 500.0f, 19.2f)));
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.0f, freeTravelWatts(NAN));
+}
+
+void test_the_speed_a_reading_belongs_to_is_the_recent_peak() {
+    RecentSpeed recent(200);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 600.0f, recent.update(600.0f, 1000));
+    // The carriage has slowed down; the reading still shows the fast part.
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 600.0f, recent.update(-300.0f, 1060));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 600.0f, recent.update(50.0f, 1170));
+    // The fast part has left the window: the next fastest stands, not the
+    // newest reading.
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 300.0f, recent.update(40.0f, 1215));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 50.0f, recent.update(30.0f, 1290));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 700.0f, recent.update(-700.0f, 1300));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 700.0f, recent.update(NAN, 1310));
+    // Fed every 5 ms or every 25 ms, it answers the same.
+    RecentSpeed fast(200), slow(200);
+    float fastAnswer = 0, slowAnswer = 0;
+    for (uint32_t now = 5000; now <= 6000; now += 5) {
+        const float speed = now < 5400 ? 800.0f : 20.0f;
+        fastAnswer = fast.update(speed, now);
+        if (now % 25 == 0) slowAnswer = slow.update(speed, now);
+        if (now == 5500) TEST_ASSERT_FLOAT_WITHIN(0.01f, 800.0f, fastAnswer);
+        if (now % 25 == 0) TEST_ASSERT_FLOAT_WITHIN(0.01f, fastAnswer, slowAnswer);
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 20.0f, fastAnswer);
+    recent.reset();
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, recent.mmS());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 10.0f, recent.update(10.0f, 1320));
 }
 
 // Feeds readings 5 ms apart while the carriage keeps going the same way.
@@ -566,14 +650,14 @@ void test_force_joins_the_stroke_engine_click_cycle_only_when_offered() {
 void test_warm_up_mode_is_listed_only_with_a_hat() {
     Menu rows[Menu::NUM_OPTIONS];
     const int without = visibleMenuOptions(false, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, without);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 3, without);
     for (int row = 0; row < without; ++row) {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
         // Without a HAT the menu is exactly what it was before.
         TEST_ASSERT_EQUAL(row, rows[row]);
     }
     const int with = visibleMenuOptions(true, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, with);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 2, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
     TEST_ASSERT_EQUAL(Menu::StrokeEngine, rows[1]);
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
@@ -585,6 +669,27 @@ void test_warm_up_mode_is_listed_only_with_a_hat() {
     TEST_ASSERT_EQUAL(0, menuRowOf(Menu::WarmUp, rows, gone));
 }
 
+void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
+    Menu rows[Menu::NUM_OPTIONS];
+    // Builds without pairing (development, OSSM ALT) list neither row.
+    const int open = visibleMenuOptions(true, rows, false);
+    for (int row = 0; row < open; ++row) {
+        TEST_ASSERT_TRUE(rows[row] != Menu::BluetoothPairing);
+        TEST_ASSERT_TRUE(rows[row] != Menu::ForgetBluetooth);
+    }
+    const int paired = visibleMenuOptions(false, rows, true);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, paired);
+    const int wifi = menuRowOf(Menu::WiFiSetup, rows, paired);
+    TEST_ASSERT_EQUAL(Menu::BluetoothPairing, rows[wifi + 1]);
+    TEST_ASSERT_EQUAL(Menu::ForgetBluetooth, rows[wifi + 2]);
+    TEST_ASSERT_EQUAL(Menu::Help, rows[wifi + 3]);
+    TEST_ASSERT_EQUAL_STRING("Bluetooth Pairing", menuStrings[Menu::BluetoothPairing]);
+    TEST_ASSERT_EQUAL_STRING("Forget Bluetooth", menuStrings[Menu::ForgetBluetooth]);
+    // Every option fits, with a HAT too.
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, visibleMenuOptions(true, rows, true));
+    TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
+}
+
 void test_existing_menu_values_did_not_move() {
     // These values are also sent over BLE.
     TEST_ASSERT_EQUAL(0, Menu::SimplePenetration);
@@ -592,12 +697,17 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(2, Menu::Streaming);
     TEST_ASSERT_EQUAL(8, Menu::SavedPatterns);
     TEST_ASSERT_EQUAL(9, Menu::WarmUp);
+    TEST_ASSERT_EQUAL(10, Menu::BluetoothPairing);
+    TEST_ASSERT_EQUAL(11, Menu::ForgetBluetooth);
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_setting_is_clamped_and_100_is_off);
+    RUN_TEST(test_the_setting_rises_gently_at_the_low_end);
     RUN_TEST(test_ceiling_scales_between_the_two_currents);
+    RUN_TEST(test_free_travel_is_not_load);
+    RUN_TEST(test_the_speed_a_reading_belongs_to_is_the_recent_peak);
     RUN_TEST(test_a_reading_maps_back_onto_the_settings_scale);
     RUN_TEST(test_brief_spike_does_not_yield);
     RUN_TEST(test_three_readings_over_the_ceiling_end_an_extending_stroke);
@@ -629,6 +739,7 @@ int main() {
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
     RUN_TEST(test_warm_up_mode_is_listed_only_with_a_hat);
+    RUN_TEST(test_bluetooth_rows_follow_wifi_setup_only_when_pairing);
     RUN_TEST(test_existing_menu_values_did_not_move);
     return UNITY_END();
 }

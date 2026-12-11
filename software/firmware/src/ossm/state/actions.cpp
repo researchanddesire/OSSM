@@ -76,11 +76,18 @@ void ossmDrawPreflight() {
     pages::drawPreflight();
 }
 
+// A mode entered over Bluetooth with the knob out of the speed path starts
+// stopped and under Bluetooth speed, not at whatever the knob is turned to.
+static void startAtBluetoothSpeedZero() {
+    if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
+}
+
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
     settings.speed = 0;
     settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 50;
     settings.depth = 10;
     settings.sensation = 50;
@@ -107,6 +114,7 @@ void ossmResetSettingsSimplePen() {
 
     settings.speed = 0;
     settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 0;
     settings.depth = 50;
     settings.sensation = 50;
@@ -130,6 +138,7 @@ void ossmResetSettingsStreaming() {
 
     settings.speed = 0;
     settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 50;
     settings.depth = 50;
     settings.sensation = 50;

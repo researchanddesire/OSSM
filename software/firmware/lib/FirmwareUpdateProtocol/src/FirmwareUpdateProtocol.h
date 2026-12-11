@@ -66,10 +66,26 @@ inline bool isTrack(const std::string &value) {
     return value == "main" || value == "staging";
 }
 
+// The longest version accepted. A version is shown on the update page and
+// forwarded in the Bluetooth state, so it is kept short.
+constexpr std::size_t MAX_VERSION_LENGTH = 32;
+
+inline bool isSemverSuffixCharacter(const char character) {
+    return (character >= '0' && character <= '9') ||
+           (character >= 'A' && character <= 'Z') ||
+           (character >= 'a' && character <= 'z') || character == '.' ||
+           character == '-' || character == '+';
+}
+
+// MAJOR.MINOR.PATCH, optionally followed by '-' or '+' and a non-empty
+// pre-release or build suffix of [0-9A-Za-z.+-].
 inline bool isSemver(const std::string &value) {
+    if (value.size() > MAX_VERSION_LENGTH) return false;
     int dots = 0;
     bool digitInPart = false;
-    for (const char character : value) {
+    std::size_t index = 0;
+    for (; index < value.size(); ++index) {
+        const char character = value[index];
         if (character == '.') {
             if (!digitInPart || ++dots > 2) return false;
             digitInPart = false;
@@ -81,7 +97,12 @@ inline bool isSemver(const std::string &value) {
             return false;
         }
     }
-    return dots == 2 && digitInPart;
+    if (dots != 2 || !digitInPart) return false;
+    if (index == value.size()) return true;
+    const std::size_t suffix = index + 1;
+    return suffix < value.size() &&
+           std::all_of(value.begin() + suffix, value.end(),
+                       isSemverSuffixCharacter);
 }
 
 inline bool isSha256(const std::string &value) {

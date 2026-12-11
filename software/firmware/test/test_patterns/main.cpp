@@ -871,6 +871,44 @@ void test_insist_goes_back_to_where_it_came_from_after_a_yield() {
     TEST_ASSERT_EQUAL_INT32(out, force_limit::strokeAfterYield(out, 4900, out));
 }
 
+// ─── Before any setting ─────────────────────────────────────────────────
+
+// A pattern asked for a target before StrokeEngine has handed it any setting
+// makes no stroke: its "in" and "out" targets are the same point and its
+// speed and acceleration are 0.
+template <typename P>
+static void assertFreshPatternMakesNoStroke(const char *name) {
+    P p(name);
+    const motionParameter in = p.nextTarget(0);
+    const motionParameter out = p.nextTarget(1);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(in.stroke, out.stroke, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, in.stroke, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, in.speed, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, out.speed, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, in.acceleration, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, out.acceleration, name);
+}
+
+void test_a_fresh_pattern_makes_no_stroke() {
+    assertFreshPatternMakesNoStroke<SimpleStroke>("Simple Stroke");
+    assertFreshPatternMakesNoStroke<TeasingPounding>("Teasing or Pounding");
+    assertFreshPatternMakesNoStroke<RoboStroke>("Robo Stroke");
+    assertFreshPatternMakesNoStroke<HalfnHalf>("Half'n'Half");
+    assertFreshPatternMakesNoStroke<Deeper>("Deeper");
+    assertFreshPatternMakesNoStroke<StopNGo>("Stop'n'Go");
+    assertFreshPatternMakesNoStroke<Insist>("Insist");
+}
+
+// A name longer than the name buffer is cut short and stays terminated.
+void test_a_long_pattern_name_is_cut_to_the_buffer() {
+    char longName[STRING_LEN * 2];
+    memset(longName, 'x', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    SimpleStroke p(longName);
+    TEST_ASSERT_EQUAL_size_t(STRING_LEN - 1, strlen(p.getName()));
+    TEST_ASSERT_EQUAL_INT(0, strncmp(longName, p.getName(), STRING_LEN - 1));
+}
+
 // ─── Runner ──────────────────────────────────────────────────────────────
 
 int main() {
@@ -965,6 +1003,10 @@ int main() {
     // Force limit
     RUN_TEST(test_every_pattern_retracts_after_a_yield);
     RUN_TEST(test_insist_goes_back_to_where_it_came_from_after_a_yield);
+
+    // Before any setting
+    RUN_TEST(test_a_fresh_pattern_makes_no_stroke);
+    RUN_TEST(test_a_long_pattern_name_is_cut_to_the_buffer);
 
     return UNITY_END();
 }

@@ -34,11 +34,12 @@ jobs:
             echo "Any change may enter $BASE_REF."
             exit 0
           fi
+          # Promotions and fixes count only from this repository's own branches.
           if [[ "$HEAD_REPOSITORY" == "$BASE_REPOSITORY" && "$HEAD_BRANCH" == staging ]]; then
             echo "Same-repository staging promotion accepted."
             exit 0
           fi
-          if [[ "$HEAD_BRANCH" =~ (^|/)fix/.+ ]]; then
+          if [[ "$HEAD_REPOSITORY" == "$BASE_REPOSITORY" && "$HEAD_BRANCH" =~ (^|/)fix/.+ ]]; then
             echo "Fix branch $HEAD_BRANCH may enter main directly."
             exit 0
           fi

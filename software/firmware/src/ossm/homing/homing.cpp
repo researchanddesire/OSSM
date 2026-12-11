@@ -1,6 +1,7 @@
 #include "homing.h"
 
 #include "Strings.h"
+#include "home_reference_logic.h"
 #include "homing_logic.h"
 #include "motor_feedback_logic.h"
 #include "motor_supply.h"
@@ -26,6 +27,7 @@
 #include <esp_heap_caps.h>
 #include <new>
 #include <atomic>
+#include <cmath>
 
 namespace sml = boost::sml;
 using namespace sml;
@@ -97,6 +99,127 @@ bool moveAndWait(const HomingTaskContext &context, int32_t target, bool markMoti
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     return motorHomingTicketCurrent(context.ticket);
+}
+
+// A reading taken at rest at least settleMs after `since`, the moment the
+// last move ended. False without one inside the wait.
+bool settledHatSample(const HomingTaskContext &context, uint32_t since,
+                      OssmHatTelemetry &sample) {
+    constexpr uint32_t settleMs = 150;
+    constexpr uint32_t waitMs = 600;
+    while (static_cast<uint32_t>(millis() - since) < waitMs) {
+        if (!motorHomingTicketCurrent(context.ticket)) return false;
+        if (hatSampleReady(sample)) {
+            const uint32_t after = sample.updatedAtMs - since;
+            if (after >= settleMs && after < 0x80000000U) return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return false;
+}
+
+#if OSSM_HAT_SERIAL_BACKEND
+// The drive's following error at rest, in millimetres (the target's place
+// minus the carriage's, positive where the encoder counts up), from a full
+// register read taken at least settleMs after `since`. As the bus's master
+// this board asks for that read at once; on a bus another master owns it
+// waits for that master's (at least one every two seconds).
+bool settledFollowingError(const HomingTaskContext &context, uint32_t since, float &errorMm) {
+    constexpr uint32_t settleMs = 150;
+    constexpr uint32_t waitMs = 2500;
+    uint32_t askedAt = 0;
+    bool asked = false;
+    while (static_cast<uint32_t>(millis() - since) < waitMs) {
+        if (!motorHomingTicketCurrent(context.ticket)) return false;
+        OssmHatDriveConfig config;
+        if (readOssmHatDriveConfig(config)) {
+            const uint32_t after = config.observedAtMs - since;
+            if (after >= settleMs && after < 0x80000000U) {
+                const uint8_t *words =
+                    config.frame + 3 + 2 * homing_logic::followingErrorRegister;
+                const int32_t counts = homing_logic::followingErrorCounts(
+                    static_cast<uint16_t>((words[0] << 8) | words[1]),
+                    static_cast<uint16_t>((words[2] << 8) | words[3]));
+                errorMm = static_cast<float>(
+                    counts / (Config::Hat::countsPerPulse * Config::Driver::stepsPerMM));
+                return true;
+            }
+        }
+        const uint32_t now = millis();
+        if (static_cast<uint32_t>(now - since) >= settleMs &&
+            (!asked || static_cast<uint32_t>(now - askedAt) >= 100)) {
+            requestOssmHatDriveConfigRead();
+            asked = true;
+            askedAt = now;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return false;
+}
+#else
+bool settledFollowingError(const HomingTaskContext &, uint32_t, float &) { return false; }
+#endif
+
+// A servo left pressing on a stop (it keeps its STEP target through a
+// processor restart) would be read as an end stop on the pass's first sample.
+// Take its target back to where the carriage stands, by the drive's own
+// following error (homing_logic::RestUnload). A carriage that reads free at
+// rest costs nothing here. Returns false when the run has failed or is no
+// longer current.
+bool unloadRestingPress(const HomingTaskContext &context) {
+    OssmHatTelemetry sample;
+    if (!hatSampleReady(sample)) {
+        failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+        return false;
+    }
+    homing_logic::RestUnload unload(Config::Hat::homingCurrentAmps);
+    if (!unload.loaded(sample.currentAmps)) return motorHomingTicketCurrent(context.ticket);
+    using Action = homing_logic::RestUnload::Action;
+    const float restAmps = sample.currentAmps;
+    float restErrorMm = NAN;
+    const int32_t origin = stepper->getCurrentPosition();
+    // The first look may be any full read from now on: nothing has moved.
+    uint32_t since = millis() - 150;
+    for (;;) {
+        float errorMm = 0;
+        if (unload.needsError()) {
+            if (!settledFollowingError(context, since, errorMm)) {
+                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+                return false;
+            }
+            if (std::isnan(restErrorMm)) restErrorMm = errorMm;
+        }
+        const auto step = unload.next(sample.currentAmps, errorMm);
+        if (step.action == Action::Proceed) {
+            if (unload.wasPressed())
+                ESP_LOGW("Homing", "Pass %u: motor was pressing at rest (%.2f A, its target %.2f mm "
+                         "past the carriage); now %.2f A with the target moved %.2f mm.",
+                         context.pass, restAmps, restErrorMm, sample.currentAmps, step.offsetMm);
+            return motorHomingTicketCurrent(context.ticket);
+        }
+        if (step.action == Action::Fail) {
+            ESP_LOGE("Homing", "Pass %u: motor still pressing at rest (%.2f A and %.2f mm at first, "
+                     "%.2f A and %.2f mm now, target moved %.2f mm).", context.pass, restAmps,
+                     restErrorMm, sample.currentAmps, errorMm, step.offsetMm);
+            failHoming(context, "Motor is pressing on something and could not be freed. "
+                                "Turn the motor power off and on.");
+            return false;
+        }
+        // Native pulses count the encoder up (Config::Hat::countsPerPulse),
+        // so the offset is in native steps as it stands; RestUnload turns it
+        // round on a machine that shows otherwise.
+        const int32_t target = origin +
+            static_cast<int32_t>(lroundf(step.offsetMm * Config::Driver::stepsPerMM));
+        if (!moveAndWait(context, target, true)) {
+            failHoming(context, motorSafetyReason());
+            return false;
+        }
+        since = millis();
+        if (!settledHatSample(context, since, sample)) {
+            failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+            return false;
+        }
+    }
 }
 
 bool pauseMqttForHoming(MotorHomingTicket ticket) {
@@ -183,6 +306,12 @@ void runHomingPass(const HomingTaskContext &context) {
         return;
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
+    // STEP/DIR with an OSSM HAT steps a servo that was left pressing on a
+    // stop off it before the pass (unloadRestingPress). Not under the onboard
+    // guard: it accepts one approach and one retreat per pass, and judges a
+    // loaded rest itself.
+    const bool unloadsFirst = context.useHat && !context.serialMotion &&
+                              !getMotorSafetyStatus().required;
     if (context.useHat) {
         // The Force Limit may have left the servo's output capped (a restart
         // during play, or a new home after it). Finding the end stops takes
@@ -192,8 +321,11 @@ void runHomingPass(const HomingTaskContext &context) {
             return;
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
+        // A pass that unloads first takes its start reading further down,
+        // once the carriage stands free.
         OssmHatTelemetry sample;
-        if (!hatSampleReady(sample) || !beginMotorFeedbackHomingPass(context.ticket)) {
+        if (!hatSampleReady(sample) ||
+            (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket))) {
             failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
             return;
         }
@@ -205,6 +337,13 @@ void runHomingPass(const HomingTaskContext &context) {
     if (!enableMotorSafetyHomingOutputs(context.ticket)) {
         failHoming(context, motorSafetyReason());
         return;
+    }
+    if (unloadsFirst) {
+        if (!unloadRestingPress(context)) return;
+        if (!beginMotorFeedbackHomingPass(context.ticket)) {
+            failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
+            return;
+        }
     }
     const bool backward = context.pass == 2;
     const float parkExtensionMm = UserConfig::afterHomingPositionMm.load();
@@ -360,6 +499,15 @@ void startSecondHoming(homing_session::Ticket ticket) {
 }
 
 bool hasTaskCreationFailed() { return taskCreationFailed.load(); }
+
+bool dropHomeIfReferenceLost(bool patternRunning) {
+    if (!calibration.isHomed) return false;
+    if (!home_reference::dropsHome(true, motorHomeReferenceLost(), patternRunning)) return false;
+    calibration.isHomed = false;
+    ESP_LOGW("Homing", "The motor stopped answering after the last home, so its position "
+             "reference is gone. The next mode homes first.");
+    return true;
+}
 
 bool isStrokeTooShort() {
     if (calibration.measuredStrokeSteps > Config::Driver::minStrokeLengthMm) {

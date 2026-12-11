@@ -293,9 +293,9 @@ class PlayBudgetTests(unittest.TestCase):
             budget.enter('recovering', 2)
 
     def test_helpers(self):
-        self.assertEqual(ble_address('4CC3821011DC'), '4C:C3:82:10:11:DE')
+        self.assertEqual(ble_address('AABBCC000001'), 'AA:BB:CC:00:00:03')
         self.assertEqual(ble_address('AABBCCDDEEFF'), 'AA:BB:CC:DD:EF:01')
-        self.assertEqual(pairing_mac(b'4c:c3:82:10:11:dc;ESP32-D0WD-V3;1;abc;1.0.73'), '4CC3821011DC')
+        self.assertEqual(pairing_mac(b'aa:bb:cc:00:00:01;ESP32-D0WD-V3;1;abc;1.0.73'), 'AABBCC000001')
         self.assertIsNone(pairing_mac(b'garbage'))
         summary = state_summary(b'{"state":"strokeEngine.idle","speed":5,"position":"41.25",'
                                 b'"pairingCode":"secret-value","sessionId":"secret-value"}')
@@ -312,8 +312,9 @@ class PlayBudgetTests(unittest.TestCase):
 
 class FakeBle:
     """Stands in for bleak: an OSSM that follows go:/set: commands."""
-    def __init__(self, mac='4c:c3:82:10:11:dc', preflight=False, found=True):
+    def __init__(self, mac='aa:bb:cc:00:00:01', preflight=False, found=True, security=None, bonded=True):
         self.mac, self.preflight, self.found = mac, preflight, found
+        self.security, self.bonded = security, bonded
         self.writes, self.state, self.speed = [], 'menu.idle', 0
         self.connected = False
 
@@ -332,6 +333,13 @@ class FakeBle:
             async def __aexit__(self, *exc):
                 fake.connected = False
             async def read_gatt_char(self, uuid):
+                if uuid == ossm_play.PROTOCOL_INFO:
+                    info = dict(protocol='rad-ble', version=1)
+                    if fake.security:
+                        info['security'] = fake.security
+                    return json.dumps(info).encode()
+                if fake.security == 'paired' and not fake.bonded:
+                    raise OSError('Protocol Error 0x05: Insufficient Authentication')
                 if uuid == ossm_play.PAIRING:
                     return (fake.mac + ';ESP32;1;md5;1.0').encode()
                 return json.dumps(dict(state=fake.state, speed=fake.speed, position='40.00',
@@ -369,7 +377,7 @@ class OssmPlayTests(unittest.TestCase):
         fake = FakeBle()
         play, events = self.run_play(fake)
         self.assertIsNone(play.error)
-        self.assertEqual(fake.address, '4C:C3:82:10:11:DE')
+        self.assertEqual(fake.address, 'AA:BB:CC:00:00:03')
         self.assertEqual(fake.writes[:7], ['knob-limit:false', 'go:strokeEngine', 'set:pattern:0', 'set:depth:60',
                                            'set:stroke:30', 'set:sensation:50', f'set:speed:{ossm_play.SPEED}'])
         self.assertEqual(fake.writes[-2:], ['set:speed:0', 'go:menu'])
@@ -413,6 +421,24 @@ class OssmPlayTests(unittest.TestCase):
         record = play.result()
         self.assertEqual(record['rest_margin_mm'], 8.6)
         self.assertEqual(record['stop_margin_mm'], 8.6)
+
+    def test_a_paired_build_plays_once_this_pc_is_paired(self):
+        fake = FakeBle(security='paired')
+        play, _ = self.run_play(fake)
+        self.assertIsNone(play.error)
+        self.assertEqual(play.result()['security'], 'paired')
+        self.assertTrue(play.result()['identity'])
+
+    def test_a_paired_build_that_refuses_this_pc_says_so_and_gets_no_command(self):
+        fake = FakeBle(security='paired', bonded=False)
+        play, _ = self.run_play(fake)
+        self.assertEqual(play.error, ossm_play.PAIRING_NEEDED)
+        self.assertEqual(fake.writes, [])
+
+    def test_an_open_build_reports_open(self):
+        play, _ = self.run_play(FakeBle(security='open'))
+        self.assertIsNone(play.error)
+        self.assertEqual(play.result()['security'], 'open')
 
     def test_a_missing_ossm_fails_without_connecting(self):
         play, _ = self.run_play(FakeBle(found=False))
@@ -470,7 +496,7 @@ class HostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)/'fixture.json'
             device = dict(product='ossm', chip='esp32', flash_bytes=16777216, psram=None, enrolled=True,
-                          device_id=MAC, usb_vid=4292, usb_pid=60000, usb_location='1-4.3.4.2',
+                          device_id=MAC, usb_vid=4292, usb_pid=60000, usb_location='9-9.3.4.2',
                           allow_larger_flash=True)
             fixture.write_text(json.dumps(dict(schema=1, products=dict(ossm={'16mb': device}))))
             self.assertEqual(list(load_fixture(fixture, 'researchanddesire/OSSM')), ['16mb'])
@@ -543,8 +569,8 @@ class HostTests(unittest.TestCase):
                 line = prefix+json.dumps(record)
                 self.assertEqual(json.loads(safe_line('I (12) x: '+line).split(prefix, 1)[1]), record)
         broker = {'event': 'mqtt_connected', 'boot_id': 7, 'uptime_ms': 9,
-                  'broker': 'mqtts://te9acc16.ala.us-east-1.emqxsl.com'}
-        self.assertIn('emqxsl.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
+                  'broker': 'mqtts://broker.example.com'}
+        self.assertIn('broker.example.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
         for factory_id in ('none', 'foreign', 'unreadable', 'FFFF-FFFF-FFFF'):
             line = 'DTT_HEALTH '+json.dumps({**boot, 'factory_id': factory_id})
             self.assertEqual(json.loads(safe_line(line).split('DTT_HEALTH ', 1)[1])['factory_id'], factory_id)
@@ -647,16 +673,16 @@ class HostTests(unittest.TestCase):
     def test_usb_location_matches_with_or_without_the_interface_suffix(self):
         def port(device, location, serial_number=None, vid=4292, pid=60000):
             return MagicMock(device=device, location=location, serial_number=serial_number, vid=vid, pid=pid)
-        ports = [port('COM6', '1-4.3.4.2:x.0'), port('COM5', '1-4.4:x.0'), port('COM7', '1-4.3.3:x.0'),
-                 port('COM4', '1-4.2', '0001'), port('COM10', None, 'D8:3B', 12346, 4097)]
+        ports = [port('COM6', '9-9.3.4.2:x.0'), port('COM5', '9-9.4:x.0'), port('COM7', '9-9.3.3:x.0'),
+                 port('COM4', '9-9.2', '0001'), port('COM10', None, 'D8:3B', 12346, 4097)]
         fixture = lambda **identity: dict(usb_vid=4292, usb_pid=60000, **identity)
         with patch('serial.tools.list_ports.comports', return_value=ports):
-            self.assertEqual(find_port(fixture(usb_location='1-4.3.4.2')), 'COM6')
-            self.assertEqual(find_port(fixture(usb_location='1-4.3.3:x.0')), 'COM7')
+            self.assertEqual(find_port(fixture(usb_location='9-9.3.4.2')), 'COM6')
+            self.assertEqual(find_port(fixture(usb_location='9-9.3.3:x.0')), 'COM7')
             self.assertEqual(find_port(fixture(usb_serial='0001')), 'COM4')
             # A deeper path is a different socket, and a port without a location never matches.
             with self.assertRaisesRegex(RuntimeError, 'exactly one USB identity'):
-                find_port(fixture(usb_location='1-4.3.4'))
+                find_port(fixture(usb_location='9-9.3.4'))
             with self.assertRaisesRegex(RuntimeError, 'exactly one USB identity'):
                 find_port(dict(usb_vid=12346, usb_pid=4097, usb_location=None))
 
@@ -729,9 +755,9 @@ class HostTests(unittest.TestCase):
 
 
 RADAR_DEVICE = dict(product='radr', enrolled=True, chip='esp32s3', flash_bytes=16777216, psram='r8',
-                    device_id='A4CB8FC2DCB8', usb_vid=4292, usb_pid=60000, usb_serial='0001')
+                    device_id='AABBCC000002', usb_vid=4292, usb_pid=60000, usb_serial='0001')
 OSSM_DEVICE = dict(product='ossm', enrolled=True, chip='esp32', flash_bytes=16777216, psram=None,
-                   device_id='4CC3821011DC', usb_vid=4292, usb_pid=60000, usb_location='1-4.3.4.2')
+                   device_id='AABBCC000001', usb_vid=4292, usb_pid=60000, usb_location='9-9.3.4.2')
 
 
 class RadarIsolationTests(unittest.TestCase):
