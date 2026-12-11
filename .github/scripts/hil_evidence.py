@@ -33,8 +33,15 @@ DASHBOARDS = {
 }
 EVIDENCE_PATH = '/api/internal/firmware/v1/pr-evidence'
 AUDIENCE = 'rad-firmware-hil-evidence'
+# The dashboard signs links for 30 days; nothing caches an object for longer.
+LINK_SECONDS = 30 * 24 * 3600
 PREVIEW_SECONDS = 30
 MAX_GIF_BYTES = 9_000_000
+# What the comment may publish from the rig's evidence: plain files directly in
+# results/video, with a known media extension and at most this many bytes.
+MEDIA_BYTES = {'.mp4': 1 << 30, '.jpg': 10 << 20, '.jpeg': 10 << 20}
+FILE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}')
+VARIANT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,7}')
 PRODUCTS = {'lockbox': 'Lockbox', 'dtt': 'DTT', 'ossm': 'OSSM', 'radr': 'RADR'}
 ICONS = {'passed': '✅', 'failed': '❌'}
 
@@ -99,20 +106,52 @@ class Storage:
     def publish(self, name, file, content_type):
         upload = self._sign('upload', name)
         request = urllib.request.Request(upload['uploadUrl'], data=file.read_bytes(), method='PUT',
-                                         headers={'Content-Type': content_type, 'Cache-Control': 'max-age=31536000'})
+                                         headers={'Content-Type': content_type,
+                                                  'Cache-Control': f'max-age={LINK_SECONDS}'})
         with self.opener.open(request, timeout=300):
             pass
         return self._sign('sign', name)['url']
 
 
+def evidence_folder(evidence):
+    """The run's results/video folder, only when it is a real folder inside the evidence."""
+    try:
+        root = Path(evidence).resolve(strict=True)
+        folder = (root / 'results' / 'video').resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return folder if folder == root / 'results' / 'video' and folder.is_dir() else None
+
+
 def recording(directory, name, suffixes):
-    """A file the rig recorded: a plain file name with an expected extension, inside `directory`."""
-    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name):
+    """A file the rig recorded: a plain name with an expected media extension, a regular
+    file (never a link) directly inside `directory`, and not empty or oversized."""
+    if directory is None or not isinstance(name, str) or not FILE_NAME.fullmatch(name):
         return None
-    if Path(name).name != name or Path(name).suffix.lower() not in suffixes:
+    suffix = Path(name).suffix
+    if Path(name).name != name or suffix not in suffixes or suffix not in MEDIA_BYTES:
         return None
-    path = directory / name
-    return path if path.is_file() else None
+    path = Path(directory) / name
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        if path.resolve(strict=True).parent != Path(directory).resolve(strict=True):
+            return None
+        size = path.stat().st_size
+    except (OSError, RuntimeError):
+        return None
+    return path if 0 < size <= MEDIA_BYTES[suffix] else None
+
+
+def unit_name(variant):
+    """A rig unit's variant as the comment may show it (r2, v1, 16mb), or '?'."""
+    return variant if isinstance(variant, str) and VARIANT.fullmatch(variant) else '?'
+
+
+def unit_label(variant):
+    """The public name of a rig unit, such as "R2 bench unit": never its device ID."""
+    name = unit_name(variant)
+    return f'{name.upper()} bench unit' if name != '?' else 'Bench unit'
 
 
 def ffmpeg(*args):
@@ -218,10 +257,14 @@ def main():
             storage = None
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
-        recordings = args.evidence / 'results' / 'video'
+        recordings = evidence_folder(args.evidence)
         for view in manifest.get('views') or []:
+            if not storage or not isinstance(view, dict):
+                continue
+            label = unit_label(view.get('variant'))
             source = recording(recordings, view.get('file'), ('.mp4',))
-            if not storage or not source:
+            if not source:
+                notes.append(f'Skipped the {label} video: not a recording in the run\'s evidence folder.')
                 continue
             name = source.stem
             try:
@@ -231,13 +274,17 @@ def main():
                 media[view.get('variant')] = dict(
                     gif=storage.publish(f'{name}.gif', gif, 'image/gif'),
                     mp4=storage.publish(f'{name}.mp4', mp4, 'video/mp4'),
-                    speed=speed, length=duration(source), label=view.get('label') or name)
+                    speed=speed, length=duration(source), label=label)
             except Exception as error:  # noqa: BLE001
-                notes.append(f"Could not publish the {view.get('label', name)} video: {error}")
+                notes.append(f'Could not publish the {label} video: {error}')
         context = []
         for item in manifest.get('context') or []:
+            if not storage or not isinstance(item, dict):
+                continue
             source = recording(recordings, item.get('file'), ('.jpg', '.jpeg'))
-            if storage and source:
+            if not source:
+                notes.append('Skipped a still: not an image in the run\'s evidence folder.')
+            else:
                 try:
                     context.append((item.get('label', source.stem),
                                     storage.publish(source.name, source, 'image/jpeg')))
@@ -249,15 +296,15 @@ def main():
              '',
              f'Merge commit `{sha[:12]}` on the Test Rig · [workflow run]({run_url})', '']
     if devices:
-        labels = {v.get('variant'): v.get('label') for v in manifest.get('views') or [] if isinstance(v, dict)}
         lines += ['| Device | Result | Detail | Video |', '|---|---|---|---|']
         for device in devices:
             variant = device.get('variant', '?')
             item = media.get(variant)
-            label = item['label'] if item else labels.get(variant) or variant
+            label = unit_label(variant)
             video = f"[MP4, {seconds(item['length'])}]({item['mp4']})" if item else '—'
             status = device.get('status', 'failed')
-            # The fixture's device ID stays in the run's artifact, out of the public comment.
+            # The fixture's device ID stays in the run's artifact, out of the public comment:
+            # a unit is named by its variant only.
             lines.append(f"| {label} | {ICONS.get(status, '⚠️')} {status} "
                          f"| {device_detail(device)} | {video} |")
     else:
@@ -268,7 +315,7 @@ def main():
     events = manifest.get('events') or []
     if events:
         lines += ['', '<details><summary>Timeline</summary>', '', '| Video time | Device | Event |', '|---|---|---|']
-        lines += [f"| {e.get('t', 0):.0f} s | {e.get('variant', '')} | {e.get('event', '')} |" for e in events]
+        lines += [f"| {e.get('t', 0):.0f} s | {unit_name(e.get('variant'))} | {e.get('event', '')} |" for e in events]
         lines += ['', '</details>']
     lines += guard_section(guard, context)
     if not manifest:
