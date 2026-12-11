@@ -39,8 +39,9 @@ class OSSM {
     // portal. Returns false when the menu could not be reached.
     bool triggerMenuActionFromBle(Menu option);
 
-    // Get current state as JSON string (includes timestamp)
-    String getCurrentState();
+    // Get current state as JSON string (includes timestamp). MQTT passes
+    // false: the pairing code goes only to Bluetooth readers.
+    String getCurrentState(bool includePairingCode = true);
     static void writeStateName(String &output);
 
     // Get state fingerprint without timestamp (for change detection)

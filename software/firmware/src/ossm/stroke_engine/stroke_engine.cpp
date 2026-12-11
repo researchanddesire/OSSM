@@ -190,7 +190,7 @@ static void publishStateTask(void *pvParameters) {
 
         vTaskDelayUntil(&lastWakeTime, publishInterval);
 
-        String payload = ossm->getCurrentState();
+        String payload = ossm->getCurrentState(/*includePairingCode=*/false);
         String topic = "ossm/" + getMacAddress();
 
         int result = esp_mqtt_client_publish(

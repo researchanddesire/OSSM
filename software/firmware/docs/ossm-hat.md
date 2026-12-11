@@ -36,6 +36,10 @@ standalone motion test and historical hardware trees are not imported.
 | IO22 | 22 | UART TX |
 | IO33 | 33 | UART RX |
 
+On the standard board GPIO2 and GPIO15 are ESP32 strapping pins, read at
+reset: a circuit on the expansion header must not hold them at a level while
+the board resets.
+
 The HAT also needs 3V3 and ground. Its motor connector requires the isolated
 RS-485 interface's 5V supply, A, B and ground, plus the motor's separate supply;
 see Alex's wiring reference. A powered ESP32 alone does not prove motor power.

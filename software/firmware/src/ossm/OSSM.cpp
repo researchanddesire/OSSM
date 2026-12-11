@@ -264,7 +264,7 @@ void OSSM::writeStateFingerprint(String &output) {
 // │ This is also sent over BLE via NimBLE notifications.               │
 // │ See: test/test_mqtt_payload/ for contract tests.                   │
 // └──────────────────────────────────────────────────────────────────────┘
-String OSSM::getCurrentState() {
+String OSSM::getCurrentState(bool includePairingCode) {
     StateJsonInput input;
     writeStateName(input.state);
 
@@ -289,5 +289,5 @@ String OSSM::getCurrentState() {
     input.isPaired = networkStatus.isPaired;
     input.targetVersion = networkStatus.targetVersion;
     input.firmwareProvenanceId = provenanceId;
-    return buildStateJson(input);
+    return buildStateJson(input, includePairingCode);
 }
