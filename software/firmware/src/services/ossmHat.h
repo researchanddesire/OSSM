@@ -144,6 +144,28 @@ OssmHatOutputCap getOssmHatOutputCap();
 void requestOssmHatOutputCap(uint16_t value, bool urgent);
 #endif
 
+#if OSSM_HAT_SERIAL_BACKEND && defined(OSSM_TUNING_TESTS)
+// Tuning-test builds only: the drive's internal acceleration ramp (register
+// 0x03, lib/OSSMLogic/src/ramp_sweep_logic.h). Same rules as the output cap:
+// RAM only (register 0x14 is never written), only while this board is the
+// bus's one master and the drive runs on STEP/DIR, sent by the HAT reader
+// between two telemetry reads with its echo consumed as its own.
+struct OssmHatAccelRamp {
+    bool possible = false;       // may be written now, and its value was read
+    uint16_t known = 0;          // as last read or confirmed, 0 = not read yet
+    uint32_t requested = 0;      // id of the newest request, 0 = none
+    uint32_t completed = 0;      // id of the newest request that finished
+    bool confirmed = false;      // ...and whether the drive echoed it
+    uint32_t writes = 0;
+    uint32_t failures = 0;
+};
+OssmHatAccelRamp getOssmHatAccelRamp();
+// Ask the reader to write `value` (ramp_sweep::valueAllowed). Returns the
+// request's id, 0 when refused. A newer request replaces an unsent one. The
+// reader tries a few times, then reports it finished but not confirmed.
+uint32_t requestOssmHatAccelRamp(uint16_t value);
+#endif
+
 constexpr uint32_t ossmHatFreshnessMs = 250;
 
 // Starts the sole background UART2 owner. Discovery/telemetry is read-only;

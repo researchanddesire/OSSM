@@ -25,6 +25,9 @@
 #include "motor_supply.h"
 #include "drive_cap_logic.h"
 #include "hat_discovery_logic.h"
+#ifdef OSSM_TUNING_TESTS
+#include "ramp_sweep_logic.h"
+#endif
 #include <Preferences.h>
 
 namespace {
@@ -77,9 +80,23 @@ bool capUrgent = false;
 OssmHatOutputCap publishedCap;
 // Reader only: the echo of a cap write whose exchange had already given up.
 drive_cap::LateEcho lateCapEcho;
+#ifdef OSSM_TUNING_TESTS
+// Tuning tests: the internal acceleration ramp (register 0x03). Requests
+// under stateMux; only the reader sends them.
+uint16_t rampWanted = 0;
+uint32_t rampRequested = 0;
+OssmHatAccelRamp publishedRamp;
+drive_cap::LateEcho lateRampEcho;
+#endif
 
 bool lateCapEchoByte(uint8_t byte, uint32_t now) {
+#ifdef OSSM_TUNING_TESTS
+    // Both windows see every byte (no short-circuit).
+    const bool ramp = lateRampEcho.push(byte, now, AimFrame::crc16);
+    return lateCapEcho.push(byte, now, AimFrame::crc16) | ramp;
+#else
     return lateCapEcho.push(byte, now, AimFrame::crc16);
+#endif
 }
 
 size_t ownerWrite(const uint8_t *frame, size_t length) {
@@ -461,6 +478,13 @@ void reader(void *) {
     uint16_t capKnown = 0;
     uint32_t capFailures = 0;
     uint32_t capConfirmedAt = 0;
+#ifdef OSSM_TUNING_TESTS
+    uint16_t rampKnown = 0;
+    uint32_t rampWrites = 0, rampFailures = 0;
+    uint32_t rampCompleted = 0, rampAttemptFor = 0, rampLastTryAt = 0;
+    uint8_t rampTries = 0;
+    bool rampConfirmed = false;
+#endif
 
     auto publishDecoder = [&]() {
         const uint32_t at = millis();
@@ -713,7 +737,12 @@ void reader(void *) {
                 // The full read carries the drive's own output cap.
                 if ((events & ossm_hat::Decoder::Controls) && driveConfig.continuity != 0 &&
                     driveConfig.observedAtMs == now)
+                {
                     capKnown = AimFrame::be16(driveConfig.frame + 3 + 2 * drive_cap::outputCapRegister);
+#ifdef OSSM_TUNING_TESTS
+                    rampKnown = AimFrame::be16(driveConfig.frame + 3 + 2 * ramp_sweep::accelRegister);
+#endif
+                }
                 if (events & ossm_hat::Decoder::Telemetry) {
                     bytesSinceSample = 0;
                     crcAtSample = decoder.crcErrors();
@@ -904,6 +933,77 @@ void reader(void *) {
                 awaiting = false;
                 lastByteAt = now = millis();
             }
+#ifdef OSSM_TUNING_TESTS
+            // Tuning tests: the internal acceleration ramp, on the same
+            // terms as the cap. Up to 4 tries, 250 ms apart.
+            {
+                portENTER_CRITICAL(&stateMux);
+                const uint16_t rampValue = rampWanted;
+                const uint32_t rampId = rampRequested;
+                portEXIT_CRITICAL(&stateMux);
+                const bool rampPossible = uartReady && lockedBaud && status.detected &&
+                    !status.passive && status.stepDirDrive && rampKnown != 0 &&
+                    ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), now) &&
+                    decoder.controls().modbusEnable == 0;
+                if (rampId != rampAttemptFor) {
+                    rampAttemptFor = rampId;
+                    rampTries = 0;
+                    rampLastTryAt = now - 1000;
+                }
+                const bool due = rampId != 0 && rampId != rampCompleted &&
+                    static_cast<uint32_t>(now - rampLastTryAt) >= 250U;
+                if (due && rampPossible && !busy && !awaiting &&
+                    ramp_sweep::valueAllowed(rampValue) &&
+                    static_cast<uint32_t>(millis() - lastByteAt) >= 3U) {
+                    uint8_t request[8];
+                    AimFrame::buildWriteSingle(request, ossm_hat::motorId,
+                                               ramp_sweep::accelRegister, rampValue);
+                    bool externalMaster = false;
+                    uint16_t echoed = 0;
+                    const bool confirmed = stopExchange(request, sizeof(request),
+                        AimFrame::fcWriteSingle, 8, decoder, externalMaster, nullptr,
+                        capReplyTimeoutMs, &echoed);
+                    const uint32_t done = millis();
+                    rampLastTryAt = done;
+                    ++rampTries;
+                    if (confirmed) {
+                        rampKnown = rampValue;
+                        ++rampWrites;
+                        rampCompleted = rampId;
+                        rampConfirmed = true;
+                    } else {
+                        ++rampFailures;
+                        if (!externalMaster) lateRampEcho.expect(request, done);
+                        if (rampTries >= 4) {
+                            rampCompleted = rampId;
+                            rampConfirmed = false;
+                            // Learn what the drive holds at the next full read.
+                            driveConfigReadAsked.store(true, std::memory_order_relaxed);
+                        }
+                    }
+                    if (externalMaster && !status.passive) {
+                        status.passive = true;
+                        ESP_LOGE(tag, "External/ambiguous RS485 master during a ramp write; receive only");
+                    }
+                    decoder.reset();
+                    awaiting = false;
+                    lastByteAt = now = millis();
+                } else if (due && !rampPossible && rampKnown != 0 && status.passive) {
+                    // Another master owns the bus: this board never writes.
+                    rampCompleted = rampId;
+                    rampConfirmed = false;
+                }
+                portENTER_CRITICAL(&stateMux);
+                publishedRamp.possible = rampPossible && !status.passive;
+                publishedRamp.known = rampKnown;
+                publishedRamp.requested = rampRequested;
+                publishedRamp.completed = rampCompleted;
+                publishedRamp.confirmed = rampConfirmed;
+                publishedRamp.writes = rampWrites;
+                publishedRamp.failures = rampFailures;
+                portEXIT_CRITICAL(&stateMux);
+            }
+#endif
             portENTER_CRITICAL(&stateMux);
             publishedCap.possible = capPossible && !status.passive;
             publishedCap.unreliable = capWriter.unreliable();
@@ -1249,6 +1349,25 @@ void requestOssmHatOutputCap(uint16_t value, bool urgent) {
     capUrgent = urgent;
     portEXIT_CRITICAL(&stateMux);
 }
+
+#ifdef OSSM_TUNING_TESTS
+OssmHatAccelRamp getOssmHatAccelRamp() {
+    portENTER_CRITICAL(&stateMux);
+    const auto ramp = publishedRamp;
+    portEXIT_CRITICAL(&stateMux);
+    return ramp;
+}
+
+uint32_t requestOssmHatAccelRamp(uint16_t value) {
+    if (!ramp_sweep::valueAllowed(value)) return 0;
+    portENTER_CRITICAL(&stateMux);
+    rampWanted = value;
+    if (++rampRequested == 0) rampRequested = 1;
+    const uint32_t id = rampRequested;
+    portEXIT_CRITICAL(&stateMux);
+    return id;
+}
+#endif
 
 namespace {
 bool queueEmergencyProcedure(OssmHatEmergencyCause cause) {
