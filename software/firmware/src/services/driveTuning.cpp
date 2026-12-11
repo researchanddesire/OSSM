@@ -22,6 +22,9 @@ portMUX_TYPE recordMux = portMUX_INITIALIZER_UNLOCKED;
 // The drive's own values: from beginSession, or from NVS at boot.
 drive_tuning::Record originals;
 std::atomic<bool> sessionOn{false};
+std::atomic<Owner> sessionBy{Owner::None};
+// Opening and closing a session are one step each (two tasks may try).
+portMUX_TYPE sessionMux = portMUX_INITIALIZER_UNLOCKED;
 // The drive may hold something else than its own values (a write was asked
 // for in this boot, or the NVS record says one was before a restart).
 std::atomic<bool> restoreOwed{false};
@@ -107,14 +110,35 @@ bool available() {
 
 bool sessionActive() { return sessionOn.load(); }
 
-bool beginSession(uint32_t timeoutMs) {
+Owner sessionOwner() { return sessionOn.load() ? sessionBy.load() : Owner::None; }
+
+namespace {
+// Claims the session for `owner`; false while someone else holds it.
+bool claim(Owner owner) {
+    portENTER_CRITICAL(&sessionMux);
+    const bool free = sessionBy.load() == Owner::None || sessionBy.load() == owner;
+    if (free) sessionBy = owner;
+    portEXIT_CRITICAL(&sessionMux);
+    return free;
+}
+void unclaim(Owner owner) {
+    portENTER_CRITICAL(&sessionMux);
+    if (sessionBy.load() == owner) sessionBy = Owner::None;
+    portEXIT_CRITICAL(&sessionMux);
+}
+
+// beginSession once the owner has the claim.
+bool openSession(uint32_t timeoutMs, uint8_t registerMask) {
     const uint32_t start = millis();
     if (getOssmHatBusMode() != OssmHatBusMode::StepDir) return false;
     // Anything left from before goes back first, so the record below holds
     // the drive's own values and not a setting of ours.
     if (restoreOwed.load() && !restoreAndWait(timeoutMs / 2)) return false;
-    // The Force Limit's cap too: 0x18 is recorded at the drive's own value.
-    if (!forceLimit::releaseDriveCap(timeoutMs / 2)) return false;
+    // The Force Limit's cap too, when 0x18 is to be recorded: at the drive's
+    // own value. A session without 0x18 never touches the cap.
+    const int capIndex = drive_tuning::indexOf(drive_tuning::outputCapRegister);
+    if ((registerMask & (1u << capIndex)) && !forceLimit::releaseDriveCap(timeoutMs / 2))
+        return false;
     requestOssmHatDriveConfigRead();
     OssmHatTuning tuning;
     for (;;) {
@@ -131,6 +155,7 @@ bool beginSession(uint32_t timeoutMs) {
     drive_tuning::Record record;
     for (size_t i = 0; i < drive_tuning::registerCount; ++i) {
         const auto &entry = tuning.registers[i];
+        if (!(registerMask & (1u << i))) continue;
         if (entry.known && drive_tuning::originalUsable(entry.reg, entry.value))
             record.set(i, entry.value);
         else
@@ -150,6 +175,20 @@ bool beginSession(uint32_t timeoutMs) {
     portEXIT_CRITICAL(&recordMux);
     sessionOn = true;
     return true;
+}
+}  // namespace
+
+bool beginSession(uint32_t timeoutMs, Owner owner, uint8_t registerMask) {
+    if (owner == Owner::None || (registerMask & allRegisters) == 0) return false;
+    if (!claim(owner)) {
+        ESP_LOGW(tag, "Another tuning session is open");
+        return false;
+    }
+    // The same owner again: start over from the drive's own values.
+    sessionOn = false;
+    const bool begun = openSession(timeoutMs, registerMask);
+    if (!begun) unclaim(owner);
+    return begun;
 }
 
 Result set(uint16_t reg, int32_t value, uint16_t *applied, uint32_t timeoutMs) {
@@ -235,8 +274,11 @@ bool restoreAndWait(uint32_t timeoutMs) {
     return true;
 }
 
-bool endSession(uint32_t timeoutMs) {
+bool endSession(uint32_t timeoutMs, Owner owner) {
+    const Owner holder = sessionBy.load();
+    if (holder != Owner::None && holder != owner) return false;
     sessionOn = false;
+    unclaim(owner);
     // Nothing written since the last restore: only the record is left.
     if (!restoreOwed.load()) {
         if (!writeStoredRecord(drive_tuning::Record{}))
@@ -251,7 +293,8 @@ bool endSession(uint32_t timeoutMs) {
 void begin() {}
 bool available() { return false; }
 bool sessionActive() { return false; }
-bool beginSession(uint32_t) { return false; }
+Owner sessionOwner() { return Owner::None; }
+bool beginSession(uint32_t, Owner, uint8_t) { return false; }
 Result set(uint16_t, int32_t, uint16_t *applied, uint32_t) {
     if (applied) *applied = 0;
     return Result::NotPossible;
@@ -261,7 +304,7 @@ uint16_t current(uint16_t) { return 0; }
 bool followingErrorCounts(int32_t &, uint32_t &) { return false; }
 void restore() {}
 bool restoreAndWait(uint32_t) { return true; }
-bool endSession(uint32_t) { return true; }
+bool endSession(uint32_t, Owner) { return true; }
 
 #endif
 

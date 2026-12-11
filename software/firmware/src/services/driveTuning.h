@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "drive_tuning_logic.h"
+
 // Drive tuning: the 57AIM30's loop gains, acceleration ramp and output cap,
 // written to the drive's RAM only (never saved: register 0x14 is never
 // written) and put back to the drive's own values afterwards. The registers,
@@ -30,12 +32,26 @@ void begin();
 // drive on STEP/DIR, and a full read of its registers in the last 3 s.
 bool available();
 
-// Start a session (from a task, never a state-machine action): puts the
-// Force Limit's cap back, takes a fresh full read, records the drive's own
-// values (RAM and NVS). Blocks at most `timeoutMs`. False when the drive's
+// Who holds a session. One at a time: the Drive Tuning Lab (bench tests) or
+// the Stiffness setting during play.
+enum class Owner : uint8_t { None, Lab, Stiffness };
+
+// Bit i stands for drive_tuning::registers[i].
+constexpr uint8_t allRegisters = (1u << drive_tuning::registerCount) - 1;
+
+// Start a session (from a task, never a state-machine action): takes a fresh
+// full read and records the drive's own values (RAM and NVS) of the registers
+// in `registerMask` only; only those can be set and only those are put back.
+// With 0x18 in the mask the Force Limit's cap is put back first, so 0x18 is
+// recorded at the drive's own value. A session without 0x18 leaves the
+// Force Limit's cap alone: putting 0x18 "back" on a Stop would raise the cap
+// while the carriage may be held against something. Blocks at most
+// `timeoutMs`. False when another owner's session is open, or the drive's
 // values could not be read or are not ones to tune from.
-bool beginSession(uint32_t timeoutMs);
+bool beginSession(uint32_t timeoutMs, Owner owner = Owner::Lab,
+                  uint8_t registerMask = allRegisters);
 bool sessionActive();
+Owner sessionOwner();
 
 enum class Result : uint8_t {
     Applied,     // answered and read back
@@ -67,7 +83,8 @@ void restore();
 // True when nothing is left to put back. From a task: the homing task calls
 // it before it enables the motor.
 bool restoreAndWait(uint32_t timeoutMs);
-// restoreAndWait, and the session is over.
-bool endSession(uint32_t timeoutMs);
+// restoreAndWait, and the session is over. Does nothing (false) while
+// another owner's session is open.
+bool endSession(uint32_t timeoutMs, Owner owner = Owner::Lab);
 
 }  // namespace driveTuning
