@@ -106,56 +106,53 @@ def open_window(console):
                             'unavailable': 'the OSSM could not open its pairing window'}[answer])
 
 
-async def windows_pair(address, console):
-    """Pairs Windows with the OSSM, typing the code the OSSM prints on its console."""
-    from winrt.windows.devices.bluetooth import BluetoothLEDevice
-    from winrt.windows.devices.enumeration import (DevicePairingKinds, DevicePairingProtectionLevel,
-                                                   DevicePairingResultStatus)
+async def pair_and_verify(address, device_id, console):
+    """Pairs Windows with the OSSM over a Bluetooth link, typing the code the OSSM
+    prints on its console, then reads the identity characteristic over the pairing.
 
-    device = await BluetoothLEDevice.from_bluetooth_address_async(int(address.replace(':', ''), 16))
-    if device is None:
-        raise RuntimeError(f'Windows cannot find the OSSM at {address}')
-    pairing = device.device_information.pairing
-    if pairing.is_paired:
-        # The OSSM forgot it (NVS erased, Forget Bluetooth): start again.
-        await pairing.unpair_async()
-    custom = pairing.custom
-    answered = {}
-
-    def requested(_sender, args):
-        if args.pairing_kind != DevicePairingKinds.PROVIDE_PIN:
-            return  # anything else is refused
-        deferral = args.get_deferral()
-        try:
-            code = console.wait_for(passkey, CODE_TIMEOUT_S)
-            answered['code'] = code is not None
-            if code is not None:
-                args.accept(code)
-        finally:
-            deferral.complete()
-
-    token = custom.add_pairing_requested(requested)
-    try:
-        result = await asyncio.wait_for(custom.pair_with_protection_level_async(
-            DevicePairingKinds.PROVIDE_PIN, DevicePairingProtectionLevel.ENCRYPTION_AND_AUTHENTICATION),
-            PAIR_TIMEOUT_S)
-    finally:
-        custom.remove_pairing_requested(token)
-        device.close()
-    if result.status not in (DevicePairingResultStatus.PAIRED, DevicePairingResultStatus.ALREADY_PAIRED):
-        detail = '' if answered.get('code') else ' (no code arrived on the console)'
-        raise RuntimeError(f'Windows pairing failed: {result.status}{detail}')
-
-
-async def verify(address, device_id):
-    """Reads the identity characteristic, which a paired build refuses without the pairing."""
+    This follows the recipe that pairs on this rig: connect first, then pair that
+    device through Windows' custom pairing with PIN entry only."""
     from bleak import BleakClient, BleakScanner
+    from winrt.windows.devices.enumeration import (DeviceInformation, DevicePairingKinds,
+                                                   DevicePairingProtectionLevel, DevicePairingResultStatus)
     from ossm_play import CONNECT_TIMEOUT_S, PAIRING, pairing_mac
 
     found = await BleakScanner.find_device_by_address(address, timeout=CONNECT_TIMEOUT_S)
     if found is None:
         raise RuntimeError(f'the OSSM is not advertising at {address}')
     async with BleakClient(found, timeout=CONNECT_TIMEOUT_S) as client:
+        device_info_id = client._backend._requester.device_information.id
+        info = await DeviceInformation.create_from_id_async(device_info_id)
+        if info.pairing.is_paired:
+            # The OSSM forgot it (NVS erased, Forget Bluetooth): start again.
+            await info.pairing.unpair_async()
+            info = await DeviceInformation.create_from_id_async(device_info_id)
+        custom = info.pairing.custom
+        answered = {}
+
+        def requested(_sender, args):
+            deferral = args.get_deferral()
+            try:
+                if args.pairing_kind != DevicePairingKinds.PROVIDE_PIN:
+                    return  # anything else is refused
+                code = console.wait_for(passkey, CODE_TIMEOUT_S)
+                answered['code'] = code is not None
+                if code is not None:
+                    args.accept_with_pin(code)
+            finally:
+                deferral.complete()
+
+        token = custom.add_pairing_requested(requested)
+        try:
+            result = await asyncio.wait_for(custom.pair_with_protection_level_async(
+                DevicePairingKinds.PROVIDE_PIN, DevicePairingProtectionLevel.ENCRYPTION_AND_AUTHENTICATION),
+                PAIR_TIMEOUT_S)
+        finally:
+            custom.remove_pairing_requested(token)
+        if result.status not in (DevicePairingResultStatus.PAIRED, DevicePairingResultStatus.ALREADY_PAIRED):
+            detail = '' if answered.get('code') else ' (no code arrived on the console)'
+            raise RuntimeError(f'Windows pairing failed: {result.status}{detail}')
+        # A paired build answers this read only over the pairing.
         if pairing_mac(await client.read_gatt_char(PAIRING)) != device_id:
             raise RuntimeError('the paired peer did not report the enrolled factory MAC')
 
@@ -183,8 +180,7 @@ def main():
         try:
             open_window(console)
             print(f'OSSM {variant}: pairing window open; pairing Windows with {address}', flush=True)
-            asyncio.run(windows_pair(address, console))
-            asyncio.run(verify(address, device['device_id']))
+            asyncio.run(pair_and_verify(address, device['device_id'], console))
         finally:
             console.close()
             port.close()
