@@ -82,5 +82,9 @@ bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource);
 
 void nimbleLoop(void* pvParameters);
 void initNimble();
+// Experiment: the loop task (legacy commands, state notifications, the
+// advertising watch, the lost-link ramp) starts when the boot homing run is
+// over. Does nothing before initNimble() or when called again.
+void startNimbleLoop();
 
 #endif  // OSSM_NIMBLE_H

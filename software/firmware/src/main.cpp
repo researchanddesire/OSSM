@@ -81,6 +81,8 @@ static void startAfterBootHoming() {
     startHeaderBarTask();
 }
 
+
+
 static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
         const bool bootHomingPending =
@@ -110,6 +112,7 @@ static void hashNewImageAfterBootHoming() {
 static void startPairingAfterBootHoming() {
     waitForBootHoming();
     startAfterBootHoming();
+    startNimbleLoop();
     // Only schedules the pairing-status check: a timer starts each round,
     // and retries if it cannot. MQTT's client is created when the first
     // round is over; internal RAM cannot hold both at once (see

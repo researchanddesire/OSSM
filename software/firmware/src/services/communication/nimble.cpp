@@ -563,8 +563,22 @@ void initNimble() {
     // pAdvertising->setMaxInterval(0x40);  // 40ms maximum interval
 
     restartAdvertisingWithCurrentName();
+}
 
-    xTaskCreatePinnedToCore(
-        nimbleLoop, "nimbleLoop", 5 * configMINIMAL_STACK_SIZE, pServer,
-        Tasks::bleLoopPriority, nullptr, Tasks::stepperCore);
+void startNimbleLoop() {
+    static std::atomic<bool> started{false};
+    if (pServer == nullptr || started.exchange(true)) return;
+    // Legacy text commands that arrived while the machine homed at boot are
+    // dropped, not run late: a mode request would otherwise start a mode the
+    // remote asked for seconds ago.
+    {
+        std::lock_guard<std::mutex> guard(motionOwnerLock);
+        messageQueue.clear();
+    }
+    if (xTaskCreatePinnedToCore(
+            nimbleLoop, "nimbleLoop", 5 * configMINIMAL_STACK_SIZE, pServer,
+            Tasks::bleLoopPriority, nullptr, Tasks::stepperCore) != pdPASS) {
+        started = false;
+        ESP_LOGE(NIMBLE_TAG, "Could not create the Bluetooth loop task");
+    }
 }
