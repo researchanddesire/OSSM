@@ -4,6 +4,7 @@
 
 #include "drive_cap_logic.h"
 #include "force_limit_logic.h"
+#include "held_stroke_logic.h"
 #include "pattern.h"
 
 #ifdef DEBUG_TALKATIVE
@@ -516,10 +517,43 @@ void StrokeEngine::_stroking() {
         unsigned int index = 0;
         int32_t start = 0;      // where the extension that was cut began
         int32_t stop = 0;       // where the carriage stopped
-        bool waiting = false;   // the next stroke waits until `waitUntil`
-        TickType_t waitFrom = 0;
-        TickType_t waitTicks = 0;
+        // Held at the motor's own cap (held_stroke_logic.h): the carriage
+        // presses, and follows if what holds it gives way, until the stroke
+        // that was cut would have turned round.
+        bool waiting = false;
+        bool soft = false;      // the retraction that follows is scaled down
+        bool unwound = false;   // the lead ahead of the carriage is out
+        int32_t end = 0;        // where the stroke that was cut would have ended
+        TickType_t turnAt = 0;  // ...and when
+        float strokeSeconds = 0;
+        // What the pattern asked that stroke to run at, for a follow.
+        int speed = 0;
+        int acceleration = 0;
+        held_stroke::Retraction scale;
     } afterYield;
+    const held_stroke::Tuning held;
+    // The stroke in progress: where it ends, when, and how long it takes.
+    int32_t strokeEnd = 0;
+    TickType_t strokeEndsAt = 0;
+    float strokeSeconds = 0;
+    const auto ticksOf = [](float seconds) {
+        return seconds > 0 ? pdMS_TO_TICKS(static_cast<uint32_t>(seconds * 1000.0f + 0.5f)) : TickType_t{0};
+    };
+    // A pattern's move as the motor will run it (_applyMotionProfile clips
+    // the same way).
+    const auto clip = [this](motionParameter &motion) {
+        if (motion.speed > _maxStepPerSecond) motion.speed = _maxStepPerSecond;
+        if (motion.acceleration > _maxStepAcceleration) motion.acceleration = _maxStepAcceleration;
+    };
+    const auto brake = [&](const motion_owner::Ticket &owner) {
+        const TickType_t start = xTaskGetTickCount();
+        force_limit::endStroke(*_servo,
+            static_cast<uint32_t>(_maxStepAcceleration), owner.revision, owner.validator, [&] {
+                vTaskDelay(1);
+                return _ownerCurrent(owner) &&
+                       xTaskGetTickCount() - start < pdMS_TO_TICKS(400);
+            });
+    };
 
     while (1) {  // infinite loop
         const auto owner = _ownerSnapshot();
@@ -561,58 +595,89 @@ void StrokeEngine::_stroking() {
         if (xSemaphoreTake(_patternMutex, 0) == pdTRUE) {
             if (_strokeYield != nullptr && _strokeYield() && _servo->isRunning()) {
                 // The force ceiling was reached on an extending stroke.
-                // End it here with a short brake that loses no steps. The
-                // stopped motor then takes the pattern's next stroke below at
-                // the pattern's own speed: the stroke is shorter, the speed
-                // setting is untouched. That next stroke is the retraction;
-                // where a pattern's own next target is still ahead of the
-                // carriage, it goes back to where this extension began.
-                const TickType_t start = xTaskGetTickCount();
-                force_limit::endStroke(*_servo,
-                    static_cast<uint32_t>(_maxStepAcceleration), owner.revision, owner.validator, [&] {
-                        vTaskDelay(1);
-                        return _ownerCurrent(owner) &&
-                               xTaskGetTickCount() - start < pdMS_TO_TICKS(400);
-                    });
+                // End it here with a short brake that loses no steps.
+                brake(owner);
                 // A pending live update belonged to the stroke that just ended.
                 _applyUpdate = false;
-                afterYield.pending = true;
-                afterYield.active = false;
-                afterYield.start = strokeStart;
-                // Pressing at the motor's own cap: stay here for as long as
-                // the pattern would have gone on out and come back to this
-                // point, then retract with it.
-                afterYield.waiting = _strokeYieldWaits != nullptr && _strokeYieldWaits();
-                if (afterYield.waiting) {
-                    const int32_t here = _servo->getCurrentPosition();
-                    afterYield.waitFrom = xTaskGetTickCount();
-                    afterYield.waitTicks = pdMS_TO_TICKS(drive_cap::holdMilliseconds(
-                        static_cast<float>(currentMotion.stroke - here),
-                        static_cast<float>(currentMotion.stroke - strokeStart),
-                        static_cast<float>(currentMotion.speed),
-                        static_cast<float>(currentMotion.acceleration)));
-                }
-            }
-            if (afterYield.pending && afterYield.waiting) {
-                if (xTaskGetTickCount() - afterYield.waitFrom >= afterYield.waitTicks) {
-                    afterYield.waiting = false;
+                if (afterYield.pending && afterYield.waiting) {
+                    // Already held: this was a move that followed the
+                    // carriage out and met what holds it again.
                 } else {
-                    // A setting changed while waiting: the stroke that
-                    // follows asks the pattern afresh, and the one that was
-                    // cut short is not run again.
-                    _applyUpdate = false;
+                    afterYield.pending = true;
+                    afterYield.active = false;
+                    afterYield.start = strokeStart;
+                    afterYield.scale = held_stroke::Retraction{};
+                    // Pressing at the motor's own cap: the carriage stays on
+                    // what holds it for as long as the stroke would still
+                    // have travelled out, and turns round when it would
+                    // have. Past a ceiling on the current reading instead,
+                    // the stroke is over and the pattern's next one, the
+                    // retraction, follows at once at the pattern's own
+                    // speed. Either way, where a pattern's own next target
+                    // is still ahead of the carriage, it goes back to where
+                    // this extension began.
+                    afterYield.waiting = _strokeYieldWaits != nullptr && _strokeYieldWaits();
+                    afterYield.soft = afterYield.waiting;
+                    afterYield.unwound = false;
+                    afterYield.end = strokeEnd;
+                    afterYield.turnAt = strokeEndsAt;
+                    afterYield.strokeSeconds = strokeSeconds;
+                    afterYield.speed = currentMotion.speed;
+                    afterYield.acceleration = currentMotion.acceleration;
                 }
             }
             if (afterYield.pending && afterYield.waiting) {
-                // Nothing to command until the wait is over.
+                // A setting changed while held: the stroke that follows asks
+                // the pattern afresh, and the one that was cut short is not
+                // run again.
+                _applyUpdate = false;
+                const int32_t left = static_cast<int32_t>(afterYield.turnAt - xTaskGetTickCount());
+                const held_stroke::Carriage carriage =
+                    _strokeCarriage != nullptr ? _strokeCarriage() : held_stroke::Carriage{};
+                const float stepsPerMm = _motor->stepsPerMillimeter;
+                const float unwindSeconds = held_stroke::unwindSeconds(afterYield.strokeSeconds, held);
+                if (!afterYield.unwound && left <= static_cast<int32_t>(ticksOf(unwindSeconds))) {
+                    // The stroke is about to turn round: take the command
+                    // back to the carriage, so the retraction starts there.
+                    afterYield.unwound = true;
+                    if (_servo->isRunning()) brake(owner);
+                    const auto back =
+                        held_stroke::unwind(_servo->getCurrentPosition(), carriage, stepsPerMm, unwindSeconds, held);
+                    if (back.steps > 0 && _ownerCurrent(owner)) {
+                        _servo->setSpeedInHz(back.speed);
+                        _servo->setAcceleration(static_cast<int32_t>(back.acceleration));
+                        _servo->moveToForOwner(back.target, owner.revision, owner.validator);
+                    }
+                } else if (!afterYield.unwound) {
+                    // Still on its way out: if what holds the carriage gives
+                    // way, the command goes on ahead of it, at the stroke's
+                    // own speed and no further than the stroke's own end.
+                    const int32_t here = _servo->getCurrentPosition();
+                    const int32_t target =
+                        held_stroke::followTarget(here, carriage, afterYield.end, stepsPerMm, held);
+                    if (target != here && afterYield.speed > 0 && afterYield.acceleration > 0 &&
+                        _ownerCurrent(owner)) {
+                        _servo->setSpeedInHz(static_cast<uint32_t>(afterYield.speed));
+                        _servo->setAcceleration(afterYield.acceleration);
+                        _servo->moveToForOwner(target, owner.revision, owner.validator);
+                    }
+                }
+                if (afterYield.unwound && left <= 0 && !_servo->isRunning()) afterYield.waiting = false;
+            }
+            if (afterYield.pending && afterYield.waiting) {
+                // Nothing more to command until the stroke turns round.
             } else if (_applyUpdate == true) {
                 // Ask pattern for update on motion parameters
                 currentMotion = pattern->nextTarget(_index);
                 // A live update during the stroke that follows a yield must
-                // not turn it back into a push.
+                // not turn it back into a push, nor into a faster pull.
                 if (afterYield.active && afterYield.index == _index) {
                     currentMotion.stroke = force_limit::strokeAfterYield(
                         currentMotion.stroke, afterYield.stop, afterYield.start);
+                    clip(currentMotion);
+                    currentMotion.speed = held_stroke::scaled(currentMotion.speed, afterYield.scale.speedScale);
+                    currentMotion.acceleration =
+                        held_stroke::scaled(currentMotion.acceleration, afterYield.scale.accelerationScale);
                 }
 
                 // Increase deceleration if required to avoid crash
@@ -627,9 +692,38 @@ void StrokeEngine::_stroking() {
 
                 // Apply new trapezoidal motion profile to _servo
                 _applyMotionProfile(&currentMotion, owner);
+                if (currentMotion.skip == false) {
+                    // The move goes on from the speed it has: what is left
+                    // of it takes about as long as from its cruise speed.
+                    strokeEnd = constrain(currentMotion.stroke, _minStep, _maxStep);
+                    strokeEndsAt = xTaskGetTickCount() + ticksOf(held_stroke::cruisingSeconds(
+                        static_cast<float>(strokeEnd - _servo->getCurrentPosition()),
+                        static_cast<float>(currentMotion.speed), static_cast<float>(currentMotion.acceleration)));
+                }
 
                 // clear update flag
                 _applyUpdate = false;
+            }
+
+            // The stroke ran to its end with the carriage held short of it
+            // (met in its last millimetres, or by too little for a hold):
+            // the lead comes out before the retraction, as after a hold.
+            else if (_servo->isRunning() == false && !afterYield.pending && _strokeCarriage != nullptr &&
+                     _strokeYieldWaits != nullptr && _servo->getCurrentPosition() > strokeStart &&
+                     held_stroke::heldAtEnd(_servo->getCurrentPosition(), _strokeCarriage(),
+                                            _motor->stepsPerMillimeter, held)) {
+                afterYield.pending = true;
+                afterYield.active = false;
+                afterYield.start = strokeStart;
+                afterYield.scale = held_stroke::Retraction{};
+                afterYield.waiting = true;
+                afterYield.soft = true;
+                afterYield.unwound = false;
+                afterYield.end = _servo->getCurrentPosition();
+                afterYield.turnAt = xTaskGetTickCount();
+                afterYield.strokeSeconds = strokeSeconds;
+                afterYield.speed = currentMotion.speed;
+                afterYield.acceleration = currentMotion.acceleration;
             }
 
             // If motor has stopped issue moveTo command to next position
@@ -651,17 +745,44 @@ void StrokeEngine::_stroking() {
                         afterYield.pending = false;
                         afterYield.index = _index;
                         afterYield.stop = here;
+                        clip(currentMotion);
+                        const int32_t own = constrain(currentMotion.stroke, _minStep, _maxStep);
                         currentMotion.stroke = force_limit::strokeAfterYield(
                             currentMotion.stroke, here, afterYield.start);
+                        if (afterYield.soft) {
+                            // The way back is shorter than the pattern's:
+                            // run it slower, from rest, so that it ends
+                            // where and when the pattern's would have.
+                            const int32_t late = static_cast<int32_t>(xTaskGetTickCount() - afterYield.turnAt);
+                            afterYield.scale = held_stroke::retraction(
+                                static_cast<float>(afterYield.end - own),
+                                static_cast<float>(here - constrain(currentMotion.stroke, _minStep, _maxStep)),
+                                static_cast<float>(currentMotion.speed),
+                                static_cast<float>(currentMotion.acceleration),
+                                late > 0 ? static_cast<float>(late) * portTICK_PERIOD_MS / 1000.0f : 0.0f, held);
+                            currentMotion.speed =
+                                held_stroke::scaled(currentMotion.speed, afterYield.scale.speedScale);
+                            currentMotion.acceleration = held_stroke::scaled(
+                                currentMotion.acceleration, afterYield.scale.accelerationScale);
+                        }
+                        afterYield.soft = false;
                     }
                     strokeStart = here;
                     // Apply new trapezoidal motion profile to _servo
                     _applyMotionProfile(&currentMotion, owner);
+                    strokeEnd = constrain(currentMotion.stroke, _minStep, _maxStep);
+                    strokeSeconds = drive_cap::moveSeconds(
+                        static_cast<float>(strokeEnd - here), static_cast<float>(currentMotion.speed),
+                        static_cast<float>(currentMotion.acceleration));
+                    strokeEndsAt = xTaskGetTickCount() + ticksOf(strokeSeconds);
 
                 } else {
                     // decrement _index so that it stays the same until the next
                     // valid stroke parameters are delivered
                     _index--;
+                    // The pattern pauses before its retraction: the
+                    // retraction is not late for it.
+                    if (afterYield.pending && afterYield.soft) afterYield.turnAt = xTaskGetTickCount();
                 }
             }
 

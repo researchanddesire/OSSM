@@ -63,6 +63,9 @@ std::atomic<uint32_t> yieldTakenAtMs{0};
 constexpr uint32_t brakeWindowMs = 450;
 std::atomic<bool> pressingNow{false};
 std::atomic<float> lagNow{0.0f};
+// The carriage's measured position in the step counter's frame, in steps,
+// while the cap is in control (heldCarriage).
+std::atomic<float> carriageStepsNow{NAN};
 std::atomic<uint32_t> holdCount{0};
 #if OSSM_HAT_SERIAL_BACKEND
 drive_cap::Controller capController;
@@ -309,6 +312,7 @@ void watch(void *) {
         }
         holding = control && !in.resting && !bus.unreliable && std::isfinite(ceiling);
         inMotor = holding;
+        carriageStepsNow = holding ? measured.positionMm * Config::Driver::stepsPerMM : NAN;
         if (holding && out.holdYield) {
             yieldIsHold = true;
             yieldAtMs = now ? now : 1;
@@ -401,6 +405,15 @@ bool takeYield() {
 }
 
 bool yieldWaits() { return takenIsHold.load(); }
+
+held_stroke::Carriage heldCarriage() {
+    held_stroke::Carriage out;
+    const float steps = carriageStepsNow.load();
+    out.known = inMotor.load() && std::isfinite(steps);
+    out.pressing = out.known && pressingNow.load();
+    out.steps = out.known ? steps : 0.0f;
+    return out;
+}
 
 bool takeDrawnYield() {
     if (!inMotor.load()) return takeYield();
