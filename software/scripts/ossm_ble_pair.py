@@ -15,18 +15,24 @@ Run it in the desktop session with the installed harness's Python:
     C:\\rad-hil\\venv\\Scripts\\python.exe ossm_ble_pair.py ^
         --fixture C:\\rad-hil\\fixture.json --lock-directory C:\\rad-hil\\locks
 
-It holds the OSSM's fixture lock like any manual bench session (a pull-request
-run stops it), opens the OSSM's USB console without resetting the board (DTR
-and RTS low, as run.py does), sends the staging-only `blepair` command and
-answers Windows' PIN request with the code the OSSM prints on that console
-(`RAD_BLE_PASSKEY`). Nothing moves: the command only opens the pairing window.
-It then reads the identity characteristic, which needs the pairing, and checks
-the factory MAC. Production firmware has no `blepair` command.
+A rig run leaves the OSSM parked in its ROM loader, so this starts it the way a
+rig run does: it holds the OSSM and Radar fixture locks like any manual bench
+session (a pull-request run stops it), keeps the Radar in its ROM loader,
+requires the RS-485 guard (asking it to recover if needed) and an empty homing
+session, then resets the OSSM, which homes under the guard. Once the OSSM is
+homed on its main menu it sends the staging-only `blepair` command on the USB
+console and answers Windows' PIN request with the code the OSSM prints there
+(`RAD_BLE_PASSKEY`). It then reads the identity characteristic, which needs the
+pairing, and checks the factory MAC. At the end the OSSM is parked in its ROM
+loader again and the Radar released, as after a rig run. Production firmware
+has no `blepair` command.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import ExitStack
+import json
 import queue
 import re
 import sys
@@ -37,6 +43,9 @@ from pathlib import Path
 OPEN_TIMEOUT_S = 5.0
 CODE_TIMEOUT_S = 30.0
 PAIR_TIMEOUT_S = 60.0
+# The OSSM boots, joins Wi-Fi and homes; a rig run allows the same.
+HOMED_TIMEOUT_S = 180.0
+OSSM = 'researchanddesire/OSSM'
 PASSKEY = re.compile(r'^RAD_BLE_PASSKEY (\d{6})$')
 OPENED = re.compile(r'^RAD_BLE_PAIRING (open|off|unavailable)\b')
 
@@ -51,6 +60,18 @@ def window_answer(line):
     """'open', 'off' or 'unavailable' from the `blepair` reply, else None."""
     match = OPENED.match(line.strip())
     return match.group(1) if match else None
+
+
+def homed(line):
+    """True for an `OSSM_HEALTH` heartbeat that reports the homed OSSM on its main menu."""
+    if 'OSSM_HEALTH ' not in line:
+        return False
+    try:
+        record = json.loads(line.split('OSSM_HEALTH ', 1)[1])
+    except ValueError:
+        return False
+    return (isinstance(record, dict) and record.get('event') == 'heartbeat'
+            and record.get('main_menu') is True and record.get('homed') is True)
 
 
 class Console:
@@ -104,6 +125,22 @@ def open_window(console):
         raise RuntimeError({None: 'the OSSM did not answer blepair (production firmware has no such command)',
                             'off': 'this OSSM firmware does not use Bluetooth pairing; nothing to do',
                             'unavailable': 'the OSSM could not open its pairing window'}[answer])
+
+
+def wait_until_homed(console, guard, fault, timeout=HOMED_TIMEOUT_S):
+    """Waits for the homed main menu while the guard watches; raises on a fault or the deadline."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        guard.check()
+        try:
+            line = console.lines.get(timeout=0.5)
+        except queue.Empty:
+            continue
+        if fault.search(line):
+            raise RuntimeError('the OSSM reported a crash, watchdog or brownout while starting')
+        if homed(line):
+            return
+    raise RuntimeError(f'the OSSM was not homed on its main menu within {timeout:.0f} s')
 
 
 async def pair_and_verify(address, device_id, console):
@@ -162,28 +199,66 @@ def main():
     parser.add_argument('--fixture', type=Path, required=True)
     parser.add_argument('--lock-directory', type=Path, required=True)
     parser.add_argument('--harness', type=Path, default=Path(r'C:\rad-hil\harness'),
-                        help='the installed harness (rig_lock, fixture and port lookup)')
+                        help='the installed harness (locks, fixture, guard and port lookup)')
+    parser.add_argument('--output', type=Path, default=Path('ossm-ble-pair'),
+                        help='where the guard record and esptool logs go')
     args = parser.parse_args()
     sys.path.insert(0, str(args.harness))
     import serial
+    from esptool.reset import HardReset
+    from monitor import FAULT
+    from ossm_guard import GuardWatch
     from ossm_play import ble_address
-    from run import find_port, load_fixture, rig_lock
+    from run import RadarHold, enrolled_radar, find_port, load_fixture, park, policy, rig_lock
 
-    devices = load_fixture(args.fixture, 'researchanddesire/OSSM')
+    devices = load_fixture(args.fixture, OSSM)
     (variant, device), = devices.items()
+    spec = policy(OSSM, variant)
     address = ble_address(device['device_id'])
-    with rig_lock(args.lock_directory/'ossm.lock', owner='manual Bluetooth pairing'):
+    owner = 'manual Bluetooth pairing'
+    args.output.mkdir(parents=True, exist_ok=True)
+
+    def event(name, text):
+        print(f'{name}: {text}', flush=True)
+
+    def park_ossm():
+        with (args.output/'ossm-park.log').open('a', encoding='utf-8') as log:
+            park(device, spec, log)
+
+    with ExitStack() as stack:
+        stack.enter_context(rig_lock(args.lock_directory/'ossm.lock', owner=owner))
+        radar = enrolled_radar(args.fixture)
+        if radar is not None:
+            stack.enter_context(rig_lock(args.lock_directory/'radr.lock', owner=owner))
+        guard = GuardWatch(args.fixture.with_name('rs485-guard')/'status.json', args.output,
+                           args.lock_directory/'ossm-guard.request', owner)
+        # Closed last, after the OSSM is parked again.
+        stack.callback(guard.close)
+        if radar is not None:
+            # A running Radar would connect to the booting OSSM and start a second homing.
+            hold = RadarHold(radar, devices, OSSM, args.output, event)
+            stack.callback(hold.release)  # parks the OSSM, then releases the Radar
+            hold.hold()
+        else:
+            stack.callback(park_ossm)
+        park_ossm()
+        event(variant, 'parked in its ROM loader')
+        guard.require(quiet=park_ossm)
+        guard.wait_session_clear()
+        event(variant, 'RS-485 guard ready; homing session clear')
         port = serial.Serial(port=None, baudrate=115200, timeout=.25, write_timeout=1)
         port.dtr = False; port.rts = False; port.port = find_port(device)
         port.open()
+        stack.callback(port.close)
         console = Console(port)
-        try:
-            open_window(console)
-            print(f'OSSM {variant}: pairing window open; pairing Windows with {address}', flush=True)
-            asyncio.run(pair_and_verify(address, device['device_id'], console))
-        finally:
-            console.close()
-            port.close()
+        stack.callback(console.close)
+        HardReset(port, uses_usb=device['usb_vid'] == 0x303a and device['usb_pid'] == 0x1001)()
+        event(variant, 'reset; waiting for it to home under the guard')
+        wait_until_homed(console, guard, FAULT)
+        open_window(console)
+        event(variant, f'pairing window open; pairing Windows with {address}')
+        asyncio.run(pair_and_verify(address, device['device_id'], console))
+        guard.check()
     print(f'OSSM {variant}: paired with this PC; the identity read over the pairing matches', flush=True)
 
 

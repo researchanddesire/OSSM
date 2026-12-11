@@ -2,7 +2,7 @@ import threading
 import time
 import unittest
 
-from ossm_ble_pair import Console, open_window, passkey, window_answer
+from ossm_ble_pair import Console, homed, open_window, passkey, window_answer
 
 
 class FakePort:
@@ -37,6 +37,17 @@ class PairingConsoleTests(unittest.TestCase):
         self.assertEqual(window_answer('RAD_BLE_PAIRING open pairings=2'), 'open')
         self.assertEqual(window_answer('RAD_BLE_PAIRING off'), 'off')
         self.assertIsNone(window_answer('RAD_HEALTH {}'))
+
+    def test_homed_main_menu(self):
+        beat = ('OSSM_HEALTH {"event":"heartbeat","boot_id":7,"uptime_ms":40000,'
+                '"main_menu":%s,"menu_age_ms":12,"hat":true,"homed":%s}')
+        self.assertTrue(homed(beat % ('true', 'true')))
+        self.assertTrue(homed('[42] ' + beat % ('true', 'true')))
+        self.assertFalse(homed(beat % ('false', 'true')))
+        self.assertFalse(homed(beat % ('true', 'false')))
+        self.assertFalse(homed('OSSM_HEALTH {"event":"boot","main_menu":true,"homed":true}'))
+        self.assertFalse(homed('OSSM_HEALTH {"event":"heartbeat",'))
+        self.assertFalse(homed('RAD_HEALTH {"event":"heartbeat","ready":true}'))
 
     def test_opens_the_window_then_reads_the_code(self):
         port = FakePort()

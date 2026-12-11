@@ -246,10 +246,13 @@ that paired with it (passkey pairing; its Protocol Info reports
 signed-in desktop session, and the runner's `NETWORK SERVICE` account has none.
 A pairing belongs to the whole PC, though, and the OSSM keeps its side in NVS,
 which flashing preserves. So the rig PC is paired once, from the desktop
-session, with `software/scripts/ossm_ble_pair.py` (OSSM repository): it takes
-the OSSM fixture lock, opens the console without a reset, sends the
-staging-only `blepair` command and types the code the OSSM prints
-(`RAD_BLE_PASSKEY`). Nothing moves. After that the play phase connects with the
+session, with `software/scripts/ossm_ble_pair.py` (OSSM repository). A rig run
+leaves the OSSM parked, so the script starts it the way a run does: OSSM and
+Radar locks, the Radar held in its ROM loader, the RS-485 guard required and an
+empty homing session, then a reset and homing under the guard. On the homed
+main menu it sends the staging-only `blepair` command, types the code the OSSM
+prints (`RAD_BLE_PASSKEY`) and reads the identity over the pairing, then parks
+the OSSM and releases the Radar. After that the play phase connects with the
 stored pairing. When the OSSM refuses the PC (its NVS was erased, or someone
 chose Forget Bluetooth on it), the play phase fails before any command, saying
 so; pair again. Firmware without pairing (`main` until it ships, development
