@@ -63,6 +63,12 @@ void initBoard(bool waitForDisableHold) {
 
     analogReadResolution(12);
     analogSetAttenuation(ADC_11db);  // allows us to read almost full 3.3V range
+    // The ADC driver's lock and the knob filter's lock are created on first
+    // use. With a HAT nothing reads the ADC until a page or a remote asks for
+    // the knob, long after start-up, and the two small blocks then sat in the
+    // largest free block of internal RAM for good. Take them now.
+    pollSpeedKnobPercent();
+    analogRead(Pins::Driver::currentSensorPin);
     initStepper();
     motor::begin();
     initMotorSafety();
