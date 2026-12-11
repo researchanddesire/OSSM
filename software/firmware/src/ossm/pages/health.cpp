@@ -75,7 +75,7 @@ void draw(const Shown &s, const driveGuard::Status &status, bool coolDown) {
     u8g2_SetMaxClipWindow(u8g2);
     u8g2_SetDrawColor(u8g2, 1);
     u8g2_SetFont(u8g2, u8g2_font_helvB08_tf);
-    char line[32];
+    char line[48];
     if (coolDown) u8g2_DrawUTF8(u8g2, 0, 10, "Motor cooling down");
     else u8g2_DrawUTF8(u8g2, 0, 10, "Motor Health");
     u8g2_SetFont(u8g2, u8g2_font_6x10_tf);
