@@ -17,6 +17,14 @@
 // image never changes, so the two values are stored in NVS under the image's
 // own identity (the SHA-256 of its ELF file, which the build writes into the
 // app description) and hashed again only when a different image runs.
+//
+// The first start of a new image (after a flash or an update) used to hash it
+// before homing, so the machine stood still for about 5 s. setup() now only
+// reads the stored values (loadStoredImageHashes); when there are none, the
+// communication task hashes the image once the boot homing run is over and
+// before Bluetooth, Wi-Fi and MQTT start (main.cpp).
+bool loadStoredImageHashes();
+bool imageHashesReady();
 void cacheSketchMd5();
 const String &sketchMd5();
 // 64 hex characters, or empty if the image could not be hashed.

@@ -58,7 +58,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 // something else stalls). Later re-homes pause and resume MQTT themselves.
 static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
 
-static void startPairingAfterBootHoming() {
+static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
         const bool bootHomingPending =
             stateMachine->is("idle"_s) || stateMachine->is("homing"_s) ||
@@ -67,6 +67,24 @@ static void startPairingAfterBootHoming() {
         if (!bootHomingPending) break;
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+}
+
+// First start of a new image: hash it now that the boot homing run is over
+// and before Bluetooth, Wi-Fi and MQTT start (getSketchMD5 needs a big
+// buffer). Hashing stalls everything outside IRAM, which no longer holds up
+// homing. Runs at low priority so the idle task still feeds the watchdog.
+static void hashNewImageAfterBootHoming() {
+    if (imageHashesReady()) return;
+    waitForBootHoming();
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, 1);
+    cacheSketchMd5();
+    vTaskPrioritySet(nullptr, priority);
+    ossmHealthBoot();
+}
+
+static void startPairingAfterBootHoming() {
+    waitForBootHoming();
     // Only schedules the pairing-status check: a timer starts each round,
     // and retries if it cannot. MQTT's client is created when the first
     // round is over; internal RAM cannot hold both at once (see
@@ -106,18 +124,18 @@ void __attribute__((weak)) setup() {
     // Create OSSM instance for backward compatibility (BLE command handling)
     ossm = new OSSM();
 
-    // Before BLE/Wi-Fi/MQTT (getSketchMD5 needs a big buffer) and before the
-    // state machine can start homing: hashing the image stalls everything
-    // outside IRAM, including the OSSM HAT readings homing stops on. The
-    // image is hashed only on its first start; after that both values come
-    // from NVS (utils/firmware_md5.h).
-    cacheSketchMd5();
+    // The image's MD5 and SHA-256 come from NVS. On the first start of a new
+    // image there are none yet: hashing stalls everything outside IRAM,
+    // including the OSSM HAT readings homing stops on, so the communication
+    // task hashes it after the boot homing run (hashNewImageAfterBootHoming)
+    // and homing starts straight away (utils/firmware_md5.h).
+    const bool imageHashesStored = loadStoredImageHashes();
     streaming::loadSavedPattern();
 
-    // The production health boot record hashes the running image too, so it
-    // belongs here, before homing. It registers its Wi-Fi hook before the
-    // communication task below starts Wi-Fi.
-    ossmHealthBoot();
+    // The production health boot record carries the image's SHA-256. It
+    // registers its Wi-Fi hook before the communication task starts Wi-Fi;
+    // on a new image's first start that task sends it after hashing.
+    if (imageHashesStored) ossmHealthBoot();
 
     // Initialize state machine after global state is set up
     initStateMachine();
@@ -165,6 +183,7 @@ void __attribute__((weak)) setup() {
     xTaskCreatePinnedToCore(
         [](void *pvParameters) {
             ESP_LOGD("MAIN", "Initializing communication services");
+            hashNewImageAfterBootHoming();
             initNimble();
             initWM();
             // The wait for the boot homing run goes to a small task, so this
