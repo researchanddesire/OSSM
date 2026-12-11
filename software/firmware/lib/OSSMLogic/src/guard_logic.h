@@ -24,6 +24,17 @@ inline bool isPreflightSafeLogic(float potReading, float deadZonePercentage,
     return startsUnderBluetoothSpeed || isPreflightSafeLogic(potReading, deadZonePercentage);
 }
 
+/// The wired remote's knob takes the speed back after a Bluetooth controller
+/// has gone. The machine brings the speed that controller left down to zero
+/// and holds it there; without this the knob would do nothing until the mode
+/// was left and entered again. The knob has to be at zero first, so the speed
+/// only rises as it is turned up from there.
+inline bool knobTakesSpeedBack(bool controllerConnected, bool hasRemoteSpeed, float remoteSpeed,
+                               float knobPercent, float deadZonePercentage) {
+    return !controllerConnected && hasRemoteSpeed && remoteSpeed <= 0 &&
+           knobPercent < deadZonePercentage;
+}
+
 /// Check if the device is NOT homed.
 /// guards.cpp lines 14-15 (ossmIsNotHomed)
 inline bool isNotHomedLogic(bool isHomed) { return !isHomed; }

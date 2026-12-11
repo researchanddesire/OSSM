@@ -17,7 +17,9 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
+#include "guard_logic.h"
 #include "ossm/state/actions.h"
+#include "ossm/state/ble.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/pattern_speed_json.h"
@@ -196,7 +198,17 @@ bool returnToMenuSafely() {
 
 bool selectMenuTarget(Menu target) {
     if (!returnToMenuSafely()) return false;
-    return pressMenuEntryForRemote(target);
+    // A play mode entered by a RAD BLE target starts at Bluetooth speed 0
+    // when the controller has said the knob is not the speed limit, like the
+    // legacy go: commands (OSSM::ble_click). The flag is up only for this
+    // press: the preflight guard and the mode's reset both run inside it.
+    const bool playMode = target == Menu::StrokeEngine || target == Menu::WarmUp ||
+                          target == Menu::SimplePenetration || target == Menu::Streaming;
+    bleState.startingUnderBluetoothSpeed =
+        playMode && guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
+    const bool entered = pressMenuEntryForRemote(target);
+    bleState.startingUnderBluetoothSpeed = false;
+    return entered;
 }
 
 void requestRestartTask(void*) {
