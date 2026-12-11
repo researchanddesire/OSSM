@@ -1,0 +1,10 @@
+# Heap diagnostics build only (env:staging-heapdiag). Applied after
+# sdkconfig.defaults and sdkconfig.hil.defaults; never part of a release.
+# Heap tracing with six caller frames per record (src/services/heapDiag.cpp).
+CONFIG_HEAP_TRACING_OFF=n
+CONFIG_HEAP_TRACING_STANDALONE=y
+CONFIG_HEAP_TRACING_STACK_DEPTH=6
+# uxTaskGetSystemState() for the stack of every task (`heaptasks`).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y

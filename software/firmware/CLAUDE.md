@@ -44,6 +44,7 @@ in a tracked file (`README.md`).
 | `production`, `production-4mb`, `production-16mb` | Production dashboard, `CORE_DEBUG_LEVEL=2`. Releases build V2 from `production` and V1 from `production-4mb`, which must fit the 4 MB OTA slot |
 | `ossm-alt` | OSSM ALT Edition v3.4 (ESP32-S3, 8 MB), staging track |
 | `hat-validation-16mb` | Bench profile that requires the OSSM HAT for safety (`OSSM_HAT_REQUIRE_SAFETY`) |
+| `staging-heapdiag` | `staging-16mb` plus internal-RAM diagnostics (`OSSM_HEAP_DIAG`, `src/services/heapDiag.cpp`): block maps, heap traces and task stacks on the USB console. Never released; read its log with `software/scripts/heapdiag/` (README there) |
 | `hw_test` | On-device suites `test/test_hw_*` (extends `development`) |
 | `test` | Native unit tests (`native@1.2.1`, ArduinoFake); skips `test_hw_*`, `test_measurements` and `test_display` |
 
