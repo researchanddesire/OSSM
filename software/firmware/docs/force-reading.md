@@ -72,7 +72,8 @@ Every constant is a named starting point (`force_estimate::Constants`):
 | Drag | 2 N per m/s | guess | `drag` |
 | Carriage + rotor mass at the belt | 1.0 kg | rotor inertia ~0.3e-4 kg m2 over r^2, plus carriage | `mass` |
 | Following error full weight below / none above | 20 / 80 mm/s | guess | `fefull` / `fenone` |
-| Following error max age | 150 ms | | `feage` |
+| Following error max age | 60 ms (was 150; a 9 mm error read at speed was counted 116 ms later) | an error read at or above `fenone` never counts | `feage` |
+| Extra free lag while gaining speed towards the target | 0.00025 mm per mm/s2 | bench rerun: 0.54-0.83 mm at 1000-3400 mm/s2 leaving turn-rounds | `acclag` |
 | Catch-up excuse: acceleration towards the target / hold | 5000 mm/s2 / 60 ms | the Force Limit's `catchingUpMmS2` | `catchup` / `catchuphold` |
 | Free lag at own gains | 17 ms | `stiffness_logic.h` (measured 2026-12) | `lag` |
 

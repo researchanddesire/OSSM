@@ -233,6 +233,38 @@ void test_the_duty_at_rest_is_learned_and_only_at_rest() {
     TEST_ASSERT_TRUE(estimate(c, in).pushNewtons > 10);
 }
 
+void test_lag_while_leaving_a_turn_round_is_not_a_push() {
+    // Bench, 2026-12-11 rerun: 0.54-0.83 mm past the speed lag at
+    // 1000-3400 mm/s^2 below the catch-up threshold, rod free.
+    Input in;
+    in.volts = 19.2f;
+    in.speedRpm = 45;  // 30 mm/s
+    in.dutyPercent = dutyFor(0, 19.2f, 45);
+    in.haveFollowingError = true;
+    in.followingErrorAgeMs = 10;
+    in.accelMmS2 = 3400;
+    const float lagMm = 30 * c.stockLagSeconds + 0.83f;
+    in.followingErrorCounts = static_cast<int32_t>(std::lround(lagMm * c.countsPerMm));
+    TEST_ASSERT_TRUE(estimate(c, in).feWeight * estimate(c, in).feNewtons < 10);
+    // Slowing against the error (a body in the way): no allowance.
+    in.accelMmS2 = -3400;
+    TEST_ASSERT_TRUE(estimate(c, in).feNewtons > 15);
+}
+
+void test_an_error_read_at_speed_does_not_count_once_slow() {
+    // Bench, 2026-12-11 rerun: 9 mm read at speed, counted at 45 mm/s: 182 N.
+    Input in = held(0);
+    in.haveFollowingError = true;
+    in.followingErrorCounts = static_cast<int32_t>(9.0f * c.countsPerMm);
+    in.followingErrorAgeMs = 40;
+    in.followingErrorSpeedMmS = 150;
+    TEST_ASSERT_EQUAL_FLOAT(0, estimate(c, in).feNewtons);
+    in.followingErrorSpeedMmS = 10;
+    TEST_ASSERT_TRUE(estimate(c, in).feNewtons > 100);
+    in.followingErrorAgeMs = 116;
+    TEST_ASSERT_EQUAL_FLOAT(0, estimate(c, in).feNewtons);
+}
+
 void test_a_turn_round_is_not_a_push() {
     // Bench, 2026-12-11: at a turn-round the carriage is slow but still
     // trails a command that has turned; its error read 200-380 N.
@@ -297,6 +329,8 @@ int main(int, char **) {
     RUN_TEST(test_source_names);
     RUN_TEST(test_power_balance_signal_is_logged_not_used);
     RUN_TEST(test_a_turn_round_is_not_a_push);
+    RUN_TEST(test_lag_while_leaving_a_turn_round_is_not_a_push);
+    RUN_TEST(test_an_error_read_at_speed_does_not_count_once_slow);
     RUN_TEST(test_the_duty_at_rest_is_learned_and_only_at_rest);
     return UNITY_END();
 }

@@ -317,6 +317,7 @@ class Decoder {
             sample_.followingErrorCounts = static_cast<int32_t>(error);
             sample_.followingErrorKnown = true;
             sample_.followingErrorAtMs = now;
+            sample_.followingErrorSpeedRpm = sample_.speedRpm;
         }
         sample_.updatedAtMs = now;
         ++sample_.sequence;

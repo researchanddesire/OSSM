@@ -34,6 +34,8 @@ struct OssmHatTelemetry {
     bool followingErrorKnown = false;
     int32_t followingErrorCounts = 0;
     uint32_t followingErrorAtMs = 0;
+    // The speed (0x10, rpm) read in the same frame as the following error.
+    float followingErrorSpeedRpm = 0;
     uint32_t updatedAtMs = 0;
     uint32_t sequence = 0;
     // Changes after any telemetry gap longer than freshness. Position

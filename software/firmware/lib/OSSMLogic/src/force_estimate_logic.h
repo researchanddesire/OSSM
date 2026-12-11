@@ -86,8 +86,11 @@ struct Constants {
     // The following error's weight by carriage speed.
     float feFullBelowMmS = 20.0f;
     float feNoneAboveMmS = 80.0f;
-    // A following error older than this does not count.
-    uint32_t feMaxAgeMs = 150;
+    // A following error older than this does not count. The telemetry poll
+    // is 20 ms; on the R+D bench OSSM (2026-12-11) a 9 mm error read 116 ms
+    // earlier at speed was still counted after the carriage slowed down
+    // (182 N, rod free).
+    uint32_t feMaxAgeMs = 60;
     // A carriage gaining speed towards its target faster than this is
     // catching up (a turn-round, or a motor at the end of its supply), not
     // held: its following error does not count, for feCatchUpHoldMs after
@@ -100,6 +103,11 @@ struct Constants {
     uint32_t feCatchUpHoldMs = 60;
     // A free carriage trails by this much travel at the drive's own gains.
     float stockLagSeconds = 0.017f;
+    // ...and, while it gains speed towards its target, this much more per
+    // mm/s^2 (mm per mm/s^2, i.e. s^2). Bench OSSM (2026-12-11), rod free:
+    // 0.54 to 0.83 mm past the speed lag at 1000 to 3400 mm/s^2 leaving a
+    // turn-round, below the catch-up threshold.
+    float accelLagSeconds2 = 0.00025f;
     // Readings outside this are not believed (clipped).
     float maxWindingAmps = 12.0f;
     // The power-balance signal (balanceAmps) is worked out only above this
@@ -126,6 +134,10 @@ struct Input {
     bool haveFollowingError = false;
     int32_t followingErrorCounts = 0;  // 0x0C/0x0D
     uint32_t followingErrorAgeMs = UINT32_MAX;
+    // The carriage speed read with the following error (unsigned, mm/s). An
+    // error read at or above feNoneAboveMmS is lag at speed, not push, and
+    // does not count once the carriage has slowed. NAN = not known.
+    float followingErrorSpeedMmS = NAN;
     // The gains in the drive now, as shares of its own (Stiffness).
     float positionShare = 1;  // 0x07
     float speedShare = 1;     // 0x05
@@ -221,12 +233,20 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     if (push < 0) push = 0;
 
     out.feWeight = in.catchingUp ? 0.0f : feWeight(c, out.speedMmS);
-    if (in.haveFollowingError && in.followingErrorAgeMs <= c.feMaxAgeMs && out.feWeight > 0 &&
+    const bool readSlow = !std::isfinite(in.followingErrorSpeedMmS) ||
+                          std::fabs(in.followingErrorSpeedMmS) < c.feNoneAboveMmS;
+    if (in.haveFollowingError && in.followingErrorAgeMs <= c.feMaxAgeMs && readSlow && out.feWeight > 0 &&
         c.countsPerMm > 0) {
         const float position = clampShare(in.positionShare);
         const float speed = clampShare(in.speedShare);
         // A softer position gain makes a free carriage trail further.
-        const float freeLagMm = out.speedMmS * c.stockLagSeconds / position;
+        // Gaining speed towards the target (acceleration along the error)
+        // adds lag too; slowing against it (a body in the way) adds none.
+        float gaining = 0;
+        if (std::isfinite(in.accelMmS2) && in.followingErrorCounts != 0)
+            gaining = in.followingErrorCounts > 0 ? in.accelMmS2 : -in.accelMmS2;
+        if (gaining < 0) gaining = 0;
+        const float freeLagMm = (out.speedMmS * c.stockLagSeconds + gaining * c.accelLagSeconds2) / position;
         float mm = std::fabs(static_cast<float>(in.followingErrorCounts)) / c.countsPerMm - freeLagMm;
         if (mm < 0) mm = 0;
         out.feMm = mm;

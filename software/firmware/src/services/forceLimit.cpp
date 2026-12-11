@@ -176,6 +176,7 @@ struct Reading {
     bool followingErrorKnown = false;
     int32_t followingErrorCounts = 0;
     uint32_t followingErrorAtMs = 0;
+    float followingErrorSpeedMmS = NAN;
 };
 
 constexpr float mmPerRevolution = Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm;
@@ -193,6 +194,7 @@ bool readHat(Reading &out) {
     out.followingErrorKnown = sample.followingErrorKnown;
     out.followingErrorCounts = sample.followingErrorCounts;
     out.followingErrorAtMs = sample.followingErrorAtMs;
+    out.followingErrorSpeedMmS = sample.followingErrorSpeedRpm / 60.0f * mmPerRevolution;
 #else
     const auto sample = ossm_hat::telemetry();
     out.sequence = sample.sampledMs;
@@ -391,6 +393,7 @@ void watch(void *) {
         in.haveFollowingError = reading.followingErrorKnown;
         in.followingErrorCounts = reading.followingErrorCounts;
         in.followingErrorAgeMs = reading.followingErrorKnown ? now - reading.followingErrorAtMs : UINT32_MAX;
+        in.followingErrorSpeedMmS = reading.followingErrorSpeedMmS;
         in.positionShare = positionShareNow.load();
         in.speedShare = speedShareNow.load();
         const auto estimate = force_estimate::estimate(constants, in);
@@ -772,6 +775,7 @@ bool setConstant(const char *name, float value) {
     else if (strcmp(name, "lag") == 0 && value >= 0) c.stockLagSeconds = value;
     else if (strcmp(name, "catchup") == 0 && value >= 0) c.feCatchUpMmS2 = value;
     else if (strcmp(name, "catchuphold") == 0 && value >= 0) c.feCatchUpHoldMs = static_cast<uint32_t>(value);
+    else if (strcmp(name, "acclag") == 0 && value >= 0) c.accelLagSeconds2 = value;
     else return false;
     setConstants(c);
     return true;
