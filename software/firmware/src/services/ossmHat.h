@@ -15,6 +15,7 @@
 #endif
 #include "ossmHatEmergency.h"
 #include "ossmHatPresence.h"
+#include "drive_tuning_logic.h"
 
 // A single CRC-checked AIM read of 0x0E..0x17 (or a larger encompassing
 // block). Encoder counts are 32768/revolution; STEP/DIR gear is unrelated.
@@ -142,6 +143,45 @@ OssmHatOutputCap getOssmHatOutputCap();
 // value at once instead of waiting for it to differ by a whole step. Never
 // blocks; safe from a timer callback.
 void requestOssmHatOutputCap(uint16_t value, bool urgent);
+
+// Drive tuning (lib/OSSMLogic/src/drive_tuning_logic.h, used through
+// src/services/driveTuning.h): single-register RAM writes of the registers in
+// drive_tuning::registers only, sent by the UART owner between two telemetry
+// reads under the same conditions as the output cap (this board the bus's
+// one master, drive on STEP/DIR, no stop or serial procedure on the bus).
+// Never saved: 0x14 is never written. A request for 0x18 takes the register
+// from the Force Limit's cap until it is put back.
+struct OssmHatTuningRegister {
+    uint16_t reg = 0;
+    bool requested = false;  // a value is wanted
+    // The wanted value is the drive's own: the request ends by itself once a
+    // full read shows it.
+    bool restoring = false;
+    uint16_t wanted = 0;
+    // As last read in a full read, or confirmed by a write's echo.
+    bool known = false;
+    uint16_t value = 0;
+    uint32_t readAtMs = 0;
+    bool echoed = false;    // the last write was answered with the value
+    bool verified = false;  // a full read after it showed the value
+    // Answered, but the next full read showed another value (the drive did
+    // not take it), or refused by the checks: not sent again until the next
+    // request.
+    bool rejected = false;
+    uint32_t writes = 0;
+    uint32_t failures = 0;
+};
+struct OssmHatTuning {
+    bool possible = false;
+    uint32_t frameAtMs = 0;  // the last full read
+    OssmHatTuningRegister registers[drive_tuning::registerCount];
+};
+OssmHatTuning getOssmHatTuning();
+// Ask for `value` in `reg` (newest wins). False for a register the tuning
+// layer never writes. Never blocks; safe from a state-machine action.
+bool requestOssmHatTuning(uint16_t reg, uint16_t value, bool restoring);
+// Stop asking for anything in `reg`; the drive keeps what it has.
+void cancelOssmHatTuning(uint16_t reg);
 #endif
 
 constexpr uint32_t ossmHatFreshnessMs = 250;
