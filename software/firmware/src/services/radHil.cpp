@@ -36,16 +36,18 @@ static_assert(CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN == 16384 &&
 #define RAD_HIL_LOCKBOX_MQTT
 #endif
 // The OSSM's own broker session: while it is up it is the internet evidence
-// (staging_probe::evidence), and the Test Rig's play phase checks it stays up
-// while a BLE central drives motion.
+// (staging_probe::evidence), and the Test Rig's play phase checks it while a
+// BLE central drives motion.
 #include "services/communication/mqtt.h"
-// The broker session is this observer's only internet evidence on the OSSM,
-// and it opens no TLS session of its own. Its HTTPS probe could run only
-// before MQTT had been asked for, where its first call did no more than ask
-// for the clock, so it never proved anything; what it cost was the 10 KB
-// stack a handshake needs, on a build whose broker waits for internal RAM.
-#define RAD_HIL_BROKER_ONLY
-#if defined(RAD_HIL_BROKER_ONLY)
+// The OSSM holds that session only for play (services/communication/mqtt.h).
+// In the menu this observer opens no TLS session of its own: an HTTPS request
+// takes 35 to 37 KB of internal RAM at its peak (utils/tls_session.hpp) and a
+// 10 KB stack, more than an OSSM with a HAT has there. Its evidence in the
+// menu is a TCP connection to the staging host's HTTPS port, opened and
+// closed: it shows the route to the internet and costs a socket. TLS to the
+// cloud is shown by the broker session during play.
+#define RAD_HIL_TCP_PROBE
+#if defined(RAD_HIL_BROKER_ONLY) || defined(RAD_HIL_TCP_PROBE)
 #elif __has_include("CertificateDateClient.h")
 #include "CertificateDateClient.h"
 #include <HTTPClient.h>
@@ -118,7 +120,7 @@ bool internet = false;
 staging_probe::Gate probeGate;
 staging_probe::Overlap tlsJobs;
 
-#if defined(RAD_HIL_ARDUINO_HTTP) && !defined(RAD_HIL_BROKER_ONLY)
+#if defined(RAD_HIL_ARDUINO_HTTP) && !defined(RAD_HIL_BROKER_ONLY) && !defined(RAD_HIL_TCP_PROBE)
 #if defined(RAD_HIL_CERTIFICATE_DATE_CLIENT)
 using VerifiedClient = firmware::CertificateDateClient;
 #else
@@ -154,9 +156,16 @@ unsigned long long uptimeMs() {
 }
 
 #if !defined(RAD_HIL_BROKER_ONLY)
+#if defined(RAD_HIL_TCP_PROBE)
+// A socket and a name lookup: nothing next to a handshake, but not started
+// when internal RAM is nearly gone.
+constexpr size_t probeMinFree = 8 * 1024;
+constexpr size_t probeMinLargestBlock = 2 * 1024;
+#else
 // What the probe's handshake must find free.
 constexpr size_t probeMinFree = 36 * 1024;
 constexpr size_t probeMinLargestBlock = 8 * 1024;
+#endif
 
 bool probeHasRoom() {
     return staging_probe::room(mqttStartingUp(), heap_caps_get_free_size(internalRam),
@@ -166,6 +175,13 @@ bool probeHasRoom() {
 
 bool checkInternet(uint32_t ticket) {
     if (!probeGate.current(ticket)) return false;
+#if defined(RAD_HIL_TCP_PROBE)
+    // No request is sent and nothing is read: the connection is the evidence.
+    WiFiClient client;
+    const bool reached = client.connect("staging.researchanddesire.com", 443, 3000) != 0;
+    client.stop();
+    return reached;
+#else
     // TLS certificate dates require a synchronized clock. Some products do
     // not initialize SNTP during ordinary idle startup, so the staging-only
     // observer requests it once and waits without weakening verification.
@@ -214,13 +230,17 @@ bool checkInternet(uint32_t ticket) {
     esp_http_client_cleanup(client);
     return result == ESP_OK && status >= 200 && status < 400;
 #endif
+#endif  // !RAD_HIL_TCP_PROBE
 }
 #endif  // !RAD_HIL_BROKER_ONLY
 
 // The observer formats one 768-byte record and reads Wi-Fi state: about 2 KB
-// of stack. With the probe it needed 10 KB for the handshake.
+// of stack. A name lookup and a TCP connection add about 1 KB; with an HTTPS
+// probe it needed 10 KB for the handshake.
 #if defined(RAD_HIL_BROKER_ONLY)
 constexpr uint32_t observerStack = 5120;
+#elif defined(RAD_HIL_TCP_PROBE)
+constexpr uint32_t observerStack = 6144;
 #else
 constexpr uint32_t observerStack = 10240;
 #endif

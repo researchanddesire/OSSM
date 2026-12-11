@@ -64,9 +64,10 @@ leave. It needs only Python 3 and the Xtensa `addr2line` from PlatformIO.
 
 ## On the Test Rig
 
-`rig_session.py` runs the standard scenarios (boot, Wi-Fi and MQTT up, homed,
-two minutes of Stroke Engine over Bluetooth, Bluetooth reconnects, Wi-Fi
-rejoin) as a manual, preemptible bench session under the RS-485 guard, keeps
+`rig_session.py` runs the standard scenarios (boot, Wi-Fi up, homed and idle
+in the menu without MQTT, two minutes of Stroke Engine over Bluetooth with the
+MQTT session coming up, the session ending by itself afterwards, Bluetooth
+reconnects, Wi-Fi rejoin) as a manual, preemptible bench session under the RS-485 guard, keeps
 only the diagnostic lines and heartbeat numbers, then writes the restore image
 and parks the OSSM. Its docstring has the command line. Run it from the
 desktop session, as `ossm_ble_pair.py`, because Windows Bluetooth needs it.

@@ -10,7 +10,8 @@ bool isOssmPaired();
 // MQTT. Call once the boot homing run is over.
 void startPairingStatusCheck();
 // True once the first pairing-status round after boot has finished, was
-// skipped, or is no longer waited for. MQTT is brought up at that moment
+// skipped, or is no longer waited for. The MQTT client is created at that
+// moment and stays stopped until a play mode opens
 // (requestMqttStart in services/communication/mqtt.cpp).
 bool pairingStatusFirstRoundSettled();
 void drawPairingFailed();

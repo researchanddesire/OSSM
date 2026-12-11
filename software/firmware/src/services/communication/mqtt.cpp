@@ -11,6 +11,7 @@
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
 #include "broker_identity.h"
+#include "mqtt_play_policy.h"
 #include "utils/firmware_md5.h"
 #include "constants/Version.h"
 #include "ossm/pages/pairing.h"
@@ -276,6 +277,73 @@ static void armService(uint32_t delayMs) {
 
 static void lookAtReconnectSoon() { armService(OSSM_MQTT_RECONNECT_MS); }
 
+// The broker session exists for play (mqtt_play_policy.h): the client is
+// created once after boot and left stopped; it runs from the moment a play
+// mode opens until mqtt_play::kGraceMs after the last one closed (the grace
+// time keeps a session; it starts none). Stopped, it holds neither its 6 KB
+// task stack nor a TLS session, which is what the menu, the pairing-status
+// rounds and the next homing run get back.
+//
+// Stopped, not kept waiting with its task: a client that waits keeps its
+// task and about 4 KB more, and on this heap a handshake started beside them
+// has no margin (see OSSM_MQTT_MIN_FREE_START). The stop is the one a pause
+// has always used: it sends DISCONNECT, so the broker publishes no last
+// will, closes the transport and ends the client's task. Play never waits
+// for the broker: the motion tasks are created first, and the session's
+// start goes through the same RAM check as any other start and waits there
+// when it does not fit.
+static std::mutex playLock;
+static mqtt_play::Window playWindow;  // playLock
+static esp_timer_handle_t playTimer = nullptr;
+static std::atomic<bool> idleStopRunning{false};
+// A look at a client that is no longer wanted but cannot be stopped yet.
+#ifndef OSSM_MQTT_IDLE_STOP_RETRY_MS
+#define OSSM_MQTT_IDLE_STOP_RETRY_MS 5000
+#endif
+
+// A play mode is open: the only time a session is started.
+static bool playOpen() {
+    std::lock_guard<std::mutex> lock(playLock);
+    return playWindow.inPlay();
+}
+
+// What the client should do now. `running`, `paused`, `startPending` and
+// `midAttempt` are the caller's, read under clientLock.
+static mqtt_play::Step playStep(bool running, bool paused, bool startPending, bool midAttempt) {
+    std::lock_guard<std::mutex> lock(playLock);
+    return mqtt_play::step(playWindow.inPlay(), playWindow.kept(millis()), running, paused,
+                           startPending, midAttempt);
+}
+
+static void armPlayLook(uint32_t delayMs) {
+    if (playTimer == nullptr) return;
+    esp_timer_stop(playTimer);  // an armed timer is simply moved
+    esp_timer_start_once(playTimer, static_cast<uint64_t>(delayMs) * 1000);
+}
+
+void mqttStateChanged(const char *state) {
+    bool inPlay;
+    uint32_t graceLeftMs;
+    {
+        std::lock_guard<std::mutex> lock(playLock);
+        const uint32_t now = millis();
+        if (!playWindow.stateChanged(state, now)) return;
+        inPlay = playWindow.inPlay();
+        graceLeftMs = playWindow.graceLeftMs(now);
+    }
+    if (inPlay) {
+        ESP_LOGW("MQTT", "Play began: broker session wanted (%s)",
+                 sessionUp.load() ? "still up" : "not up");
+        armPlayLook(1);
+        return;
+    }
+    ESP_LOGW("MQTT", "Play ended: broker session kept for %u s",
+             (unsigned)(graceLeftMs / 1000));
+    // A little late rather than a little early: the look must find the
+    // grace time over.
+    armPlayLook(graceLeftMs + 50);
+}
+
 static const char lastWill[] = "{\"state\": \"disconnected\"}";
 
 // The client's whole configuration for one identity. esp_mqtt_set_config
@@ -359,6 +427,16 @@ static bool __attribute__((noinline)) applyIdentityLocked(bool &changed) {
 
 static void tryStartLocked() {
     if (mqttClient == nullptr || clientRunning || pauseCount > 0) return;
+    if (!playOpen()) {
+        // No play mode is open: the client stays stopped. A start that was
+        // waiting for RAM, for Wi-Fi or for the end of a pause is dropped,
+        // and so is the restart of a session lost in the menu; the next
+        // play asks again (playLook).
+        startDue = false;
+        mqttConnected = false;
+        roomSettled.forget();
+        return;
+    }
     if (WiFi.status() != WL_CONNECTED) {
         // No network, no broker: a client started now only fails its name
         // lookup and is stopped and started again every 14 s (38 times in
@@ -460,7 +538,7 @@ void mqttPause() {
     if (mqttClient != nullptr && clientRunning) stopLocked();
 }
 
-bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
+bool mqttStartingUp() { return initWanted.load() && !sessionUp.load() && playOpen(); }
 
 void mqttResume() {
     std::lock_guard<std::mutex> lock(clientLock);
@@ -580,6 +658,85 @@ static void mqttRestartTask(void*) {
     vTaskDelete(nullptr);
 }
 
+static bool midAttemptLocked() {
+    return clientRunning && !sessionUp.load() &&
+           !tls_budget::brokerIdle(reconnectDue.load(), attemptHeld.load(), attemptBeganMs.load(),
+                                   millis(), OSSM_MQTT_LONGEST_ATTEMPT_MS);
+}
+
+// Ends the session once play is over and the grace time has passed. A task
+// of its own for the reason mqttRestartTask is one: the stop waits for the
+// client's task to end.
+static void mqttIdleStopTask(void*) {
+    {
+        std::lock_guard<std::mutex> lock(clientLock);
+        // Looked at again under the lock: play may have begun again, or a
+        // pause may have stopped the client, since the look that created
+        // this task.
+        const mqtt_play::Step step =
+            mqttClient == nullptr
+                ? mqtt_play::Step::Nothing
+                : playStep(clientRunning, pauseCount > 0, startDue, midAttemptLocked());
+        if (step == mqtt_play::Step::Stop) {
+            const bool hadSession = sessionUp.load();
+            stopLocked();
+            if (!clientRunning) {
+                startDue = false;
+                mqttConnected = false;
+                roomSettled.forget();
+                ESP_LOGW("MQTT", "MQTT stopped after play (%s): internal free=%u largest=%u "
+                         "(task stack left=%u)",
+                         hadSession ? "session closed" : "no session",
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
+                                                                    MALLOC_CAP_8BIT),
+                         (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+            }
+        }
+        idleStopRunning = false;
+        // Still running (the stop was refused, or an attempt is under way):
+        // look again.
+        if (clientRunning && step != mqtt_play::Step::Nothing) {
+            armPlayLook(OSSM_MQTT_IDLE_STOP_RETRY_MS);
+        }
+    }
+    vTaskDelete(nullptr);
+}
+
+// esp_timer task, like mqttService: play began, or the grace time after it
+// is over. Never waits for the client lock.
+static void playLook(void*) {
+    if (mqttClient == nullptr) return;  // its first start asks playOpen itself
+    std::unique_lock<std::mutex> lock(clientLock, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        armPlayLook(1000);
+        return;
+    }
+    switch (playStep(clientRunning, pauseCount > 0, startDue, midAttemptLocked())) {
+        case mqtt_play::Step::Start:
+            startDue = true;
+            tryStartLocked();
+            break;
+        case mqtt_play::Step::Wait:
+            armPlayLook(OSSM_MQTT_IDLE_STOP_RETRY_MS);
+            break;
+        case mqtt_play::Step::Stop:
+            if (idleStopRunning.exchange(true)) break;  // it looks again itself
+            lock.unlock();
+            if (xTaskCreatePinnedToCore(mqttIdleStopTask, "mqttIdleStop",
+                                        4 * configMINIMAL_STACK_SIZE, nullptr, 1, nullptr,
+                                        0) != pdPASS) {
+                idleStopRunning = false;
+                ESP_LOGW("MQTT", "MQTT stop task did not start; retry in %u ms",
+                         (unsigned)OSSM_MQTT_IDLE_STOP_RETRY_MS);
+                armPlayLook(OSSM_MQTT_IDLE_STOP_RETRY_MS);
+            }
+            break;
+        case mqtt_play::Step::Nothing:
+            break;
+    }
+}
+
 // esp_timer task: keep this light, and never wait for the client lock (a
 // pause can hold it for as long as the client takes to stop).
 static void mqttService(void*) {
@@ -629,6 +786,16 @@ void requestMqttStart() {
     timerArgs.callback = mqttService;
     timerArgs.dispatch_method = ESP_TIMER_TASK;
     timerArgs.name = "mqttService";
+    esp_timer_create_args_t playArgs = {};
+    playArgs.callback = playLook;
+    playArgs.dispatch_method = ESP_TIMER_TASK;
+    playArgs.name = "mqttPlay";
+    if (esp_timer_create(&playArgs, &playTimer) != ESP_OK) {
+        // Without it nothing looks when play begins or its grace time ends:
+        // the client then starts only with the service's own looks.
+        playTimer = nullptr;
+        ESP_LOGE("MQTT", "MQTT play timer could not be created");
+    }
     if (esp_timer_create(&timerArgs, &serviceTimer) != ESP_OK) {
         serviceTimer = nullptr;
         ESP_LOGE("MQTT", "MQTT service: no timer, one attempt now");

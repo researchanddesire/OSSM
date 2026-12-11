@@ -6,21 +6,28 @@ firmware for block maps, task stacks and heap traces at each checkpoint
 (software/firmware/src/services/heapDiag.cpp). At the end it writes the restore
 image (normally the current staging build) and parks the OSSM in its ROM loader.
 
+The OSSM holds its MQTT session only for play: the client starts when a play
+mode opens and stops 45 s after the last one closed.
+
 Checkpoints, in order:
   boot           the trace from setup() runs on to the end (rolling windows); a map,
                  then task lists every few seconds until initNimbleTask has ended
-  wifi-up        Wi-Fi joined, MQTT not yet up
-  mqtt-up        15 s after MQTT connected: the long-lived TLS/MQTT blocks
-  homed          homed on the main menu, idle
+  wifi-up        Wi-Fi joined
+  homed          homed on the main menu, idle, no MQTT session
+  idle           a minute later: pairing-status rounds and staging probes have run
   play           two minutes of Stroke Engine over BLE from this PC (bonded),
-                 with heapreset before, then the lowest-point snapshots
+                 with heapreset before; the MQTT session must come up during it
+  after-play     the lowest-point snapshots, session still held
+  mqtt-closed    the session ended by itself after play
   ble-cycles     N connect/read/disconnect rounds without motion, traced
-  wifi-rejoin    `wifileave`, then Wi-Fi and MQTT back by themselves
+  wifi-rejoin    `wifileave`, then Wi-Fi back by itself
   final          heapmin, heapmap, heaptasks
 
 Only diagnostic lines are kept (RAD_H*, RAD_WIFI, backtraces), plus RAD_HEALTH
-and OSSM_HEALTH heartbeats reduced to their numbers and flags. Nothing else the
-console prints is stored: device logs may hold request bodies or credentials.
+and OSSM_HEALTH heartbeats reduced to their numbers and flags, and the
+firmware's own MQTT, memory and probe log lines (states and RAM numbers only).
+Nothing else the console prints is stored: device logs may hold request bodies
+or credentials.
 
 Run it from the desktop session (Bluetooth needs it) with the installed harness:
 
@@ -50,6 +57,10 @@ import time
 OSSM = 'researchanddesire/OSSM'
 OWNER = 'manual heap diagnostics'
 KEEP = re.compile(r'^(RAD_H[A-Z]* |RAD_HEAP |RAD_WIFI |Backtrace:)')
+# "[ 18422][W][mqtt.cpp:336] mqttStateChanged(): [MQTT] Play began: ..." and its
+# like: when the broker session starts and stops, and what internal RAM was at
+# that moment.
+KEEP_LOG = re.compile(r'\[ *\d+\]\[[EWIDV]\]\[[^\]]{1,40}\] [\w:~]{1,60}\(\): \[(MQTT|MEM|radHil)\] [ -~]{0,200}')
 HEALTH_NUMBERS = ('boot_id', 'uptime_ms', 'disconnects', 'app_age_ms', 'network_age_ms', 'menu_age_ms',
                   'ram_free', 'ram_largest', 'ram_min')
 HEALTH_FLAGS = ('ready', 'wifi', 'bench_wifi', 'internet', 'network_probe_deferred', 'mqtt', 'ble',
@@ -57,7 +68,9 @@ HEALTH_FLAGS = ('ready', 'wifi', 'bench_wifi', 'internet', 'network_probe_deferr
 BOOT_TIMEOUT_S = 60.0
 NETWORK_TIMEOUT_S = 120.0
 HOMED_TIMEOUT_S = 180.0
-MQTT_SETTLE_S = 15.0
+IDLE_S = 60.0
+# The firmware keeps the session 45 s after play; the stop follows at once.
+MQTT_CLOSE_TIMEOUT_S = 90.0
 COMMAND_TIMEOUT_S = 40.0
 
 
@@ -166,8 +179,10 @@ class Session:
                 self.write('OSSM_HEALTH ' + json.dumps(record, separators=(',', ':')))
                 self.ossm_health = record
             return line
-        match = KEEP.search(line)
-        if match:
+        match = KEEP.search(line) or KEEP_LOG.search(line)
+        if match and match.re is KEEP_LOG:
+            self.write(match.group(0))
+        elif match:
             kept = line[match.start():]
             self.write(kept)
             if kept.startswith('RAD_HTASK '):
@@ -393,16 +408,16 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
         session.idle(1.5)
 
     session.wait_until(lambda: session.health.get('wifi') is True, NETWORK_TIMEOUT_S, 'Wi-Fi')
-    if session.health.get('mqtt') is not True:
-        session.checkpoint('wifi-up')
-    session.wait_until(lambda: session.health.get('mqtt') is True, NETWORK_TIMEOUT_S, 'MQTT')
-    session.idle(MQTT_SETTLE_S)
-    session.checkpoint('mqtt-up')
+    session.checkpoint('wifi-up')
 
     session.wait_until(lambda: session.ossm_health.get('homed') is True
                        and session.ossm_health.get('main_menu') is True, HOMED_TIMEOUT_S, 'homed main menu')
     session.idle(10)
     session.checkpoint('homed')
+    session.idle(IDLE_S)
+    summary['mqtt_in_menu'] = session.health.get('mqtt')
+    summary['internet_in_menu'] = session.health.get('internet')
+    session.checkpoint('idle')
 
     if not args.no_play:
         session.mark('play')
@@ -412,14 +427,22 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
         session.budget = budget
         play = OssmPlay(dict(device, variant=variant), guard, event, budget)
         play.start()
+        playing_since = mqtt_after = None
         try:
             while budget.stage not in ('recovering', 'passed') and play.error is None:
                 session.step()
+                if budget.stage == 'playing':
+                    playing_since = playing_since or time.monotonic()
+                    if mqtt_after is None and session.health.get('mqtt') is True:
+                        mqtt_after = round(time.monotonic() - playing_since, 1)
                 if play._thread is not None and not play._thread.is_alive():
                     break
         finally:
             play.close()
         summary['play'] = play.result()
+        # To the first heartbeat that shows it (one every 5 s); the kept
+        # "MQTT connected" line has the OSSM's own time.
+        summary['mqtt_seen_s_into_play'] = mqtt_after
         summary['play_budget_note'] = session.budget_error
         session.budget = None
         event(variant, 'play: ' + (play.error or 'stopped and disconnected'))
@@ -427,6 +450,16 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
         session.mark('play-lowest')
         session.command('heapmin', r'RAD_HSNAP minlargest (end|none)')
         session.checkpoint('after-play')
+        closing = time.monotonic()
+        try:
+            session.wait_until(lambda: session.health.get('mqtt') is False, MQTT_CLOSE_TIMEOUT_S,
+                               'the MQTT session ending after play')
+            summary['mqtt_closed_s_after_checkpoint'] = round(time.monotonic() - closing, 1)
+        except RuntimeError as error:
+            summary['mqtt_closed_s_after_checkpoint'] = None
+            event(variant, str(error))
+        session.idle(10)
+        session.checkpoint('mqtt-closed')
 
     session.mark('ble-cycles')
     done, errors = asyncio.run(ble_cycles_fn(address, args.cycles, lambda: session.idle(0.5)))
@@ -437,9 +470,9 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
 
     session.mark('wifi-rejoin')
     session.command('wifileave', r'RAD_WIFI leave')
-    session.wait_until(lambda: session.health.get('mqtt') is False, 30, 'MQTT drop after wifileave')
-    session.wait_until(lambda: session.health.get('mqtt') is True, 2 * NETWORK_TIMEOUT_S, 'MQTT back after wifileave')
-    session.idle(MQTT_SETTLE_S)
+    session.wait_until(lambda: session.health.get('wifi') is False, 30, 'Wi-Fi drop after wifileave')
+    session.wait_until(lambda: session.health.get('wifi') is True, 2 * NETWORK_TIMEOUT_S, 'Wi-Fi back after wifileave')
+    session.idle(15)
     session.checkpoint('after-wifi-rejoin')
 
     session.mark('final')

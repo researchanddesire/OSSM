@@ -346,10 +346,26 @@ OssmHatStopStatus stopAndVerify(OssmHatStopStatus result, bool &externalMaster) 
     return result;
 }
 
+// Reader only: UART2 holds the RS-485 setup below (driver, pins, mode and
+// receive thresholds), so a change of bit rate needs nothing else.
+bool uartConfigured = false;
+
 bool startUart(uint32_t baud) {
     // Atomic admission, not a check followed by an unprotected remap. Enable
     // admission and reconfiguration cannot both acquire this route state.
     if (!ossm_hat_emergency::beginConfiguration()) return false;
+    if (uartConfigured) {
+        // The search for a HAT only changes the bit rate. Deleting and
+        // installing the driver for every rate freed and allocated its
+        // object, ring buffer and locks about once a second for as long as
+        // no HAT answered, which split the free internal RAM around them.
+        Serial2.updateBaudRate(baud);
+        // Nothing is being sent (every exchange ends with a flush); drop what
+        // was received at the previous rate, as a new driver did.
+        Serial2.flush(false);
+        ossm_hat_emergency::endConfiguration();
+        return true;
+    }
     Serial2.end();
     pinMode(Pins::Hat::direction, OUTPUT);
     digitalWrite(Pins::Hat::direction, LOW);
@@ -371,6 +387,7 @@ bool startUart(uint32_t baud) {
         ossm_hat_emergency::endConfiguration();
         return false;
     }
+    uartConfigured = true;
     ossm_hat_emergency::endConfiguration();
     return true;
 }
@@ -593,6 +610,7 @@ void reader(void *) {
                     ossm_hat_emergency::failed(); return true;
                 }
                 Serial2.end(); // parked owner, no outstanding HAL users
+                uartConfigured = false; // the restore installs the driver again
                 if (!ossm_hat_emergency::resetUnderConstantFence() ||
                     !startUart(115200) || !ossm_hat_emergency::finishRestore()) {
                     ossm_hat_emergency::failed(); return true;
