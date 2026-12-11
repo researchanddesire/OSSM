@@ -9,6 +9,7 @@
 #include "constants/Version.h"
 #include "services/wm.h"
 #include "utils/firmware_md5.h"
+#include "wifi_join.hpp"
 
 /**
  * Pairing characteristic — used by the RAD dashboard BLE one-click pairing
@@ -22,26 +23,9 @@
  *        Returns "ok:wifi:connecting" immediately; poll the read characteristic
  *        for wifiConnected=1, or read back "ok:wifi:connected" /
  *        "fail:wifi:connection_failed" once the task completes.
+ *        Refused with "fail:wifi:locked" or "fail:wifi:busy_motion" outside
+ *        the setup window (lib/OSSMLogic/src/wifi_window.h); nothing is saved.
  */
-
-// Guard against a second write while a connect attempt is already in flight.
-static TaskHandle_t s_wifiConnectTask = nullptr;
-
-static void wifiConnectTask(void* pvParameters) {
-    NimBLECharacteristic* pChar =
-        static_cast<NimBLECharacteristic*>(pvParameters);
-
-    if (connectWiFi()) {
-        ESP_LOGI("PAIRING_CHAR", "WiFi connected");
-        pChar->setValue("ok:wifi:connected");
-    } else {
-        ESP_LOGW("PAIRING_CHAR", "WiFi connection failed");
-        pChar->setValue("fail:wifi:connection_failed");
-    }
-
-    s_wifiConnectTask = nullptr;
-    vTaskDelete(nullptr);
-}
 
 class PairingCallbacks : public NimBLECharacteristicCallbacks {
     void onRead(NimBLECharacteristic* pCharacteristic,
@@ -63,6 +47,13 @@ class PairingCallbacks : public NimBLECharacteristicCallbacks {
         if (!cmd.startsWith("9;")) {
             ESP_LOGW("PAIRING_CHAR", "Unknown pairing command");
             pCharacteristic->setValue("fail:unknown_command");
+            return;
+        }
+
+        // Before anything is saved (wifi_join.hpp).
+        if (const char* refusal = wifi_window::refusal(bleWifiWriteVerdict())) {
+            ESP_LOGW("PAIRING_CHAR", "WiFi provisioning refused: %s", refusal);
+            pCharacteristic->setValue(refusal);
             return;
         }
 
@@ -91,23 +82,9 @@ class PairingCallbacks : public NimBLECharacteristicCallbacks {
 
         ESP_LOGI("PAIRING_CHAR", "WiFi provisioning: ssid='%s'", ssid.c_str());
 
-        if (!setWiFiCredentials(ssid, password)) {
-            pCharacteristic->setValue("fail:wifi:save_failed");
-            return;
-        }
-
-        if (s_wifiConnectTask != nullptr) {
-            ESP_LOGW("PAIRING_CHAR", "WiFi connect already in progress");
-            pCharacteristic->setValue("fail:wifi:busy");
-            return;
-        }
-
         // Return immediately so the NimBLE host task is not blocked.
-        // wifiConnectTask will update the characteristic value when done.
-        pCharacteristic->setValue("ok:wifi:connecting");
-        xTaskCreate(wifiConnectTask, "wifiConnect",
-                    4 * configMINIMAL_STACK_SIZE, pCharacteristic, 1,
-                    &s_wifiConnectTask);
+        // The connect task updates the characteristic value when done.
+        startBleWifiJoin(ssid, password, pCharacteristic, true);
     }
 } inline pairingCallbacks;
 
