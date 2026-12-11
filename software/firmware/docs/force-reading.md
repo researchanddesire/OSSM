@@ -13,9 +13,19 @@ The reading is now a blend of two signals that follow the push itself
 
 | Signal | Registers | Good at |
 | --- | --- | --- |
-| Winding current = (duty x supply - Ke x speed) / R | 0x13, 0x11, 0x10 (every telemetry read) | any speed; noisy at high speed, where it is the difference of two large voltages |
+| Winding current = 0x0F / (duty / 100), the power balance, at or above 15 % duty | 0x0F, 0x13 (every telemetry read) | any speed, measured not modelled; blank in the drive's dead band |
+| Winding current = (duty x supply - Ke x speed) / R, below 15 % duty | 0x13, 0x11, 0x10 | low duty; noisy at high speed, where it is the difference of two large voltages |
 | Following error x applied gains | 0x0C/0x0D (target minus carriage, encoder counts), 0x07 and 0x05 as Stiffness set them | low speed: shows contact before the current rises |
 
+- 0x0F is the drive's supply current, not the winding current (stall test,
+  R+D bench OSSM, 23.2 V, 2026-12-11: holding the rear stop at caps 20, 30
+  and 40 it read 0.49, 1.32 and 2.47 A, x5.0 for twice the cap, while
+  0x0F / duty read 2.5, 4.5 and 6.3 A, linear in the cap; supply power 56 W
+  against 6.3^2 x 1.41 ohm = 56 W of copper loss at cap 40). So the power
+  balance, supply over the duty share, is the winding current wherever the
+  duty is clear of the dead band (`balanceTrustDutyPercent`, 15 %; at cap 10,
+  duty 9.8 %, it read 0.41 A). `fromBalance` in `RAD_FORCE` and the stream
+  says which one a reading used.
 - The drive reports a duty with nothing to push: -4.13 % at rest with 0.004 A
   of supply current on the R+D bench OSSM (2026-12-11), which read as 12 N
   of push at rest. That offset is learned while the carriage stands still
@@ -65,7 +75,8 @@ Every constant is a named starting point (`force_estimate::Constants`):
 | Constant | Default | Where it comes from | Serial name |
 | --- | --- | --- | --- |
 | Ke, back-EMF | 0.015 V/rpm | free strokes on the R+D bench OSSM fitted 0.012 to 0.0175 with R 2.0 (2026-12-11); the datasheet's Kt gives 0.0228 | `ke` |
-| R, effective winding resistance | 2.0 ohm | guess | `r` |
+| R, effective winding resistance | 1.5 ohm | stall test: 1.79 / 1.50 / 1.41 ohm at caps 20 / 30 / 40 | `r` |
+| Duty at which the power balance is used | 15 % | stall test dead band | `trust` |
 | Push per winding amp | 34 N/A | Kt over the 6.37 mm pulley radius | `npa` |
 | Push per mm of following error at own gains | 20 N/mm | guess | `fe` |
 | Friction | 4 N | guess | `friction` |
@@ -100,7 +111,7 @@ All builds with a HAT:
   signal (`balanceA`, `balanceN`, see below), and the constants.
 - `force stream <hz>`: a CSV line per new telemetry reading, at most `hz` a
   second (50 at most); `force stream 0` stops. Columns:
-  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent,dutyOffset,catchingUp,balanceA`
+  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent,dutyOffset,catchingUp,balanceA,fromBalance`
   (`duty` is as the drive reported it; the estimate uses `duty - dutyOffset`)
 
 Development builds only (RAM only, back to the defaults on restart):
@@ -114,7 +125,7 @@ Bluetooth: RAD BLE `motion.forceLimit` adds `pushNewtons` and `forceSource`.
 The wired remote shows the reading where it did: the play screen's force
 trace and the Force Limit's ceiling line.
 
-## Power-balance signal (logged only)
+## Power-balance signal
 
 The drive publishes no winding-current register (manual registers 0x00 to
 0x19; 0x0F is the supply, "System", current). A third signal works the
@@ -122,10 +133,8 @@ winding current out of measured values alone: power in equals power out of
 the H-bridge, so winding amps = supply amps / duty (`balanceA`, `balanceN` =
 `balanceA` x `npa`). It needs no R or Ke, but it divides by duty, so it is
 blank below 5 % duty (`balanceMinDutyPercent`) and noisy near it, and it
-counts bridge and driver losses as winding current. It feeds nothing: it is
-in `force` and the `FORCE` stream so bench logs can compare it with
-`windingA` (the R/Ke model) and the reference gauge. If it tracks the gauge
-better than the model, it can replace the current half of the estimate.
+counts bridge and driver losses as winding current. Since the stall test it is
+the winding current the estimate uses at or above 15 % duty (see the top).
 
 ## Register scan (development builds only)
 
@@ -165,15 +174,16 @@ its square (the 2026-12-07 rig fit, `(0.0468 x (cap - 6.3))^2`, is a square).
 what the drive reports.
 
 - `stalltest [cap,cap,...] [holdMs]`: default `20,40,60` and 2000 ms. Caps
-  are whole percents from 5 to 60 (the drive settings layer's 0x18 range,
-  never above the drive's own); hold 200 to 2500 ms from contact (the drive
+  are whole percents from 5 to 50 (at 60 the bench carriage went 3.4 mm
+  past the stop, likely belt stretch or a skipped tooth; never above the
+  drive's own); hold 200 to 2500 ms from contact (the drive
   halves its output after 3 s of stall). From the menu, homed, with an OSSM
   HAT as the bus's only master and the drive on STEP/DIR.
 - For each cap: travel to 3 mm out at 10 mm/s, write 0x18 through the drive
   settings layer (RAM only, read back), press 5 mm past the stop at 20 mm/s,
   hold from contact (command more than 1 mm ahead of the carriage), come
   straight back to 3 mm, rest 1.5 s. Stops if the carriage goes more than
-  3 mm past the stop, the machine leaves the menu, or on `stalltest stop`.
+  1.5 mm past the stop, the machine leaves the menu, or on `stalltest stop`.
   The drive's own 0x18 goes back at the end (and on any Stop or homing).
 - Lines: `RAD_STALL_START`, `RAD_STALL_COLUMNS`, then
   `RAD_STALL,cap,tMs,supplyA,duty,volts,rpm,feCounts,depthMm,lagMm` per

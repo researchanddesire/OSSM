@@ -34,7 +34,7 @@ constexpr float travelMmS = 10.0f;
 constexpr float travelMmS2 = 200.0f;
 constexpr float pressMmS = 20.0f;
 constexpr float pastStopMm = 5.0f;      // command this far behind the stop
-constexpr float runawayMm = 3.0f;       // measured this far behind it: stop
+constexpr float runawayMm = 1.5f;       // measured this far behind it: stop
 constexpr float contactLagMm = 1.0f;    // command ahead of carriage: on the stop
 constexpr uint32_t settleMs = 500;      // samples after this count in the summary
 constexpr uint32_t restMs = 1500;       // off the stop between caps
@@ -238,8 +238,8 @@ bool consoleCommand(const char *command) {
         char *at = const_cast<char *>(rest);
         while (job->count < maxCaps) {
             const long cap = strtol(at, &at, 10);
-            if (cap < 5 || cap > 60) {
-                Serial.println("RAD_STALL_ERROR caps are whole percents, 5 to 60 (the settings layer's 0x18 range)");
+            if (cap < 5 || cap > 50) {
+                Serial.println("RAD_STALL_ERROR caps are whole percents, 5 to 50 (bench, 2026-12-11: at 60 the carriage went 3.4 mm past the stop)");
                 delete job;
                 return true;
             }

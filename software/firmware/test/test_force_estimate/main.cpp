@@ -265,6 +265,28 @@ void test_an_error_read_at_speed_does_not_count_once_slow() {
     TEST_ASSERT_EQUAL_FLOAT(0, estimate(c, in).feNewtons);
 }
 
+void test_the_power_balance_is_the_winding_current_above_the_dead_band() {
+    // Stall test, bench 2026-12-11: cap 40, duty 39.06 %, 0x0F 2.473 A.
+    Input in;
+    in.volts = 22.78f;
+    in.speedRpm = 0;
+    in.dutyPercent = 39.06f;
+    in.supplyAmps = 2.473f;
+    Estimate e = estimate(c, in);
+    TEST_ASSERT_TRUE(e.fromBalance);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 6.33f, e.windingAmps);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 6.33f * c.newtonsPerAmp - c.frictionNewtons, e.pushNewtons);
+    // Negative duty: negative winding current, same push.
+    in.dutyPercent = -39.06f;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -6.33f, estimate(c, in).windingAmps);
+    // Inside the dead band (cap 10: 9.76 %, 0.040 A): the model.
+    in.dutyPercent = 9.76f;
+    in.supplyAmps = 0.040f;
+    e = estimate(c, in);
+    TEST_ASSERT_FALSE(e.fromBalance);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, windingAmps(c, 9.76f, 22.78f, 0), e.windingAmps);
+}
+
 void test_a_turn_round_is_not_a_push() {
     // Bench, 2026-12-11: at a turn-round the carriage is slow but still
     // trails a command that has turned; its error read 200-380 N.
@@ -293,7 +315,7 @@ void test_a_turn_round_is_not_a_push() {
     TEST_ASSERT_FALSE(held.update(c, NAN, 1000, 40));
 }
 
-void test_power_balance_signal_is_logged_not_used() {
+void test_power_balance_signal_and_the_model_below_the_dead_band() {
     // Held at 30 % on 19.2 V: winding = 0.3 x 19.2 / R, supply = 0.3 x winding.
     const float winding = 0.3f * 19.2f / c.ohms;
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, winding, balanceAmps(30, 0.3f * winding, 5));
@@ -301,7 +323,7 @@ void test_power_balance_signal_is_logged_not_used() {
     TEST_ASSERT_TRUE(std::isnan(balanceAmps(4, 0.01f, 5)));        // near zero duty
     TEST_ASSERT_TRUE(std::isnan(balanceAmps(30, NAN, 5)));
     Input in = held(1.0f);
-    in.supplyAmps = 5.0f;  // disagrees on purpose
+    in.supplyAmps = 5.0f;  // disagrees on purpose; duty under balanceTrustDutyPercent
     const Estimate e = estimate(c, in);
     TEST_ASSERT_TRUE(std::isfinite(e.balanceNewtons));
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f * c.newtonsPerAmp - c.frictionNewtons, e.pushNewtons);
@@ -327,8 +349,9 @@ int main(int, char **) {
     RUN_TEST(test_resistance_fits_from_a_held_carriage);
     RUN_TEST(test_back_emf_fits_at_a_steady_speed);
     RUN_TEST(test_source_names);
-    RUN_TEST(test_power_balance_signal_is_logged_not_used);
+    RUN_TEST(test_power_balance_signal_and_the_model_below_the_dead_band);
     RUN_TEST(test_a_turn_round_is_not_a_push);
+    RUN_TEST(test_the_power_balance_is_the_winding_current_above_the_dead_band);
     RUN_TEST(test_lag_while_leaving_a_turn_round_is_not_a_push);
     RUN_TEST(test_an_error_read_at_speed_does_not_count_once_slow);
     RUN_TEST(test_the_duty_at_rest_is_learned_and_only_at_rest);

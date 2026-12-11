@@ -73,7 +73,9 @@ struct Constants {
     // the middle of that until R is fitted against a stop.
     float keVoltsPerRpm = 0.015f;
     // Effective winding resistance, ohms: duty x volts / ohms is the current.
-    float ohms = 2.0f;
+    // Stall test on the R+D bench OSSM (2026-12-11, 23.2 V): duty^2 x V / 0x0F
+    // gave 1.79, 1.50 and 1.41 ohms at caps 20, 30 and 40.
+    float ohms = 1.5f;
     // Push at the belt per amp of winding current: Kt over the pulley's
     // radius (40 mm per revolution: 6.37 mm), 0.218 / 0.00637.
     float newtonsPerAmp = 34.0f;
@@ -113,6 +115,13 @@ struct Constants {
     // The power-balance signal (balanceAmps) is worked out only above this
     // duty: below it the division by the duty runs away.
     float balanceMinDutyPercent = 5.0f;
+    // At or above this duty the power-balance winding current (0x0F over the
+    // duty share) is the winding current the estimate uses; below it the
+    // R/Ke model. Stall test (bench, 2026-12-11): 0x0F is the supply current
+    // (x5.0 from cap 20 to 40) and 0x0F / duty is linear in the cap (2.5,
+    // 4.5, 6.3 A), with the power balancing against duty^2 V / R. At cap 10
+    // (duty 9.8 %) it read 0.41 A, inside the drive's dead band.
+    float balanceTrustDutyPercent = 15.0f;
     // The supply voltage the Force Limit's scale was measured at
     // (drive_cap::Model::referenceVolts).
     float referenceVolts = 19.2f;
@@ -146,6 +155,7 @@ struct Input {
 struct Estimate {
     bool valid = false;        // duty, supply and speed were all usable
     bool clipped = false;      // the winding current was out of range
+    bool fromBalance = false;  // windingAmps is the power balance, not the model
     float speedMmS = 0;        // carriage speed, unsigned
     float windingAmps = 0;     // signed
     float currentNewtons = 0;  // from the winding current, before free travel
@@ -155,9 +165,9 @@ struct Estimate {
     float feWeight = 0;
     float pushNewtons = 0;     // the reading
     float heldAmps = 0;        // ...on the Force Limit's supply-current scale
-    // A third signal, logged for comparison and not used in pushNewtons yet:
-    // the winding current from measured values alone (balanceAmps). NAN
-    // below balanceMinDutyPercent or without a supply reading.
+    // The winding current from measured values alone (0x0F over the duty
+    // share): windingAmps at or above balanceTrustDutyPercent. NAN below
+    // balanceMinDutyPercent or without a supply reading.
     float balanceAmps = NAN;
     float balanceNewtons = NAN;
 };
@@ -221,9 +231,16 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     out.valid = true;
     out.speedMmS = std::fabs(in.speedRpm) / 60.0f * c.mmPerRevolution;
     out.windingAmps = winding;
-    if (std::fabs(winding) > c.maxWindingAmps) {
+    out.balanceAmps = balanceAmps(in.dutyPercent, in.supplyAmps, c.balanceMinDutyPercent);
+    if (std::isfinite(out.balanceAmps)) out.balanceNewtons = std::fabs(out.balanceAmps) * c.newtonsPerAmp;
+    if (std::isfinite(out.balanceAmps) && std::fabs(in.dutyPercent) >= c.balanceTrustDutyPercent) {
+        // Measured, not modelled: signed like the duty.
+        out.windingAmps = in.dutyPercent < 0 ? -std::fabs(out.balanceAmps) : std::fabs(out.balanceAmps);
+        out.fromBalance = true;
+    }
+    if (std::fabs(out.windingAmps) > c.maxWindingAmps) {
         out.clipped = true;
-        out.windingAmps = winding > 0 ? c.maxWindingAmps : -c.maxWindingAmps;
+        out.windingAmps = out.windingAmps > 0 ? c.maxWindingAmps : -c.maxWindingAmps;
     }
     out.currentNewtons = std::fabs(out.windingAmps) * c.newtonsPerAmp;
     const float accel = std::isfinite(in.accelMmS2) ? std::fabs(in.accelMmS2) : 0.0f;
@@ -258,8 +275,6 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     }
     out.pushNewtons = push;
     out.heldAmps = heldAmpsOfNewtons(c, push);
-    out.balanceAmps = balanceAmps(in.dutyPercent, in.supplyAmps, c.balanceMinDutyPercent);
-    if (std::isfinite(out.balanceAmps)) out.balanceNewtons = std::fabs(out.balanceAmps) * c.newtonsPerAmp;
     return out;
 }
 
