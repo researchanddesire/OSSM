@@ -181,6 +181,7 @@ struct Reading {
     bool followingErrorKnown = false;
     int32_t followingErrorCounts = 0;
     uint32_t followingErrorAtMs = 0;
+    float followingErrorSpeedMmS = NAN;
 };
 
 constexpr float mmPerRevolution = Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm;
@@ -198,6 +199,7 @@ bool readHat(Reading &out) {
     out.followingErrorKnown = sample.followingErrorKnown;
     out.followingErrorCounts = sample.followingErrorCounts;
     out.followingErrorAtMs = sample.followingErrorAtMs;
+    out.followingErrorSpeedMmS = sample.followingErrorSpeedRpm / 60.0f * mmPerRevolution;
 #else
     const auto sample = ossm_hat::telemetry();
     out.sequence = sample.sampledMs;
@@ -413,12 +415,14 @@ void watch(void *) {
         in.dutyPercent = duty;
         in.volts = reading.volts;
         in.speedRpm = reading.speedRpm;
+        in.supplyAmps = reading.amps;
         in.accelMmS2 = accelFilter.mmS2();
         in.catchingUp = catchUp.update(constants, in.accelMmS2,
                                        reading.followingErrorKnown ? reading.followingErrorCounts : 0, now);
         in.haveFollowingError = reading.followingErrorKnown;
         in.followingErrorCounts = reading.followingErrorCounts;
         in.followingErrorAgeMs = reading.followingErrorKnown ? now - reading.followingErrorAtMs : UINT32_MAX;
+        in.followingErrorSpeedMmS = reading.followingErrorSpeedMmS;
         in.positionShare = positionShareNow.load();
         in.speedShare = speedShareNow.load();
         const auto estimate = force_estimate::estimate(constants, in);
@@ -813,11 +817,13 @@ void announce() {
                   static_cast<unsigned long>(r.followingErrorKnown ? r.followingErrorAgeMs : 0),
                   flag(r.followingErrorWanted), flag(r.catchingUp));
     Serial.printf("\"gains\":[%.3f,%.3f],", r.positionShare, r.speedShare);
-    Serial.printf("\"estimate\":{\"valid\":%s,\"clipped\":%s,\"speedMmS\":%.1f,\"windingA\":%.3f,"
+    Serial.printf("\"estimate\":{\"valid\":%s,\"clipped\":%s,\"fromBalance\":%s,\"speedMmS\":%.1f,\"windingA\":%.3f,"
                   "\"currentN\":%.2f,\"freeN\":%.2f,\"feMm\":%.3f,\"feN\":%.2f,\"feWeight\":%.2f,"
-                  "\"pushN\":%.2f,\"heldA\":%.3f},",
-                  flag(e.valid), flag(e.clipped), e.speedMmS, e.windingAmps, e.currentNewtons, e.freeNewtons,
+                  "\"pushN\":%.2f,\"heldA\":%.3f,",
+                  flag(e.valid), flag(e.clipped), flag(e.fromBalance), e.speedMmS, e.windingAmps, e.currentNewtons, e.freeNewtons,
                   e.feMm, e.feNewtons, e.feWeight, e.pushNewtons, e.heldAmps);
+    printNumber("balanceA", e.balanceAmps);
+    printNumber("balanceN", e.balanceNewtons, "},");
     Serial.printf("\"supplyLoadA\":%.3f,\"loadA\":%.3f,\"percent\":%d,", r.supplyLoadAmps, r.loadAmps,
                   r.percent);
     printNumber("fitR", r.fitOhms);
@@ -830,14 +836,15 @@ void streamLine(const ForceReading &r) {
     const auto &e = r.estimate;
     // One line per reading; columns in docs/force-reading.md.
     Serial.printf("FORCE,%lu,%lu,%s,%.2f,%.2f,%.1f,%.3f,%.0f,%d,%ld,%lu,%.3f,%.3f,%.3f,%.2f,%.2f,%.3f,%.2f,"
-                  "%.2f,%.2f,%.3f,%.3f,%d,%.2f,%d\n",
+                  "%.2f,%.2f,%.3f,%.3f,%d,%.2f,%d,%.3f,%d\n",
                   static_cast<unsigned long>(r.atMs), static_cast<unsigned long>(r.sequence),
                   force_estimate::sourceName(r.source), r.dutyPercent, r.volts, r.speedRpm, r.supplyAmps,
                   r.accelMmS2, r.followingErrorKnown ? 1 : 0, static_cast<long>(r.followingErrorCounts),
                   static_cast<unsigned long>(r.followingErrorKnown ? r.followingErrorAgeMs : 0),
                   r.positionShare, r.speedShare, e.windingAmps, e.currentNewtons, e.freeNewtons, e.feMm,
                   e.feNewtons, e.feWeight, e.pushNewtons, e.heldAmps, r.supplyLoadAmps, r.percent,
-                  r.dutyOffsetPercent, r.catchingUp ? 1 : 0);
+                  r.dutyOffsetPercent, r.catchingUp ? 1 : 0,
+                  std::isfinite(e.balanceAmps) ? e.balanceAmps : 0.0f, e.fromBalance ? 1 : 0);
 }
 
 #if defined(VERSIONDEV)
@@ -847,6 +854,7 @@ bool setConstant(const char *name, float value) {
     force_estimate::Constants c = constants();
     if (strcmp(name, "ke") == 0 && value >= 0) c.keVoltsPerRpm = value;
     else if (strcmp(name, "r") == 0 && value > 0) c.ohms = value;
+    else if (strcmp(name, "trust") == 0 && value >= 0) c.balanceTrustDutyPercent = value;
     else if (strcmp(name, "npa") == 0 && value > 0) c.newtonsPerAmp = value;
     else if (strcmp(name, "fe") == 0 && value >= 0) c.feNewtonsPerMm = value;
     else if (strcmp(name, "friction") == 0 && value >= 0) c.frictionNewtons = value;
@@ -858,6 +866,7 @@ bool setConstant(const char *name, float value) {
     else if (strcmp(name, "lag") == 0 && value >= 0) c.stockLagSeconds = value;
     else if (strcmp(name, "catchup") == 0 && value >= 0) c.feCatchUpMmS2 = value;
     else if (strcmp(name, "catchuphold") == 0 && value >= 0) c.feCatchUpHoldMs = static_cast<uint32_t>(value);
+    else if (strcmp(name, "acclag") == 0 && value >= 0) c.accelLagSeconds2 = value;
     else return false;
     setConstants(c);
     return true;

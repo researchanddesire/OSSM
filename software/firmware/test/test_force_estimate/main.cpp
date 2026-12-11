@@ -233,6 +233,60 @@ void test_the_duty_at_rest_is_learned_and_only_at_rest() {
     TEST_ASSERT_TRUE(estimate(c, in).pushNewtons > 10);
 }
 
+void test_lag_while_leaving_a_turn_round_is_not_a_push() {
+    // Bench, 2026-12-11 rerun: 0.54-0.83 mm past the speed lag at
+    // 1000-3400 mm/s^2 below the catch-up threshold, rod free.
+    Input in;
+    in.volts = 19.2f;
+    in.speedRpm = 45;  // 30 mm/s
+    in.dutyPercent = dutyFor(0, 19.2f, 45);
+    in.haveFollowingError = true;
+    in.followingErrorAgeMs = 10;
+    in.accelMmS2 = 3400;
+    const float lagMm = 30 * c.stockLagSeconds + 0.83f;
+    in.followingErrorCounts = static_cast<int32_t>(std::lround(lagMm * c.countsPerMm));
+    TEST_ASSERT_TRUE(estimate(c, in).feWeight * estimate(c, in).feNewtons < 10);
+    // Slowing against the error (a body in the way): no allowance.
+    in.accelMmS2 = -3400;
+    TEST_ASSERT_TRUE(estimate(c, in).feNewtons > 15);
+}
+
+void test_an_error_read_at_speed_does_not_count_once_slow() {
+    // Bench, 2026-12-11 rerun: 9 mm read at speed, counted at 45 mm/s: 182 N.
+    Input in = held(0);
+    in.haveFollowingError = true;
+    in.followingErrorCounts = static_cast<int32_t>(9.0f * c.countsPerMm);
+    in.followingErrorAgeMs = 40;
+    in.followingErrorSpeedMmS = 150;
+    TEST_ASSERT_EQUAL_FLOAT(0, estimate(c, in).feNewtons);
+    in.followingErrorSpeedMmS = 10;
+    TEST_ASSERT_TRUE(estimate(c, in).feNewtons > 100);
+    in.followingErrorAgeMs = 116;
+    TEST_ASSERT_EQUAL_FLOAT(0, estimate(c, in).feNewtons);
+}
+
+void test_the_power_balance_is_the_winding_current_above_the_dead_band() {
+    // Stall test, bench 2026-12-11: cap 40, duty 39.06 %, 0x0F 2.473 A.
+    Input in;
+    in.volts = 22.78f;
+    in.speedRpm = 0;
+    in.dutyPercent = 39.06f;
+    in.supplyAmps = 2.473f;
+    Estimate e = estimate(c, in);
+    TEST_ASSERT_TRUE(e.fromBalance);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 6.33f, e.windingAmps);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 6.33f * c.newtonsPerAmp - c.frictionNewtons, e.pushNewtons);
+    // Negative duty: negative winding current, same push.
+    in.dutyPercent = -39.06f;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -6.33f, estimate(c, in).windingAmps);
+    // Inside the dead band (cap 10: 9.76 %, 0.040 A): the model.
+    in.dutyPercent = 9.76f;
+    in.supplyAmps = 0.040f;
+    e = estimate(c, in);
+    TEST_ASSERT_FALSE(e.fromBalance);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, windingAmps(c, 9.76f, 22.78f, 0), e.windingAmps);
+}
+
 void test_a_turn_round_is_not_a_push() {
     // Bench, 2026-12-11: at a turn-round the carriage is slow but still
     // trails a command that has turned; its error read 200-380 N.
@@ -261,6 +315,22 @@ void test_a_turn_round_is_not_a_push() {
     TEST_ASSERT_FALSE(held.update(c, NAN, 1000, 40));
 }
 
+void test_power_balance_signal_and_the_model_below_the_dead_band() {
+    // Held at 30 % on 19.2 V: winding = 0.3 x 19.2 / R, supply = 0.3 x winding.
+    const float winding = 0.3f * 19.2f / c.ohms;
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, winding, balanceAmps(30, 0.3f * winding, 5));
+    TEST_ASSERT_TRUE(balanceAmps(-30, 0.3f * winding, 5) < 0);     // signed like the duty
+    TEST_ASSERT_TRUE(std::isnan(balanceAmps(4, 0.01f, 5)));        // near zero duty
+    TEST_ASSERT_TRUE(std::isnan(balanceAmps(30, NAN, 5)));
+    Input in = held(1.0f);
+    in.supplyAmps = 5.0f;  // disagrees on purpose; duty under balanceTrustDutyPercent
+    const Estimate e = estimate(c, in);
+    TEST_ASSERT_TRUE(std::isfinite(e.balanceNewtons));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f * c.newtonsPerAmp - c.frictionNewtons, e.pushNewtons);
+    in.supplyAmps = NAN;
+    TEST_ASSERT_TRUE(std::isnan(estimate(c, in).balanceAmps));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_winding_current_is_duty_voltage_less_back_emf_over_r);
@@ -279,7 +349,11 @@ int main(int, char **) {
     RUN_TEST(test_resistance_fits_from_a_held_carriage);
     RUN_TEST(test_back_emf_fits_at_a_steady_speed);
     RUN_TEST(test_source_names);
+    RUN_TEST(test_power_balance_signal_and_the_model_below_the_dead_band);
     RUN_TEST(test_a_turn_round_is_not_a_push);
+    RUN_TEST(test_the_power_balance_is_the_winding_current_above_the_dead_band);
+    RUN_TEST(test_lag_while_leaving_a_turn_round_is_not_a_push);
+    RUN_TEST(test_an_error_read_at_speed_does_not_count_once_slow);
     RUN_TEST(test_the_duty_at_rest_is_learned_and_only_at_rest);
     return UNITY_END();
 }

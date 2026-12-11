@@ -454,8 +454,41 @@ void test_widened_read_carries_the_following_error() {
     TEST_ASSERT_EQUAL_UINT32(121, decoder.sample().followingErrorAtMs);
 }
 
+// Development register scan: the words of an undocumented block, or the
+// exception the drive answers with, are kept for the scan; nothing else.
+void test_captured_reply_for_the_register_scan() {
+    Decoder decoder;
+    decoder.expectRead(1, 0x20, 3, 100);
+    decoder.captureNext();
+    std::vector<uint8_t> frame{1, 3, 6, 0x12, 0x34, 0xFF, 0xFE, 0x00, 0x07};
+    appendCrc(frame);
+    TEST_ASSERT_EQUAL(Decoder::Captured, feed(decoder, frame, 101));
+    TEST_ASSERT_EQUAL_UINT16(0x20, decoder.capturedStart());
+    TEST_ASSERT_EQUAL_UINT16(3, decoder.capturedCount());
+    TEST_ASSERT_EQUAL_UINT16(0x1234, decoder.capturedWord(0));
+    TEST_ASSERT_EQUAL_UINT16(0xFFFE, decoder.capturedWord(1));
+    TEST_ASSERT_EQUAL_UINT16(7, decoder.capturedWord(2));
+    TEST_ASSERT_EQUAL_UINT8(0, decoder.capturedException());
+    // Illegal address.
+    decoder.expectRead(1, 0x40, 16, 200);
+    decoder.captureNext();
+    std::vector<uint8_t> refusal{1, 0x83, 2};
+    appendCrc(refusal);
+    TEST_ASSERT_EQUAL(Decoder::Captured, feed(decoder, refusal, 201));
+    TEST_ASSERT_EQUAL_UINT8(2, decoder.capturedException());
+    // Without a capture asked for, telemetry is not reported as one, and a
+    // reset drops a capture that was asked for.
+    decoder.expectRead(1, 0x0E, 10, 300);
+    TEST_ASSERT_EQUAL(Decoder::Telemetry, feed(decoder, reply(0x0E, 10), 301));
+    decoder.captureNext();
+    decoder.reset();
+    decoder.expectRead(1, 0x0E, 10, 400);
+    TEST_ASSERT_EQUAL(Decoder::Telemetry, feed(decoder, reply(0x0E, 10), 401));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_captured_reply_for_the_register_scan);
     RUN_TEST(test_widened_read_carries_the_following_error);
     RUN_TEST(test_manual_read_vector_and_captured_glitch_reply);
     RUN_TEST(test_a_lost_telemetry_reply_is_asked_for_again_inside_the_freshness_window);
