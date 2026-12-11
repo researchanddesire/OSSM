@@ -2,6 +2,7 @@
 
 #include "ossm/drive_lab/drive_lab.h"
 #include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -19,6 +20,7 @@
 #include "ossm/play_controls/play_controls.h"
 #include "ossm/simple_penetration/simple_penetration.h"
 #include "ossm/streaming/streaming.h"
+#include "ossm/streaming/saved_pattern.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
@@ -162,6 +164,16 @@ void ossmResetSettingsStreaming() {
     settings.force = force_limit::offPercent;
     forceLimit::restart();
     session.playControl = PlayControls::DEPTH;
+    // A stroke just taught by hand plays where it was recorded: its Depth and
+    // Stroke, once (src/ossm/teach).
+    {
+        float depth = 0;
+        float stroke = 0;
+        if (teach::takeTaughtWindow(streaming::getPatternCatalog().selected, depth, stroke)) {
+            settings.depth = depth;
+            settings.stroke = stroke;
+        }
+    }
 
     // Prepare the encoder
     encoder.setBoundaries(0, 100, false);
@@ -370,5 +382,31 @@ void ossmPressureHoldSlack() { pressure_hold::slack(); }
 bool ossmPressureHoldLeaving() { return pressure_hold::leaving(); }
 
 bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event) {
+    return motorSafetyEventCurrent(event.revision);
+}
+
+void ossmStartTeach() {
+    sessionId = uuid();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
+    // Force Limit off: teach by hand holds the cap at its least itself.
+    settings.force = force_limit::offPercent;
+    forceLimit::restart();
+    session.startTime = millis();
+    // The drive guard watches temperature, supply and alarms while it runs.
+    driveGuard::setPlaying(true);
+    teach::start();
+}
+
+void ossmTeachPress() { teach::press(); }
+
+void ossmTeachAgain() { teach::again(); }
+
+void ossmTeachLeave(bool unhome) { teach::leave(unhome); }
+
+bool ossmTeachLeaving() { return teach::leaving(); }
+
+bool ossmTeachLeftCurrent(const TeachLeft &event) {
     return motorSafetyEventCurrent(event.revision);
 }

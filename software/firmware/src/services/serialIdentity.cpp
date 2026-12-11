@@ -15,6 +15,7 @@
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
 #include "services/heapDiag.h"
 #include "services/wm.h"
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -394,6 +395,10 @@ void console(void*) {
             // `pressure stream <hz>`; development builds `pressure enter`,
             // `pressure knob ...` and the rest of its bench commands.
             else if (pressure_hold::consoleCommand(command)) {}
+            // Teach by hand (docs/teach-by-hand.md): `teach`, `teach stream
+            // <hz>`, `teach pattern`; development builds `teach enter`,
+            // `teach record` and the rest of its bench commands.
+            else if (teach::consoleCommand(command)) {}
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
             else if (heapDiagCommand(command)) {}
@@ -408,6 +413,7 @@ void console(void*) {
         forceLimit::consolePoll();
         driveGuard::consolePoll();
         pressure_hold::consolePoll();
+        teach::consolePoll();
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE

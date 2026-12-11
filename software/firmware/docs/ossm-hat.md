@@ -537,6 +537,19 @@ the least first. Only where this board owns the bus in STEP/DIR. USB serial
 has `pressure`; RAD BLE has `motion.pressureHold`; Bluetooth
 `go:pressureHold` enters it. Its constants are not measured yet.
 
+## Teach by hand
+
+Menu › Teach by Hand (`teach-by-hand.md`): record a stroke by moving the rod,
+save it as a drawn pattern and play it from Streaming. The cap goes to its
+least (confirmed) and then, through the drive tuning layer (RAM only, put
+back on every exit and after a restart), the drive's output goes off
+(0x01 = 0, Free) or its gains go to the Stiffness table's softest (Guided, and
+Free's fallback: a drive under STEP/DIR control has been seen to keep 0x01).
+While recording the STEP target follows the measured carriage, so nothing
+snaps back when the output returns. Only where this board owns the bus in
+STEP/DIR. USB serial has `teach`; RAD BLE has `motion.teach`; Bluetooth
+`go:teach` enters it. Its constants are not measured yet.
+
 ## Inspecting the running ESP32
 
 The existing USB input reader accepts the read-only `hat` command on every track.

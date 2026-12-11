@@ -34,7 +34,7 @@ inline bool isValidBleCommand(const std::string& command) {
     static const char* const goTargets[] = {
         "simplePenetration", "strokeEngine", "streaming", "menu",
         "restart",           "update",       "pairing",   "warmUp",
-        "pressureHold"};
+        "pressureHold", "teach"};
     static const char* const settings[] = {"speed",     "stroke", "depth",
                                            "sensation", "buffer", "pattern",
                                            "force", "stiffness"};

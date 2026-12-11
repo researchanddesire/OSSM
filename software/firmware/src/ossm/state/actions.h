@@ -59,6 +59,12 @@ void ossmPressureHoldLeave(bool unhome);
 void ossmPressureHoldSlack();
 bool ossmPressureHoldLeaving();
 bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event);
+void ossmStartTeach();
+void ossmTeachPress();
+void ossmTeachAgain();
+void ossmTeachLeave(bool unhome);
+bool ossmTeachLeaving();
+bool ossmTeachLeftCurrent(const TeachLeft &event);
 
 namespace actions {
 
@@ -178,6 +184,19 @@ namespace actions {
     constexpr auto pressureHoldLeaving = []() { return ossmPressureHoldLeaving(); };
     constexpr auto pressureHoldLeftCurrent = [](const PressureHoldLeft &event) { return ossmPressureHoldLeftCurrent(event); };
     constexpr auto pressureHoldLeftUnhomes = [](const PressureHoldLeft &event) { return event.unhome; };
+
+    // Teach by hand (src/ossm/teach).
+    constexpr auto startTeach = []() { ossmStartTeach(); };
+    constexpr auto teachPress = []() { ossmTeachPress(); };
+    constexpr auto teachAgain = []() { ossmTeachAgain(); };
+    // A long press or a menu request: the task stops recording, restores the
+    // drive, then posts TeachLeft. A second long press while it does stops
+    // at once.
+    constexpr auto teachLeave = []() { ossmTeachLeave(false); };
+    constexpr auto teachLeaveUnhomed = []() { ossmTeachLeave(true); };
+    constexpr auto teachLeaving = []() { return ossmTeachLeaving(); };
+    constexpr auto teachLeftCurrent = [](const TeachLeft &event) { return ossmTeachLeftCurrent(event); };
+    constexpr auto teachLeftUnhomes = [](const TeachLeft &event) { return event.unhome; };
 
 }  // namespace actions
 

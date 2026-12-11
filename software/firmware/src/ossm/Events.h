@@ -47,6 +47,12 @@ struct ThermalStop {};
 // other mode.
 struct PressureHoldLeft { uint64_t revision; bool unhome; };
 
+// Posted by teach by hand's task once it has stopped recording and put the
+// drive's own values back (src/ossm/teach): the mode can end. `unhome` for a
+// long press, or when the carriage moved against home while the drive's
+// output was off (the next play homes first).
+struct TeachLeft { uint64_t revision; bool unhome; };
+
 struct BleClick {};
 struct ReturnToMenu {};
 

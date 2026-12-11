@@ -36,6 +36,7 @@
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
 #include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
@@ -90,6 +91,8 @@ const radble::Resource RESOURCES[] = {
     {"motor_health", "motor.health", "motor", "object", "", RS, ""},
     // Constant-pressure hold and grind (src/ossm/pressure_hold).
     {"motion_pressure_hold", "motion.pressureHold", "motion", "object", "", RS, ""},
+    // Teach by hand (src/ossm/teach).
+    {"motion_teach", "motion.teach", "motion", "object", "", RS, ""},
     {"motor_serial", "motor.serial", "motor", "object", "", RS, ""},
     {"motor_serial_tx", "motor.serialTx", "motor", "object", "", RS, ""},
     {"motor_serial_probe", "motor.serialProbe", "motor", "object", "", RS, ""},
@@ -606,6 +609,30 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["force"] = hold.forcePercent;
             document["halved"] = hold.halved;
             document["holdMs"] = hold.holdMs;
+        }
+        else if (path == "motion.teach") {
+            // Teach by hand (docs/teach-by-hand.md): the phase, whether the
+            // drive's output is off, the recording and the taught pattern.
+            const auto t = teach::status();
+            document["running"] = t.running;
+            document["phase"] = teach::phaseName(t.phase);
+            document["method"] = teach::methodName(t.method);
+            document["outputOff"] = t.outputOff;
+            document["outputOffRefused"] = t.outputOffRefused;
+            document["gainsSoft"] = t.gainsSoft;
+            document["capKnown"] = t.capKnown;
+            document["stopCause"] = teach::stopCauseName(t.stopCause);
+            document["outcome"] = teach::outcomeName(t.outcome);
+            document["recordedMs"] = t.recordedMs;
+            document["outOfRange"] = t.outOfRange;
+            if (std::isfinite(t.measuredMm)) document["measuredMm"] = t.measuredMm;
+            document["needsRehome"] = t.needsRehome;
+            document["periodMs"] = t.periodMs;
+            document["depth"] = t.depthPercent;
+            document["stroke"] = t.strokePercent;
+            document["rmsMm"] = t.rmsErrorMm;
+            document["maxMm"] = t.maxErrorMm;
+            document["savedSlot"] = t.savedSlot;
         }
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();
