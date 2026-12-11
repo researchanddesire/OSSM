@@ -116,7 +116,9 @@ struct ForceReading {
     uint32_t sequence = 0;     // telemetry reading it came from
     uint32_t atMs = 0;
     // What the drive reported.
-    float dutyPercent = 0;
+    float dutyPercent = 0;        // as the drive reported it
+    float dutyOffsetPercent = 0;  // what it reports at rest, taken off (DutyOffset)
+    bool dutyOffsetLearned = false;
     float volts = 0;
     float speedRpm = 0;
     float supplyAmps = 0;

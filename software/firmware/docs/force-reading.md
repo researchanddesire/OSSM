@@ -16,6 +16,11 @@ The reading is now a blend of two signals that follow the push itself
 | Winding current = (duty x supply - Ke x speed) / R | 0x13, 0x11, 0x10 (every telemetry read) | any speed; noisy at high speed, where it is the difference of two large voltages |
 | Following error x applied gains | 0x0C/0x0D (target minus carriage, encoder counts), 0x07 and 0x05 as Stiffness set them | low speed: shows contact before the current rises |
 
+- The drive reports a duty with nothing to push: -4.13 % at rest with 0.004 A
+  of supply current on the R+D bench OSSM (2026-12-11), which read as 12 N
+  of push at rest. That offset is learned while the carriage stands still
+  and the supply current is under 0.02 A, and taken off every reading
+  (`force_estimate::DutyOffset`; `dutyOffset` in `RAD_FORCE`).
 - The winding current's push is `|I| x newtonsPerAmp`, less what free travel
   takes: friction, a drag per m/s, and carriage-plus-rotor mass times the
   carriage's acceleration (from successive 0x10 readings).
@@ -53,7 +58,7 @@ Every constant is a named starting point (`force_estimate::Constants`):
 
 | Constant | Default | Where it comes from | Serial name |
 | --- | --- | --- | --- |
-| Ke, back-EMF | 0.0228 V/rpm | datasheet Kt 0.96 N m / 4.4 A in SI units | `ke` |
+| Ke, back-EMF | 0.015 V/rpm | free strokes on the R+D bench OSSM fitted 0.012 to 0.0175 with R 2.0 (2026-12-11); the datasheet's Kt gives 0.0228 | `ke` |
 | R, effective winding resistance | 2.0 ohm | guess | `r` |
 | Push per winding amp | 34 N/A | Kt over the 6.37 mm pulley radius | `npa` |
 | Push per mm of following error at own gains | 20 N/mm | guess | `fe` |
@@ -86,7 +91,8 @@ All builds with a HAT:
   (`loadA`) and its 0-100 `percent`, `fitR`, `fitKe`, and the constants.
 - `force stream <hz>`: a CSV line per new telemetry reading, at most `hz` a
   second (50 at most); `force stream 0` stops. Columns:
-  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent`
+  `FORCE,ms,seq,source,duty,volts,rpm,supplyA,accelMmS2,feKnown,feCounts,feAgeMs,posShare,spdShare,windingA,currentN,freeN,feMm,feN,feWeight,pushN,heldA,supplyLoadA,percent,dutyOffset`
+  (`duty` is as the drive reported it; the estimate uses `duty - dutyOffset`)
 
 Development builds only (RAM only, back to the defaults on restart):
 
@@ -115,7 +121,8 @@ front of the rod, logged with a timestamp) and a padded stop.
    Setup: boot, home, menu.
    Steps: `force`; `force stream 20` for 5 s; `force stream 0`.
    Log: `RAD_FORCE`, `FORCE,` lines.
-   Pass: `available:true`, `estimate.valid:true`, `fe.known:true`,
+   Pass: `offsetLearned:true` within 2 s of boot, `available:true`,
+   `estimate.valid:true`, `fe.known:true`,
    `fe.wanted:true` at rest, `fe.ageMs` under 60 in most lines, `pushN`
    under 3 N at rest with nothing on the rod, sequence numbers rising with no
    gap larger than 5.

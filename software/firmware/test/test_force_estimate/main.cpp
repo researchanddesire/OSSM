@@ -206,6 +206,33 @@ void test_source_names() {
     TEST_ASSERT_EQUAL_STRING("supply", sourceName(Source::Supply));
 }
 
+void test_the_duty_at_rest_is_learned_and_only_at_rest() {
+    DutyOffset offset(1.0f);  // no smoothing
+    TEST_ASSERT_FALSE(offset.learned());
+    TEST_ASSERT_EQUAL_FLOAT(0, offset.percent());
+    // Bench, 2026-12-11: -4.13 % at rest, 0.004 A.
+    offset.update(-4.13f, 0, 0.004f);
+    TEST_ASSERT_TRUE(offset.learned());
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -4.13f, offset.percent());
+    offset.update(20, 300, 0.5f);      // moving
+    offset.update(8, 0, 0.6f);         // pressing on something
+    offset.update(-40, 0, 0.004f);     // not an offset
+    offset.update(NAN, 0, 0.004f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -4.13f, offset.percent());
+    DutyOffset smooth(0.5f);
+    smooth.update(-4, 0, 0);
+    smooth.update(-2, 0, 0);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -3, smooth.percent());
+    // Taken off, the bench's resting reading is no push.
+    Input in;
+    in.volts = 23.2f;
+    in.speedRpm = 0;
+    in.dutyPercent = -4.13f - offset.percent();
+    TEST_ASSERT_EQUAL_FLOAT(0, estimate(c, in).pushNewtons);
+    in.dutyPercent = -4.13f;  // without it: about 16 N
+    TEST_ASSERT_TRUE(estimate(c, in).pushNewtons > 10);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_winding_current_is_duty_voltage_less_back_emf_over_r);
@@ -224,5 +251,6 @@ int main(int, char **) {
     RUN_TEST(test_resistance_fits_from_a_held_carriage);
     RUN_TEST(test_back_emf_fits_at_a_steady_speed);
     RUN_TEST(test_source_names);
+    RUN_TEST(test_the_duty_at_rest_is_learned_and_only_at_rest);
     return UNITY_END();
 }

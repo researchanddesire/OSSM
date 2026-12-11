@@ -66,9 +66,12 @@ enum class Source : uint8_t {
 inline const char *sourceName(Source source) { return source == Source::Supply ? "supply" : "blend"; }
 
 struct Constants {
-    // Back-EMF, volts per rpm. Datasheet Kt (0.96 N m / 4.4 A = 0.218) in SI
-    // units, which is Ke for a sine-wound motor: 0.218 V s/rad = 0.0228 V/rpm.
-    float keVoltsPerRpm = 0.0228f;
+    // Back-EMF, volts per rpm. The datasheet's Kt (0.96 N m / 4.4 A) in SI
+    // units gives 0.0228 V/rpm, but free strokes on the R+D bench OSSM
+    // (23.2 V, 2026-12-11, R taken as 2.0 and before the duty offset below
+    // was taken off) fitted 0.012 to 0.0175, falling with speed. 0.015 is
+    // the middle of that until R is fitted against a stop.
+    float keVoltsPerRpm = 0.015f;
     // Effective winding resistance, ohms: duty x volts / ohms is the current.
     float ohms = 2.0f;
     // Push at the belt per amp of winding current: Kt over the pulley's
@@ -99,7 +102,8 @@ struct Constants {
 };
 
 struct Input {
-    float dutyPercent = NAN;  // 0x13, signed, -100..100
+    // 0x13, signed, -100..100, less what it reads at rest (DutyOffset).
+    float dutyPercent = NAN;
     float volts = NAN;        // 0x11
     float speedRpm = NAN;     // 0x10, signed
     float accelMmS2 = 0;      // the carriage's, from successive speeds (AccelFilter)
@@ -244,7 +248,50 @@ class AccelFilter {
     uint32_t atMs_ = 0;
 };
 
-// Calibration from telemetry alone (no gauge needed).
+// The duty the drive reports with nothing to push. Measured on the R+D
+// bench OSSM (2026-12-11): 0x13 read -4.13 % at rest with the speed at 0
+// and 0.004 A of supply current, which by duty x volts / R is half an amp
+// and 16 N of push that is not there. The offset is learned while the
+// carriage stands still and the supply current says nothing is being
+// pushed, and taken off every reading. Whether it holds while moving is
+// for the bench (a Ke that fits the same at every speed says it does).
+class DutyOffset {
+  public:
+    static constexpr float stillRpm = 0.5f;
+    static constexpr float idleAmps = 0.02f;   // supply current of a carriage pushing nothing
+    static constexpr float largestPercent = 10.0f;
+
+    explicit DutyOffset(float smoothing = 0.1f) : smoothing_(smoothing) {}
+
+    void reset() {
+        have_ = false;
+        offset_ = 0;
+    }
+
+    void update(float dutyPercent, float speedRpm, float supplyAmps) {
+        if (!std::isfinite(dutyPercent) || !std::isfinite(speedRpm) || !std::isfinite(supplyAmps)) return;
+        if (std::fabs(speedRpm) > stillRpm || std::fabs(supplyAmps) > idleAmps) return;
+        if (std::fabs(dutyPercent) > largestPercent) return;
+        if (!have_) {
+            have_ = true;
+            offset_ = dutyPercent;
+        } else {
+            offset_ += smoothing_ * (dutyPercent - offset_);
+        }
+    }
+
+    bool learned() const { return have_; }
+    // 0 until learned.
+    float percent() const { return offset_; }
+
+  private:
+    float smoothing_;
+    bool have_ = false;
+    float offset_ = 0;
+};
+
+// Calibration from telemetry alone (no gauge needed). Pass the duty with
+// the offset taken off.
 //
 // Held still, the winding takes all the power: supply current x supply
 // voltage = duty x supply voltage x winding current, and the winding current
