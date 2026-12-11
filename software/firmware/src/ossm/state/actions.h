@@ -51,6 +51,14 @@ void ossmDrawCoolDown();
 void ossmStartDriveLab();
 void ossmDriveLabPress();
 void ossmDriveLabBack();
+void ossmResetSettingsPressureHold();
+void ossmStartPressureHold();
+void ossmPressureHoldPress();
+void ossmPressureHoldRelease();
+void ossmPressureHoldLeave(bool unhome);
+void ossmPressureHoldSlack();
+bool ossmPressureHoldLeaving();
+bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event);
 
 namespace actions {
 
@@ -156,6 +164,20 @@ namespace actions {
     constexpr auto startDriveLab = []() { ossmStartDriveLab(); };
     constexpr auto driveLabPress = []() { ossmDriveLabPress(); };
     constexpr auto driveLabBack = []() { ossmDriveLabBack(); };
+
+    // Constant-pressure hold and grind (src/ossm/pressure_hold).
+    constexpr auto resetSettingsPressureHold = []() { ossmResetSettingsPressureHold(); };
+    constexpr auto startPressureHold = []() { ossmStartPressureHold(); };
+    constexpr auto pressureHoldPress = []() { ossmPressureHoldPress(); };
+    constexpr auto pressureHoldRelease = []() { ossmPressureHoldRelease(); };
+    // A long press or a menu request: the task retracts, then posts
+    // PressureHoldLeft. A second long press while it does stops at once.
+    constexpr auto pressureHoldLeave = []() { ossmPressureHoldLeave(false); };
+    constexpr auto pressureHoldLeaveUnhomed = []() { ossmPressureHoldLeave(true); };
+    constexpr auto pressureHoldSlack = []() { ossmPressureHoldSlack(); };
+    constexpr auto pressureHoldLeaving = []() { return ossmPressureHoldLeaving(); };
+    constexpr auto pressureHoldLeftCurrent = [](const PressureHoldLeft &event) { return ossmPressureHoldLeftCurrent(event); };
+    constexpr auto pressureHoldLeftUnhomes = [](const PressureHoldLeft &event) { return event.unhome; };
 
 }  // namespace actions
 

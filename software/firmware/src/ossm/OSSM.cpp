@@ -153,6 +153,11 @@ void OSSM::ble_click(String commandString) {
             // instead of starting an unlimited Stroke Engine.
             if (forceLimit::available()) requestModeFromBle(Menu::WarmUp, currentState);
             break;
+        case Commands::goToPressureHold:
+            // Needs an OSSM HAT; the mode itself refuses a bus it cannot
+            // write (src/ossm/pressure_hold).
+            if (forceLimit::available()) requestModeFromBle(Menu::PressureHold, currentState);
+            break;
         case Commands::goToMenu:
             if (stateMachine == nullptr) break;
             // Homing ends in the menu by itself. A menu request, or the

@@ -75,6 +75,9 @@ bool restoreRequested = false;
 // only the reader sends it, between two telemetry reads.
 uint16_t capWanted = 0;
 bool capUrgent = false;
+// Write the wanted cap once more even though the drive holds it
+// (requestOssmHatOutputCapRewrite).
+bool capRewrite = false;
 OssmHatOutputCap publishedCap;
 // Reader only: the echo of a cap write whose exchange had already given up.
 drive_cap::LateEcho lateCapEcho;
@@ -907,6 +910,7 @@ void reader(void *) {
             portENTER_CRITICAL(&stateMux);
             const uint16_t wanted = capWanted;
             const bool urgent = capUrgent;
+            const bool rewrite = capRewrite;
             const bool busy = pendingStop || stopInFlight || procedureBusy;
             portEXIT_CRITICAL(&stateMux);
             const bool tuningPossible = uartReady && lockedBaud && status.detected &&
@@ -922,7 +926,7 @@ void reader(void *) {
             if (capPossible && !tuningHoldsCap && !busy && !awaiting && wanted >= drive_cap::minimumRegister &&
                 wanted <= drive_cap::maximumRegister + 9 &&
                 static_cast<uint32_t>(now - lastByteAt) >= 3U &&
-                capWriter.due(wanted, capKnown, urgent, now)) {
+                capWriter.due(wanted, rewrite ? 0 : capKnown, urgent, now)) {
                 uint8_t request[8];
                 AimFrame::buildWriteSingle(request, ossm_hat::motorId,
                                            drive_cap::outputCapRegister, wanted);
@@ -936,6 +940,9 @@ void reader(void *) {
                 if (confirmed) {
                     capKnown = wanted;
                     capConfirmedAt = done;
+                    portENTER_CRITICAL(&stateMux);
+                    if (capWanted == wanted) capRewrite = false;
+                    portEXIT_CRITICAL(&stateMux);
                 } else {
                     if (capFailures != UINT32_MAX) ++capFailures;
                     // Answered with another value: that is what it holds.
@@ -1379,8 +1386,15 @@ OssmHatOutputCap getOssmHatOutputCap() {
 
 void requestOssmHatOutputCap(uint16_t value, bool urgent) {
     portENTER_CRITICAL(&stateMux);
+    if (value != capWanted) capRewrite = false;
     capWanted = value;
     capUrgent = urgent;
+    portEXIT_CRITICAL(&stateMux);
+}
+
+void requestOssmHatOutputCapRewrite() {
+    portENTER_CRITICAL(&stateMux);
+    if (capWanted != 0) capRewrite = true;
     portEXIT_CRITICAL(&stateMux);
 }
 
