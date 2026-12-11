@@ -9,6 +9,7 @@
 
 #include "Arduino.h"
 #include "services/wm.h"
+#include "wifi_join.hpp"
 
 /** Handler class for WiFi configuration characteristic */
 class WiFiConfigCallbacks : public NimBLECharacteristicCallbacks {
@@ -23,6 +24,13 @@ class WiFiConfigCallbacks : public NimBLECharacteristicCallbacks {
         if (!wifiCommand.startsWith("set:wifi:")) {
             ESP_LOGW("NIMBLE_WIFI", "Invalid WiFi command format");
             pCharacteristic->setValue("fail:wifi:invalid_format");
+            return;
+        }
+
+        // Before anything is saved (wifi_join.hpp).
+        if (const char *refusal = wifi_window::refusal(bleWifiWriteVerdict())) {
+            ESP_LOGW("NIMBLE_WIFI", "WiFi configuration refused: %s", refusal);
+            pCharacteristic->setValue(refusal);
             return;
         }
 
@@ -54,22 +62,11 @@ class WiFiConfigCallbacks : public NimBLECharacteristicCallbacks {
 
         ESP_LOGI("NIMBLE_WIFI", "Setting WiFi credentials - SSID: %s", ssid.c_str());
 
-        // Save credentials and attempt connection
-        if (setWiFiCredentials(ssid, password)) {
-            pCharacteristic->setValue("ok:wifi:saved");
-
-            // Attempt to connect
-            if (connectWiFi()) {
-                ESP_LOGI("NIMBLE_WIFI", "WiFi connected successfully");
-                pCharacteristic->setValue("ok:wifi:connected");
-            } else {
-                ESP_LOGW("NIMBLE_WIFI", "WiFi connection failed");
-                pCharacteristic->setValue("fail:wifi:connection_failed");
-            }
-        } else {
-            ESP_LOGE("NIMBLE_WIFI", "Failed to save WiFi credentials");
-            pCharacteristic->setValue("fail:wifi:save_failed");
-        }
+        // Save and connect on a task of its own: the connection attempt
+        // waits up to 10 s and the host task must keep serving Bluetooth.
+        // The task leaves this value alone (one writer: the host task); a
+        // read answers with the connection status.
+        startBleWifiJoin(ssid, password, pCharacteristic, false);
     }
 
     void onRead(NimBLECharacteristic* pCharacteristic,

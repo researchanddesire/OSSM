@@ -150,8 +150,11 @@ static void startStreamingTask(void *pvParameters) {
             calibration.measuredStrokeSteps, maxStroke, settings.depth);
         const uint32_t speedLimit = maxSpeed * (settings.speed / 100.0);
         const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
-        const int32_t requestedPosition = streaming_logic::scaleStreamPosition(
-            targetPositionTime.position, maxStroke, depth);
+        // Never ask for a point outside the homed travel, whatever the
+        // stream sent.
+        const int32_t requestedPosition = streaming_logic::clampToHomedTravel(
+            streaming_logic::scaleStreamPosition(targetPositionTime.position, maxStroke, depth),
+            calibration.measuredStrokeSteps);
         const int32_t currentPosition = stepper->getCurrentPosition();
         // The point is consumed either way, so the stream's timing carries on.
         if (!extensionHold.allows(currentPosition, requestedPosition, static_cast<int32_t>(1_mm))) {

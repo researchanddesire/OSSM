@@ -58,13 +58,14 @@ class GPIOCallbacks : public NimBLECharacteristicCallbacks {
         String stateStr = levelText;
 
         int targetPin = mapGpioIndexToPin(index);
-        if (targetPin < 0 || motor::reservesPin(targetPin)) {
+        if (targetPin < 0) {
             static const char err[] PROGMEM = "error:pin_out_of_range";
             ESP_LOGW(NIMBLE_TAG, "GPIO write out of range index: %d", index);
             pCharacteristic->setValue(String(FPSTR(err)));
             return;
         }
         if (motor::reservesPin(targetPin)) {
+            ESP_LOGW(NIMBLE_TAG, "GPIO write to RS-485 pin refused: index %d", index);
             pCharacteristic->setValue("error:pin_reserved_for_rs485");
             return;
         }

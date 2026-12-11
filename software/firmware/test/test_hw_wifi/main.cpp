@@ -7,6 +7,11 @@
  * characteristic, and the WiFi status JSON output on real hardware.
  * No motor motion is commanded.
  *
+ * The characteristic's read is {"connected": true|false} and nothing else.
+ * A write answers "ok:wifi:connecting" and connects on a task of its own;
+ * outside the setup window (lib/OSSMLogic/src/wifi_window.h, native suite
+ * test_wifi_window) it answers "fail:wifi:locked" or "fail:wifi:busy_motion".
+ *
  * NOTE: These tests write temporary credentials to NVS for validation.
  *       The teardown restores any previously saved credentials.
  */
@@ -142,7 +147,7 @@ void test_credentials_special_chars(void) {
 // ─── WiFi Status JSON Tests ────────────────────────────────
 
 /**
- * getWiFiStatus should return valid JSON with expected keys.
+ * getWiFiStatus should return valid JSON with only the "connected" key.
  */
 void test_wifi_status_json_structure(void) {
     String status = getWiFiStatus();
@@ -154,18 +159,16 @@ void test_wifi_status_json_structure(void) {
         "getWiFiStatus should return valid JSON");
 
     TEST_ASSERT_TRUE_MESSAGE(
-        doc.containsKey("connected"),
-        "Status JSON must contain 'connected' key");
-    TEST_ASSERT_TRUE_MESSAGE(
-        doc.containsKey("ip"),
-        "Status JSON must contain 'ip' key");
-    TEST_ASSERT_TRUE_MESSAGE(
-        doc.containsKey("rssi"),
-        "Status JSON must contain 'rssi' key");
+        doc["connected"].is<bool>(),
+        "Status JSON must contain a boolean 'connected' key");
+    TEST_ASSERT_EQUAL_MESSAGE(
+        1, doc.as<JsonObject>().size(),
+        "Status JSON must contain only 'connected'");
 }
 
 /**
- * When disconnected, status should report connected=false and empty IP.
+ * When disconnected, status should report connected=false, and not the
+ * saved network's name (credentials were saved by the tests above).
  */
 void test_wifi_status_when_disconnected(void) {
     // Ensure we're disconnected for this test
@@ -181,12 +184,15 @@ void test_wifi_status_when_disconnected(void) {
     TEST_ASSERT_FALSE_MESSAGE(
         doc["connected"].as<bool>(),
         "Should report disconnected when WiFi is off");
-    TEST_ASSERT_EQUAL_STRING_MESSAGE(
-        "", doc["ip"].as<const char*>(),
-        "IP should be empty when disconnected");
-    TEST_ASSERT_EQUAL_MESSAGE(
-        0, doc["rssi"].as<int>(),
-        "RSSI should be 0 when disconnected");
+    TEST_ASSERT_FALSE_MESSAGE(
+        doc["ssid"].is<JsonVariant>(),
+        "Status must not report the saved SSID");
+    TEST_ASSERT_FALSE_MESSAGE(
+        doc["ip"].is<JsonVariant>(),
+        "Status must not report an IP address");
+    TEST_ASSERT_FALSE_MESSAGE(
+        doc["rssi"].is<JsonVariant>(),
+        "Status must not report RSSI");
 }
 
 // ─── BLE WiFi Config Characteristic Tests ──────────────────
@@ -227,7 +233,7 @@ void test_wifi_characteristic_uuid(void) {
 
 /**
  * The WiFi config characteristic initial value should be valid JSON
- * (set to WiFi status on init).
+ * (set to WiFi status on init): {"connected": true|false}.
  */
 void test_wifi_characteristic_initial_value_is_json(void) {
     std::string raw = wifiChar->getValue();
@@ -238,6 +244,12 @@ void test_wifi_characteristic_initial_value_is_json(void) {
     TEST_ASSERT_TRUE_MESSAGE(
         err == DeserializationError::Ok,
         "WiFi config characteristic initial value should be valid JSON");
+    TEST_ASSERT_TRUE_MESSAGE(
+        doc["connected"].is<bool>(),
+        "Initial value must contain a boolean 'connected' key");
+    TEST_ASSERT_EQUAL_MESSAGE(
+        1, doc.as<JsonObject>().size(),
+        "Initial value must contain only 'connected'");
 }
 
 // ─── connectWiFi with bad credentials ──────────────────────

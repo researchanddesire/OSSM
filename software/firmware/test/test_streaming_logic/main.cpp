@@ -66,6 +66,68 @@ void test_scaleStreamPosition_50_percent(void) {
     TEST_ASSERT_EQUAL_INT32(-4500, result);
 }
 
+// A percentage outside 0-100 is taken as the nearer end.
+void test_scaleStreamPosition_clamps_the_percentage(void) {
+    const int32_t maxStroke = 5000;
+    const int32_t depth = 2000;
+    TEST_ASSERT_EQUAL_INT32(streaming_logic::scaleStreamPosition(100, maxStroke, depth),
+                            streaming_logic::scaleStreamPosition(141, maxStroke, depth));
+    TEST_ASSERT_EQUAL_INT32(streaming_logic::scaleStreamPosition(100, maxStroke, depth),
+                            streaming_logic::scaleStreamPosition(255, maxStroke, depth));
+    TEST_ASSERT_EQUAL_INT32(streaming_logic::scaleStreamPosition(0, maxStroke, depth),
+                            streaming_logic::scaleStreamPosition(-5, maxStroke, depth));
+}
+
+// ─── clampToHomedTravel ───
+// Native frame: home is 0, the calibrated rail reaches -measuredStrokeSteps.
+
+void test_clampToHomedTravel_leaves_targets_inside_the_travel(void) {
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(0, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(-1, streaming_logic::clampToHomedTravel(-1, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(-4500, streaming_logic::clampToHomedTravel(-4500, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(-10000, streaming_logic::clampToHomedTravel(-10000, 10000.0f));
+}
+
+void test_clampToHomedTravel_stops_at_home(void) {
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(1, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(4100, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(INT32_MAX, 10000.0f));
+}
+
+void test_clampToHomedTravel_stops_at_the_far_end(void) {
+    TEST_ASSERT_EQUAL_INT32(-10000, streaming_logic::clampToHomedTravel(-10001, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(-10000, streaming_logic::clampToHomedTravel(-14100, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(-10000, streaming_logic::clampToHomedTravel(INT32_MIN, 10000.0f));
+}
+
+void test_clampToHomedTravel_without_a_measured_travel_holds_home(void) {
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(-500, 0.0f));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(-500, NAN));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(-500, INFINITY));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::clampToHomedTravel(500, NAN));
+}
+
+// Every position a queue entry can hold (0-255), at any stroke and depth,
+// ends inside the homed travel once scaled and clamped.
+void test_any_streamed_byte_stays_inside_the_homed_travel(void) {
+    const float measured = 10000.0f;
+    for (int depth = 0; depth <= 100; depth += 10) {
+        for (int stroke = 0; stroke <= 100; stroke += 10) {
+            const int32_t maxStroke = streaming_logic::calculateMaxStroke(
+                stroke, depth, measured);
+            const int32_t offset = streaming_logic::calculateDepthOffset(
+                measured, maxStroke, depth);
+            for (int position = 0; position <= 255; ++position) {
+                const int32_t target = streaming_logic::clampToHomedTravel(
+                    streaming_logic::scaleStreamPosition(position, maxStroke, offset),
+                    measured);
+                TEST_ASSERT_LESS_OR_EQUAL_INT32(0, target);
+                TEST_ASSERT_GREATER_OR_EQUAL_INT32(-10000, target);
+            }
+        }
+    }
+}
+
 // ─── Frame shared with homing and Simple Penetration ───
 
 // Regression: OSSM V2 1.0.60 scaled every Funscript position behind the homed
@@ -282,6 +344,12 @@ int main(int argc, char **argv) {
     RUN_TEST(test_scaleStreamPosition_100_percent);
     RUN_TEST(test_scaleStreamPosition_0_percent);
     RUN_TEST(test_scaleStreamPosition_50_percent);
+    RUN_TEST(test_scaleStreamPosition_clamps_the_percentage);
+    RUN_TEST(test_clampToHomedTravel_leaves_targets_inside_the_travel);
+    RUN_TEST(test_clampToHomedTravel_stops_at_home);
+    RUN_TEST(test_clampToHomedTravel_stops_at_the_far_end);
+    RUN_TEST(test_clampToHomedTravel_without_a_measured_travel_holds_home);
+    RUN_TEST(test_any_streamed_byte_stays_inside_the_homed_travel);
     RUN_TEST(test_streaming_targets_stay_inside_the_homed_range);
     RUN_TEST(test_lower_streaming_position_extends_further);
 
