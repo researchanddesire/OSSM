@@ -5,7 +5,9 @@ the scenarios differ. It asks the `staging-heapdiag` build for `heaptasks` at
 every step, so the log holds the deepest stack use of every task, the ones
 that have ended included (`RAD_HSTACK`), across:
 
-  boot, homing, Wi-Fi and MQTT up, the first pairing status round
+  boot (first start of a new image), homing, Wi-Fi and MQTT up, the first pairing status round
+  a second boot (a normal start: Bluetooth and Wi-Fi start during homing), after the
+  guard's homing session has cleared
   Stroke Engine over BLE: every pattern, three speeds, depth/stroke/sensation changes
   Simple Penetration over BLE
   the streaming page, one firmware update check, the pairing page
@@ -200,6 +202,12 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
         session.checkpoint('hat-off-homed')
         play(session, device, guard, event, OssmPlay, PlayBudget, summary, SHORT_PLAN, True, 'play-hat-off')
     else:
+        # The boot after flashing is the first start of a new image: Bluetooth and Wi-Fi start
+        # after homing. A second boot is a normal start, where they start while the machine homes.
+        session.idle(5)
+        guard.check()
+        guard.wait_session_clear()
+        boot(session, HardReset, device, event, variant, 'boot-normal')
         play(session, device, guard, event, OssmPlay, PlayBudget, summary, PLAN, True, 'play')
         session.mark('ble-cycles')
         done, errors = asyncio.run(ble_cycles_fn(address, args.cycles, lambda: session.idle(0.5)))
