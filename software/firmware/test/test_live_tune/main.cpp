@@ -92,6 +92,47 @@ void test_the_jump_meter_ignores_steady_jitter_and_sees_a_jump() {
     TEST_ASSERT_TRUE(m.stops());
 }
 
+void test_a_smaller_ratio_takes_more_steps() {
+    uint16_t held = 3000;
+    int writes = 0;
+    while (held != 1050 && writes < 30) {
+        const uint16_t next = stepToward(positionGainRegister, held, 1050, 3000, 1.25f);
+        TEST_ASSERT_TRUE(next * 1.25f + 2 >= held);
+        held = next;
+        ++writes;
+    }
+    TEST_ASSERT_EQUAL_UINT16(1050, held);
+    TEST_ASSERT_TRUE(writes >= 5 && writes <= 6);
+    // The ratio is clamped: 1.0 would never move.
+    TEST_ASSERT_TRUE(stepToward(positionGainRegister, 3000, 1050, 3000, 1.0f) < 3000);
+    TEST_ASSERT_EQUAL_FLOAT(maxRatio, clampRatio(9.0f));
+}
+
+void test_writes_wait_for_a_turn_round_by_default() {
+    Settings s;
+    TEST_ASSERT_TRUE(s.atTurns);
+    TEST_ASSERT_FALSE(mayWrite(s, false));
+    TEST_ASSERT_TRUE(mayWrite(s, true));
+    s.atTurns = false;
+    TEST_ASSERT_TRUE(mayWrite(s, false));
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, clampTrip(0.1f));
+    TEST_ASSERT_EQUAL_FLOAT(20.0f, clampTrip(50.0f));
+    TEST_ASSERT_EQUAL_UINT32(0, clampDwell(-5));
+    TEST_ASSERT_EQUAL_UINT32(2000, clampDwell(5000));
+}
+
+void test_the_trip_threshold_is_the_callers() {
+    JumpMeter m;
+    uint32_t t = 0;
+    for (int i = 0; i < 20; ++i) m.sample(0.0f, t += 10);
+    m.wrote(t);
+    for (int i = 0; i < 25; ++i) m.sample(1.5f, t += 10);
+    TEST_ASSERT_TRUE(m.done());
+    TEST_ASSERT_FALSE(m.stops());
+    TEST_ASSERT_FALSE(m.stops(3.0f));
+    TEST_ASSERT_TRUE(m.stops(1.0f));
+}
+
 void test_knob_mapping() {
     TEST_ASSERT_EQUAL(100, valueToKnob(positionGainRegister, 3000, 3000));
     TEST_ASSERT_EQUAL(8, valueToKnob(positionGainRegister, 240, 3000));
@@ -113,5 +154,8 @@ int main() {
     RUN_TEST(test_small_changes_still_move);
     RUN_TEST(test_the_jump_meter_ignores_steady_jitter_and_sees_a_jump);
     RUN_TEST(test_knob_mapping);
+    RUN_TEST(test_a_smaller_ratio_takes_more_steps);
+    RUN_TEST(test_writes_wait_for_a_turn_round_by_default);
+    RUN_TEST(test_the_trip_threshold_is_the_callers);
     return UNITY_END();
 }
