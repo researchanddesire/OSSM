@@ -121,6 +121,7 @@ Development builds (RAM only, back to the defaults at restart):
 | `lead defaults` | All of the above back. |
 | `lead play <speed%>` | From the menu, start Warm Up Mode at that speed the way a Bluetooth controller that does not use the knob as a limit would (no knob preflight). |
 | `lead speed <speed%>` | Change that speed. |
+| `lead window <depth%> <stroke%>` | Set Depth and Stroke as Bluetooth `set:depth`/`set:stroke` would, once `lead play` has started (entering Stroke Engine resets them to Depth 10, Stroke 50, which on the bench gave a stroke of a few mm). Like the Bluetooth commands it puts the knob on that control. Depth 80, stroke 65 gave the 20 to 140 mm window of the 2026-12-12 hands-on run. |
 | `lead stop` | Speed 0, back to the menu, knob restored. |
 | `lead sim <cap%> <fromMm> [holdMs]` | Simulated obstacle: in Warm Up Mode, once the carriage is `fromMm` out (the stream's `measuredMm`), the servo's cap is forced to `cap%` for `holdMs` (0: until the carriage is back behind `fromMm`), then let go as if the body moved away. Re-arms once the carriage is 5 mm back. |
 | `lead sim off` | Ends it. |

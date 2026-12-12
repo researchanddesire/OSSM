@@ -166,6 +166,8 @@ def main():
     ap.add_argument("--speed", type=float, default=15)
     ap.add_argument("--cap", type=float, default=9)
     ap.add_argument("--hold-ms", type=int, default=800)
+    ap.add_argument("--depth", type=float, default=80, help="Depth %% set once playing (lead window)")
+    ap.add_argument("--stroke", type=float, default=65, help="Stroke %% set once playing (lead window)")
     ap.add_argument("--strokes", type=int, default=6, help="obstacle runs last about this many strokes")
     ap.add_argument("--log")
     ap.add_argument("--csv")
@@ -183,7 +185,13 @@ def main():
     if not b.ask(f"lead play {a.speed}", r"^RAD_LEAD_PLAY ok", 5):
         b.send("lead stream 0")
         sys.exit("Warm Up Mode did not start: home the machine and leave it in the menu")
-    results = {"speed": a.speed, "cap": a.cap, "holdMs": a.hold_ms}
+    # Stroke Engine's entry resets Depth and Stroke, so the window comes after.
+    b.pump(0.5)
+    if not b.ask(f"lead window {a.depth} {a.stroke}", r"^RAD_LEAD_WINDOW", 2):
+        b.send("lead stop")
+        b.send("lead stream 0")
+        sys.exit("no RAD_LEAD_WINDOW answer: flash a build with `lead window`")
+    results = {"speed": a.speed, "depth": a.depth, "stroke": a.stroke, "cap": a.cap, "holdMs": a.hold_ms}
     all_rows = {}
     try:
         b.pump(4)  # settle into the pattern and past the learning grace (2.5 s)

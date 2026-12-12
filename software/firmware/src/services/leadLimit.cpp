@@ -14,6 +14,7 @@
 #if defined(VERSIONDEV)
 #include "constants/Pins.h"
 #include "ossm/Events.h"
+#include "ossm/play_controls/play_controls.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
@@ -295,6 +296,17 @@ bool consoleCommand(const char *command) {
             else USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
         }
         Serial.printf("RAD_LEAD_PLAY %s\n", pressed ? "ok" : "refused");
+        return true;
+    }
+    // The stroke window for a scripted session, as Bluetooth set:depth and
+    // set:stroke would set it (percent of the rail): `lead play` keeps
+    // whatever the session has, and a short stroke cannot judge free travel.
+    float depth = NAN, stroke = NAN;
+    if (sscanf(rest, "window %f %f", &depth, &stroke) == 2 && depth >= 0 && depth <= 100 && stroke >= 0 &&
+        stroke <= 100) {
+        play_controls::setRemoteControl(PlayControls::DEPTH, depth);
+        play_controls::setRemoteControl(PlayControls::STROKE, stroke);
+        Serial.printf("RAD_LEAD_WINDOW %.1f %.1f\n", depth, stroke);
         return true;
     }
     if (sscanf(rest, "speed %f", &speed) == 1 && speed >= 0 && speed <= 100) {
