@@ -512,7 +512,7 @@ void reader(void *) {
             entry.value = value;
             entry.readAtMs = at;
             if (!entry.requested) continue;
-            if (value == entry.wanted) {
+            if (drive_tuning::holds(entry.reg, value, entry.wanted)) {
                 entry.verified = true;
                 // The drive's own value is back: nothing more is asked for.
                 if (entry.restoring) entry.requested = false;
@@ -1514,7 +1514,7 @@ bool requestOssmHatTuning(uint16_t reg, uint16_t value, bool restoring) {
         entry.restoring = restoring;
         entry.wanted = value;
         entry.echoed = false;
-        entry.verified = entry.known && entry.value == value;
+        entry.verified = entry.known && drive_tuning::holds(reg, entry.value, value);
         entry.rejected = false;
         // Already there and only the drive's own value was asked for.
         if (restoring && entry.verified) entry.requested = false;

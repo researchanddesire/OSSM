@@ -119,6 +119,22 @@ void test_the_nvs_record_round_trips_and_refuses_damage() {
 
 // Teach by hand switches the drive's output off (0x01 = 0) and puts the
 // drive's own value back exactly; nothing else is ever written there.
+// 0x01's upper bits are status (bench: 7 shipped, 15 with ENA high just
+// after a flash, 6 after a 0 write): only bit 0 is compared or written back.
+void test_only_bit_0_of_the_output_enable_counts() {
+    TEST_ASSERT_TRUE(holds(outputEnableRegister, 6, 0));
+    TEST_ASSERT_TRUE(holds(outputEnableRegister, 15, 7));
+    TEST_ASSERT_TRUE(holds(outputEnableRegister, 7, 1));
+    TEST_ASSERT_FALSE(holds(outputEnableRegister, 7, 0));
+    TEST_ASSERT_FALSE(holds(outputEnableRegister, 6, 1));
+    TEST_ASSERT_EQUAL(1, restoreValue(outputEnableRegister, 15));
+    TEST_ASSERT_EQUAL(1, restoreValue(outputEnableRegister, 7));
+    TEST_ASSERT_TRUE(originalUsable(outputEnableRegister, restoreValue(outputEnableRegister, 7)));
+    // Every other register compares and restores exactly.
+    TEST_ASSERT_FALSE(holds(outputCapRegister, 601, 600));
+    TEST_ASSERT_EQUAL(3001, restoreValue(speedGainRegister, 3001));
+}
+
 void test_the_output_enable_is_only_ever_switched_off_and_put_back() {
     TEST_ASSERT_TRUE(tunable(outputEnableRegister));
     TEST_ASSERT_EQUAL(registerCount - 1, static_cast<size_t>(indexOf(outputEnableRegister)));
@@ -277,6 +293,7 @@ int main(int, char **) {
     RUN_TEST(test_the_nvs_record_round_trips_and_refuses_damage);
     RUN_TEST(test_the_output_enable_is_only_ever_switched_off_and_put_back);
     RUN_TEST(test_a_version_1_record_is_still_read);
+    RUN_TEST(test_only_bit_0_of_the_output_enable_counts);
     RUN_TEST(test_sweeps_bracket_the_drives_own_value);
     RUN_TEST(test_presets_soften_and_stiffen_around_the_drives_gains);
     RUN_TEST(test_a_step_reports_lag_overshoot_and_settling);
