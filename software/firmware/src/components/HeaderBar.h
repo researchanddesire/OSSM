@@ -26,13 +26,7 @@ WifiStatus getWifiStatus();
 BleStatus getBleStatus();
 
 [[noreturn]] void headerBarTask(void* pvParameters);
-// Registers the icons with the display. The icons show "not connected" until
-// the task below has read the radios once.
 void initHeaderBar();
-// Creates the task that refreshes the icons, drives the status LED and
-// rewrites one row of the panel every 250 ms. Called once the boot homing
-// run is over (main.cpp); a second call does nothing.
-void startHeaderBarTask();
 
 extern TaskHandle_t headerBarTaskHandle;
 // A page sets this before it draws: the Wi-Fi, Bluetooth and HAT icons are

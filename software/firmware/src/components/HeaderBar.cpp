@@ -135,12 +135,9 @@ BleStatus getBleStatus() {
 }
 
 void initHeaderBar() {
-    setDisplayOverlay(drawIconsOverPage);
-}
-
-void startHeaderBarTask() {
-    if (headerBarTaskHandle != nullptr) return;
     ESP_LOGI(HEADERBAR_TAG, "Initializing header bar task");
+
+    setDisplayOverlay(drawIconsOverPage);
 
     BaseType_t result =
         xTaskCreatePinnedToCore(headerBarTask, "headerBar",
