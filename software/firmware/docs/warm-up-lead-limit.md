@@ -91,6 +91,7 @@ Development builds (RAM only, back to the defaults at restart):
 | `lead creep <v>` | Slowest pulse speed, mm/s (default 0.1). |
 | `lead free <v>` | Share of the pulse speed at which a carriage counts as free, for learning (default 0.9). |
 | `lead learn <v>` | Seconds the free lead is averaged over (default 0.5). |
+| `lead smooth <v>` | Seconds the carriage speed is smoothed over (default 0.01, max 0.3). Raise it (0.06) if the governed speed ripples; the lead then overshoots about 1.5 mm more when a body gives way. |
 | `lead grace <ms>` | Motion at the start of a session that only learns (default 2500). |
 | `lead defaults` | All of the above back. |
 | `lead play <speed%>` | From the menu, start Warm Up Mode at that speed the way a Bluetooth controller that does not use the knob as a limit would (no knob preflight). |

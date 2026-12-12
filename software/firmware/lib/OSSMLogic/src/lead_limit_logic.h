@@ -64,7 +64,11 @@ struct Tuning {
     // The slowest pulse speed (the pulse engine cannot be set to 0): two
     // steps a second.
     float creepMmS = 0.1f;
-    // The carriage's measured speed is smoothed over about this long.
+    // The carriage's measured speed is smoothed over about this long. In the
+    // model, reading timestamps that jitter by 3 to 6 ms make the governed
+    // pulse speed ripple about 20 % at 0.01 s (0.06 s: 10 %), but 0.03 s or
+    // more lets the lead overshoot 9 mm instead of 7.7 when a body gives way.
+    // `lead smooth` (development builds) tries other values on the bench.
     float speedSmoothingSeconds = 0.01f;
     // No new reading for this long: stop governing (do nothing blind).
     uint32_t staleMs = 60;
@@ -103,6 +107,7 @@ inline Tuning sanitized(Tuning t) {
     if (t.trailSecondsOfSpeed > 0.5f) t.trailSecondsOfSpeed = 0.5f;
     if (!std::isfinite(t.creepMmS) || t.creepMmS <= 0) t.creepMmS = d.creepMmS;
     if (!std::isfinite(t.speedSmoothingSeconds) || t.speedSmoothingSeconds < 0) t.speedSmoothingSeconds = 0;
+    if (t.speedSmoothingSeconds > 0.3f) t.speedSmoothingSeconds = 0.3f;
     if (!std::isfinite(t.freeShare) || t.freeShare < 0.5f) t.freeShare = 0.5f;
     if (t.freeShare > 1) t.freeShare = 1;
     if (!std::isfinite(t.learnSeconds) || t.learnSeconds < 0.05f) t.learnSeconds = 0.05f;

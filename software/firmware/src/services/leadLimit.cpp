@@ -194,6 +194,7 @@ void announce() {
     printNumber("creepMmS", s.tuning.creepMmS);
     printNumber("freeShare", s.tuning.freeShare);
     printNumber("learnSeconds", s.tuning.learnSeconds);
+    printNumber("smoothSeconds", s.tuning.speedSmoothingSeconds);
     Serial.printf("\"graceMs\":%lu},", static_cast<unsigned long>(s.tuning.graceMs));
 #if defined(VERSIONDEV)
     Serial.printf("\"sim\":{\"capPercent\":%.1f,", simCapRegister.load() / 10.0f);
@@ -215,6 +216,7 @@ bool setTuning(const char *name, float value) {
     else if (strcmp(name, "creep") == 0) t.creepMmS = value;
     else if (strcmp(name, "free") == 0) t.freeShare = value;
     else if (strcmp(name, "learn") == 0) t.learnSeconds = value;
+    else if (strcmp(name, "smooth") == 0) t.speedSmoothingSeconds = value;
     else if (strcmp(name, "grace") == 0 && value >= 0) t.graceMs = static_cast<uint32_t>(value);
     else return false;
     t = lead_limit::sanitized(t);
