@@ -153,8 +153,24 @@ void test_contact_needs_several_new_readings_in_a_row() {
         reading.nowMs = 1400 + i * 20;
         TEST_ASSERT_FALSE(detector.sample(reading, config));
     }
-    // Lag over the allowance: three new readings in a row.
+    // Lag over the allowance with the carriage still moving (a weak cap
+    // falling behind, as on the bench): nothing.
+    reading.lagMm = 6.0f;
+    reading.measuredSpeedMmS = 13.0f;
+    for (int i = 0; i < 10; ++i) {
+        reading.sequence = seq++;
+        TEST_ASSERT_FALSE(detector.sample(reading, config));
+    }
+    // No speed reading: lag alone is not enough either.
+    reading.measuredSpeedMmS = NAN;
+    for (int i = 0; i < 5; ++i) {
+        reading.sequence = seq++;
+        TEST_ASSERT_FALSE(detector.sample(reading, config));
+    }
+    // Lag over the allowance and the carriage stopped: three new readings
+    // in a row.
     reading.lagMm = 3.0f;
+    reading.measuredSpeedMmS = 1.0f;
     reading.sequence = seq++;
     TEST_ASSERT_FALSE(detector.sample(reading, config));
     // The same reading again does not count.
@@ -164,6 +180,25 @@ void test_contact_needs_several_new_readings_in_a_row() {
     reading.sequence = seq++;
     TEST_ASSERT_TRUE(detector.sample(reading, config));
     TEST_ASSERT_EQUAL(static_cast<int>(ContactCause::Lag), static_cast<int>(detector.cause()));
+}
+
+void test_a_hold_on_nothing_is_seen() {
+    Config config;
+    TEST_ASSERT_TRUE(holdLooksFree(0.03f, 0, config));  // the bench hold
+    TEST_ASSERT_FALSE(holdLooksFree(1.0f, 0, config));
+    TEST_ASSERT_FALSE(holdLooksFree(0.03f, 20, config));
+    TEST_ASSERT_FALSE(holdLooksFree(NAN, 0, config));
+}
+
+void test_the_knob_jitter_is_held_off() {
+    Config config;
+    SteadyKnob knob;
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 9, knob.update(9, config));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 9, knob.update(8, config));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 9, knob.update(10, config));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 12, knob.update(12, config));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1, knob.update(1, config));  // to zero at once
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 100, knob.update(100, config));
 }
 
 void test_a_break_in_the_readings_starts_the_count_again() {
@@ -324,6 +359,8 @@ int main(int, char **) {
     RUN_TEST(test_rewrite_comes_before_the_stall_time);
     RUN_TEST(test_lost_telemetry);
     RUN_TEST(test_halving_is_read_from_the_held_force);
+    RUN_TEST(test_a_hold_on_nothing_is_seen);
+    RUN_TEST(test_the_knob_jitter_is_held_off);
     RUN_TEST(test_names);
     return UNITY_END();
 }
