@@ -15,6 +15,7 @@
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
 #include "services/registerScan.h"
 #include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
@@ -401,6 +402,10 @@ void console(void*) {
             // `pressure stream <hz>`; development builds `pressure enter`,
             // `pressure knob ...` and the rest of its bench commands.
             else if (pressure_hold::consoleCommand(command)) {}
+            // Teach by hand (docs/teach-by-hand.md): `teach`, `teach stream
+            // <hz>`, `teach pattern`; development builds `teach enter`,
+            // `teach record` and the rest of its bench commands.
+            else if (teach::consoleCommand(command)) {}
             // Development builds: read-only scan of undocumented drive
             // registers (docs/force-reading.md, "Register scan").
             else if (registerScan::consoleCommand(command)) {}
@@ -419,6 +424,7 @@ void console(void*) {
         forceLimit::consolePoll();
         driveGuard::consolePoll();
         pressure_hold::consolePoll();
+        teach::consolePoll();
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);

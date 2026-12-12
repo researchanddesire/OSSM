@@ -26,6 +26,8 @@ enum class Commands {
     goToWarmUp,
     // Constant-pressure hold and grind (needs an OSSM HAT that owns the bus).
     goToPressureHold,
+    // Teach by hand (needs an OSSM HAT that owns the bus).
+    goToTeach,
 
     // SET VALUES
     setDepth,
@@ -178,6 +180,7 @@ inline CommandValue commandFromString(const String& str) {
         if (str == "go:pairing") return {Commands::goToPairing, 0, 0};
         if (str == "go:warmUp") return {Commands::goToWarmUp, 0, 0};
         if (str == "go:pressureHold") return {Commands::goToPressureHold, 0, 0};
+        if (str == "go:teach") return {Commands::goToTeach, 0, 0};
         return {Commands::goToMenu, 0, 0};  // Default
     }
 

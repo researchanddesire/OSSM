@@ -14,6 +14,12 @@
 //                           alarm output's polarity, so it is kept)
 //   0x18 output cap        (tenths of a percent; the units digit is the stall
 //                           alarm time and is always 0: no stall alarm)
+//   0x01 drive output enable (teach by hand only: the only value ever set is
+//                           0, output off; the drive's own value, bit 0 set,
+//                           goes back exactly as read. docs/ossm-hat.md says a
+//                           drive in STEP/DIR control answers 0 and keeps its
+//                           value: the layer then reports Rejected, and teach
+//                           by hand records with low gains and cap instead)
 // Never 0x14 (save to EEPROM), 0x00 (control mode), 0x04 or 0x08 (factory
 // internals), 0x09-0x0B (direction and gear) or 0x19 (power-up homing).
 
@@ -23,6 +29,7 @@
 
 namespace drive_tuning {
 
+constexpr uint16_t outputEnableRegister = 0x01;
 constexpr uint16_t accelerationRegister = 0x03;
 constexpr uint16_t speedGainRegister = 0x05;
 constexpr uint16_t speedIntegralRegister = 0x06;
@@ -31,10 +38,15 @@ constexpr uint16_t outputCapRegister = 0x18;
 constexpr uint16_t following0Register = 0x0C;  // low word of the following error
 constexpr uint16_t following1Register = 0x0D;  // high word
 
-constexpr size_t registerCount = 5;
+// 0x01 is last: a restore writes in this order, so the gains and the ramp are
+// the drive's own again before its output comes back on.
+constexpr size_t registerCount = 6;
 constexpr uint16_t registers[registerCount] = {
     accelerationRegister, speedGainRegister, speedIntegralRegister,
-    positionGainRegister, outputCapRegister};
+    positionGainRegister, outputCapRegister, outputEnableRegister};
+// The registers a tuning session is about (the Drive Tuning Lab's), without
+// 0x01: the first five. The NVS record of firmware before 0x01 held these.
+constexpr size_t tuningRegisterCount = 5;
 
 // The full read the HAT reader takes (registers 0x00 to 0x19), as stored in
 // OssmHatDriveConfig::frame: address, function, byte count, 52 data bytes, CRC.
@@ -67,6 +79,7 @@ inline Range rangeOf(uint16_t reg) {
         case speedIntegralRegister: return {2, 2000};
         case positionGainRegister: return {60, 30000};
         case outputCapRegister: return {50, 600};
+        case outputEnableRegister: return {0, 0};  // off is the only setting
         default: return {0, 0};
     }
 }
@@ -96,6 +109,7 @@ inline uint16_t shape(uint16_t reg, int32_t wanted, uint16_t original) {
         value -= value % 10;
         if (value < range.minimum) value = range.minimum;
     }
+    if (reg == outputEnableRegister) value = 0;
     return static_cast<uint16_t>(value);
 }
 
@@ -109,6 +123,7 @@ inline bool writable(uint16_t reg, uint16_t value, uint16_t held) {
     if (value < range.minimum || value > range.maximum) return false;
     if (keepsParity(reg) && (value % 2) != (held % 2)) return false;
     if (reg == outputCapRegister && value % 10 != 0) return false;
+    if (reg == outputEnableRegister && value != 0) return false;
     return true;
 }
 
@@ -122,8 +137,29 @@ inline bool originalUsable(uint16_t reg, uint16_t value) {
         case speedIntegralRegister: return value >= 2 && value <= 2000;
         case positionGainRegister: return value >= 60 && value <= 30000;
         case outputCapRegister: return value >= 100 && value <= 609;
+        // An enabled output (bit 0) and nothing beyond the low byte: shipped
+        // motors read 7. A drive whose output is already off is not one to
+        // switch off and "restore".
+        case outputEnableRegister: return (value & 1u) != 0 && value <= 0xFF;
         default: return false;
     }
+}
+
+// Whether the drive holds `wanted` when it reads `read`. 0x01's bits above
+// bit 0 carry status, not settings (shipped motors read 7; 15 is read with
+// ENA high, e.g. just after a flash; a 0 write reads back 6 on the bench
+// drive): only bit 0, the output enable, is compared.
+inline bool holds(uint16_t reg, uint16_t read, uint16_t wanted) {
+    if (reg == outputEnableRegister) return (read & 1u) == (wanted & 1u);
+    return read == wanted;
+}
+
+// What puts a register's original back. For 0x01 that is the output enable
+// alone (1, as the HAT's serial enable writes it): the status bits read in
+// the original are not written back.
+inline uint16_t restoreValue(uint16_t reg, uint16_t original) {
+    if (reg == outputEnableRegister) return static_cast<uint16_t>(original & 1u);
+    return original;
 }
 
 inline uint16_t be16(const uint8_t *p) {
@@ -160,8 +196,12 @@ struct Record {
 };
 
 constexpr uint8_t recordMagic = 0xD7;
-constexpr uint8_t recordVersion = 1;
+constexpr uint8_t recordVersion = 2;
 constexpr size_t recordBytes = 3 + 2 * registerCount + 1;
+// Version 1 (before 0x01): the first five registers. Still read, so a
+// restart into this firmware puts back what older firmware left.
+constexpr uint8_t recordVersion1 = 1;
+constexpr size_t recordBytes1 = 3 + 2 * tuningRegisterCount + 1;
 
 inline uint8_t recordChecksum(const uint8_t *bytes, size_t length) {
     uint8_t sum = 0x5A;
@@ -184,12 +224,17 @@ inline void encode(const Record &record, uint8_t out[recordBytes]) {
 // values could not be the drive's own (they would be written back).
 inline bool decode(const uint8_t *bytes, size_t length, Record &out) {
     out = Record{};
-    if (length != recordBytes || bytes[0] != recordMagic || bytes[1] != recordVersion) return false;
-    if (recordChecksum(bytes, recordBytes - 1) != bytes[recordBytes - 1]) return false;
-    if (bytes[2] >> registerCount) return false;
+    if (length < 3 || bytes[0] != recordMagic) return false;
+    const bool v1 = bytes[1] == recordVersion1;
+    if (!v1 && bytes[1] != recordVersion) return false;
+    const size_t size = v1 ? recordBytes1 : recordBytes;
+    const size_t count = v1 ? tuningRegisterCount : registerCount;
+    if (length != size) return false;
+    if (recordChecksum(bytes, size - 1) != bytes[size - 1]) return false;
+    if (bytes[2] >> count) return false;
     Record record;
     record.mask = bytes[2];
-    for (size_t i = 0; i < registerCount; ++i) {
+    for (size_t i = 0; i < count; ++i) {
         record.values[i] = be16(bytes + 3 + 2 * i);
         if (record.has(i) && !originalUsable(registers[i], record.values[i])) return false;
     }

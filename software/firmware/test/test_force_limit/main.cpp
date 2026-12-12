@@ -650,14 +650,14 @@ void test_force_joins_the_stroke_engine_click_cycle_only_when_offered() {
 void test_warm_up_mode_is_listed_only_with_a_hat() {
     Menu rows[Menu::NUM_OPTIONS];
     const int without = visibleMenuOptions(false, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 7, without);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 8, without);
     for (int row = 0; row < without; ++row) {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
         // Without a HAT the menu is exactly what it was before.
         TEST_ASSERT_EQUAL(row, rows[row]);
     }
     const int with = visibleMenuOptions(true, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 6, with);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 7, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
     TEST_ASSERT_EQUAL(Menu::StrokeEngine, rows[1]);
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
@@ -678,7 +678,7 @@ void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
         TEST_ASSERT_TRUE(rows[row] != Menu::ForgetBluetooth);
     }
     const int paired = visibleMenuOptions(false, rows, true);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 5, paired);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 6, paired);
     const int wifi = menuRowOf(Menu::WiFiSetup, rows, paired);
     TEST_ASSERT_EQUAL(Menu::BluetoothPairing, rows[wifi + 1]);
     TEST_ASSERT_EQUAL(Menu::ForgetBluetooth, rows[wifi + 2]);
@@ -686,7 +686,7 @@ void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
     TEST_ASSERT_EQUAL_STRING("Bluetooth Pairing", menuStrings[Menu::BluetoothPairing]);
     TEST_ASSERT_EQUAL_STRING("Forget Bluetooth", menuStrings[Menu::ForgetBluetooth]);
     // Every option fits, with a HAT too.
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, visibleMenuOptions(true, rows, true, true, true, true, true));
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, visibleMenuOptions(true, rows, true, true, true, true, true, true));
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
 }
 
@@ -751,6 +751,19 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(13, Menu::Stiffness);
     TEST_ASSERT_EQUAL(14, Menu::MotorHealth);
     TEST_ASSERT_EQUAL(15, Menu::PressureHold);
+    TEST_ASSERT_EQUAL(16, Menu::Teach);
+}
+
+void test_teach_sits_under_pressure_hold_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, false, true, false, true, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::Teach);
+    const int with = visibleMenuOptions(true, rows, false, false, true, false, true, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    TEST_ASSERT_EQUAL(Menu::PressureHold, rows[4]);
+    TEST_ASSERT_EQUAL(Menu::Teach, rows[5]);
+    TEST_ASSERT_EQUAL(Menu::Streaming, rows[6]);
+    TEST_ASSERT_EQUAL_STRING("Teach by Hand", menuStrings[Menu::Teach]);
 }
 
 int main() {
@@ -797,5 +810,6 @@ int main() {
     RUN_TEST(test_motor_health_sits_under_help_only_with_a_hat);
     RUN_TEST(test_pressure_hold_sits_under_stiffness_only_with_a_hat);
     RUN_TEST(test_existing_menu_values_did_not_move);
+    RUN_TEST(test_teach_sits_under_pressure_hold_only_with_a_hat);
     return UNITY_END();
 }

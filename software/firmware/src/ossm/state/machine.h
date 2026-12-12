@@ -287,6 +287,31 @@ struct OSSMStateMachine {
             "pressureHold.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
             "pressureHold.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
 
+            // Teach by hand (src/ossm/teach, docs/teach-by-hand.md). The
+            // knob is not used, so there is no preflight; a saved stroke plays
+            // from Streaming, which has its own. A long press or a menu
+            // request asks the mode's task to stop recording and put the
+            // drive's own 0x01 and gains back; it posts TeachLeft when done
+            // (unhome when the carriage moved against home), and a second
+            // long press while it does stops at once. Every way out leaves
+            // the cap at its least and restores the drive (emergencyStop).
+            "menu.idle"_s + buttonPress[isOption(Menu::Teach) && hasForceLimit] = "teach"_s,
+            "teach"_s [isNotHomed] = "homing"_s,
+            "teach"_s / startTeach = "teach.idle"_s,
+            "teach.idle"_s + buttonPress / teachPress,
+            "teach.idle"_s + doublePress / teachAgain,
+            "teach.idle"_s + longPress[teachLeaving] / (emergencyStop, setNotHomed) = "menu"_s,
+            "teach.idle"_s + longPress / teachLeaveUnhomed,
+            "teach.idle"_s + event<ReturnToMenu>[teachLeaving] / emergencyStop = "menu"_s,
+            "teach.idle"_s + event<ReturnToMenu> / teachLeave,
+            "teach.idle"_s + event<TeachLeft>[teachLeftCurrent && teachLeftUnhomes] / (emergencyStop, setNotHomed) = "menu"_s,
+            "teach.idle"_s + event<TeachLeft>[teachLeftCurrent] / emergencyStop = "menu"_s,
+            "teach.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "teach.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "teach.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "teach.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "teach.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
             // Motor Health: temperature, supply and alarms (a readout; press
             // to go back). It writes nothing.
             "menu.idle"_s + buttonPress[isOption(Menu::MotorHealth) && hasForceLimit] = "health"_s,
