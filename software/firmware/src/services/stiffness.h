@@ -44,7 +44,9 @@ void store();
 
 // State-machine actions: a play mode starts, or play is over (menu, Stop,
 // error; this also ends a preview). Never block.
-void play();
+// `atTurnRounds` false: a running change waits for rest (modes that
+// measure or hold, where a gain change mid-move would skew the result).
+void play(bool atTurnRounds = true);
 void rest();
 // The Stiffness page holds the carriage still with the motor on, so the
 // setting can be felt by hand: while on, the setting is applied as it is
