@@ -221,13 +221,13 @@ void Mode::command(float depthMm) {
     stepper->moveToForOwner(toSteps(depthMm), revision_, motorSafetyEventCurrent, false);
 }
 
-// The cap to its least, confirmed; then the output off (Free) or the
-// softest gains (Guided, or Free refused). False when the cap could not be
-// confirmed: nothing is freed then.
+// The cap to its least, confirmed; then the softest gains (both methods)
+// and, for Free, 0x01 = 0 and the motor disabled on its enable line. False
+// when the cap could not be confirmed: nothing is freed then.
 bool Mode::arm() {
     phase_ = Phase::Arming;
     status_.phase = phase_;
-    status_.outputOff = status_.outputOffRefused = status_.gainsSoft = false;
+    status_.outputOff = status_.outputOffRefused = status_.gainsSoft = status_.enableOff = false;
     publish(status_);
     draw(true);
     forceLimit::setPressureCapPercent(config_.slackCapPercent);
@@ -243,21 +243,19 @@ bool Mode::arm() {
     status_.method = method;
     const bool free = method == Method::Free;
     sessionOpen_ = driveTuning::beginSession(2500, driveTuning::Owner::Teach, sessionMask(free));
-    if (!sessionOpen_) {
-        // The cap alone still leaves the rod movable; record with it.
-        Serial.println("TEACH,arm,noSession,cap only");
-        return here();
-    }
-    if (free) {
+    if (!sessionOpen_) Serial.println("TEACH,arm,noSession,cap only");
+    if (free && sessionOpen_) {
         uint16_t applied = 0;
-        const auto result = driveTuning::set(drive_tuning::outputEnableRegister, 0, &applied, 1500);
+        const auto result = driveTuning::set(drive_tuning::outputEnableRegister, 0, &applied, 600);
         status_.outputOff = result == driveTuning::Result::Applied;
         status_.outputOffRefused = !status_.outputOff;
         Serial.printf("TEACH,outputOff,%s,0x01=%u\n", driveTuning::resultName(result),
                       static_cast<unsigned>(driveTuning::current(drive_tuning::outputEnableRegister)));
     }
-    if (!status_.outputOff) {
-        // Guided: the Stiffness table's softest row, softest-first order.
+    if (sessionOpen_) {
+        // The Stiffness table's softest row, softest-first order: Guided's
+        // feel, and in Free what the shaft meets if the drive ignores the
+        // enable line and 0x01, and how softly it takes hold again after.
         stiffness::Gains own;
         own.position = driveTuning::original(drive_tuning::positionGainRegister);
         own.speed = driveTuning::original(drive_tuning::speedGainRegister);
@@ -273,6 +271,18 @@ bool Mode::arm() {
         status_.gainsSoft = all;
         Serial.printf("TEACH,gains,%s,07=%u,05=%u,06=%u\n", all ? "soft" : "partial", soft.position, soft.speed,
                       soft.integral);
+    }
+    if (free && here()) {
+        // Free: the motor disabled on its enable line (ENA HIGH), the STEP/DIR
+        // stop. Pulses stop first; the follower goes on moving the STEP target
+        // with the carriage so the drive's target is where the rod is if the
+        // drive counts pulses while disabled.
+        stop();
+        const uint32_t start = millis();
+        while (stepper->isRunning() && millis() - start < 200) vTaskDelay(pdMS_TO_TICKS(2));
+        stepper->disableOutputs();
+        status_.enableOff = true;
+        Serial.println("TEACH,enable,off");
     }
     return here();
 }
@@ -302,8 +312,8 @@ void Mode::beginRecording() {
     startContinuity_ = telemetryContinuity();
     recordStartMs_ = nextTickMs_ = millis();
     phase_ = Phase::Recording;
-    Serial.printf("TEACH,recording,method=%s,outputOff=%d,gainsSoft=%d,cap18=%u\n", methodName(status_.method),
-                  status_.outputOff ? 1 : 0, status_.gainsSoft ? 1 : 0, static_cast<unsigned>(capKnownNow()));
+    Serial.printf("TEACH,recording,method=%s,enableOff=%d,outputOff=%d,gainsSoft=%d,cap18=%u\n",
+                  methodName(status_.method), status_.enableOff ? 1 : 0, status_.outputOff ? 1 : 0, status_.gainsSoft ? 1 : 0, static_cast<unsigned>(capKnownNow()));
 }
 
 void Mode::stepRecording(uint32_t now) {
@@ -351,6 +361,12 @@ void Mode::stepRecording(uint32_t now) {
 // homing hands it back (forceLimit::restart, releaseDriveCap).
 void Mode::restoreDrive() {
     forceLimit::setPressureCapPercent(config_.slackCapPercent);
+    if (status_.enableOff) {
+        // Never left disabled by a path that skipped finishRecording.
+        if (here()) enableMotorOutputs();
+        status_.enableOff = false;
+        status_.needsRehome = true;
+    }
     if (!sessionOpen_) return;
     if (!driveTuning::endSession(2500, driveTuning::Owner::Teach))
         Serial.println("TEACH,restore,unconfirmed");
@@ -390,6 +406,21 @@ void Mode::finishRecording(StopCause cause) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
+    // Free: the enable line back on while the cap is still at its least and
+    // the gains still soft, so whatever target the drive held takes hold
+    // gently; then where the carriage went is logged before the gains return.
+    bool enableRestored = true;
+    float beforeEnable = NAN;
+    if (status_.enableOff) {
+        measuredDepth(beforeEnable, sequence, at);
+        enableRestored = here() && enableMotorOutputs();
+        status_.enableOff = false;
+        vTaskDelay(pdMS_TO_TICKS(300));
+        float afterEnable = NAN;
+        measuredDepth(afterEnable, sequence, at);
+        Serial.printf("TEACH,enable,%s,before=%.2f,after=%.2f\n", enableRestored ? "on" : "refused", beforeEnable,
+                      afterEnable);
+    }
     restoreDrive();
     // Settle, then compare the target with the carriage.
     vTaskDelay(pdMS_TO_TICKS(150));
@@ -400,7 +431,9 @@ void Mode::finishRecording(StopCause cause) {
     status_.shallowestSeenMm = recorder_.shallowestSeenMm();
     status_.deepestSeenMm = recorder_.deepestSeenMm();
     const bool continuityChanged = startContinuity_ == 0 || telemetryContinuity() != startContinuity_;
-    status_.needsRehome =
+    // A recording with the motor disabled always homes again before the next
+    // play: the drive's own target was not held while it was off.
+    status_.needsRehome = status_.method == Method::Free || !enableRestored ||
         needsRehome(status_.commandedMm, status_.measuredMm, continuityChanged, status_.shallowestSeenMm, config_);
     Serial.printf("TEACH,stopped,cause=%s,ms=%u,ticks=%u,outOfRange=%u,follows=%u,commanded=%.2f,measured=%.2f,"
                   "fe=%ld,feKnown=%d,continuity=%d,rehome=%d,seen=%.2f..%.2f\n",
@@ -551,7 +584,7 @@ void Mode::draw(bool force) {
     const Method method = static_cast<Method>(methodWanted.load());
     switch (phase_) {
         case Phase::Ready:
-            snprintf(lines[1], sizeof(lines[1]), ">%s", method == Method::Free ? "Free (output off)" : "Guided (soft)");
+            snprintf(lines[1], sizeof(lines[1]), ">%s", method == Method::Free ? "Free (motor off)" : "Guided (soft)");
             snprintf(lines[2], sizeof(lines[2]), "Press: record");
             snprintf(lines[3], sizeof(lines[3]), "Turn/2x: free/guided");
             snprintf(lines[4], sizeof(lines[4]), "Long: leave");
@@ -711,7 +744,8 @@ void Mode::run() {
     status_.phase = phase_;
     publish(status_);
     const bool asked = leaveAsked.exchange(false);
-    if (postLeft && here()) stateMachine->process_event(TeachLeft{revision_, asked && leaveUnhomes.load()});
+    if (postLeft && here())
+        stateMachine->process_event(TeachLeft{revision_, (asked && leaveUnhomes.load()) || status_.needsRehome});
 }
 
 void modeTask(void *parameter) {
@@ -741,13 +775,14 @@ float finiteOr(float value, float fallback) { return std::isfinite(value) ? valu
 void announce() {
     const Status s = status();
     Serial.printf(
-        "RAD_TEACH {\"running\":%s,\"phase\":\"%s\",\"method\":\"%s\",\"outputOff\":%s,\"outputOffRefused\":%s,"
+        "RAD_TEACH {\"running\":%s,\"phase\":\"%s\",\"method\":\"%s\",\"enableOff\":%s,\"outputOff\":%s,\"outputOffRefused\":%s,"
         "\"gainsSoft\":%s,\"capKnown\":%u,\"capInForce\":%s,\"stopCause\":\"%s\",\"outcome\":\"%s\","
         "\"recordedMs\":%u,\"ticks\":%u,\"outOfRange\":%u,\"measuredMm\":%.2f,\"commandedMm\":%.2f,\"lagMm\":%.2f,"
         "\"seenMm\":[%.2f,%.2f],\"follows\":%u,\"needsRehome\":%s,\"fe\":%ld,\"feKnown\":%s,\"periodMs\":%u,"
         "\"loMm\":%.2f,\"hiMm\":%.2f,\"depth\":%.1f,\"stroke\":%.1f,\"rmsMm\":%.2f,\"maxMm\":%.2f,\"peakMmS\":%.0f,"
         "\"speedHint\":%.0f,\"savedSlot\":%d,\"saveFailed\":%s}\n",
-        s.running ? "true" : "false", phaseName(s.phase), methodName(s.method), s.outputOff ? "true" : "false",
+        s.running ? "true" : "false", phaseName(s.phase), methodName(s.method), s.enableOff ? "true" : "false",
+        s.outputOff ? "true" : "false",
         s.outputOffRefused ? "true" : "false", s.gainsSoft ? "true" : "false", static_cast<unsigned>(s.capKnown),
         s.capInForce ? "true" : "false", stopCauseName(s.stopCause), outcomeName(s.outcome),
         static_cast<unsigned>(s.recordedMs), static_cast<unsigned>(s.samples), static_cast<unsigned>(s.outOfRange),

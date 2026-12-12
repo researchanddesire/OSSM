@@ -13,7 +13,7 @@ elsewhere the page says so and goes back to the menu.
 
 | Control | Wired remote | USB serial (development) | What it does |
 | --- | --- | --- | --- |
-| Method | encoder, or double press before recording | `teach method free\|guided` | **Free**: the drive's output off (0x01 = 0). **Guided**: the Stiffness table's softest gains. Both at the least output cap |
+| Method | encoder, or double press before recording | `teach method free\|guided` | **Free** (default): the motor disabled on its enable line, so the shaft turns freely. **Guided**: the motor stays on at the Stiffness table's softest gains and the least output cap |
 | Record / stop | press | `teach record`, `teach stop` | starts and ends the recording (it also ends at 60 s) |
 | Save and play | press on the review page | `teach save` | saves to a pattern slot, selects it, opens Streaming |
 | Record again | double press on the review page | `teach again` | drops the recording |
@@ -28,13 +28,14 @@ the saved stroke plays, has its own.
 2. **Arming.** The output cap (0x18) goes to its least (register 50, 5 %,
    under the 6.3 % at which a held carriage presses at all) through the Force
    Limit's cap writer, and the drive must confirm it within 1.5 s or nothing
-   else happens. Then a drive tuning session (`Owner::Teach`) opens:
-   - **Free** writes 0x01 = 0. `docs/ossm-hat.md` records that a drive under
-     STEP/DIR control answered a 0x01 = 0 write with register 1 unchanged.
-     If it is refused here too, the recording goes on as Guided
-     (`outputOffRefused`).
-   - **Guided** writes the Stiffness table's softest row (0x07, 0x05, 0x06),
-     keeping the parity of 0x05/0x07, softest-first.
+   else happens. Then a drive tuning session (`Owner::Teach`) opens and
+   writes the Stiffness table's softest row (0x07, 0x05, 0x06, keeping the
+   parity of 0x05/0x07, softest-first). That is all **Guided** does.
+   **Free** also tries 0x01 = 0 (the first bench drive answered nothing and
+   read 6 afterwards; logged, not relied on), stops the pulses and disables
+   the motor on its enable line (ENA HIGH, `TEACH,enable,off`): the shaft is
+   free. The soft gains and least cap are there for a drive that ignores
+   ENA, and for the moment it is enabled again.
 3. **Recording.** You move the rod by hand. Each new carriage reading
    (0x16/0x17) moves the STEP target to the carriage (the *follower*: 400 mm/s,
    0.15 mm deadband, never closer than 2 mm to either end). The servo never
@@ -44,13 +45,16 @@ the saved stroke plays, has its own.
    readings stop for 300 ms, if the carriage stays 15 mm from its target for
    250 ms (not counted while the rod is pushed past an end), or on a drive
    guard stop.
-4. **Finishing.** The target goes onto the carriage, the drive's own
-   following error is read (Free only, before the output comes back), and the
-   session ends: the drive's own gains, then 0x01, go back and are read back.
-   The cap stays at its least until the next mode or homing hands it back.
-   Then the home is checked: if commanded and measured carriage disagree by
-   more than 1.5 mm, or the telemetry dropped out (continuity changed), the
-   machine leaves teach unhomed and homes before the next play.
+4. **Finishing.** The target goes onto the carriage. In Free the motor is
+   enabled again while the cap is still at its least and the gains still
+   soft, and where the carriage went in the next 300 ms is logged
+   (`TEACH,enable,on,before=..,after=..`). Then the session ends: the drive's
+   own gains, then 0x01, go back and are read back. The cap stays at its
+   least until the next mode or homing hands it back. A Free recording
+   always leaves teach unhomed, so the next play homes first (the drive did
+   not hold its target while disabled). After Guided the home is checked: if
+   commanded and measured carriage disagree by more than 1.5 mm, or the
+   telemetry dropped out, the machine also homes before the next play.
 5. **Review.** The log is trimmed to where the rod first and last moved
    (1 mm), smoothed, and resampled to 64 Q16 samples over one cycle of the
    recorded length (the drawn player's longest is 60 s). The samples are
@@ -62,23 +66,25 @@ the saved stroke plays, has its own.
    only there, with the motor stopped, as the Dashboard's save is), saves to
    the first empty slot, or the last slot named "Taught …", or else the slot
    before the selected one, names it "Taught N", selects it, and opens
-   Streaming. The first time Streaming starts with that slot selected, its
-   Depth and Stroke are set to put the stroke back where it was recorded.
-   Double press plays it with the current Force Limit and Stiffness; the
-   speed knob sets the tempo, not the recorded period.
+   Streaming. After a Free recording that press homes first and returns to
+   the menu: open Streaming again. The first time Streaming starts with that
+   slot selected, its Depth and Stroke are set to put the stroke back where
+   it was recorded. **Double press** plays it with the current Force Limit
+   and Stiffness, then turn the speed knob up: it sets the tempo, not the
+   recorded period, and at zero the pattern waits.
 
 ## Every way out
 
 | Exit | What puts the drive back |
 | --- | --- |
-| press to stop, 60 s, lost readings, lag | the task ends the session (`driveTuning::endSession`) |
+| press to stop, 60 s, lost readings, lag | the task enables the motor again (Free), then ends the session (`driveTuning::endSession`) |
 | long press, `go:menu` | `teach::leave` calls `driveTuning::restore()` at once, then the task ends the session |
-| second long press, emergency stop, home, drive alarm, cool-down, safety fault | `ossmEmergencyStop` (`driveTuning::restore()`, the cap to its least) |
+| second long press, emergency stop, home, drive alarm, cool-down, safety fault | `ossmEmergencyStop` (`driveTuning::restore()`, the cap to its least; ENA stays off until the next mode enables it) |
 | power loss or ESP reset while recording | the boot restore writes the NVS record (version 2, 0x01 included) back; the cap comes back at homing |
 
 ## RAD BLE and USB serial
 
-- RAD BLE `motion.teach`: running, phase, method, outputOff,
+- RAD BLE `motion.teach`: running, phase, method, enableOff, outputOff,
   outputOffRefused, gainsSoft, capKnown, stopCause, outcome, recordedMs,
   outOfRange, measuredMm, needsRehome, periodMs, depth, stroke, rmsMm, maxMm,
   savedSlot.
@@ -97,7 +103,9 @@ the saved stroke plays, has its own.
 
 ## Not measured yet
 
-Every constant in `teach::Config`; whether this drive accepts 0x01 = 0 under
+Every constant in `teach::Config`; whether the 57AIM30 releases its shaft on
+ENA HIGH (`docs/ossm-hat.md` notes a servo holding its target with the enable
+pin off) and what it does on re-enable; whether it accepts 0x01 = 0 under
 STEP/DIR control; whether a drive with its output off keeps its own target
 following the pulses (the following error read in step 4 answers it); how far
 the rod can be moved by hand at the least cap in Guided.
@@ -120,14 +128,17 @@ rod; the script prompts and waits for `TEACH,stopped`.
    written (`driveconfig` unchanged, `force` `capWrites` unchanged). With
    `hat off`: `TEACH,unavailable`, the page says so, menu within 3 s.
 
-2. **0x01 acceptance (Free).**
-   Steps: `teach enter`, `teach method free`, `teach record`, wait 2 s,
-   `teach stop`, `driveconfig`.
-   Log: `TEACH,outputOff,<result>,0x01=<n>`, `TEACH,gains`, `fe`/`feKnown`.
-   Pass: either `Applied,0x01=0` (Free works) or a refusal followed by
-   `TEACH,gains,soft` (Guided fallback). After stop, `driveconfig` 0x01 and
-   0x05/0x06/0x07 equal the "before" reply. Record which one happened: it
-   decides whether Free stays in the menu.
+2. **Free frees the shaft (hand).**
+   Steps: `teach enter`, `teach method free`, `teach record`; once
+   `TEACH,enable,off` prints, turn the pulley / slide the rod by hand through
+   about 50 mm; `teach stop`; `driveconfig`.
+   Log: `TEACH,enable,off`, `TEACH,outputOff,<result>,0x01=<n>`,
+   `TEACH,enable,on,before=..,after=..`, the stream's `measured`.
+   Pass: the rod moves with no felt holding torque (compare with the same
+   test in Guided); `after` within 1 mm of `before` (no jump on re-enable);
+   `rehome=1`; after stop, `driveconfig` 0x01 and 0x05/0x06/0x07 equal the
+   "before" reply. If the rod is still held, ENA does not free this drive:
+   record it.
 
 3. **Recording fidelity, slow (hand).**
    Steps: `teach method free` (or guided if test 2 refused), `teach record`;
