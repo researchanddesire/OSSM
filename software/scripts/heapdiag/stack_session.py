@@ -204,6 +204,10 @@ def run_scenarios(args, session, HardReset, device, address, guard, event, OssmP
     else:
         # The boot after flashing is the first start of a new image: Bluetooth and Wi-Fi start
         # after homing. A second boot is a normal start, where they start while the machine homes.
+        if session.ossm_health.get('hat') is not True:
+            # A release job that stopped early can leave `hat off` stored: this session's
+            # numbers and its play are meant for a machine that sees its HAT.
+            raise RuntimeError('the OSSM HAT was not detected on a `hat auto` boot; is `hat off` still stored?')
         session.idle(5)
         guard.check()
         guard.wait_session_clear()
