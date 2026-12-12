@@ -24,6 +24,7 @@
 #include <cstdint>
 
 #include "drive_tuning_logic.h"
+#include "live_tune_logic.h"
 
 namespace stiffness {
 
@@ -258,10 +259,84 @@ class RestDetector {
     uint32_t now_ = 0;
 };
 
-// Whether gain writes while the carriage moves are safe. Not known until the
-// Drive Tuning Lab's gain sweeps and the Stiffness bench checklist (test 4)
-// have run on hardware: until then a change waits for the carriage to rest.
+// Whether gain writes while the carriage moves are safe. Not anywhere: the
+// Drive Tuning Lab's Live tune (test 9, 2026-12-12) jumped 3 to 4 mm on
+// writes mid-stroke at 120 and 200 mm/s.
 constexpr bool liveWritesKnownSafe = false;
+
+// Writes at a turn-round, one live_tune step at a time: 210 writes at 40,
+// 120 and 200 mm/s with the carriage stopped at the turn jumped 0.18 mm at
+// most (test 9, 2026-12-12). In play a pattern does not wait at the turn,
+// so a write lands as the carriage sets off again; each one's jump is
+// measured (live_tune::JumpMeter on the Force Limit's lag) and one over
+// turnTripMm turns turn-round writes off until play ends.
+constexpr bool turnWritesKnownSafe = true;
+constexpr float turnStepRatio = 1.25f;
+constexpr float turnTripMm = 2.0f;
+
+// A turn-round: the stepper has finished its move (a pattern that stops
+// between strokes) or its counter has just reversed (one that does not).
+// Sampled every few ms while a change waits; each turn-round is taken once.
+class TurnDetector {
+  public:
+    void reset() {
+        have_ = false;
+        direction_ = 0;
+        pending_ = false;
+    }
+    void sample(int32_t position, bool running) {
+        if (!running) {
+            // Standing still: one turn-round per stop.
+            if (wasRunning_) pending_ = true;
+            wasRunning_ = false;
+            // The next move's direction starts afresh: not a second turn.
+            direction_ = 0;
+            have_ = true;
+            last_ = position;
+            return;
+        }
+        wasRunning_ = true;
+        if (have_ && position != last_) {
+            const int dir = position > last_ ? 1 : -1;
+            if (direction_ != 0 && dir != direction_) pending_ = true;
+            direction_ = dir;
+        }
+        have_ = true;
+        last_ = position;
+    }
+    // A turn-round since the last take.
+    bool take() {
+        const bool turn = pending_;
+        pending_ = false;
+        return turn;
+    }
+
+  private:
+    bool have_ = false;
+    bool wasRunning_ = true;
+    bool pending_ = false;
+    int direction_ = 0;
+    int32_t last_ = 0;
+};
+
+// The one write a turn-round gets on the way from `applied` to `want`: the
+// first register in write order that differs, one live_tune step. False
+// when nothing differs.
+inline bool turnStep(const Gains &applied, const Gains &want, const Gains &own, uint16_t &reg, uint16_t &value) {
+    uint16_t order[3];
+    const size_t count = writeOrder(applied, want, order);
+    for (size_t i = 0; i < count; ++i) {
+        const uint16_t held = valueOf(applied, order[i]);
+        const uint16_t next = live_tune::stepToward(order[i], held, valueOf(want, order[i]), valueOf(own, order[i]),
+                                                    turnStepRatio);
+        if (next != held) {
+            reg = order[i];
+            value = next;
+            return true;
+        }
+    }
+    return false;
+}
 
 // Whether a change may be written now. `liveWritesSafe` comes from the bench
 // (see the checklist): until then a change waits for the carriage to rest.

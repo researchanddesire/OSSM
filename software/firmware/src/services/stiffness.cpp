@@ -20,6 +20,8 @@ constexpr const char *storageKey = "pct";
 // for this long, and a session that could not begin waits as long.
 constexpr uint32_t retryMs = 2000;
 constexpr uint32_t loopMs = 50;
+// While a change waits during play, turn-rounds are looked for this often.
+constexpr uint32_t turnLoopMs = 4;
 constexpr uint32_t writeTimeoutMs = 1500;
 constexpr uint32_t sessionTimeoutMs = 1500;
 constexpr uint32_t endTimeoutMs = 2000;
@@ -88,6 +90,12 @@ void ensureTask();
 // carriage rests, and end the session when play ends.
 void runPlay() {
     RestDetector rest;
+    TurnDetector turn;
+    live_tune::JumpMeter meter;
+    // A turn-round write that jumped past turnTripMm: rest-only until play ends.
+    bool turnWritesOff = false;
+    float lastLag = NAN;
+    uint16_t turnReg = 0, turnFrom = 0, turnTo = 0;
     bool session = false;
     Gains own, applied;
     uint32_t retryAt = 0;
@@ -126,18 +134,88 @@ void runPlay() {
             update([&](Status &s) { s.session = true; s.own = own; s.applied = own; });
         }
 
-        if (stepper != nullptr) rest.sample(stepper->getCurrentPosition(), now);
+        if (stepper != nullptr) {
+            const int32_t position = stepper->getCurrentPosition();
+            rest.sample(position, now);
+            turn.sample(position, stepper->isRunning());
+        }
+        // The jump around a turn-round write, on the Force Limit's lag.
+        const float lag = forceLimit::status().lagMm;
+        if (std::isfinite(lag) && lag != lastLag) {
+            lastLag = lag;
+            meter.sample(lag, now);
+        }
+        if (meter.done()) {
+            meter.clearDone();
+            const float jump = meter.jumpMm();
+            Serial.printf("STIFFNESS,turnwrite,percent=%d,reg=0x%02X,from=%u,to=%u,baseline=%.2f,after=%.2f,jump=%.2f\n",
+                          target, static_cast<unsigned>(turnReg), turnFrom, turnTo, meter.baselineMm(),
+                          meter.afterMm(), jump);
+            if (meter.stops(turnTripMm) && !turnWritesOff) {
+                turnWritesOff = true;
+                ESP_LOGW(tag, "A turn-round write jumped %.2f mm: changes wait for rest until play ends", jump);
+                Serial.printf("STIFFNESS,turnwrites,off,jump=%.2f\n", jump);
+            }
+        }
         const Gains want = gainsFor(target, own);
         const bool change = want.known() && want != applied && target != failedPercent;
         const bool atRest = rest.atRest();
+        const bool turnNow = turn.take();
+        // During play a change also goes in one step per turn-round
+        // (turnWritesKnownSafe); the page holds the carriage at rest.
+        const bool turnsAllowed = playing.load() && turnWritesKnownSafe && !turnWritesOff;
         update([&](Status &s) {
             s.target = want;
             s.pending = change;
-            s.waitingForRest = change && !mayWrite(liveWritesKnownSafe, atRest);
+            s.waitingForRest = change && !mayWrite(liveWritesKnownSafe, atRest) && !turnsAllowed;
         });
-        if (!change || !mayWrite(liveWritesKnownSafe, atRest) ||
-            static_cast<int32_t>(now - retryAt) < 0) {
+        if (!change || static_cast<int32_t>(now - retryAt) < 0) {
             vTaskDelay(pdMS_TO_TICKS(loopMs));
+            continue;
+        }
+        if (!mayWrite(liveWritesKnownSafe, atRest)) {
+            uint16_t reg = 0, value = 0;
+            if (!turnsAllowed || !turnNow || meter.measuring() || !turnStep(applied, want, own, reg, value)) {
+                vTaskDelay(pdMS_TO_TICKS(turnsAllowed ? turnLoopMs : loopMs));
+                continue;
+            }
+            // One step at this turn-round.
+            Gains next = applied;
+            setGain(next, reg, value);
+            forceLimit::setLagScale(std::fmax(lagScale(applied, own), lagScale(next, own)));
+            uint16_t sent = 0;
+            const auto result = driveTuning::set(reg, value, &sent, writeTimeoutMs);
+            if (result == driveTuning::Result::Applied) {
+                turnReg = reg;
+                turnFrom = valueOf(applied, reg);
+                turnTo = sent;
+                setGain(applied, reg, sent);
+                meter.wrote(millis());
+            } else {
+                Serial.printf("STIFFNESS,failed,percent=%d,reg=0x%02X,value=%u,result=%s\n", target,
+                              static_cast<unsigned>(reg), static_cast<unsigned>(value), driveTuning::resultName(result));
+                failedPercent = target;
+                retryAt = millis() + retryMs;
+            }
+            const float scale = lagScale(applied, own);
+            forceLimit::setLagScale(scale);
+            const bool done = applied == want;
+            if (done) {
+                store();
+                Serial.printf("STIFFNESS,applied,percent=%d,p07=%u,p05=%u,p06=%u,lagScale=%.2f,at=turns\n", target,
+                              applied.position, applied.speed, applied.integral, scale);
+            }
+            update([&](Status &s) {
+                s.applied = applied;
+                s.lagScale = scale;
+                if (result != driveTuning::Result::Applied) {
+                    s.failed = true;
+                    ++s.failures;
+                } else if (done) {
+                    s.failed = false;
+                    ++s.changes;
+                }
+            });
             continue;
         }
 
