@@ -1,6 +1,6 @@
 ---
 name: emulator-runs
-description: Build any OSSM commit, play a scenario against it under Espressif QEMU, and read, compare or add emulator run files (the `Emulator runs` workflow and software/scripts/emulator). Use when asked to check a firmware change's RAM, stacks, homing or screen flow without hardware, to reproduce or compare a pull request's emulator run, to add a scenario, or to start a live emulator session.
+description: Build any OSSM commit, play a scenario against it under Espressif QEMU, and read, compare or add emulator run files (the `Emulator runs` workflow and software/scripts/emulator). Use when asked to check a firmware change's RAM, stacks, homing or screen flow without hardware, to record a run for a branch or commit, to reproduce or compare a pull request's emulator run, to add a scenario, or to start a live emulator session.
 ---
 
 # Emulator runs
@@ -33,6 +33,9 @@ bash software/scripts/emulator/setup.sh            # QEMU + Xtensa GDB, sha256-c
 python3 software/scripts/emulator/ossm_emu.py doctor
 ```
 
+Or build the container (`software/scripts/emulator/Dockerfile`; the README's "In a container" has
+the commands) and put `docker run ... ossm-emulator` in front of the same subcommands.
+
 ## 2. Build a commit
 
 ```bash
@@ -51,9 +54,11 @@ python3 software/scripts/emulator/ossm_emu.py check /tmp/runs/mine
 
 - Scenarios: `boot-menu` (short), `stroke-engine`, `simple-penetration`; or a path to a
   `*.scenario.json`.
-- Add `--tasks` only when RAM by owning task is the question; it doubles the time.
+- Add `--tasks` only when RAM by owning task is the question; it takes about a third more time.
 - Exit code 0 is pass, 1 fail (panic, restart, failed homing, failed allocation, unmet `expect`),
   2 incomplete (the scenario did not reach its end: run it again before concluding anything).
+- A scenario takes 10 to 20 times its firmware time: about 4 minutes for `boot-menu`, 9 to 13 for
+  the other two on a GitHub runner, up to twice that on a busy machine.
 - When a run stops early, read `gdb.log` in the raw folder the command printed.
 
 ## 4. Compare two builds
@@ -82,6 +87,17 @@ python3 software/scripts/emulator/ossm_emu.py check /tmp/runs/pr
 A failed `Run <scenario>` job prints the end of the driver's log; the summary's notes say why a run
 is `fail` or `incomplete`. The workflow is not a required check.
 
+To record a branch, tag or commit that has no run yet, start the workflow by hand. It takes the
+tooling from `--ref` and the firmware from `ref`, so an older commit works too:
+
+```bash
+gh workflow run emulator-runs.yml --repo researchanddesire/OSSM --ref staging -f ref=<branch|tag|sha>
+```
+
+GitHub only offers this once the workflow file is on `main`; until then use step 3 locally. The
+firmware replay viewer (rad-app `apps/firmware-replay`) lists a commit's runs from the same artifact
+and opens a downloaded run file or artifact zip.
+
 ## 6. Add a scenario
 
 1. Copy a file in `software/scripts/emulator/scenarios/`, give it a new `id` (the file is
@@ -102,5 +118,7 @@ python3 software/scripts/emulator/ossm_emu.py serve --ref <ref>          # ws://
 python3 software/scripts/emulator/ossm_emu.py client --demo              # test client
 ```
 
-The viewer connects to the same URL. Live runs are slower than real time (the README has the
-measured speeds) and can be saved as run files.
+The viewer's Live entry connects to the same URL and sends the commit picked in its bar as `?ref=`;
+a commit that is not built yet is built first (about 10 minutes). Live runs are 10 to 20 times
+slower than real time (the README has the measured speeds) and can be saved as run files. Compare
+runs of the same start only: `emulator.start` in a run file is `normal` or `first`.

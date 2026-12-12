@@ -46,7 +46,7 @@ class LiveSession:
         self.millis_offset = pack.MILLIS_OFFSET
         self.last_uptime = None
         self.speed = None
-        self.needles = runfile.secret_needles(server.cli.firmware_dir_of(info))
+        self.needles = server.cli.needles_of(server.cli.firmware_dirs_of(info))
         self.session = emulator.Session(
             server.tools, flash, info["elf"], self.raw, scenario=scenario, end_tick=0, wall_s=args.wall_s,
             stacks=stacks, heap=args.tasks, icount=not args.no_icount, seed=args.seed, gdb_port=args.gdb_port,
@@ -56,7 +56,8 @@ class LiveSession:
         versions = emulator.tool_versions(self.server.tools)
         versions.update({"tools": emulator.tooling_revision(),
                          "icount": self.server.cli.icount_text(self.server.args),
-                         "seed": self.server.args.seed, "recorder": self.recorder})
+                         "seed": self.server.args.seed, "recorder": self.recorder,
+                         "start": self.server.cli.start_kind(self.server.args, self.scenario)})
         source = {k: self.info[k] for k in ("repo", "ref", "sha", "env", "dirty", "elf_sha256", "build")
                   if k in self.info}
         return {"type": "hello", "schema": LIVE_SCHEMA, "source": source, "emulator": versions,
@@ -74,16 +75,20 @@ class LiveSession:
     # -- to the clients ----------------------------------------------------------
     def publish(self, message):
         text = json.dumps(message, separators=(",", ":"))
-        with self.lock:
+        with self.lock:                   # held while it is sent: see join()
             if message["type"] not in ("tasks", "speed", "paused"):
                 self.backlog.append(text)
             elif message["type"] == "tasks":
                 self.latest_tasks = text
-        self.server.broadcast(text)
+            self.server.broadcast(text)
 
-    def catch_up(self):
+    def join(self, client):
+        """What a client that joins now must be sent first. From here on, what is published waits
+        in the client's queue until that has gone out, so it gets every message once, in order."""
         with self.lock:
-            return list(self.backlog) + ([self.latest_tasks] if self.latest_tasks else [])
+            client.hold()
+            return (list(self.backlog) + ([self.latest_tasks] if self.latest_tasks else [])
+                    + ([self.end_message] if self.end_message else []))
 
     def _translate(self, r):
         k, t = r.get("k"), r.get("t", 0)
@@ -245,9 +250,38 @@ class LiveSession:
             message["run"] = run
         except Exception as e:
             message["error"] = f"the session could not be packed: {e}"
-        self.end_message = json.dumps(message, separators=(",", ":"))
-        self.server.broadcast(self.end_message)
+        with self.lock:
+            self.end_message = json.dumps(message, separators=(",", ":"))
+            self.server.broadcast(self.end_message)
         self.server.session_ended(self)
+
+
+class Client:
+    """A connection, its role, and where it is in joining a session."""
+
+    def __init__(self, conn, role):
+        self.conn, self.role = conn, role
+        self.live = False                 # it has been sent everything from before it joined
+        self.queue = None                 # while that is being sent: what was published meanwhile
+        self.lock = threading.Lock()
+
+    def hold(self):
+        with self.lock:
+            self.live, self.queue = False, []
+
+    def deliver(self, text):
+        with self.lock:
+            if self.queue is not None:
+                self.queue.append(text)
+            elif self.live:
+                self.conn.send(text)
+
+    def release(self):
+        with self.lock:
+            queue, self.queue = self.queue or [], None
+            for text in queue:
+                self.conn.send(text)
+            self.live = True
 
 
 class LiveServer:
@@ -256,7 +290,7 @@ class LiveServer:
         self.tools = emulator.find_tools()
         self.out = args.out or os.path.join(emulator.home(), "live")
         os.makedirs(self.out, exist_ok=True)
-        self.clients = []                 # [connection, role]
+        self.clients = []                 # Client
         self.lock = threading.Lock()
         self.session = None
         self.starting = threading.Lock()
@@ -278,7 +312,7 @@ class LiveServer:
             if notify:
                 notify({"type": "status", "msg": f"preparing {ref or args.ref or args.build or 'HEAD'}"})
             info = self.cli.get_build(args)
-            primed = not args.first_start
+            primed = self.cli.start_kind(args, self.scenario) == "normal"
             flash = self.cli.builder.prime(info["dir"]) if primed else info["flash"]
             self.session = LiveSession(self, info, flash, self.scenario, self.scenario_text).start()
             print(f"session started: {info['sha'][:12]} ({'+'.join(self.session.recorder)}), raw files in "
@@ -299,18 +333,22 @@ class LiveServer:
     def broadcast(self, text):
         with self.lock:
             clients = list(self.clients)
-        for entry in clients:
+        for client in clients:
             try:
-                entry[0].send(text)
+                client.deliver(text)
             except wsproto.Closed:
-                self.drop(entry[0])
+                self.drop(client.conn)
+
+    def has_driver(self, other_than):
+        with self.lock:
+            return any(c.role == "driver" and c.conn is not other_than for c in self.clients)
 
     def drop(self, conn):
         with self.lock:
-            self.clients = [c for c in self.clients if c[0] is not conn]
-            if self.clients and not any(c[1] == "driver" for c in self.clients):
-                self.clients[0][1] = "driver"      # the longest-connected watcher takes over
-                promoted = self.clients[0][0]
+            self.clients = [c for c in self.clients if c.conn is not conn]
+            if self.clients and not any(c.role == "driver" for c in self.clients):
+                self.clients[0].role = "driver"      # the longest-connected watcher takes over
+                promoted = self.clients[0].conn
             else:
                 promoted = None
         conn.close()
@@ -347,20 +385,27 @@ class LiveServer:
             conn.close()
             return
         with self.lock:
-            role = "viewer" if any(c[1] == "driver" for c in self.clients) else "driver"
-            entry = [conn, role]
-            self.clients.append(entry)
+            client = Client(conn, "viewer" if any(c.role == "driver" for c in self.clients) else "driver")
+            self.clients.append(client)
         try:
             running = self.session and not self.session.ended.is_set()
-            if role == "driver" and (ref or not running):
+            if client.role == "driver" and (ref or not running):
                 session = self.start_session(ref, notify=lambda m: conn.send(json.dumps(m)))
             else:
                 session = self.session
-            conn.send(json.dumps(session.hello(entry[1]), separators=(",", ":")))
-            for text in session.catch_up():
+                if session is None:       # the driver's commit is still being prepared: watch from its start
+                    conn.send(json.dumps({"type": "status", "msg": "waiting for the session to start"}))
+                    while self.session is None and self.has_driver(conn):
+                        time.sleep(0.5)
+                    session = self.session
+                if session is None:
+                    conn.send(json.dumps({"type": "error", "msg": "no session is running"}))
+                    return
+            before = session.join(client)
+            conn.send(json.dumps(session.hello(client.role), separators=(",", ":")))
+            for text in before:
                 conn.send(text)
-            if session.ended.is_set() and session.end_message:
-                conn.send(session.end_message)
+            client.release()
             while True:
                 text = conn.recv()
                 try:
@@ -370,7 +415,7 @@ class LiveServer:
                     continue
                 if not isinstance(msg, dict) or msg.get("type") not in ("input", "control"):
                     conn.send(json.dumps({"type": "error", "msg": "type is input or control"}))
-                elif entry[1] != "driver":
+                elif client.role != "driver":
                     conn.send(json.dumps({"type": "error", "msg": "another client drives this session"}))
                 elif self.session is None or not self.session.send(msg):
                     conn.send(json.dumps({"type": "error", "msg": "no session is running"}))

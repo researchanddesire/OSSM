@@ -64,13 +64,21 @@ def get_build(args):
         raise SystemExit(str(e))
 
 
-def emulator_info(tools, args, recorder, result, facts):
+def start_kind(args, scenario):
+    """Which start a run records: "first", the first start of a new image (--first-start, or the
+    scenario's boot.primed false), or "normal", a start of the primed image. The two differ: on a
+    first start the firmware starts its communication only after homing."""
+    first = getattr(args, "first_start", False) or not (scenario or {}).get("boot", {}).get("primed", True)
+    return "first" if first else "normal"
+
+
+def emulator_info(tools, args, recorder, result, facts, scenario=None):
     info = emulator.tool_versions(tools)
     speeds = [s[2] for s in facts.get("speeds", [])]
     info.update({
         "tools": emulator.tooling_revision(),
         "icount": icount_text(args),
-        "seed": args.seed, "recorder": recorder,
+        "seed": args.seed, "recorder": recorder, "start": start_kind(args, scenario),
         "wall_s": result.get("wall_s"),
         "speed": round(sum(speeds) / len(speeds)) if speeds else None,   # firmware ms per wall second
     })
@@ -93,24 +101,36 @@ def finish_run(raw, info, tools, args, scenario, scenario_text, recorder, result
     for key, env in (("pr", "OSSM_EMU_PR"), ("run_url", "OSSM_EMU_RUN_URL")):
         if os.environ.get(env):
             source[key] = int(os.environ[env]) if key == "pr" else os.environ[env]
-    run = runfile.envelope(d, source, scenario or {}, scenario_text, emulator_info(tools, args, recorder, result, facts),
-                           mode, summary)
-    needles = runfile.secret_needles(firmware_dir_of(info))
-    run, replaced = runfile.scrub(run, needles)
+    run = runfile.envelope(d, source, scenario or {}, scenario_text,
+                           emulator_info(tools, args, recorder, result, facts, scenario), mode, summary)
+    run, replaced = runfile.scrub(run, needles_of(firmware_dirs_of(info)))
     if replaced:
         run["summary"]["notes"].append(f"{replaced} credential value(s) removed from the firmware's log lines")
     return run
 
 
-def firmware_dir_of(info):
-    """The firmware folder a build came from, for the credential scan."""
-    src = os.path.join(emulator.home(), "src", info["sha"][:12])
-    for root in (src, builder.repo_root()):
+def firmware_dirs_of(info):
+    """The firmware folders whose platformio.ini to read for the credential scan: the checkout the
+    build came from (CI builds a second checkout, so it can be another commit than this tooling's),
+    its worktree under the emulator home, and this repository's own."""
+    found = []
+    for root in (info.get("source_dir"), os.path.join(emulator.home(), "src", info.get("sha", "")[:12]), None):
         try:
-            return builder.firmware_dir(root)
+            path = builder.firmware_dir(root or builder.repo_root())
         except builder.BuildError:
             continue
-    return None
+        if path not in found:
+            found.append(path)
+    return found
+
+
+def needles_of(folders):
+    """secret_needles of several firmware folders, as one."""
+    needles = {}
+    for folder in folders:
+        for flag, values in runfile.secret_needles(folder).items():
+            needles.setdefault(flag, set()).update(values)
+    return needles
 
 
 def print_summary(run):
@@ -136,6 +156,8 @@ def icount_text(args):
 def cmd_doctor(args):
     tools = emulator.find_tools()
     versions = emulator.tool_versions(tools)
+    if tools["pio"]:
+        versions["pio"] = (emulator._first_line([tools["pio"], "--version"]) or "").replace("PlatformIO Core, version ", "")
     ok = True
     for name in ("qemu", "gdb", "pio"):
         print(f"{name:5} {tools[name] or 'NOT FOUND'}  {versions.get(name) or ''}")
@@ -168,7 +190,7 @@ def cmd_run(args):
     info = get_build(args)
     tools = emulator.find_tools()
     limits = scenario.get("limits", {})
-    primed = scenario.get("boot", {}).get("primed", True) and not args.first_start
+    primed = start_kind(args, scenario) == "normal"
     try:
         flash = builder.prime(info["dir"]) if primed else info["flash"]
     except (builder.BuildError, emulator.EmulatorError) as e:
@@ -228,13 +250,16 @@ def run_files(paths):
 
 
 def cmd_check(args):
-    fw = args.firmware_dir
-    if not fw:
+    folders = []
+    for root in (args.firmware_dir or []) + [None]:
         try:
-            fw = builder.firmware_dir(builder.repo_root())
+            folders.append(builder.firmware_dir(root or builder.repo_root()))
         except builder.BuildError:
-            fw = None
-    needles = runfile.secret_needles(fw)
+            if root and os.path.exists(os.path.join(root, "platformio.ini")):
+                folders.append(root)
+            elif root:
+                raise SystemExit(f"{root} holds no platformio.ini")
+    needles = needles_of(folders)
     files = run_files(args.paths)
     if not files:
         raise SystemExit("no run files")
@@ -380,7 +405,7 @@ def main(argv=None):
 
     def run_opts(sp):
         sp.add_argument("--tasks", action="store_true",
-                        help="also record every allocation by owning task (about twice as slow)")
+                        help="also record every allocation by owning task (about a third more time)")
         sp.add_argument("--no-stacks", action="store_true", help="world only: no task list, stacks or heap walk")
         sp.add_argument("--no-icount", action="store_true",
                         help="run on QEMU's wall clock instead of the instruction-counted clock. For experiments "
@@ -426,11 +451,14 @@ def main(argv=None):
     sp.add_argument("--scenario")
     sp.add_argument("--mode", default="recorded")
     sp.add_argument("--finished", action="store_true", help="for folders without result.json: the scenario reached its end")
+    sp.add_argument("--first-start", action="store_true", help="the folder was recorded from the unprimed image")
     sp.set_defaults(fn=cmd_pack)
 
     sp = sub.add_parser("check", help="schema, verdict and secret scan of run files")
     sp.add_argument("paths", nargs="+")
-    sp.add_argument("--firmware-dir", help="the firmware folder whose platformio.ini credentials to scan for")
+    sp.add_argument("--firmware-dir", action="append",
+                    help="also scan for the credentials of this checkout's (or firmware folder's) platformio.ini; "
+                         "this repository's own are always scanned for (repeatable)")
     sp.add_argument("--strict", action="store_true", help="also fail on a verdict other than pass")
     sp.set_defaults(fn=cmd_check)
 

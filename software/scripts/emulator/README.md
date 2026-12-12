@@ -44,7 +44,25 @@ Everything the tooling writes lives outside the repository, under `~/.cache/ossm
 | `OSSM_EMU_TOOLS` | `$OSSM_EMU_HOME/tools` | where `setup.sh` installed QEMU and GDB |
 | `QEMU_BIN`, `XTENSA_GDB`, `PIO` | found on `PATH` or under the tools folder | the three programs |
 
-Or use the container (`Dockerfile` in this folder; its header has the commands).
+### In a container
+
+The `Dockerfile` in this folder holds PlatformIO, QEMU, the Xtensa GDB and nothing of the firmware:
+the checkout is mounted at `/repo`, and builds, worktrees and raw runs go to a volume.
+
+```bash
+docker build -t ossm-emulator -f software/scripts/emulator/Dockerfile software/scripts/emulator
+emu() { docker run --rm -v "$PWD:/repo" -v ossm-emu-home:/home/emu/.cache/ossm-emulator "$@"; }
+emu ossm-emulator doctor
+emu ossm-emulator run --ref staging --scenario stroke-engine --out /repo/emulator-runs
+emu -p 127.0.0.1:8765:8765 ossm-emulator serve --ref staging --host 0.0.0.0      # live mode
+```
+
+The container writes into the mounted checkout: a Git worktree entry for every commit it builds, and
+the run files when `--out` points there. It runs as uid 1000. On Linux, when the checkout belongs to
+another user, add `--user "$(id -u):$(id -g)"` after `docker run` (the home folder inside is
+writable for every user). The first build in a new volume also downloads PlatformIO's packages.
+`.github/workflows/emulator-container.yml` builds the image and records `boot-menu` in it this way
+whenever the container's inputs change.
 
 ## Build a commit
 
@@ -60,7 +78,8 @@ its communication only after homing), so scenarios boot the primed image unless 
 start. `--no-prime` skips it; `run --first-start` boots the unprimed image.
 
 `--source <checkout>` builds a checkout in place (CI does this). `--elf`, `--flash` and `--sha`
-register an image built elsewhere. A build is found again by its commit, so `run --ref` and
+register an image built elsewhere. A run file says which start it recorded (`emulator.start`:
+`"normal"` or `"first"`): compare runs of the same kind. A build is found again by its commit, so `run --ref` and
 `serve --ref` build only what is not there.
 
 The ELF and the flash images hold the build's settings, including the MQTT credentials in
@@ -203,29 +222,55 @@ WebSocket. The first client drives, later clients watch.
 - `--scenario` plays a scenario while live input stays possible; `--tasks` and `--no-stacks` choose
   the recorders as for `run`.
 - A session runs slower than real time (see "Speed"): draw time from the stream's `t`, never from the
-  wall clock. An input showed up in the stream 30 to 500 ms after it was sent.
+  wall clock. An input showed up in the stream 30 to 500 ms after it was sent (once 3 s, with the
+  heap recorder on).
+- A client that connects later, or a page that is loaded again, is sent everything from the start
+  of the session, then the live stream: every message once and in order. One that connects while
+  the first client's commit is still being built is told to wait.
 - `serve` ends its session, QEMU and GDB on Ctrl-C and on SIGTERM (what a container stop sends).
 
 `client` is the test client: it prints the stream, sends scripted input (`--demo`, or `--script` with
 `[[seconds, message], ...]`), and reports the measured speed and how long an input took to show up.
 
+The firmware replay viewer (rad-app `apps/firmware-replay`) is the interactive client. Its Live entry
+connects to `ws://127.0.0.1:8765/live?ref=<the commit picked in its bar>` and draws the session in
+its three views, with a slider for the knob, encoder steps, Press, Hold, Pause, Stop and Save run.
+Checked against `serve` with the built page in headless Chromium: the commit it asked for was primed
+and booted, its controls drove the firmware into Stroke Engine and back to the menu, and a second
+client watched the same session.
+
 ### Hosting it
 
-`serve` needs no credentials and no outbound network: one process, one TCP port, a writable home
-folder. To put it behind a URL it needs:
+Not set up anywhere. `serve` needs no credentials and no outbound network: one process, one TCP port,
+a writable home folder. To put a live emulator behind an address it needs:
 
-- a container (the `Dockerfile`) with 2 CPUs and 2 GB of RAM per session (QEMU and GDB each use a
-  core), started as `serve --host 0.0.0.0 --wait-client --token <secret>`;
-- TLS in front (`wss://`), because a viewer served over HTTPS cannot open `ws://` to another host;
-- the repository inside, to build refs: building a ref runs that ref's build scripts, so the sandbox
-  must hold no secrets and reach nothing private; or `--build` with builds made elsewhere;
-- one container per session: the server runs one firmware at a time.
+- **A container per session** (the `Dockerfile`), started as
+  `serve --host 0.0.0.0 --wait-client --token <secret>`: the server runs one firmware at a time, the
+  first client drives, and the token keeps the port from being driven by anyone who finds it.
+- **About one CPU and 1 GB of RAM while a session runs**: QEMU and GDB take turns (measured: 65 % and
+  35 % of a core, 0.2 GB and 0.3 to 0.5 GB of memory). **Two CPUs and about 4 GB of disk to build a
+  ref**: PlatformIO's packages are 2.3 GB, a commit's worktree with its build 1.2 GB (it can be
+  removed after the build), the build folder that is kept 0.1 GB. A commit that was not built before
+  takes 7 to 11 minutes before its session starts (the client is sent `status` messages meanwhile);
+  a built one starts at once.
+- **TLS in front** (`wss://`), because a viewer served over HTTPS cannot open `ws://` to another
+  host, and a proxy that keeps a WebSocket open for as long as a session lasts (an hour by default,
+  `--wall-s`).
+- **The repository inside**, to build refs. Building a ref runs that ref's build scripts, so the
+  container must hold no secrets and reach nothing private; or start it with `--build` and builds
+  made elsewhere (the workflow's build job makes one for every pull request, but keeps it in the
+  Actions cache: there is no route from there to a server yet).
+- **Somebody to start and stop the containers.** A session ends at its wall limit, on `stop`, or when
+  the container is stopped (SIGTERM ends QEMU and GDB).
+
+A recorded run needs none of this: the workflow's artifact is a file. Hosting is only for driving
+the firmware by hand.
 
 ## Speed
 
 Measured with the Stroke Engine demo of `client --demo` (32 s of firmware time) on a shared 4-CPU
-machine, and with the three scenarios on GitHub's `ubuntu-24.04` runners (two workflow runs). Figures
-are firmware milliseconds per wall second; 1000 would be real time.
+machine, and with the three scenarios on GitHub's `ubuntu-24.04` runners (three workflow runs).
+Figures are firmware milliseconds per wall second; 1000 would be real time.
 
 | Clock | Recorders | Starting | Homing | Menu | Playing | Whole demo |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -237,9 +282,9 @@ are firmware milliseconds per wall second; 1000 would be real time.
 
 | On a hosted runner (default recorders) | Firmware time | Emulator time | Speed |
 | --- | ---: | ---: | ---: |
-| `boot-menu` | 17.2 s | 3.0 to 4.0 min | 72 to 95 |
-| `simple-penetration` | 49.5 s | 9.8 to 12.8 min | 65 to 84 |
-| `stroke-engine` | 53.9 s | 8.6 to 12.4 min | 72 to 104 |
+| `boot-menu` | 17.2 s | 3.0 to 4.0 min | 75 to 98 |
+| `simple-penetration` | 49.5 s | 9.8 to 12.8 min | 65 to 85 |
+| `stroke-engine` | 53.9 s | 8.5 to 12.4 min | 73 to 107 |
 
 - **A run is 10 to 20 times slower than real time, whatever is recorded.** The time goes into debugger
   stops, not into the firmware's instructions: the world stops the emulator about 1,350 times per
@@ -258,26 +303,65 @@ are firmware milliseconds per wall second; 1000 would be real time.
   handler, or with the ADC and the stepper pulse counter modelled inside QEMU, would remove most of
   the cost; both mean maintaining a QEMU build instead of using Espressif's release as it is.
 
-## The pull request workflow
+## The workflow
 
-`.github/workflows/emulator-runs.yml` runs for pull requests into `staging` or `main` and pushes to
-them that touch `software/firmware/**`, this folder or the workflow, and by hand
-(`workflow_dispatch` with `ref`, `scenarios`, `tasks`). It is not a required check.
+`.github/workflows/emulator-runs.yml` (`Emulator runs`) runs
 
-1. **Build**: tests of this tooling, PlatformIO build of `staging` at the commit (a pull request's own
-   head commit), flash image, priming boot. The build passes to the next jobs through the Actions
-   cache, never as an artifact.
-2. **Run** (one job per scenario): `run --gzip`, `check`, upload of the run file.
-3. **Emulator runs**: `index.json`, a second `check`, the summary table (with differences from the
-   base branch's newest run files when there are any), and the artifact `emulator-runs-<sha>`:
-   `index.json` and `<scenario>.ossmrun.json.gz`, kept 90 days. It fails if a scenario did not pass.
+- for pull requests into `staging` or `main`, and pushes to them, that touch `software/firmware/**`,
+  this folder or the workflow;
+- by hand, for any branch, tag or commit (below).
 
-One workflow run took 23 to 25 minutes from start to finish and 37 to 39 runner-minutes in all (build
-9 to 11 minutes with the priming boot, the three scenarios 4 to 14 minutes each in parallel, the report
-half a minute; two runs measured). Its artifact is about 70 KB.
+It is not a required check, needs no secrets and starts no Test Rig run.
 
-`.github/workflows/emulator-container.yml` builds the `Dockerfile` and starts its tools when the
-container's own inputs change.
+1. **Build the staging image**: tests of this tooling, PlatformIO build of `staging` at the commit (a
+   pull request's own head commit), flash image, priming boot. The build passes to the next jobs
+   through the Actions cache, never as an artifact.
+2. **Run `<scenario>`** (one job per scenario, in parallel): `run --gzip`, `check`, upload of the run
+   file.
+3. **Emulator runs**: `index.json`, a second `check`, the summary table on the run's page (with
+   differences from the base branch's newest run files when there are any), and the artifact
+   `emulator-runs-<sha>`: `index.json` and `<scenario>.ossmrun.json.gz`, kept 90 days. It fails if a
+   scenario did not pass.
+
+Every job has two checkouts: the tooling at the workspace root and the firmware to run in
+`firmware-source/`. For a pull request and a push both are the same commit. A manual run takes the
+tooling (and the scenarios) from the branch it is started from and the firmware from its `ref`, so a
+commit from before the tooling existed, or another branch, can be recorded too. The artifact and the
+run files are named after the firmware's commit; `emulator.tools` in a run file is the tooling's.
+
+### Run it by hand for any ref
+
+```bash
+gh workflow run emulator-runs.yml --repo researchanddesire/OSSM --ref staging \
+    -f ref=<branch|tag|sha> -f scenarios="boot-menu stroke-engine" -f tasks=false
+```
+
+or Actions, `Emulator runs`, "Run workflow". `--ref` is the branch whose tooling is used; `ref` is
+the firmware (empty: the same branch). `scenarios` defaults to all three; `tasks=true` records RAM
+by owning task. GitHub offers a manual run only for a workflow file that is on the default branch
+(`main`): until this workflow has been promoted there, record another commit locally with
+`run --ref`.
+
+### What a run costs
+
+Measured on GitHub's `ubuntu-24.04` runners (4 CPUs), three workflow runs of the three built-in
+scenarios with the default recorders:
+
+| Job | Runner time | Of which the emulator |
+| --- | ---: | ---: |
+| Build the staging image (with the priming boot) | 7.3 to 11.1 min | not timed apart |
+| Run `boot-menu` (17 s of firmware time) | 3.8 to 4.8 min | 3.0 to 4.0 min |
+| Run `simple-penetration` (50 s) | 10.4 to 13.5 min | 9.8 to 12.8 min |
+| Run `stroke-engine` (54 s) | 9.6 to 13.3 min | 8.5 to 12.4 min |
+| Emulator runs (index, summary, artifact) | 0.4 to 0.6 min | – |
+| One workflow run | 35 to 39 runner-minutes, 21 to 25 min from start to finish | |
+
+The artifact is about 70 KB (run files of 12 to 34 KB gzipped, 0.1 to 0.7 MB as JSON). A scenario
+job costs its emulator time plus about a minute; the emulator time is 10 to 15 times the scenario's
+firmware time (see "Speed"). `tasks=true` adds about a third.
+
+`.github/workflows/emulator-container.yml` builds the `Dockerfile`, starts its tools and records
+`boot-menu` inside it when the container's own inputs change.
 
 To read a run from CI: download `emulator-runs-<sha>` from the workflow run's page (or
 `gh run download <run id> -n emulator-runs-<sha>`), then open it in the viewer or use `check`,

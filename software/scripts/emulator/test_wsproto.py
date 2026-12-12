@@ -63,5 +63,21 @@ class Echo(unittest.TestCase):
         self.assertEqual(self.seen["path"], "/health")
 
 
+class Joining(unittest.TestCase):
+    def test_a_joining_client_gets_the_history_then_what_was_published_meanwhile_in_order(self):
+        import serve
+        sent = []
+        conn = type("Conn", (), {"send": lambda self, text: sent.append(text)})()
+        client = serve.Client(conn, "viewer")
+        client.deliver("before it joined")       # part of the history it is sent below
+        client.hold()
+        client.deliver("published 1")            # while the history goes out
+        conn.send("history")
+        client.deliver("published 2")
+        client.release()
+        client.deliver("published 3")
+        self.assertEqual(sent, ["history", "published 1", "published 2", "published 3"])
+
+
 if __name__ == "__main__":
     unittest.main()

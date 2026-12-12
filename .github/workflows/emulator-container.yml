@@ -1,6 +1,7 @@
 name: Emulator container
-# Builds software/scripts/emulator/Dockerfile and checks that its tools start. It runs only when
-# the container's own inputs change; emulator-runs.yml records the runs and does not use it.
+# Builds software/scripts/emulator/Dockerfile, checks that its tools start and records one short
+# run inside it (build, priming boot, boot-menu). It runs only when the container's own inputs
+# change; emulator-runs.yml records the runs of every pull request and does not use it.
 on:
   pull_request:
     branches: [staging, main]
@@ -17,9 +18,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   container:
-    name: Build the container and start its tools
+    name: Build the container and record a run in it
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -31,3 +32,16 @@ jobs:
           docker run --rm --volume "$PWD:/repo" ossm-emulator doctor
           docker run --rm --volume "$PWD:/repo" --entrypoint python ossm-emulator \
             -m unittest discover -s /repo/software/scripts/emulator -p 'test_*.py'
+      # As the README runs it on Linux: the runner's own user, the checkout mounted, the emulator
+      # home on a volume. Nothing is uploaded: the build stays on the runner.
+      - name: Build this commit and play boot-menu inside it
+        run: |
+          mkdir -p "$RUNNER_TEMP/emu-home" "$RUNNER_TEMP/emulator-runs"
+          emu=(docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/repo"
+               --volume "$RUNNER_TEMP/emu-home:/home/emu/.cache/ossm-emulator"
+               --volume "$RUNNER_TEMP/emulator-runs:/runs" ossm-emulator)
+          "${emu[@]}" run --ref HEAD --scenario boot-menu --out /runs --gzip
+          "${emu[@]}" check /runs --strict
+      - name: Show the end of the driver's logs
+        if: ${{ failure() }}
+        run: find "$RUNNER_TEMP/emu-home" -name gdb.log -exec tail -n 40 {} + || true

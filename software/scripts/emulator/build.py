@@ -160,6 +160,8 @@ def build(ref="HEAD", env="staging", jobs=2, repo=None, source=None, ref_name=No
         "sha": sha, "env": env, "dirty": dirty, "elf_sha256": sha256(os.path.join(out, "firmware.elf")),
         "build": ", ".join(x for x in (pio_version, platform) if x),
         "built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # the checkout it was built from: its platformio.ini names what a run file must not hold
+        "source_dir": src,
     }
     with open(os.path.join(out, "build.json"), "w") as f:
         json.dump(info, f, indent=2)

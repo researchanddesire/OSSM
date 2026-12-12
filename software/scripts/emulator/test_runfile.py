@@ -126,6 +126,21 @@ class Files(unittest.TestCase):
         self.assertEqual(replaced, 2)
         self.assertEqual(runfile.check_file(self.write(clean), self.needles)[0], [])
 
+    def test_a_build_from_another_checkout_is_scanned_for_that_checkouts_credentials(self):
+        import ossm_emu
+        # the firmware that was built: a checkout of another commit, with other credentials
+        other = os.path.join(self.dir.name, "firmware-source")
+        os.makedirs(os.path.join(other, "software", "firmware"))
+        with open(os.path.join(other, "software", "firmware", "platformio.ini"), "w") as f:
+            f.write("[env]\nbuild_flags =\n    -D MQTT_USERNAME=\\\"older-user\\\"\n")
+        folders = ossm_emu.firmware_dirs_of({"sha": "0" * 40, "source_dir": other})
+        self.assertEqual(folders[0], os.path.join(other, "software", "firmware"))
+        needles = ossm_emu.needles_of(folders + [self.dir.name])
+        self.assertEqual(needles["MQTT_USERNAME"] >= {"older-user", "bench-user"}, True)
+        run = run_of(packed(log=[[900, "I", "mqtt", "login older-user"]]))
+        self.assertEqual(len(runfile.check_file(self.write(run), needles)[0]), 1)
+        self.assertEqual(runfile.check_file(self.write(run), self.needles)[0], [])   # this checkout's alone miss it
+
     def test_keys_elf_data_and_bad_frames_are_refused(self):
         key = "-----BEGIN " + "PRIVATE KEY-----"
         for d in (packed(log=[[1, "I", "x", key]]), packed(uniq=["AAAA"])):
