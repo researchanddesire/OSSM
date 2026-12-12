@@ -457,9 +457,10 @@ void ossmStartFindDepth() {
     session.startTime = millis();
     driveGuard::setPlaying(true);
     find_depth::start();
-    // The Stiffness setting's gains, written once the carriage rests: a touch
-    // measures with the gains play will use.
-    stiffness::play();
+    // The Stiffness setting's gains, written once the carriage rests (never
+    // at a turn-round mid-search): a touch measures with the gains play
+    // will use.
+    stiffness::play(false);
 }
 
 void ossmFindDepthPress() { find_depth::press(); }
