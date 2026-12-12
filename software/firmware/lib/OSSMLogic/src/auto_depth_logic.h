@@ -16,10 +16,13 @@
 //
 //   Approach  The carriage moves out slowly with the servo's output cap
 //             (register 0x18) where Warm Up Mode would put it at that speed,
+//             raised to the pressure hold's approach cap (20 %, measured),
 //             until it meets the body: the constant-pressure hold's contact
 //             detector (pressure_hold::ContactDetector: the Force Limit's
 //             hold detection, a lag over what free travel trails by, or the
-//             force reading over a threshold, several readings in a row).
+//             force reading over a threshold, several readings in a row;
+//             lag counts only once the drive's speed reading shows the
+//             carriage stopped).
 //   Confirm   The STEP target stops. After a short settle, a full register
 //             read (requestOssmHatDriveConfigRead) gives a fresh following
 //             error (0x0C/0x0D): the contact point is the target less that
@@ -124,10 +127,14 @@ inline float warmUpCapPercent(float ownPercent, float volts, float speedMmS) {
 }
 
 // The cap the approach uses: the development override when set, else Warm
-// Up's at the approach speed.
+// Up's at the approach speed, but never under the pressure hold's approach
+// cap: on the bench (2026-12-12) a 12 % cap at 15 mm/s clamped the output
+// and fell 6 mm behind in free travel, so the pressure hold approaches at
+// 20 %. Warm Up's own value (11-13 % here) would trail the same way.
 inline float approachCapPercent(const Config &config, float ownPercent, float volts) {
-    if (std::isfinite(config.capOverridePercent)) return clampf(config.capOverridePercent, 6.0f, 20.0f);
-    return warmUpCapPercent(ownPercent, volts, config.approachMmS);
+    if (std::isfinite(config.capOverridePercent)) return clampf(config.capOverridePercent, 6.0f, 25.0f);
+    const float warmUp = warmUpCapPercent(ownPercent, volts, config.approachMmS);
+    return warmUp > config.contact.approachCapPercent ? warmUp : config.contact.approachCapPercent;
 }
 
 // Where the approach aims: the far end less the keepout.

@@ -12,9 +12,11 @@ Logic: `lib/OSSMLogic/src/auto_depth_logic.h` (native tests
 ## What a touch does
 
 1. **Approach.** The carriage moves out at 15 mm/s with the servo's output
-   cap (0x18) where Warm Up Mode puts it at that speed: the running floor at
-   15 mm/s (9.5 %) plus Warm Up's 30 % setting's share of the way to the
-   drive's own cap (about 11 % for an own cap of 30 %, 13 % for 60 %). The cap
+   cap (0x18) where Warm Up Mode puts it at that speed (the running floor at
+   15 mm/s, 9.5 %, plus Warm Up's 30 % setting's share of the way to the
+   drive's own cap: about 11 % for an own cap of 30 %, 13 % for 60 %), raised
+   to the pressure hold's approach cap, 20 %: on the bench a 12 % cap at
+   15 mm/s clamped the output and fell 6 mm behind in free travel. The cap
    goes through the Force Limit's pressure-cap writer
    (`forceLimit::setPressureCapPercent`), and nothing moves until the drive
    confirms it. The Stiffness setting's gains are written first (they wait
@@ -22,7 +24,8 @@ Logic: `lib/OSSMLogic/src/auto_depth_logic.h` (native tests
 2. **Contact.** The constant-pressure hold's detector
    (`pressure_hold::ContactDetector`): the Force Limit's hold detection, the
    carriage behind its command by more than free travel trails (1.5 mm plus
-   30 ms of travel, times the Stiffness lag scale), or the force reading
+   30 ms of travel, times the Stiffness lag scale) while the drive's speed
+   reading shows it stopped (under 40 % of the approach speed), or the force reading
    (`docs/force-reading.md`, winding current from 0x0F / duty at 15 % duty
    and up) at 40 % or more, for 3 readings in a row. The first 300 ms are
    ignored, and a contact within 8 mm of home is refused (`tooShallow`).
@@ -88,7 +91,7 @@ Development builds:
 - `finddepth margin <mm>`.
 - `finddepth repeat <n>` touches n times (up to 20), half a second apart, and
   prints `FINDDEPTH,repeat,n=,mean=,range=,sd=,left=` after each.
-- `finddepth set <name> <value>`: `cap` (approach cap %, 0 = Warm Up's),
+- `finddepth set <name> <value>`: `cap` (approach cap %, 6-25; 0 = the default),
   `mmS`, `contactLag`, `contactForce`, `contactReadings`, `ignoreMs`,
   `minContact`, `settleMs`, `retract`, `disagree`.
 

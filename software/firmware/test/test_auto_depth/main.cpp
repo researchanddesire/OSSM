@@ -29,11 +29,15 @@ void test_approach_cap_is_warm_ups_at_the_approach_speed() {
 
 void test_override_wins_and_is_bounded() {
     Config c;
+    // Warm Up's 11-13 % trails in free travel: the pressure hold's 20 % floor.
+    TEST_ASSERT_EQUAL_FLOAT(c.contact.approachCapPercent, approachCapPercent(c, 30, NAN));
+    TEST_ASSERT_EQUAL_FLOAT(20, approachCapPercent(c, 60, NAN));
+    c.contact.approachCapPercent = 10;
     TEST_ASSERT_FLOAT_WITHIN(0.01f, warmUpCapPercent(30, NAN, c.approachMmS), approachCapPercent(c, 30, NAN));
     c.capOverridePercent = 10;
     TEST_ASSERT_EQUAL_FLOAT(10, approachCapPercent(c, 30, NAN));
     c.capOverridePercent = 50;
-    TEST_ASSERT_EQUAL_FLOAT(20, approachCapPercent(c, 30, NAN));
+    TEST_ASSERT_EQUAL_FLOAT(25, approachCapPercent(c, 30, NAN));
     c.capOverridePercent = 1;
     TEST_ASSERT_EQUAL_FLOAT(6, approachCapPercent(c, 30, NAN));
 }
@@ -138,19 +142,29 @@ void test_the_contact_detector_ignores_free_travel() {
     in.speedMmS = c.approachMmS;
     in.lagScale = 2.0f;
     in.forcePercent = 10;
+    // Free travel: the carriage moves at about the approach speed.
+    in.measuredSpeedMmS = c.approachMmS;
     for (uint32_t i = 1; i <= 100; ++i) {
         in.sequence = i;
         in.nowMs = i * 20;
         in.lagMm = 2.5f;  // under (1.5 + 0.03 x 15) x 2 = 3.9
         TEST_ASSERT_FALSE(d.sample(in, c.contact));
     }
-    // A body: the lag grows past the allowance for three readings.
-    for (uint32_t i = 101; i <= 103; ++i) {
+    // Lag past the allowance while still moving is no contact.
+    in.lagMm = 6.0f;
+    for (uint32_t i = 101; i <= 110; ++i) {
+        in.sequence = i;
+        in.nowMs = i * 20;
+        TEST_ASSERT_FALSE(d.sample(in, c.contact));
+    }
+    // A body: stopped, the lag past the allowance for three readings.
+    in.measuredSpeedMmS = 0.5f;
+    for (uint32_t i = 111; i <= 113; ++i) {
         in.sequence = i;
         in.nowMs = i * 20;
         in.lagMm = 5.0f;
         const bool hit = d.sample(in, c.contact);
-        TEST_ASSERT_EQUAL(i == 103, hit);
+        TEST_ASSERT_EQUAL(i == 113, hit);
     }
     TEST_ASSERT_EQUAL(pressure_hold::ContactCause::Lag, d.cause());
 }

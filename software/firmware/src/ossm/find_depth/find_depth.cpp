@@ -297,6 +297,11 @@ void Mode::stepApproach(uint32_t now) {
     in.lagScale = stiffness::status().lagScale;
     in.held = limit.pressing;
     in.forcePercent = static_cast<float>(reading.percent);
+    // The drive's own speed reading: lag counts as contact only once the
+    // carriage has stopped (ContactDetector), as in the pressure hold.
+    if (reading.available && std::isfinite(reading.speedRpm))
+        in.measuredSpeedMmS = reading.speedRpm / 60.0f *
+                              static_cast<float>(::Config::Driver::pulleyToothCount * ::Config::Driver::beltPitchMm);
     if (contact_.sample(in, config_.contact)) {
         stop();
         status_.contactCause = contact_.cause();
@@ -304,9 +309,9 @@ void Mode::stepApproach(uint32_t now) {
         status_.contactLagMm = limit.lagMm;
         status_.approachMs = static_cast<int32_t>(now - approachStartMs_) > 0 ? now - approachStartMs_ : 0;
         ++status_.contacts;
-        Serial.printf("FINDDEPTH,contact,cause=%s,commanded=%.2f,lag=%.2f,force=%d,allow=%.2f,ms=%u\n",
+        Serial.printf("FINDDEPTH,contact,cause=%s,commanded=%.2f,lag=%.2f,force=%d,speed=%.1f,allow=%.2f,ms=%u\n",
                       pressure_hold::contactCauseName(status_.contactCause), commandedDepth(), limit.lagMm,
-                      reading.percent,
+                      reading.percent, in.measuredSpeedMmS,
                       pressure_hold::ContactDetector::allowanceMm(config_.approachMmS, in.lagScale, config_.contact),
                       static_cast<unsigned>(status_.approachMs));
         phase_ = Phase::Confirm;
@@ -620,7 +625,7 @@ bool setConfig(const char *name, float value) {
     portENTER_CRITICAL(&configMux);
     Config &c = sharedConfig;
     bool known = true;
-    if (strcmp(name, "cap") == 0) c.capOverridePercent = value <= 0 ? NAN : clampf(value, 6, 20);
+    if (strcmp(name, "cap") == 0) c.capOverridePercent = value <= 0 ? NAN : clampf(value, 6, 25);
     else if (strcmp(name, "mmS") == 0) c.approachMmS = clampf(value, 2, 40);
     else if (strcmp(name, "contactLag") == 0) c.contact.contactLagMm = clampf(value, 0.3f, 10);
     else if (strcmp(name, "contactForce") == 0) c.contact.contactForcePercent = clampf(value, 5, 100);
