@@ -134,6 +134,9 @@ class Mode {
     bool released_ = false;
     uint32_t seenReleases_ = releaseCount.load();
     ContactDetector contact_;
+    SteadyKnob steadyKnob_;
+    uint32_t freeSinceMs_ = 0;  // the hold has looked free since (0 = not)
+    uint8_t resumes_ = 0;       // false contacts this approach
     float contactMm_ = NAN;
     float holdMm_ = NAN;
     float lastTargetMm_ = NAN;
@@ -159,6 +162,7 @@ class Mode {
     bool waitCap(uint32_t timeoutMs);
     void retract(Retract reason, Phase then);
     void startApproach();
+    void approachFromHere();
     void stepApproach(uint32_t now);
     void stepHold(uint32_t now);
     void handleControls();
@@ -304,11 +308,21 @@ void Mode::startApproach() {
         needsKnobZero_ = true;
         return;
     }
+    resumes_ = 0;
+    ++status_.approaches;
+    approachFromHere();
+}
+
+// The approach, from wherever the carriage is (a new one, or one going on
+// past a false contact). The cap is the approach cap already.
+void Mode::approachFromHere() {
     contactMm_ = NAN;
+    holdMm_ = NAN;
+    freeSinceMs_ = 0;
     status_.contactCause = ContactCause::None;
     status_.earlyForcePercent = -1;
     status_.halved = false;
-    ++status_.approaches;
+    status_.relief = false;
     phase_ = Phase::Approach;
     contact_.start(millis());
     const float end = strokeMm_ - config_.keepoutMm;
@@ -331,6 +345,11 @@ void Mode::stepApproach(uint32_t now) {
     in.lagScale = stiffness::status().lagScale;
     in.held = limit.pressing;
     in.forcePercent = static_cast<float>(reading.percent);
+    // The drive's own speed reading: lag counts as contact only once the
+    // carriage has stopped (ContactDetector).
+    if (reading.available && std::isfinite(reading.speedRpm))
+        in.measuredSpeedMmS = reading.speedRpm / 60.0f *
+                              static_cast<float>(::Config::Driver::pulleyToothCount * ::Config::Driver::beltPitchMm);
     if (contact_.sample(in, config_)) {
         float measured = NAN;
         uint32_t sequence = 0;
@@ -341,9 +360,9 @@ void Mode::stepApproach(uint32_t now) {
         stop();
         const float past = pastContactMm(settings.depth, config_);
         holdMm_ = holdTargetMm(contactMm_, past, strokeMm_, config_);
-        Serial.printf("PRESSURE,contact,cause=%s,at=%.2f,lag=%.2f,force=%d,commanded=%.2f,hold=%.2f\n",
+        Serial.printf("PRESSURE,contact,cause=%s,at=%.2f,lag=%.2f,force=%d,speed=%.1f,commanded=%.2f,hold=%.2f\n",
                       contactCauseName(status_.contactCause), contactMm_, limit.lagMm, reading.percent,
-                      commandedDepth(), holdMm_);
+                      in.measuredSpeedMmS, commandedDepth(), holdMm_);
         phase_ = Phase::Pressing;
         holdStartMs_ = now;
         lastRewriteMs_ = now;
@@ -363,6 +382,26 @@ void Mode::stepHold(uint32_t now) {
         holdStartMs_ = now;
         lastRewriteMs_ = now;
         Serial.printf("PRESSURE,holding,target=%.2f,contact=%.2f\n", holdMm_, contactMm_);
+    }
+    // At the target with no lag and no force: the contact was false (or the
+    // body gave way). The approach goes on from here.
+    if (phase_ == Phase::Holding && !status_.relief) {
+        const float lag = forceLimit::status().lagMm;
+        const int force = forceLimit::forceReading().percent;
+        if (holdLooksFree(lag, static_cast<float>(force), config_)) {
+            if (freeSinceMs_ == 0) freeSinceMs_ = now ? now : 1;
+            if (now - freeSinceMs_ >= config_.freeHoldMs && resumes_ < config_.maxResumes) {
+                ++resumes_;
+                Serial.printf("PRESSURE,falseContact,at=%.2f,hold=%.2f,lag=%.2f,force=%d,resume=%u\n", contactMm_,
+                              holdMm_, lag, force, static_cast<unsigned>(resumes_));
+                setCap(config_.approachCapPercent);
+                pacer_.reset();
+                approachFromHere();
+                return;
+            }
+        } else {
+            freeSinceMs_ = 0;
+        }
     }
     // The Past control moved: the hold aims somewhere else.
     const float past = pastContactMm(settings.depth, config_);
@@ -552,7 +591,7 @@ void Mode::run() {
         status_.keeper = keeper_;
         if (!motorSafetyCanEnableOutputs()) break;
 
-        const float knob = readKnob();
+        const float knob = steadyKnob_.update(readKnob(), config_);
         status_.pressure = knob;
         status_.pastMm = pastContactMm(settings.depth, config_);
         status_.motion = motionFor(settings.sensation, config_);
