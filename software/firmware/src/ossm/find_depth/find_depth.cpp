@@ -163,7 +163,8 @@ class Mode {
         depthMm = clampf(depthMm, low, high);
         stepper->setSpeedInHz(static_cast<uint32_t>(speedMmS * ::Config::Driver::stepsPerMM));
         stepper->setAcceleration(static_cast<int32_t>(accelMmS2 * ::Config::Driver::stepsPerMM));
-        stepper->moveToForOwner(toSteps(depthMm), revision_, motorSafetyEventCurrent, false);
+        const int8_t result = stepper->moveToForOwner(toSteps(depthMm), revision_, motorSafetyEventCurrent, false);
+        if (result != 0) Serial.printf("FINDDEPTH,move,refused=%d,to=%.2f\n", result, depthMm);
     }
     void stop() { stepper->stopMoveForOwner(revision_, motorSafetyEventCurrent); }
     bool waitStopped(uint32_t timeoutMs) {
@@ -301,7 +302,7 @@ void Mode::stepApproach(uint32_t now) {
         status_.contactCause = contact_.cause();
         status_.contactForcePercent = static_cast<float>(reading.percent);
         status_.contactLagMm = limit.lagMm;
-        status_.approachMs = now - approachStartMs_;
+        status_.approachMs = static_cast<int32_t>(now - approachStartMs_) > 0 ? now - approachStartMs_ : 0;
         ++status_.contacts;
         Serial.printf("FINDDEPTH,contact,cause=%s,commanded=%.2f,lag=%.2f,force=%d,allow=%.2f,ms=%u\n",
                       pressure_hold::contactCauseName(status_.contactCause), commandedDepth(), limit.lagMm,
@@ -482,7 +483,9 @@ void Mode::run() {
             else Serial.println("FINDDEPTH,refused,telemetry");
         }
 
-        if (phase_ == Phase::Approach) stepApproach(now);
+        // A fresh clock: touch() may have stamped the approach's start after
+        // `now` was read, and every age here is taken from millis().
+        if (phase_ == Phase::Approach) stepApproach(millis());
         if (phase_ == Phase::Confirm) {
             const float target = commandedDepth();
             float lag = NAN;
