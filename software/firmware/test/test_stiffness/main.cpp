@@ -233,6 +233,45 @@ void test_gain_share_for_the_force_reading() {
     TEST_ASSERT_EQUAL_FLOAT(1.0f, stiffness::gainShare(500, 0));
 }
 
+void test_a_turn_round_is_a_stop_or_a_reversal_taken_once() {
+    TurnDetector t;
+    for (int32_t p = 0; p < 100; p += 10) t.sample(p, true);
+    TEST_ASSERT_FALSE(t.take());
+    t.sample(100, false);
+    t.sample(100, false);
+    TEST_ASSERT_TRUE(t.take());
+    TEST_ASSERT_FALSE(t.take());
+    for (int32_t p = 90; p > 0; p -= 10) t.sample(p, true);
+    TEST_ASSERT_FALSE(t.take());
+    t.sample(20, true);  // 10 -> 20: reversed
+    TEST_ASSERT_TRUE(t.take());
+    t.sample(20, true);
+    t.sample(20, true);
+    TEST_ASSERT_FALSE(t.take());
+}
+
+void test_a_turn_round_writes_one_step_in_write_order() {
+    Gains own{3000, 3000, 10};
+    Gains want = gainsFor(0, own);
+    Gains applied = own;
+    uint16_t reg = 0, value = 0;
+    TEST_ASSERT_TRUE(turnStep(applied, want, own, reg, value));
+    TEST_ASSERT_EQUAL_HEX16(drive_tuning::positionGainRegister, reg);
+    TEST_ASSERT_EQUAL_UINT16(2400, value);
+    int turns = 0;
+    while (turnStep(applied, want, own, reg, value) && turns < 100) {
+        if (reg == drive_tuning::positionGainRegister) applied.position = value;
+        else if (reg == drive_tuning::speedGainRegister) applied.speed = value;
+        else applied.integral = value;
+        ++turns;
+    }
+    TEST_ASSERT_TRUE(applied == want);
+    TEST_ASSERT_TRUE(turns > 20 && turns < 60);
+    TEST_ASSERT_FALSE(turnStep(want, want, own, reg, value));
+    TEST_ASSERT_TRUE(turnWritesKnownSafe);
+    TEST_ASSERT_FALSE(liveWritesKnownSafe);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_gain_share_for_the_force_reading);
@@ -253,5 +292,7 @@ int main(int, char **) {
     RUN_TEST(test_the_controller_scales_its_hold_allowance);
     RUN_TEST(test_rest_needs_the_carriage_still_for_a_while);
     RUN_TEST(test_changes_wait_for_rest_until_live_writes_are_known_safe);
+    RUN_TEST(test_a_turn_round_is_a_stop_or_a_reversal_taken_once);
+    RUN_TEST(test_a_turn_round_writes_one_step_in_write_order);
     return UNITY_END();
 }
