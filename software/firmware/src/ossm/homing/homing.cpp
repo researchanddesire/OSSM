@@ -513,8 +513,7 @@ bool dropHomeIfReferenceLost(bool patternRunning) {
     if (!calibration.isHomed) return false;
     if (!home_reference::dropsHome(true, motorHomeReferenceLost(), patternRunning)) return false;
     calibration.isHomed = false;
-    ESP_LOGW("Homing", "The motor stopped answering after the last home, so its position "
-             "reference is gone. The next mode homes first.");
+    logHomeDropped("motor stopped answering after the last home (position reference lost)");
     return true;
 }
 

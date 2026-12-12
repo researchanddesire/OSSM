@@ -33,16 +33,24 @@ void begin();
 
 // The setting, 0-100.
 int percent();
-// Set it (the wired remote's page, Bluetooth). Never blocks; stored in NVS
-// when play ends or the page closes (store()).
-void setPercent(int value);
+// Set it (the wired remote's page, Bluetooth, the serial console).
+// `storeNow` writes it to NVS at once when no play mode runs (a flash
+// write); during play the service's task stores it once it is applied, and
+// the menu stores it when it opens. The page passes false: it changes the
+// value on every click of the knob, and the menu it returns to stores it.
+void setPercent(int value, bool storeNow = true);
 // Write the setting to NVS if it changed. Blocks for a flash write.
 void store();
 
 // State-machine actions: a play mode starts, or play is over (menu, Stop,
-// error). Never block.
+// error; this also ends a preview). Never block.
 void play();
 void rest();
+// The Stiffness page holds the carriage still with the motor on, so the
+// setting can be felt by hand: while on, the setting is applied as it is
+// turned, exactly as during play at rest, and the drive's own values go
+// back when the page closes (rest()). Never blocks.
+void preview(bool on);
 
 // The drive can take a stiffness setting here (same as drive tuning).
 bool available();
@@ -51,6 +59,7 @@ struct Status {
     bool available = false;
     int percent = defaultPercent;
     bool playing = false;
+    bool previewing = false;   // the Stiffness page holds the carriage
     bool session = false;      // the drive's own gains are on record
     bool pending = false;      // a change waits to be written
     bool waitingForRest = false;  // ...for the carriage to stand still
