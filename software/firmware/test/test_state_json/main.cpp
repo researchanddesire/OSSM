@@ -112,11 +112,14 @@ void test_force_limit_reported_only_with_a_hat() {
     // No HAT: the payload is exactly what it was, for every older consumer.
     TEST_ASSERT_FALSE(doc["hat"].is<JsonVariant>());
     TEST_ASSERT_FALSE(doc["force"].is<JsonVariant>());
+    TEST_ASSERT_FALSE(doc["stiffness"].is<JsonVariant>());
 
     in.hat = true;
+    in.stiffness = 40;
     doc = parse(buildStateJson(in));
     TEST_ASSERT_TRUE(doc["hat"].as<bool>());
     TEST_ASSERT_EQUAL(30, doc["force"].as<int>());
+    TEST_ASSERT_EQUAL(40, doc["stiffness"].as<int>());
 }
 
 void test_longest_payload_still_fits() {
@@ -132,10 +135,12 @@ void test_longest_payload_still_fits() {
     in.targetVersion = "10.20.300";
     in.hat = true;
     in.force = 100;
+    in.stiffness = 100;
     const String json = buildStateJson(in);
     JsonDocument doc;
     TEST_ASSERT_FALSE(deserializeJson(doc, json.c_str()));
     TEST_ASSERT_EQUAL(100, doc["force"].as<int>());
+    TEST_ASSERT_EQUAL(100, doc["stiffness"].as<int>());
     TEST_ASSERT_EQUAL_STRING("10.20.300", doc["targetVersion"].as<const char*>());
 }
 

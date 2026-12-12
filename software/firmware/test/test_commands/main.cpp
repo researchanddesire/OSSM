@@ -294,7 +294,7 @@ void test_grammar_rejects_control_characters_and_case() {
 
 void test_every_valid_set_value_round_trips() {
     const char* settings[] = {"speed", "stroke", "depth", "sensation", "buffer",
-                              "pattern", "force"};
+                              "pattern", "force", "stiffness"};
     for (const char* setting : settings) {
         for (int value = 0; value <= 100; value++) {
             const std::string cmd =
@@ -320,6 +320,16 @@ void test_force_limit_and_warm_up_commands() {
     TEST_ASSERT_TRUE(isValidBleCommand("go:warmUp"));
     TEST_ASSERT_FALSE(isValidBleCommand("go:warmup"));
     TEST_ASSERT_EQUAL(Commands::goToWarmUp, commandFromString(String("go:warmUp")).command);
+}
+
+void test_stiffness_command() {
+    auto stiffness = commandFromString(String("set:stiffness:40"));
+    TEST_ASSERT_EQUAL(Commands::setStiffness, stiffness.command);
+    TEST_ASSERT_EQUAL(40, stiffness.value);
+    TEST_ASSERT_EQUAL(100, commandFromString(String("set:stiffness:100")).value);
+    TEST_ASSERT_EQUAL(Commands::ignore, commandFromString(String("set:stiffness:101")).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("set:stiffness:0"));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:stiffness:"));
 }
 
 int main(int argc, char** argv) {
@@ -371,6 +381,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_grammar_rejects_control_characters_and_case);
     RUN_TEST(test_every_valid_set_value_round_trips);
     RUN_TEST(test_force_limit_and_warm_up_commands);
+    RUN_TEST(test_stiffness_command);
 
     return UNITY_END();
 }

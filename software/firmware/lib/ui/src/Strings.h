@@ -38,6 +38,7 @@ namespace ui {
         static const char bluetoothPairing[] PROGMEM = "Bluetooth Pairing";
         static const char forgetBluetooth[] PROGMEM = "Forget Bluetooth";
         static const char driveLab[] PROGMEM = "Drive Tuning Lab";
+        static const char stiffness[] PROGMEM = "Stiffness";
         static const char update[] PROGMEM = "Update";
         static const char wifi[] PROGMEM = "Wi-Fi";
 

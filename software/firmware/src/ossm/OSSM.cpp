@@ -18,6 +18,7 @@
 #include "guard_logic.h"
 #include "services/board.h"
 #include "services/forceLimit.h"
+#include "services/stiffness.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
 #include "services/communication/remote_request.h"
@@ -191,6 +192,9 @@ void OSSM::ble_click(String commandString) {
         case Commands::setForce:
             play_controls::setRemoteForce(command.value);
             break;
+        case Commands::setStiffness:
+            stiffness::setPercent(command.value);
+            break;
         case Commands::setPattern:
             settings.pattern = static_cast<StrokePatterns>(command.value % 7);
             break;
@@ -282,6 +286,7 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.pattern = static_cast<int>(settings.pattern);
     input.hat = forceLimit::available();
     input.force = force_limit::clampPercent(settings.force);
+    input.stiffness = stiffness::percent();
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;

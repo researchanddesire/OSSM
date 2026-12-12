@@ -85,6 +85,12 @@ void restart();
 // nothing. 0 without a HAT.
 int loadPercent();
 
+// The Stiffness setting lowered the servo's position gain: a free carriage
+// trails its command by `scale` times the stock lag, and the hold detection's
+// allowance for speed grows to match (drive_cap::Controller::setLagScale).
+// 1 = the drive's own gains. Never blocks.
+void setLagScale(float scale);
+
 struct Status {
     bool available = false;
     int percent = 100;

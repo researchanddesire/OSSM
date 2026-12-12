@@ -36,7 +36,7 @@ inline bool isValidBleCommand(const std::string& command) {
         "restart",           "update",       "pairing",   "warmUp"};
     static const char* const settings[] = {"speed",     "stroke", "depth",
                                            "sensation", "buffer", "pattern",
-                                           "force"};
+                                           "force", "stiffness"};
 
     if (startsWith(command, "go:")) {
         for (const char* target : goTargets) {

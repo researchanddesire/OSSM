@@ -20,4 +20,24 @@ struct CalibrationState {
 
 extern CalibrationState calibration;
 
+// Every place that drops the home names why: a warning and a
+// "HOME,dropped,why=..." serial line. Call it outside critical sections,
+// only when the home was held before (wasHomed) and is gone now.
+void logHomeDropped(const char *why);
+
+// Logs once, on scope exit, if the home was held on entry and is gone:
+// for functions that drop it inside a critical section.
+struct HomeDropLog {
+    explicit HomeDropLog(const char *why) : why_(why), wasHomed_(calibration.isHomed) {}
+    ~HomeDropLog() {
+        if (wasHomed_ && !calibration.isHomed) logHomeDropped(why_);
+    }
+    HomeDropLog(const HomeDropLog &) = delete;
+    HomeDropLog &operator=(const HomeDropLog &) = delete;
+
+private:
+    const char *why_;
+    bool wasHomed_;
+};
+
 #endif  // OSSM_STATE_CALIBRATION_H

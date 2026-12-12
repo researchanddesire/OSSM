@@ -437,6 +437,9 @@ class PressDetector {
   public:
     explicit PressDetector(PressTuning tuning = {}) : tuning_(tuning) {}
 
+    // New thresholds (a Stiffness change); what was detected stands.
+    void setTuning(const PressTuning &tuning) { tuning_ = tuning; }
+
     void reset() {
         pressing_ = false;
         over_ = 0;
@@ -795,7 +798,21 @@ class Controller {
     static constexpr uint32_t urgentAfterRetractMs = 500;
 
     explicit Controller(Model model = {}, PressTuning tuning = {})
-        : model_(model), tuning_(tuning), press_(tuning) {}
+        : model_(model), base_(tuning), tuning_(tuning), press_(tuning) {}
+
+    // A free carriage trails its command by `scale` times the stock lag (a
+    // lower position gain: stiffness_logic.h, lagScale). The allowance for
+    // speed in the hold and retract tests grows by the same factor, so a
+    // softer drive is not taken for a held carriage. 1 = the drive's own.
+    void setLagScale(float scale) {
+        if (!std::isfinite(scale) || scale < 1) scale = 1;
+        if (scale == lagScale_) return;
+        lagScale_ = scale;
+        tuning_ = base_;
+        tuning_.lagSecondsOfSpeed = base_.lagSecondsOfSpeed * scale;
+        press_.setTuning(tuning_);
+    }
+    float lagScale() const { return lagScale_; }
 
     // The counter changed frame or a new session began: forget the motion.
     void reset() {
@@ -968,7 +985,9 @@ class Controller {
 
   private:
     Model model_;
+    PressTuning base_;
     PressTuning tuning_;
+    float lagScale_ = 1;
     Envelope envelope_;
     FloorLevel floor_;
     float rampPeak_ = 0;   // the move in progress: top speed and acceleration,

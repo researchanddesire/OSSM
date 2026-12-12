@@ -45,6 +45,7 @@ void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
 void ossmRestart();
+void ossmDrawStiffness();
 void ossmStartDriveLab();
 void ossmDriveLabPress();
 void ossmDriveLabBack();
@@ -143,6 +144,9 @@ namespace actions {
 
     // Drive Tuning Lab (OSSM_DRIVE_LAB builds): the bench tests of the
     // servo's loop settings (src/ossm/drive_lab/drive_lab.h).
+    // Stiffness setting page (src/ossm/pages/stiffness.h).
+    constexpr auto drawStiffness = []() { ossmDrawStiffness(); };
+
     constexpr auto startDriveLab = []() { ossmStartDriveLab(); };
     constexpr auto driveLabPress = []() { ossmDriveLabPress(); };
     constexpr auto driveLabBack = []() { ossmDriveLabBack(); };

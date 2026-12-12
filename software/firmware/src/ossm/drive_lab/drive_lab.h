@@ -18,5 +18,8 @@ void start();
 void press();
 // A double press: back one page.
 void back();
+// Serial `livetune ...` (docs/drive-tuning-lab.md, "Live tune"): true when
+// the command was this module's. Development builds only.
+bool consoleCommand(const char *command);
 
 }  // namespace drive_lab

@@ -4,6 +4,7 @@
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
+#include "ossm/pages/stiffness.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/pages/hello.h"
 #include "ossm/pages/help.h"
@@ -19,10 +20,12 @@
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
+#include "ossm/state/state.h"
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
 #include "services/encoder.h"
 #include "services/driveTuning.h"
+#include "services/stiffness.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
@@ -41,7 +44,10 @@ void ossmDrawHoming() {
 
 void ossmDrawMenu() {
     forceLimit::rest();
+    stiffness::rest();
     driveTuning::restore();
+    // A Stiffness change made over Bluetooth during play (or here) is kept.
+    stiffness::store();
     menu::drawMenu();
 }
 
@@ -69,6 +75,8 @@ void ossmDrawPlayControls() {
 
 void ossmStartStreaming() {
     streaming::startStreaming();
+    // The Stiffness setting is written once the carriage rests.
+    stiffness::play();
 }
 
 void ossmDrawPatternControls() {
@@ -202,14 +210,19 @@ void ossmIncrementControlStreaming() {
 
 void ossmStartSimplePenetration() {
     simple_penetration::startSimplePenetration();
+    // The Stiffness setting is written once the carriage rests.
+    stiffness::play();
 }
 
 void ossmStartStrokeEngine() {
     stroke_engine::startStrokeEngine();
+    // The Stiffness setting is written once the carriage rests.
+    stiffness::play();
 }
 
 void ossmEmergencyStop() {
     cancelMotorHomingSession();
+    stiffness::rest();
     driveTuning::restore();
 }
 
@@ -243,6 +256,7 @@ void ossmDrawUpdateAvailable() {
 
 void ossmDrawError() {
     forceLimit::rest();
+    stiffness::rest();
     driveTuning::restore();
     pages::drawError();
 }
@@ -277,6 +291,19 @@ void ossmSetHomed(const HomingPassDone &event) {
 }
 
 void ossmSetNotHomed() {
+    if (calibration.isHomed) {
+        // A Stop from the app or the wired remote, a long press, a
+        // home request or a motor-safety fault: the state machine's own
+        // drop. Naming the state it left shows which.
+        String state;
+        if (stateMachine != nullptr)
+            stateMachine->visit_current_states([&state](auto s) { state = s.c_str(); });
+        char why[64];
+        snprintf(why, sizeof(why), "stop/long press/home/fault in %s", state.c_str());
+        calibration.isHomed = false;
+        logHomeDropped(why);
+        return;
+    }
     calibration.isHomed = false;
 }
 
@@ -287,6 +314,8 @@ void ossmResetWiFi() {
 void ossmRestart() {
     ESP.restart();
 }
+
+void ossmDrawStiffness() { pages::drawStiffness(); }
 
 void ossmStartDriveLab() { drive_lab::start(); }
 
