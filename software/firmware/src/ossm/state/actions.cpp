@@ -381,8 +381,9 @@ void ossmStartPressureHold() {
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     pressure_hold::start();
-    // The Stiffness setting is written once the carriage rests.
-    stiffness::play();
+    // The Stiffness setting is written once the carriage rests: a hold's
+    // turn-rounds are its pressing, not a stroke's end.
+    stiffness::play(false);
 }
 
 void ossmPressureHoldPress() { pressure_hold::press(); }
