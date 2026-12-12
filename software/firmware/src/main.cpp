@@ -13,6 +13,7 @@
 #include "services/radHil.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/nimble.h"
+#include "services/communication/queue.h"
 #include "services/display.h"
 #include "services/encoder.h"
 #include "services/heapDiag.h"
@@ -127,6 +128,11 @@ void __attribute__((weak)) setup() {
 
     // Create OSSM instance for backward compatibility (BLE command handling)
     ossm = new OSSM();
+    // The BLE queues' locks are created on first use: take them here rather
+    // than at a remote's first command, after the communication task's stack
+    // has been freed around them.
+    (void)messageQueue.empty();
+    (void)targetQueue.empty();
 
     // The image's MD5 and SHA-256 come from NVS. On the first start of a new
     // image there are none yet: hashing stalls everything outside IRAM,
