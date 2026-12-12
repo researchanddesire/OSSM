@@ -31,8 +31,9 @@ the saved stroke plays, has its own.
    else happens. Then a drive tuning session (`Owner::Teach`) opens and
    writes the Stiffness table's softest row (0x07, 0x05, 0x06, keeping the
    parity of 0x05/0x07, softest-first). That is all **Guided** does.
-   **Free** also tries 0x01 = 0 (the first bench drive answered nothing and
-   read 6 afterwards; logged, not relied on), stops the pulses and disables
+   **Free** also writes 0x01 = 0 (only bit 0 is the output enable; the
+   bits above it are status, so the bench drive reading 6 afterwards means
+   it took the write), stops the pulses and disables
    the motor on its enable line (ENA HIGH, `TEACH,enable,off`): the shaft is
    free. The soft gains and least cap are there for a drive that ignores
    ENA, and for the moment it is enabled again.

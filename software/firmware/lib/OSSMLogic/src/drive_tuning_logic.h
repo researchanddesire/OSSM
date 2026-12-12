@@ -145,6 +145,23 @@ inline bool originalUsable(uint16_t reg, uint16_t value) {
     }
 }
 
+// Whether the drive holds `wanted` when it reads `read`. 0x01's bits above
+// bit 0 carry status, not settings (shipped motors read 7; 15 is read with
+// ENA high, e.g. just after a flash; a 0 write reads back 6 on the bench
+// drive): only bit 0, the output enable, is compared.
+inline bool holds(uint16_t reg, uint16_t read, uint16_t wanted) {
+    if (reg == outputEnableRegister) return (read & 1u) == (wanted & 1u);
+    return read == wanted;
+}
+
+// What puts a register's original back. For 0x01 that is the output enable
+// alone (1, as the HAT's serial enable writes it): the status bits read in
+// the original are not written back.
+inline uint16_t restoreValue(uint16_t reg, uint16_t original) {
+    if (reg == outputEnableRegister) return static_cast<uint16_t>(original & 1u);
+    return original;
+}
+
 inline uint16_t be16(const uint8_t *p) {
     return static_cast<uint16_t>((p[0] << 8) | p[1]);
 }
