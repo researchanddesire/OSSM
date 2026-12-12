@@ -617,6 +617,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["running"] = t.running;
             document["phase"] = teach::phaseName(t.phase);
             document["method"] = teach::methodName(t.method);
+            document["enableOff"] = t.enableOff;
             document["outputOff"] = t.outputOff;
             document["outputOffRefused"] = t.outputOffRefused;
             document["gainsSoft"] = t.gainsSoft;

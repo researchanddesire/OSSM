@@ -36,6 +36,8 @@ struct Status {
     bool running = false;
     Phase phase = Phase::Ready;
     Method method = Method::Free;
+    // Free: the motor is disabled on its enable line (ENA HIGH) while recording.
+    bool enableOff = false;
     // Free was asked for and the drive switched its output off (0x01 = 0).
     bool outputOff = false;
     // Free was asked for and the drive kept 0x01 (recorded Guided instead).

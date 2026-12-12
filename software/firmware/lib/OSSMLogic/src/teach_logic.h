@@ -10,11 +10,12 @@
 //              until the user asks to record.
 //   Arming     The servo's output cap (0x18) goes to its least (5 %, under
 //              the 6.3 % at which a held carriage presses at all) and the
-//              drive confirms it. Then, through the drive tuning layer:
-//              Free switches the drive's output off (0x01 = 0); Guided, or
-//              Free when the drive keeps 0x01 (docs/ossm-hat.md: a drive in
-//              STEP/DIR control does), sets the softest gains of the
-//              Stiffness table (0x05/0x06/0x07).
+//              drive confirms it. Then, through the drive tuning layer,
+//              the softest gains of the Stiffness table (0x05/0x06/0x07):
+//              Guided. Free also tries 0x01 = 0 and disables the motor on
+//              its enable line (ENA HIGH), so the shaft turns freely; it is
+//              enabled again at the least cap before the gains go back, and
+//              the machine homes before the next play.
 //   Recording  The user moves the rod by hand. Every telemetry reading of
 //              the carriage (0x16/0x17) moves the STEP target to it (the
 //              follower), so the servo never has a target to pull back to
