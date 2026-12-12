@@ -1,0 +1,32 @@
+{
+  "schema": "ossm-scenario/1",
+  "id": "stroke-engine",
+  "name": "Stroke Engine",
+  "description": "Power on, home, one row down and press: Stroke Engine. Depth up to 70 %, speed knob to 40 %, double press (pattern page), next pattern, press (back), knob to 70 %, press (next setting) and turn it up, knob to zero, long press (stop, back to the menu), four more seconds on the menu.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 120000, "wall_s": 5400},
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 2600, "press": 120, "label": "button pressed", "retry_until": "stroke engine"}
+    ]},
+    {"after": "stroke engine", "timeout_ms": 45000, "do": [
+      {"at": 1000, "encoder_ramp": {"steps": 30, "each": 4, "every_ms": 50}, "label": "encoder: depth up to 70 %"},
+      {"at": 3500, "knob_ramp": {"to": 40, "ms": 2000}, "label": "speed knob turned up", "chapter": "Stroking"},
+      {"at": 12000, "press": 100, "label": "button double press: pattern page", "chapter": "Pattern"},
+      {"at": 12250, "press": 100},
+      {"at": 13500, "encoder": 6, "label": "encoder: next pattern"},
+      {"at": 15500, "press": 120, "label": "button pressed: back to play"},
+      {"at": 17000, "knob_ramp": {"to": 70, "ms": 2000}, "label": "speed knob turned further up", "chapter": "Faster"},
+      {"at": 23000, "press": 120, "label": "button pressed: next setting", "chapter": "Setting"},
+      {"at": 24000, "encoder_ramp": {"steps": 20, "each": 2, "every_ms": 50}, "label": "encoder: setting up by 20"},
+      {"at": 30000, "knob_ramp": {"to": 0, "ms": 2000}, "label": "speed knob back to zero", "chapter": "Stop"},
+      {"at": 33500, "press": 1300, "label": "button held: stop"}
+    ]},
+    {"after": "menu", "label": "back on the menu", "chapter": "Menu", "do": [
+      {"at": 4000, "end": true}
+    ]}
+  ]
+}

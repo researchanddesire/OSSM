@@ -1,0 +1,17 @@
+{
+  "schema": "ossm-scenario/1",
+  "id": "boot-menu",
+  "name": "Boot to menu",
+  "description": "Power on, home both ways, reach the menu, scroll one row down and back up. The short run: start-up memory, homing and the task set without any play.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 60000, "wall_s": 2400},
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 2600, "encoder": -6, "label": "encoder: one row up"},
+      {"at": 5000, "end": true}
+    ]}
+  ]
+}

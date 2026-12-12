@@ -133,6 +133,14 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 - A missing device or incomplete three-minute observation must fail validation.
 - After the soak, an OSSM run plays a fixed slow Stroke Engine pattern over BLE from the rig PC for two minutes and fails if any staging `RAD_HEALTH` heartbeat shows internal RAM below the budget in `software/scripts/hil/ossm_play.py`, or Wi-Fi, MQTT or the BLE link down (software/scripts/hil/README.md). Keep `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in the staging heartbeat. Lower a floor only with rig measurements that justify it.
 
+## Emulator runs
+
+- `software/scripts/emulator/` builds any commit, boots its unchanged `staging` image under Espressif's QEMU with a modelled motor, rail, sensors, controls and screen, plays a scenario file and writes a replayable run file with a verdict. Follow `software/scripts/emulator/README.md`; the `emulator-runs` skill (`.agents/skills/emulator-runs/SKILL.md`, mirrored in `.claude/skills/`) has the working order: build, run, check, compare, add a scenario, read a pull request's artifact, live session.
+- The `Emulator runs` workflow (`emulator-runs.yml`) runs the built-in scenarios on pull requests and pushes that touch the firmware directory or the tooling, and uploads `emulator-runs-<sha>` (`index.json` and gzipped run files, 90 days). It is not a required check and starts no Test Rig run.
+- Everything stays debugger-side: never change firmware to suit the emulator. A firmware rename of something the tooling hooks (the functions in `stubs-ossm.json` and `gdbside/scenario.py`, `encoder`, `settings`, `menuState`, the OLED buffer) needs the matching change in the tooling in the same pull request.
+- Run files and CI artifacts never hold an ELF, a flash image, raw serial logs or credentials; `ossm_emu.py check` enforces it. Builds and raw records live outside the repository (`~/.cache/ossm-emulator`).
+- Emulator figures compare builds. They are not hardware figures (no radio traffic, TLS or HAT): confirm on the Test Rig before quoting one.
+
 ## Development display capture
 
 - Development builds expose the read-only USB `screen` command; staging and production omit it.
