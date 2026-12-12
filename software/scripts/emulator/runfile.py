@@ -1,0 +1,365 @@
+"""Run files (`ossm-run/1`), the run index (`ossm-run-index/1`), their summary,
+the checks every run file must pass, and comparisons between runs.
+"""
+import datetime
+import gzip
+import hashlib
+import json
+import os
+import re
+
+RUN_SCHEMA = "ossm-run/1"
+INDEX_SCHEMA = "ossm-run-index/1"
+V0_KEYS = ("motion", "frames", "uniq", "settings", "events", "log", "health", "enc", "button", "tasks",
+           "grid", "heap", "heap_total", "failures", "chapters", "start", "end", "meta")
+V1_KEYS = ("schema", "source", "scenario", "emulator", "mode", "created", "summary")
+SUMMARY_KEYS = ("duration_ms", "ram_free_min", "ram_largest_min", "ram_min_since_boot", "failed_allocs",
+                "restarts", "endstop_contacts", "homing", "stack_peaks", "verdict", "notes")
+SECRET_FLAGS = ("MQTT_USERNAME", "MQTT_PASSWORD")
+WARN_BYTES, MAX_BYTES = 1 << 20, 8 << 20
+# Content a run file must never carry, whatever the firmware printed.
+FORBIDDEN = {
+    "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY"),
+    "url with credentials": re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@\"]+:[^/\s:@\"]+@"),
+    "ELF image": re.compile(r"\"f0VMR[A-Za-z0-9+/]{64,}|\\u007fELF"),
+}
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_run(path):
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_run(run, path):
+    text = json.dumps(run, separators=(",", ":"), ensure_ascii=False)
+    if path.endswith(".gz"):
+        with gzip.GzipFile(path, "wb", mtime=0) as f:
+            f.write(text.encode("utf-8"))
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    return len(text.encode("utf-8"))
+
+
+# ------------------------------------------------------------------ secrets ----
+def secret_needles(firmware_dir):
+    """{flag name: set of values} of the credentials platformio.ini builds in.
+    The values are only ever compared and counted, never shown."""
+    needles = {}
+    path = os.path.join(firmware_dir or "", "platformio.ini")
+    if not firmware_dir or not os.path.exists(path):
+        return needles
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for flag, value in re.findall(r"-D\s*(%s)\s*=\s*(\S+)" % "|".join(SECRET_FLAGS), f.read()):
+            value = re.sub(r"^[\\'\"]+|[\\'\"]+$", "", value)
+            if len(value) >= 4:
+                needles.setdefault(flag, set()).add(value)
+    return needles
+
+
+def count_secrets(text, needles):
+    return {flag: sum(text.count(v) for v in values) for flag, values in needles.items()}
+
+
+def scrub(obj, needles):
+    """Replace every credential value in every string. -> (object, replacements)."""
+    values = sorted({v for vs in needles.values() for v in vs}, key=len, reverse=True)
+    count = 0
+
+    def walk(x):
+        nonlocal count
+        if isinstance(x, str):
+            for v in values:
+                if v in x:
+                    count += x.count(v)
+                    x = x.replace(v, "[redacted]")
+            return x
+        if isinstance(x, list):
+            return [walk(i) for i in x]
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        return x
+
+    return (walk(obj), count) if values else (obj, 0)
+
+
+# ------------------------------------------------------------------ summary ----
+def summarize(d, facts, result, scenario=None, mode="recorded"):
+    """The numbers a reviewer compares between two builds, and a verdict.
+
+    pass        the scenario reached its end and nothing below was seen
+    fail        a finding: panic, restart, failed homing, failed allocation,
+                or an `expect` of the scenario not met
+    incomplete  the scenario did not reach its end (a click was not taken, a
+                limit was reached, the emulator stopped) and there is no finding
+    """
+    events = d["events"]
+    msgs = [e["msg"] for e in events]
+    notes = []
+    recorded = facts.get("tasks_recorded")
+    s = {"duration_ms": d["end"]}
+    s["ram_free_min"] = min((r[1] for r in d.get("ram", [])), default=None)
+    if d["heap"]:
+        s["ram_largest_min"] = min(r[2] for r in d["heap"])
+        if s["ram_free_min"] is None:
+            s["ram_free_min"] = min(r[1] for r in d["heap"])
+    elif d["health"]:
+        s["ram_largest_min"] = min(h[2] for h in d["health"])
+        notes.append("largest block from the firmware's RAD_HEALTH lines (every 5 s), not from a heap walk")
+    else:
+        s["ram_largest_min"] = None
+    s["ram_min_since_boot"] = d["health"][-1][3] if d["health"] else None
+    s["failed_allocs"] = len(d["failures"]) if recorded else None
+    s["restarts"] = max(facts.get("boots", 1) - 1, result.get("restarts", 0), 0)
+    s["endstop_contacts"] = msgs.count("carriage reached a hard stop")
+    if "homing failed" in msgs:
+        s["homing"] = "failed"
+    elif "homing pass 2" in msgs and "menu" in msgs[msgs.index("homing pass 2"):]:
+        s["homing"] = "ok"
+    elif "homing pass 1" in msgs:
+        s["homing"] = "unfinished"
+    else:
+        s["homing"] = "none"
+    peaks = {}
+    for t in d["tasks"]:
+        if t.get("hwm") is not None and t.get("stack"):
+            if t["name"] not in peaks or t["hwm"] > peaks[t["name"]][0]:
+                peaks[t["name"]] = [t["hwm"], t["stack"]]
+    s["stack_peaks"] = peaks if recorded else None
+
+    findings = []
+    if result.get("panic"):
+        frames = " <- ".join(result.get("panic_bt", [])[:4])
+        findings.append(f"firmware panic{': ' + frames if frames else ''}")
+    if s["restarts"]:
+        findings.append(f"the firmware restarted {s['restarts']} time(s)")
+    expect = (scenario or {}).get("expect", {})
+    if s["homing"] == "failed" and expect.get("homing", "ok") != "failed":
+        findings.append("homing failed")
+    if s["failed_allocs"]:
+        findings.append(f"{s['failed_allocs']} failed allocation(s) or task creation(s)")
+    for key, want in expect.items():
+        if key == "homing":
+            if s["homing"] != want:
+                findings.append(f"expected homing {want}, got {s['homing']}")
+            continue
+        m = re.match(r"(.+)_(at_least|at_most)$", key)
+        if not m:
+            notes.append(f"expect.{key} is not understood")
+            continue
+        name, op = m.groups()
+        if name == "stack_peak_pct":
+            have = max((100.0 * u / size for u, size in peaks.values()), default=None)
+        else:
+            have = s.get(name)
+        if not isinstance(have, (int, float)):
+            notes.append(f"expect.{key}: {name} was not recorded")
+        elif (op == "at_least" and have < want) or (op == "at_most" and have > want):
+            findings.append(f"{name} is {round(have, 1)}, expected {op.replace('_', ' ')} {want}")
+    outcome = result.get("outcome", "")
+    if findings:
+        s["verdict"] = "fail"
+    elif mode == "live" or result.get("finished"):
+        s["verdict"] = "pass"
+    else:
+        s["verdict"] = "incomplete"
+        notes.append(f"the scenario did not reach its end: {outcome or 'unknown'} ({result.get('phase', '?')})")
+    if result.get("missing_milestones"):
+        notes.append("milestones not in this build: " + ", ".join(result["missing_milestones"]))
+    s["notes"] = findings + notes
+    return s
+
+
+def envelope(d, source, scenario, scenario_text, emulator, mode, summary):
+    """The v0 dict with the ossm-run/1 keys added (v0 keys stay as they are)."""
+    sha = source.get("sha", "")
+    repo = source.get("repo", "researchanddesire/OSSM")
+    d["meta"] = {"commit": sha, "repo": repo,
+                 "url": f"https://github.com/{repo}/commit/{sha}" if sha else "",
+                 "label": f"{scenario.get('name', 'Live session')} · {sha[:7]}",
+                 "scenario": scenario.get("name", "Live session"), "kind": mode}
+    run = {"schema": RUN_SCHEMA, "source": source,
+           "scenario": {"id": scenario.get("id", "live"), "name": scenario.get("name", "Live session"),
+                        "sha256": hashlib.sha256(scenario_text.encode()).hexdigest() if scenario_text else None,
+                        "file": scenario if scenario_text else None},
+           "emulator": emulator, "mode": mode, "created": now_iso(), "summary": summary}
+    run.update(d)
+    return run
+
+
+# -------------------------------------------------------------------- index ----
+def index_entry(run, file_name, size=None):
+    src, sc = run["source"], run["scenario"]
+    sha = src.get("sha", "")
+    repo = src.get("repo", "researchanddesire/OSSM")
+    entry = {"id": f"{sha[:7]}-{sc['id']}", "label": f"{sc['name']} · {sha[:7]}", "short": sha[:7],
+             "scenario": sc["name"], "kind": run.get("mode", "recorded"), "file": file_name, "base": sha,
+             "chip": sha[:7] + (" + changes" if src.get("dirty") else ""),
+             "url": f"https://github.com/{repo}/commit/{sha}", "created": run.get("created"),
+             "recorder": run["emulator"].get("recorder", []), "summary": run["summary"]}
+    if size:
+        entry["bytes"] = size
+    return entry
+
+
+def write_index(folder, source=None):
+    """(Re)write <folder>/index.json from the run files beside it."""
+    runs = []
+    for name in sorted(os.listdir(folder)):
+        if name.endswith((".ossmrun.json", ".ossmrun.json.gz")):
+            run = read_run(os.path.join(folder, name))
+            runs.append((run.get("created", ""), index_entry(run, name, os.path.getsize(os.path.join(folder, name))),
+                         run["source"]))
+    if not runs:
+        return None
+    runs.sort(key=lambda r: (r[1]["scenario"], r[0]))
+    seen, entries = set(), []
+    for _, entry, _ in runs:
+        if entry["id"] in seen:                   # a .json and a .json.gz of the same run
+            continue
+        seen.add(entry["id"])
+        entries.append(entry)
+    index = {"schema": INDEX_SCHEMA, "source": source or runs[0][2], "first": entries[0]["id"], "runs": entries}
+    with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
+        json.dump(index, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    return index
+
+
+# -------------------------------------------------------------------- check ----
+def check_file(path, needles=None):
+    """-> (problems, warnings, facts). Problems make a run file unfit to share."""
+    problems, warnings = [], []
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as f:
+        text = f.read()
+    size = len(text.encode("utf-8"))
+    try:
+        run = json.loads(text)
+    except ValueError as e:
+        return [f"not JSON: {e}"], warnings, {"bytes": size}
+    if run.get("schema") != RUN_SCHEMA:
+        problems.append(f"schema is {run.get('schema')!r}, not {RUN_SCHEMA!r}")
+    missing = [k for k in V0_KEYS + V1_KEYS if k not in run]
+    if missing:
+        problems.append("missing keys: " + ", ".join(missing))
+    summary = run.get("summary") or {}
+    missing = [k for k in SUMMARY_KEYS if k not in summary]
+    if missing:
+        problems.append("summary lacks: " + ", ".join(missing))
+    if summary.get("verdict") not in ("pass", "fail", "incomplete"):
+        problems.append(f"verdict is {summary.get('verdict')!r}")
+    for i, frame in enumerate(run.get("uniq", [])):
+        if len(frame) != 1368:
+            problems.append(f"uniq[{i}] is not a 1024-byte page")
+            break
+    if size > MAX_BYTES:
+        problems.append(f"{size} bytes: larger than {MAX_BYTES}")
+    elif size > WARN_BYTES:
+        warnings.append(f"{size} bytes uncompressed: over the 1 MB aim")
+    secrets = count_secrets(text, needles or {})
+    for flag, n in secrets.items():
+        if n:
+            problems.append(f"{n} occurrence(s) of the {flag} value from platformio.ini")
+    if not needles:
+        warnings.append("no platformio.ini given: its credentials were not scanned for")
+    forbidden = {name: len(rx.findall(text)) for name, rx in FORBIDDEN.items()}
+    for name, n in forbidden.items():
+        if n:
+            problems.append(f"{n} match(es) for: {name}")
+    facts = {"bytes": size, "verdict": summary.get("verdict"), "secrets": secrets, "forbidden": forbidden,
+             "scenario": (run.get("scenario") or {}).get("id"), "sha": (run.get("source") or {}).get("sha", "")[:12],
+             "notes": summary.get("notes", [])}
+    return problems, warnings, facts
+
+
+# ------------------------------------------------------------------ compare ----
+METRICS = [("duration_ms", "Duration (ms)"), ("ram_free_min", "Free RAM, lowest (B)"),
+           ("ram_largest_min", "Largest block, lowest (B)"), ("ram_min_since_boot", "Firmware ram_min (B)"),
+           ("failed_allocs", "Failed allocations"), ("restarts", "Restarts"),
+           ("endstop_contacts", "End-stop contacts"), ("homing", "Homing"), ("verdict", "Verdict")]
+
+
+def _fmt(v):
+    if v is None:
+        return "–"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, (int, float)):
+        return f"{v:,}"
+    return str(v)
+
+
+def _delta(a, b):
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        d = b - a
+        return f"{d:+,}" if d else "0"
+    return "" if a == b else "changed"
+
+
+def compare_markdown(a, b, name_a="A", name_b="B"):
+    """Summary deltas of two runs as a Markdown table (B minus A)."""
+    sa, sb = a["summary"], b["summary"]
+    lines = [f"| | {name_a} | {name_b} | {name_b} − {name_a} |", "|---|---:|---:|---:|"]
+    lines.append(f"| Commit | {a['source'].get('sha', '')[:7]} | {b['source'].get('sha', '')[:7]} | |")
+    lines.append(f"| Scenario | {a['scenario']['name']} | {b['scenario']['name']} | |")
+    for key, label in METRICS:
+        lines.append(f"| {label} | {_fmt(sa.get(key))} | {_fmt(sb.get(key))} | {_delta(sa.get(key), sb.get(key))} |")
+    pa, pb = sa.get("stack_peaks") or {}, sb.get("stack_peaks") or {}
+    for task in sorted(set(pa) | set(pb), key=lambda n: -max(pa.get(n, [0])[0], pb.get(n, [0])[0])):
+        ua, ub = pa.get(task), pb.get(task)
+        cell = lambda u: f"{u[0]:,} / {u[1]:,}" if u else "–"
+        delta = f"{ub[0] - ua[0]:+,}" if ua and ub and ua[0] != ub[0] else ("0" if ua and ub else "")
+        lines.append(f"| Stack peak: {task} | {cell(ua)} | {cell(ub)} | {delta} |")
+    return "\n".join(lines) + "\n"
+
+
+def worst_stack(summary):
+    peaks = summary.get("stack_peaks") or {}
+    if not peaks:
+        return "–"
+    name, (used, size) = max(peaks.items(), key=lambda kv: kv[1][0] / kv[1][1])
+    return f"{name} {used:,}/{size:,} ({100 * used // size} %)"
+
+
+def summary_markdown(entries, base=None, title="Emulator runs"):
+    """The job summary: one row per run, with the difference from the base
+    branch's run of the same scenario when there is one."""
+    base = {e["scenario"]: e["summary"] for e in (base or [])}
+
+    def cell(entry, key):
+        value = entry["summary"].get(key)
+        text = _fmt(value)
+        ref = base.get(entry["scenario"], {}).get(key)
+        if isinstance(value, (int, float)) and isinstance(ref, (int, float)) and value != ref:
+            text += f" ({value - ref:+,})"
+        return text
+
+    lines = [f"### {title}", "",
+             "| Scenario | Verdict | Firmware time | Free RAM low | Largest block low | Firmware ram_min | "
+             "Failed allocs | Homing | Fullest stack | Emulator time |",
+             "|---|---|---:|---:|---:|---:|---:|---|---|---:|"]
+    for e in entries:
+        s = e["summary"]
+        wall = e.get("wall_s")
+        lines.append(
+            f"| {e['scenario']} | {s['verdict']} | {s['duration_ms'] / 1000:.1f} s | {cell(e, 'ram_free_min')} | "
+            f"{cell(e, 'ram_largest_min')} | {cell(e, 'ram_min_since_boot')} | {cell(e, 'failed_allocs')} | "
+            f"{s['homing']} | {worst_stack(s)} | {f'{wall / 60:.1f} min' if wall else '–'} |")
+    lines.append("")
+    if base:
+        lines.append("Bytes of internal RAM; the figure in brackets is the difference from the base branch's run.")
+    else:
+        lines.append("Bytes of internal RAM.")
+    lines.append("Emulator figures compare builds; they are not what a real OSSM reports "
+                 "(no radio traffic, no TLS, no HAT).")
+    for e in entries:
+        if e["summary"].get("notes"):
+            lines.append("")
+            lines.append(f"**{e['scenario']}**: " + "; ".join(e["summary"]["notes"]))
+    return "\n".join(lines) + "\n"

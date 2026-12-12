@@ -1,0 +1,218 @@
+name: Emulator runs
+
+# Builds the staging firmware of the commit, boots it under Espressif's QEMU
+# and plays the scenarios in software/scripts/emulator/scenarios against a
+# modelled motor, rail, knob, encoder and screen. Each scenario leaves a run
+# file a viewer can replay; `emulator-runs-<sha>` holds them with index.json.
+# Not a required check. See software/scripts/emulator/README.md.
+on:
+  pull_request:
+    branches: [staging, main]
+    paths:
+      - 'software/firmware/**'
+      - 'software/scripts/emulator/**'
+      - '.github/workflows/emulator-runs.yml'
+  push:
+    branches: [staging, main]
+    paths:
+      - 'software/firmware/**'
+      - 'software/scripts/emulator/**'
+      - '.github/workflows/emulator-runs.yml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to run (default, the branch this is started from)
+        type: string
+        default: ''
+      scenarios:
+        description: Scenario ids, separated by spaces
+        type: string
+        default: boot-menu stroke-engine simple-penetration
+      tasks:
+        description: Also record every allocation by its owning task (about twice as slow)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its run. Runs for commits on staging
+# and main, and manual runs, are never cancelled: every commit keeps its files.
+concurrency:
+  group: emulator-runs-${{ github.event.pull_request.number || inputs.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the staging image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      scenarios: ${{ steps.source.outputs.scenarios }}
+    steps:
+      # A pull request is built at its own head commit, not at the merge commit,
+      # so the run files belong to a commit of the branch.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Name the commit and the scenarios
+        id: source
+        env:
+          SCENARIOS: ${{ inputs.scenarios || 'boot-menu stroke-engine simple-penetration' }}
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          ids = os.environ["SCENARIOS"].split()
+          folder = "software/scripts/emulator/scenarios"
+          bad = [i for i in ids if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", i)
+                 or not os.path.exists(f"{folder}/{i}.scenario.json")]
+          if bad or not ids:
+              raise SystemExit(f"no such scenario: {bad}")
+          print("scenarios=" + json.dumps(ids))
+          PY
+      - name: Test the tooling
+        run: python -m unittest discover -s software/scripts/emulator -p 'test_*.py'
+      - name: Cache PlatformIO's packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.platformio
+          key: emulator-platformio-${{ runner.os }}-${{ hashFiles('software/firmware/platformio.ini', 'software/firmware/dependencies.lock') }}
+      - name: Cache QEMU and the Xtensa GDB
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ossm-emulator/tools
+          key: emulator-tools-${{ runner.os }}-${{ hashFiles('software/scripts/emulator/setup.sh') }}
+      - run: python -m pip install platformio==6.2.0
+      - name: Install QEMU and the Xtensa GDB
+        run: bash software/scripts/emulator/setup.sh
+      - name: Build the firmware, its flash image and the primed image
+        env:
+          REF_NAME: ${{ github.head_ref || inputs.ref || github.ref_name }}
+        run: python software/scripts/emulator/ossm_emu.py build --source . --ref-name "$REF_NAME" --env staging --jobs 2
+      # The build (ELF and flash images) passes to the scenario jobs through the
+      # cache, never through an artifact: it holds the build's settings.
+      - name: Keep the build for the scenario jobs
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ossm-emulator/builds
+          key: emulator-build-${{ github.run_id }}-${{ github.run_attempt }}
+
+  scenario:
+    name: Run ${{ matrix.scenario }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.build.outputs.scenarios) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Restore QEMU and the Xtensa GDB
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ossm-emulator/tools
+          key: emulator-tools-${{ runner.os }}-${{ hashFiles('software/scripts/emulator/setup.sh') }}
+      - name: Restore the build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ossm-emulator/builds
+          key: emulator-build-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Install QEMU and the Xtensa GDB
+        run: bash software/scripts/emulator/setup.sh
+      - name: Play the scenario
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          SHA: ${{ needs.build.outputs.sha }}
+          TASKS: ${{ inputs.tasks }}
+          OSSM_EMU_PR: ${{ github.event.pull_request.number }}
+          OSSM_EMU_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          flags=()
+          if [[ "$TASKS" == "true" ]]; then flags+=(--tasks); fi
+          python software/scripts/emulator/ossm_emu.py run \
+            --build "$HOME/.cache/ossm-emulator/builds/${SHA:0:12}-staging" \
+            --scenario "$SCENARIO" --out emulator-runs --gzip --raw "$RUNNER_TEMP/raw" "${flags[@]}"
+      - name: Check the run file (schema, size, no credentials)
+        if: ${{ !cancelled() }}
+        run: python software/scripts/emulator/ossm_emu.py check emulator-runs
+      - name: Show the end of the driver's log
+        if: ${{ failure() }}
+        run: tail -n 60 "$RUNNER_TEMP/raw/gdb.log" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: emulator-run-${{ needs.build.outputs.sha }}-${{ matrix.scenario }}
+          path: emulator-runs/*.ossmrun.json.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  report:
+    name: Emulator runs
+    needs: [build, scenario]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read   # the base branch's run files, for the comparison
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: emulator-run-${{ needs.build.outputs.sha }}-*
+          merge-multiple: true
+          path: emulator-runs
+      - name: Index and check the run files
+        run: |
+          python software/scripts/emulator/ossm_emu.py index emulator-runs
+          python software/scripts/emulator/ossm_emu.py check emulator-runs
+      - name: Fetch the base branch's latest run files
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: python software/scripts/emulator/ossm_emu.py fetch-base --branch "$BASE_REF" --out base-runs
+      - name: Write the summary
+        run: python software/scripts/emulator/ossm_emu.py summary emulator-runs --base base-runs --out "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emulator-runs-${{ needs.build.outputs.sha }}
+          path: |
+            emulator-runs/index.json
+            emulator-runs/*.ossmrun.json.gz
+          if-no-files-found: error
+          retention-days: 90
+      - name: Every scenario ran and passed
+        env:
+          WANTED: ${{ needs.build.outputs.scenarios }}
+        run: |
+          python software/scripts/emulator/ossm_emu.py check emulator-runs --strict
+          python - <<'PY'
+          import json, os
+          want = json.loads(os.environ["WANTED"])
+          have = [f[:-len(".ossmrun.json.gz")] for f in os.listdir("emulator-runs") if f.endswith(".ossmrun.json.gz")]
+          missing = sorted(set(want) - set(have))
+          if missing:
+              raise SystemExit(f"no run file for: {missing}")
+          PY
