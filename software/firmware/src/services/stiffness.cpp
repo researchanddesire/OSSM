@@ -33,6 +33,7 @@ std::atomic<int> wanted{defaultPercent};
 std::atomic<int> stored{-1};
 std::atomic<bool> playing{false};
 std::atomic<bool> previewing{false};
+std::atomic<bool> turnRounds{true};
 
 // Play runs, or the Stiffness page holds the carriage for a feel test.
 bool active() { return playing.load() || previewing.load(); }
@@ -163,7 +164,7 @@ void runPlay() {
         const bool turnNow = turn.take();
         // During play a change also goes in one step per turn-round
         // (turnWritesKnownSafe); the page holds the carriage at rest.
-        const bool turnsAllowed = playing.load() && turnWritesKnownSafe && !turnWritesOff;
+        const bool turnsAllowed = playing.load() && turnRounds.load() && turnWritesKnownSafe && !turnWritesOff;
         update([&](Status &s) {
             s.target = want;
             s.pending = change;
@@ -332,7 +333,8 @@ void store() {
     else ESP_LOGW(tag, "The Stiffness setting could not be stored");
 }
 
-void play() {
+void play(bool atTurnRounds) {
+    turnRounds = atTurnRounds;
     playing = true;
     update([](Status &s) { s.playing = true; });
     ensureTask();
