@@ -16,6 +16,7 @@
 #include "FastAccelStepper.h"
 #include "FastAccelStepperAxis.h"
 #include "MotionAxis.h"
+#include "held_stroke_logic.h"
 #include "motion_owner.h"
 #include "pattern.h"
 
@@ -98,6 +99,7 @@ class StrokeEngine {
     bool (*_outputEnableGuard)() = nullptr;
     bool (*_strokeYield)() = nullptr;
     bool (*_strokeYieldWaits)() = nullptr;
+    held_stroke::Carriage (*_strokeCarriage)() = nullptr;
 
   public:
     // Bind before begin/startPattern. Revocation does not wait for telemetry
@@ -112,13 +114,18 @@ class StrokeEngine {
     // Polled every 10 ms while a pattern runs. When it returns true the
     // running stroke ends where it is (a short, step-accurate brake) and the
     // pattern carries on with its next stroke. Used by the force limit.
-    // `waits`, asked right after a yield, says whether the carriage first
-    // stays where it stopped for as long as the stroke that was cut short
-    // would still have run and come back to that point (it is pressing at
-    // the motor's own force cap), so the pattern keeps its rhythm.
-    void setStrokeYield(bool (*yield)(), bool (*waits)() = nullptr) {
+    // `waits`, asked right after a yield, says whether the carriage is
+    // pressing at the motor's own force cap. It then stays on what holds it
+    // while the stroke that was cut short would still have travelled out
+    // (following it out if it gives way, with `carriage` saying where the
+    // carriage is), turns round when that stroke would have, and comes back
+    // slower, so that it ends where and when the pattern's own retraction
+    // would have (lib/OSSMLogic/src/held_stroke_logic.h).
+    void setStrokeYield(bool (*yield)(), bool (*waits)() = nullptr,
+                        held_stroke::Carriage (*carriage)() = nullptr) {
         _strokeYield = yield;
         _strokeYieldWaits = waits;
+        _strokeCarriage = carriage;
     }
     /**************************************************************************/
     /*!

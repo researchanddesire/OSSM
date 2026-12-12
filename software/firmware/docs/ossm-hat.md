@@ -801,15 +801,23 @@ speed.
 A carriage counts as held when the command is more than 1.5 mm + 30 ms of
 travel ahead of the encoder and the encoder is moving at less than a quarter
 of the commanded speed, on two readings in a row. Being held no longer
-changes the cap; it makes the pattern wait.
+changes the cap; it changes what the pattern does next.
 
 What the user sees:
 
-- **A held carriage waits.** When the command gets 3 mm ahead of a held
-  carriage the mode stops feeding steps and waits for as long as the rest of
-  that stroke and its return would have taken (`drive_cap::holdMilliseconds`,
-  at most 10 s), then carries on with the retraction. The servo keeps pushing
-  at the pressing cap meanwhile. Nothing is retracted early.
+- **A held carriage turns round with the pattern, and comes back slower**
+  (Stroke Engine and Warm Up Mode; `lib/OSSMLogic/src/held_stroke_logic.h`,
+  "A held stroke" below). When the command gets 3 mm ahead of a held carriage
+  the mode stops feeding steps. The servo keeps pushing at the pressing cap
+  for as long as the stroke would still have travelled out, and follows if
+  what holds the carriage gives way. When that stroke would have turned
+  round, the carriage turns round too and is brought back from rest, slower
+  than the pattern, so that it is back where and when the pattern's own
+  retraction would have been. Nothing is retracted early.
+- **Simple Penetration still waits.** There the mode stops feeding steps and
+  waits for as long as the rest of that stroke and its return would have
+  taken (`drive_cap::holdMilliseconds`, at most 10 s), then carries on with
+  the retraction at its own speed.
 - **The speed is the user's.** The cap never changes the speed setting.
 - **A drawn or saved pattern** is a timed stream and cannot wait; it brakes
   (reason `force_limit`) only when the stream is 30 mm ahead of the carriage.
@@ -823,6 +831,105 @@ What the user sees:
   `outputCap`) before the first cap is written, so a cap that outlives a
   restart of this board (reset button, USB connection, crash) is recognised
   and put back before homing.
+
+#### A held stroke
+
+Until 2026-12-12 Stroke Engine waited too: steps stopped 3 mm and more ahead
+of the carriage, the mode waited until the pattern's own path had come back
+to that point, and then ran the retraction at the pattern's speed. The
+command first had to come back through the millimetres it was ahead, so it
+was at speed when it reached the carriage, and the carriage was picked up
+from standstill at that speed: a jerk. The wait also ended later than the
+pattern's own stroke, so the rhythm slipped.
+
+The rules now (AJ, 2026-12-12), for a pattern stroke on its way out:
+
+1. It runs at the speed that is set until the carriage meets something.
+2. While the stroke the pattern asked for would still be travelling out, the
+   carriage goes on pressing at the cap. If what holds it gives way, the
+   command goes on ahead of it by 2.5 mm (`followTarget`), at the stroke's
+   own speed and never past the stroke's own end.
+3. When that stroke would have turned round, the carriage turns round too,
+   wherever it is. Just before the turn the command is taken back to 0.25 mm
+   ahead of the carriage (`unwind`), never faster or harder than the stroke
+   itself ran, because the cap is sized by how fast the pattern is. For a
+   carriage that is still creeping out the move is aimed once at where the
+   two will meet, and starts that much later, so the carriage goes on until
+   the turn. While it runs the move is only ever made longer (a carriage
+   that stopped or was pushed back, `unwindRetarget`): a move that is made
+   shorter has to stop inside its own braking distance, and the command then
+   runs past the carriage and comes back.
+4. The way back is shorter than the pattern's, so it is run slower: the
+   pattern's own retraction with its speed scaled by (distance left / the
+   pattern's distance) and its acceleration by the same (`retraction`). It
+   starts from rest at the carriage and ends where and when the pattern's
+   would have. A retraction that starts late (a long lead to take out, or a
+   contact in the last tenth of a second of a fast stroke) is run in the time
+   that is left, but never above the pattern's own speed and acceleration:
+   it then arrives late rather than fast.
+
+A carriage that something slows without stopping it is not held
+(`PressDetector` wants it stalled), and the retraction would meet it the same
+way. It gets the same turn-round (`held_stroke::Slowed`): the lead is taken
+out in time for the turn when, on two readings in a row, the carriage is more
+than 3 mm + 30 ms of travel behind the command, is moving at under half the
+stroke's top speed, and is not picking up speed (under 1,000 mm/s2). The
+last condition is what tells it from a free carriage that cannot keep up
+with a short fast stroke: that one is far behind and slow as well, but the
+servo is at its cap with nothing against it, so it is gaining speed hard.
+A stroke that reaches its end with the carriage still held or slowed short
+of it gets the same treatment at the end.
+
+Only a yield at the motor's cap is treated this way. Where the limit works
+by the current reading (OSSM ALT, a shared bus, no carriage position) the
+stroke still ends early and the pattern's retraction follows at once, as
+before. A drawn or saved pattern and Simple Penetration are unchanged.
+
+Measured on Test Rig Thailand, 2026-12-12 (19.2 V, bare carriage, Warm Up
+Mode, 81 mm strokes, a Radar-style Bluetooth session owning the speed). The
+rig has no load, so the obstacle was simulated by a bench-only build: once
+the carriage passed 60 mm on its way out, the servo's cap was forced to 5 %
+(the carriage coasts 7 mm and stops: a rigid obstacle) or 9 % (it creeps on
+at 30 to 40 mm/s: one that gives way), until the command came back behind
+the carriage. Accelerations are from the encoder, smoothed over 70 ms.
+
+| Speed | Obstacle | Hardest pull on the way back, before | After | Top speed back, before | After | Stroke period, before | After |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 % (100 mm/s) | none | 320 to 410 mm/s2 | same | 102 to 104 mm/s | same | 2.44 s | same |
+| 10 % | rigid | 970 to 1,030 | 340 to 430 | 102 to 103 | 67 to 76 | 2.60 to 2.62 s | 2.44 to 2.45 s |
+| 10 % | gives way | 1,100 to 1,240 | 320 to 520 | 103 to 107 | 87 to 90 | 2.43 to 2.44 s | 2.44 to 2.46 s |
+| 20 % (200 mm/s) | none | 1,060 to 1,320 | same | 203 to 218 | same | 1.22 to 1.23 s | same |
+| 20 % | rigid | 2,010 to 2,180 | 1,060 to 1,360 | 196 to 203 | 185 to 207 | 1.26 to 1.28 s | 1.28 to 1.32 s |
+| 20 % | gives way | 2,150 to 2,430 | 990 to 1,120 | 202 to 211 | 198 to 218 | 1.22 to 1.27 s | 1.27 to 1.30 s |
+
+So the carriage leaves an obstacle with the acceleration of a free stroke,
+where it was pulled off it two to three times as hard. At 20 % the contact
+came 0.1 s before the turn, with the command 14 to 19 mm ahead: that lead
+cannot be taken out at the stroke's own acceleration in the time that is
+left, so the retraction started late, kept the pattern's own speed, and
+each stroke took 0.04 to 0.10 s longer. A first version aimed the lead-out
+at where a creeping carriage was, again and again as it moved: at 10 % the
+carriage was stopped 0.2 s before the turn and stood still, and a later
+version that started the same move later ran the command past the carriage
+and back (0.13 s longer strokes, 480 to 600 mm/s2).
+
+What that run does not show. A simulated obstacle does not push back: a pad
+or a body that has been compressed returns some of the travel when the
+command comes back, and that was not on the rig. The other six patterns ran
+against the same obstacle at 15 % without a stuck state, and were not
+examined stroke by stroke. Free strokes at 40 to 100 % speed (81 mm) and at
+60 and 100 % (33 mm) were never taken for held or slowed; a first version of
+the slowed test without the "not picking up speed" condition took every
+33 mm stroke at 60 % and above for slowed.
+
+Two things the work turned up. A remote that owns the speed has the running
+stroke applied again about ten times a second (`setSpeed(..., true)` while
+`wasLastSpeedCommandFromBLE()`), with the same values: anything that keeps
+time for a stroke must not start again on each of them, and a retraction
+that was scaled must be scaled again there. And the carriage's position
+against the step counter of now overstates the lead of a moving carriage by
+about 55 ms of travel (the reading's age); the lead at the reading's own
+time is in `held_stroke::Carriage::lagSteps`.
 
 Limits of this method. The cap bounds what the motor adds; a fast carriage
 also brings its own momentum to a contact. The floor is sized for a bare

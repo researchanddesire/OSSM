@@ -63,6 +63,11 @@ std::atomic<uint32_t> yieldTakenAtMs{0};
 constexpr uint32_t brakeWindowMs = 450;
 std::atomic<bool> pressingNow{false};
 std::atomic<float> lagNow{0.0f};
+// The carriage's measured position in the step counter's frame, in steps,
+// while the cap is in control (heldCarriage).
+std::atomic<float> carriageStepsNow{NAN};
+// The rest of that reading, for heldCarriage (under `mux`).
+held_stroke::Carriage carriageReading;
 std::atomic<uint32_t> holdCount{0};
 #if OSSM_HAT_SERIAL_BACKEND
 drive_cap::Controller capController;
@@ -309,6 +314,20 @@ void watch(void *) {
         }
         holding = control && !in.resting && !bus.unreliable && std::isfinite(ceiling);
         inMotor = holding;
+        carriageStepsNow = holding ? measured.positionMm * Config::Driver::stepsPerMM : NAN;
+        {
+            // Along the extension axis, which the Stroke Engine counts up.
+            held_stroke::Carriage reading;
+            if (holding) {
+                reading.sequence = out.sequence;
+                reading.lagSteps = out.lagMm * Config::Driver::stepsPerMM;
+                reading.stepsPerSecond = out.measuredMmS * Config::Driver::stepsPerMM;
+                reading.gainStepsPerSecond2 = out.gainMmS2 * Config::Driver::stepsPerMM;
+            }
+            portENTER_CRITICAL(&mux);
+            carriageReading = reading;
+            portEXIT_CRITICAL(&mux);
+        }
         if (holding && out.holdYield) {
             yieldIsHold = true;
             yieldAtMs = now ? now : 1;
@@ -401,6 +420,24 @@ bool takeYield() {
 }
 
 bool yieldWaits() { return takenIsHold.load(); }
+
+held_stroke::Carriage heldCarriage() {
+    held_stroke::Carriage out;
+    const float steps = carriageStepsNow.load();
+    out.known = inMotor.load() && std::isfinite(steps);
+    out.pressing = out.known && pressingNow.load();
+    out.steps = out.known ? steps : 0.0f;
+    if (out.known) {
+        portENTER_CRITICAL(&mux);
+        const held_stroke::Carriage reading = carriageReading;
+        portEXIT_CRITICAL(&mux);
+        out.sequence = reading.sequence;
+        out.lagSteps = reading.lagSteps;
+        out.stepsPerSecond = reading.stepsPerSecond;
+        out.gainStepsPerSecond2 = reading.gainStepsPerSecond2;
+    }
+    return out;
+}
 
 bool takeDrawnYield() {
     if (!inMotor.load()) return takeYield();

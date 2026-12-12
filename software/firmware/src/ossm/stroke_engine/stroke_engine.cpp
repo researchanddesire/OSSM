@@ -68,7 +68,7 @@ static void startStrokeEngineTask(void *pvParameters) {
         stepperTranslateFrame(StepperFrame::StrokeEngine);
     }
 
-    Stroker.setStrokeYield(forceLimit::takeYield, forceLimit::yieldWaits);
+    Stroker.setStrokeYield(forceLimit::takeYield, forceLimit::yieldWaits, forceLimit::heldCarriage);
     Stroker.begin(&strokingMachine, &servoMotor, stepper);
     Stroker.thisIsHome(5.0f, atHome);
 
