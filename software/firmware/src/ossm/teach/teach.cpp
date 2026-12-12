@@ -10,6 +10,7 @@
 #include <new>
 
 #include "constants/Config.h"
+#include "components/HeaderBar.h"
 #include "constants/Pins.h"
 #include "ossm/Events.h"
 #include "ossm/pages/health.h"
