@@ -153,7 +153,7 @@ class Mode {
     bool prepare();
     void finish();
     float readKnob();
-    void command(float depthMm, float speedMmS, float accelMmS2);
+    bool command(float depthMm, float speedMmS, float accelMmS2);
     void stop() { stepper->stopMoveForOwner(revision_, motorSafetyEventCurrent); }
     void setCap(float referencePercent);
     bool waitCap(uint32_t timeoutMs);
@@ -242,12 +242,14 @@ float Mode::readKnob() {
     return std::isfinite(override) ? override : value;
 }
 
-void Mode::command(float depthMm, float speedMmS, float accelMmS2) {
+bool Mode::command(float depthMm, float speedMmS, float accelMmS2) {
     depthMm = clampDepth(depthMm, strokeMm_, config_);
     lastTargetMm_ = depthMm;
     stepper->setSpeedInHz(static_cast<uint32_t>(speedMmS * ::Config::Driver::stepsPerMM));
     stepper->setAcceleration(static_cast<int32_t>(accelMmS2 * ::Config::Driver::stepsPerMM));
-    stepper->moveToForOwner(toSteps(depthMm), revision_, motorSafetyEventCurrent, false);
+    const int8_t result = stepper->moveToForOwner(toSteps(depthMm), revision_, motorSafetyEventCurrent, false);
+    if (result != 0) Serial.printf("PRESSURE,move,refused=%d,to=%.2f\n", result, depthMm);
+    return result == 0;
 }
 
 void Mode::setCap(float referencePercent) {
@@ -312,7 +314,10 @@ void Mode::startApproach() {
     const float end = strokeMm_ - config_.keepoutMm;
     Serial.printf("PRESSURE,approach,from=%.2f,to=%.2f,mmS=%.1f,cap=%.1f\n", commandedDepth(), end,
                   config_.approachMmS, config_.approachCapPercent);
-    command(end, config_.approachMmS, config_.approachMmS2);
+    if (!command(end, config_.approachMmS, config_.approachMmS2)) {
+        phase_ = Phase::Waiting;
+        needsKnobZero_ = true;
+    }
 }
 
 void Mode::stepApproach(uint32_t now) {
@@ -565,6 +570,8 @@ void Mode::run() {
         const auto reading = forceLimit::forceReading();
         status_.forcePercent = reading.percent;
         if (pressingNow && telemetryLost(reading.available, reading.atMs, now, config_)) {
+            Serial.printf("PRESSURE,telemetryLost,available=%d,ageMs=%ld\n", reading.available ? 1 : 0,
+                          static_cast<long>(static_cast<int32_t>(now - reading.atMs)));
             retract(Retract::Telemetry, Phase::Waiting);
             needsKnobZero_ = true;
         }

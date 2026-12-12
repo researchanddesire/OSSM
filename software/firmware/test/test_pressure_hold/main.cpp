@@ -282,6 +282,8 @@ void test_lost_telemetry() {
     TEST_ASSERT_TRUE(telemetryLost(true, 0, 1000));
     TEST_ASSERT_FALSE(telemetryLost(true, 1000, 1000 + config.staleMs));
     TEST_ASSERT_TRUE(telemetryLost(true, 1000, 1001 + config.staleMs));
+    // Stamped just after the caller read the clock: fresh, not wrapped.
+    TEST_ASSERT_FALSE(telemetryLost(true, 1005, 1000));
 }
 
 void test_halving_is_read_from_the_held_force() {
