@@ -138,19 +138,29 @@ void test_the_contact_detector_ignores_free_travel() {
     in.speedMmS = c.approachMmS;
     in.lagScale = 2.0f;
     in.forcePercent = 10;
+    in.measuredSpeedMmS = c.approachMmS;
     for (uint32_t i = 1; i <= 100; ++i) {
         in.sequence = i;
         in.nowMs = i * 20;
         in.lagMm = 2.5f;  // under (1.5 + 0.03 x 15) x 2 = 3.9
         TEST_ASSERT_FALSE(d.sample(in, c.contact));
     }
-    // A body: the lag grows past the allowance for three readings.
-    for (uint32_t i = 101; i <= 103; ++i) {
+    // Lagging past the allowance but still moving (a weak cap): no contact.
+    for (uint32_t i = 101; i <= 110; ++i) {
+        in.sequence = i;
+        in.nowMs = i * 20;
+        in.lagMm = 5.0f;
+        TEST_ASSERT_FALSE(d.sample(in, c.contact));
+    }
+    // A body: the carriage stops and the lag stays past the allowance for
+    // three readings.
+    in.measuredSpeedMmS = 0;
+    for (uint32_t i = 111; i <= 113; ++i) {
         in.sequence = i;
         in.nowMs = i * 20;
         in.lagMm = 5.0f;
         const bool hit = d.sample(in, c.contact);
-        TEST_ASSERT_EQUAL(i == 103, hit);
+        TEST_ASSERT_EQUAL(i == 113, hit);
     }
     TEST_ASSERT_EQUAL(pressure_hold::ContactCause::Lag, d.cause());
 }

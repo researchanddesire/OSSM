@@ -297,6 +297,12 @@ void Mode::stepApproach(uint32_t now) {
     in.lagScale = stiffness::status().lagScale;
     in.held = limit.pressing;
     in.forcePercent = static_cast<float>(reading.percent);
+    // The drive's own speed reading: lag counts as contact only once the
+    // carriage has stopped (pressure_hold::ContactDetector). Without it a
+    // lag never counts, only a hold or a force reading.
+    if (reading.available && std::isfinite(reading.speedRpm))
+        in.measuredSpeedMmS = reading.speedRpm / 60.0f *
+                              static_cast<float>(::Config::Driver::pulleyToothCount * ::Config::Driver::beltPitchMm);
     if (contact_.sample(in, config_.contact)) {
         stop();
         status_.contactCause = contact_.cause();

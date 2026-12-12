@@ -22,7 +22,9 @@ Logic: `lib/OSSMLogic/src/auto_depth_logic.h` (native tests
 2. **Contact.** The constant-pressure hold's detector
    (`pressure_hold::ContactDetector`): the Force Limit's hold detection, the
    carriage behind its command by more than free travel trails (1.5 mm plus
-   30 ms of travel, times the Stiffness lag scale), or the force reading
+   30 ms of travel, times the Stiffness lag scale) while the drive's own
+   speed reading says it has stopped (under 40 % of the approach speed), or
+   the force reading
    (`docs/force-reading.md`, winding current from 0x0F / duty at 15 % duty
    and up) at 40 % or more, for 3 readings in a row. The first 300 ms are
    ignored, and a contact within 8 mm of home is refused (`tooShallow`).
