@@ -129,13 +129,8 @@ def print_summary(run):
 
 
 # ----------------------------------------------------------------- commands ----
-def icount_of(args):
-    """None without -icount, else the shift."""
-    return None if args.no_icount else getattr(args, "icount_shift", emulator.ICOUNT_SHIFT)
-
-
 def icount_text(args):
-    return emulator.icount_option(icount_of(args)) if icount_of(args) else None
+    return None if args.no_icount else emulator.ICOUNT
 
 
 def cmd_doctor(args):
@@ -188,7 +183,7 @@ def cmd_run(args):
     session = emulator.Session(tools, flash, info["elf"], raw, scenario=scenario,
                                end_tick=int(args.firmware_ms or limits.get("firmware_ms", 120000)),
                                wall_s=float(args.wall_s or limits.get("wall_s", 5400)),
-                               stacks=stacks, heap=args.tasks, icount=icount_of(args), seed=args.seed,
+                               stacks=stacks, heap=args.tasks, icount=not args.no_icount, seed=args.seed,
                                gdb_port=args.gdb_port)
     try:
         result = session.start().wait()
@@ -213,7 +208,7 @@ def cmd_pack(args):
     result = json.load(open(result_path)) if os.path.exists(result_path) else {"finished": args.finished}
     d, _ = pack.pack_run(args.raw, info.get("elf"), addr2line())
     recorder = ["world"] + (["stacks"] if d["tasks"] else []) + (["heap"] if any(t["allocs"] for t in d["tasks"]) else [])
-    args.no_icount, args.icount_shift, args.seed = False, emulator.ICOUNT_SHIFT, 1
+    args.no_icount, args.seed = False, 1
     run = finish_run(args.raw, info, emulator.find_tools(), args, scenario, text, recorder, result, args.mode)
     size = runfile.write_run(run, args.out)
     print_summary(run)
@@ -388,11 +383,8 @@ def main(argv=None):
                         help="also record every allocation by owning task (about twice as slow)")
         sp.add_argument("--no-stacks", action="store_true", help="world only: no task list, stacks or heap walk")
         sp.add_argument("--no-icount", action="store_true",
-                        help="run on QEMU's wall clock instead of the instruction-counted clock: the firmware's "
-                             "clock then outruns its processor (see the README's Speed section)")
-        sp.add_argument("--icount-shift", type=int, default=emulator.ICOUNT_SHIFT, choices=range(1, 11), metavar="N",
-                        help="2^N ns of firmware time per instruction (default 3 = 125 MIPS); each step up doubles "
-                             "the speed and halves the firmware's processor")
+                        help="run on QEMU's wall clock instead of the instruction-counted clock. For experiments "
+                             "only: the firmware's clock then outruns its processor (README, \"Speed\")")
         sp.add_argument("--seed", type=int, default=1, help="seed of the emulated random number generator")
         sp.add_argument("--gdb-port", type=int, help="GDB port between QEMU and the driver (default: a free one)")
         sp.add_argument("--first-start", action="store_true", help="boot the unprimed image: the first start of a new image")

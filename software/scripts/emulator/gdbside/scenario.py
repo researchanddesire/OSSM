@@ -17,6 +17,7 @@ DEFAULT_MILESTONES = [
     ("pages::drawPreflight", "preflight"),
     ("simple_penetration::startSimplePenetration", "simple penetration"),
     ("play_controls::drawPlayControls", "play controls"),
+    ("pattern_controls::drawPatternControls", "pattern controls"),
     ("stroke_engine::startStrokeEngine", "stroke engine"),
     ("'(anonymous namespace)::emitHealth'", "_health"),
 ]
@@ -30,8 +31,9 @@ RETRY_HELD_MS = 150
 RETRY_LABEL = "button pressed again: the click before was not registered"
 PRESS_MS = 120            # live "press"
 LONG_MS = 1300            # live "long"
-ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press",
-               "button", "end", "retry_until", "retry_ms", "retries"}
+PRESS_GAP_MS = 150        # between the presses of a double press
+ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
+               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 
 
@@ -78,6 +80,10 @@ def validate(sc):
                 raise ScenarioError(f"{here}: button is 'down' or 'up'")
             if "retry_until" in act and ("press" not in act or act["retry_until"] not in labels):
                 raise ScenarioError(f"{here}: retry_until goes with press and names a milestone")
+            if ("times" in act or "gap_ms" in act) and "press" not in act:
+                raise ScenarioError(f"{here}: times and gap_ms go with press")
+            if act.get("times", 1) not in (1, 2, 3):
+                raise ScenarioError(f"{here}: times is 1, 2 or 3")
     limits = sc.get("limits", {})
     for key in ("firmware_ms", "wall_s"):
         if key in limits and (not isinstance(limits[key], (int, float)) or limits[key] <= 0):
@@ -128,22 +134,28 @@ class Player:
     def _add(self, due, fn, label=None, chapter=None, keep=False):
         self.actions.append([due, fn, label, chapter, keep])
 
-    def press(self, w, at, held_ms, label=None, chapter=None):
-        """Button down at `at` for held_ms. The GPIO hook is armed around it."""
+    def press(self, w, at, held_ms, label=None, chapter=None, times=1, gap_ms=PRESS_GAP_MS):
+        """Button down at `at` for held_ms, `times` in a row. The GPIO hook is armed around it."""
         self._add(at - ARM_LEAD_MS, lambda: w.arm_button(True), keep=True)
-        self._add(at, lambda: w.set_button(1), label, chapter)
-        self._add(at + held_ms, lambda: w.set_button(0), "button released", keep=True)
-        self._add(at + held_ms + DISARM_LAG_MS, lambda: w.arm_button(False), keep=True)
+        for i in range(times):
+            down = at + i * (held_ms + gap_ms)
+            self._add(down, lambda: w.set_button(1), label if i == 0 else None, chapter if i == 0 else None)
+            self._add(down + held_ms, lambda: w.set_button(0), "button released", keep=True)
+        self._add(at + (times - 1) * (held_ms + gap_ms) + held_ms + DISARM_LAG_MS,
+                  lambda: w.arm_button(False), keep=True)
 
     def _schedule(self, w, now, act):
         at = now + act["at"]
         label, chapter = act.get("label"), act.get("chapter")
         if "press" in act:
-            self.press(w, at, act["press"], label, chapter)
+            times, gap = int(act.get("times", 1)), act.get("gap_ms", PRESS_GAP_MS)
+            self.press(w, at, act["press"], label, chapter, times, gap)
             if "retry_until" in act:
                 ms = act.get("retry_ms", RETRY_MS)
+                # A single click is repeated a little longer; a double press as it was written.
                 self.retry = {"until": act["retry_until"], "at": at + ms, "ms": ms,
-                              "left": act.get("retries", RETRIES)}
+                              "left": act.get("retries", RETRIES), "times": times, "gap": gap,
+                              "held": RETRY_HELD_MS if times == 1 else act["press"]}
             return
         if "encoder_ramp" in act:
             r = act["encoder_ramp"]
@@ -249,7 +261,8 @@ class Player:
             else:
                 self.retry["left"] -= 1
                 self.retry["at"] = now + self.retry["ms"]
-                self.press(w, now + 200, RETRY_HELD_MS, RETRY_LABEL)
+                self.press(w, now + 200, self.retry["held"], RETRY_LABEL, times=self.retry["times"],
+                           gap_ms=self.retry["gap"])
                 self.actions.sort(key=lambda a: a[0])
         if (self.timeout_ms and self.fired_at is not None and self.cursor < len(self.steps)
                 and now - self.fired_at > self.timeout_ms):

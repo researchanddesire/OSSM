@@ -91,23 +91,24 @@ class BuiltInScenarios(unittest.TestCase):
         w = FakeWorld()
         p = scenario.Player(load("stroke-engine"))
         marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 14000: "stroke engine",
-                 48500: "menu"}
+                 26400: "pattern controls", 30200: "play controls", 48500: "menu"}
         play(p, w, marks, 60000)
         ev = dict((what, t) for t, what in reversed(w.events()))
         # menu at 11000: one row down at +1500, press at +2600 for 120 ms
         self.assertEqual(ev["encoder: one row down"], 12500)
         self.assertEqual(ev["button pressed"], 13600)
-        # stroke engine at 14000: the script of the earlier recordings
+        # stroke engine at 14000
         self.assertEqual(ev["encoder: depth up to 70 %"], 15000)
         self.assertEqual(ev["speed knob turned up"], 17500)
         self.assertEqual(ev["button double press: pattern page"], 26000)
-        self.assertEqual(ev["encoder: next pattern"], 27500)
-        self.assertEqual(ev["button pressed: back to play"], 29500)
-        self.assertEqual(ev["speed knob turned further up"], 31000)
-        self.assertEqual(ev["button pressed: next setting"], 37000)
-        self.assertEqual(ev["encoder: setting up by 20"], 38000)
-        self.assertEqual(ev["speed knob back to zero"], 44000)
-        self.assertEqual(ev["button held: stop"], 47500)
+        # the pattern page at 26400, back on the play page at 30200
+        self.assertEqual(ev["encoder: next pattern"], 27600)
+        self.assertEqual(ev["button pressed: back to play"], 29600)
+        self.assertEqual(ev["speed knob turned further up"], 31100)
+        self.assertEqual(ev["button pressed: next setting"], 37100)
+        self.assertEqual(ev["encoder: setting up by 20"], 38100)
+        self.assertEqual(ev["speed knob back to zero"], 44100)
+        self.assertEqual(ev["button held: stop"], 47600)
         self.assertEqual(ev["back on the menu"], 48500)
         self.assertTrue(p.finished)
         self.assertEqual(w.outcome, "scenario finished")
@@ -115,16 +116,42 @@ class BuiltInScenarios(unittest.TestCase):
         self.assertEqual(w.enc, 6 + 30 * 4 + 6 + 20 * 2)
         presses = [(t, v) for t, kind, v in w.log if kind == "b"]
         self.assertEqual(presses, [(13600, 1), (13720, 0), (26000, 1), (26100, 0), (26250, 1), (26350, 0),
-                                   (29500, 1), (29620, 0), (37000, 1), (37120, 0), (47500, 1), (48800, 0)])
+                                   (29600, 1), (29720, 0), (37100, 1), (37220, 0), (47600, 1), (48900, 0)])
+        self.assertNotIn(scenario.RETRY_LABEL, ev)
         self.assertEqual(w.knob_pct, 0.0)
         self.assertFalse(w.armed)
         chapters = [name for _, kind, name in w.log if kind == "c"]
         self.assertEqual(chapters, ["Homing", "Menu", "Stroking", "Pattern", "Faster", "Setting", "Stop", "Menu"])
 
-    def test_knob_ramps_in_half_percent_steps_to_the_recorded_levels(self):
+    def test_a_double_press_that_was_not_taken_is_repeated_as_a_double_press(self):
+        w = FakeWorld()
+        p = scenario.Player(load("stroke-engine"))
+        # The pattern page opens only after the second attempt (decided 2.5 s after the first, pressed 200 ms later).
+        marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 14000: "stroke engine",
+                 29200: "pattern controls", 33000: "play controls", 51300: "menu"}
+        play(p, w, marks, 60000)
+        presses = [(t, v) for t, kind, v in w.log if kind == "b"]
+        self.assertEqual(presses[2:10], [(26000, 1), (26100, 0), (26250, 1), (26350, 0),
+                                         (28700, 1), (28800, 0), (28950, 1), (29050, 0)])
+        ev = dict((what, t) for t, what in reversed(w.events()))
+        self.assertEqual(ev[scenario.RETRY_LABEL], 28700)
+        self.assertEqual(ev["encoder: next pattern"], 30400)     # the rest follows the page, not the clock
+        self.assertTrue(p.finished)
+
+    def test_a_page_that_never_opens_ends_the_run_unfinished(self):
         w = FakeWorld()
         p = scenario.Player(load("stroke-engine"))
         marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 14000: "stroke engine"}
+        play(p, w, marks, 90000)
+        self.assertFalse(p.finished)
+        self.assertEqual(w.outcome, "gave up")
+        self.assertFalse(w.armed)
+
+    def test_knob_ramps_in_half_percent_steps_to_the_recorded_levels(self):
+        w = FakeWorld()
+        p = scenario.Player(load("stroke-engine"))
+        marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 14000: "stroke engine",
+                 26400: "pattern controls", 30200: "play controls"}
         seen = {}
 
         def milestones(world):
@@ -165,7 +192,7 @@ class BuiltInScenarios(unittest.TestCase):
         w = FakeWorld()
         p = scenario.Player(load("stroke-engine"))
         marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 16800: "stroke engine",
-                 52000: "menu"}
+                 29200: "pattern controls", 33000: "play controls", 52000: "menu"}
         play(p, w, marks, 70000)
         self.assertTrue(p.finished)
         self.assertEqual(len([1 for _, what in w.events() if what == scenario.RETRY_LABEL]), 1)
@@ -188,10 +215,11 @@ class BuiltInScenarios(unittest.TestCase):
     def test_a_play_step_that_never_returns_to_the_menu_gives_up(self):
         w = FakeWorld()
         p = scenario.Player(load("stroke-engine"))
-        marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 14000: "stroke engine"}
-        play(p, w, marks, 70000)
+        marks = {1000: "homing pass 1", 7000: "homing pass 2", 11000: "menu", 14000: "stroke engine",
+                 26400: "pattern controls", 30200: "play controls"}
+        play(p, w, marks, 90000)
         self.assertEqual(w.outcome, "gave up")
-        self.assertIn((59001, "gave up waiting for menu"), w.events())
+        self.assertIn((75201, "gave up waiting for menu"), w.events())
 
 
 class Validation(unittest.TestCase):

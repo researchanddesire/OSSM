@@ -12,18 +12,21 @@
       {"at": 1500, "encoder": 6, "label": "encoder: one row down"},
       {"at": 2600, "press": 120, "label": "button pressed", "retry_until": "stroke engine"}
     ]},
-    {"after": "stroke engine", "timeout_ms": 45000, "do": [
+    {"after": "stroke engine", "timeout_ms": 30000, "do": [
       {"at": 1000, "encoder_ramp": {"steps": 30, "each": 4, "every_ms": 50}, "label": "encoder: depth up to 70 %"},
       {"at": 3500, "knob_ramp": {"to": 40, "ms": 2000}, "label": "speed knob turned up", "chapter": "Stroking"},
-      {"at": 12000, "press": 100, "label": "button double press: pattern page", "chapter": "Pattern"},
-      {"at": 12250, "press": 100},
-      {"at": 13500, "encoder": 6, "label": "encoder: next pattern"},
-      {"at": 15500, "press": 120, "label": "button pressed: back to play"},
-      {"at": 17000, "knob_ramp": {"to": 70, "ms": 2000}, "label": "speed knob turned further up", "chapter": "Faster"},
-      {"at": 23000, "press": 120, "label": "button pressed: next setting", "chapter": "Setting"},
-      {"at": 24000, "encoder_ramp": {"steps": 20, "each": 2, "every_ms": 50}, "label": "encoder: setting up by 20"},
-      {"at": 30000, "knob_ramp": {"to": 0, "ms": 2000}, "label": "speed knob back to zero", "chapter": "Stop"},
-      {"at": 33500, "press": 1300, "label": "button held: stop"}
+      {"at": 12000, "press": 100, "times": 2, "gap_ms": 150, "label": "button double press: pattern page", "chapter": "Pattern", "retry_until": "pattern controls"}
+    ]},
+    {"after": "pattern controls", "timeout_ms": 20000, "do": [
+      {"at": 1200, "encoder": 6, "label": "encoder: next pattern"},
+      {"at": 3200, "press": 120, "label": "button pressed: back to play", "retry_until": "play controls"}
+    ]},
+    {"after": "play controls", "timeout_ms": 45000, "do": [
+      {"at": 900, "knob_ramp": {"to": 70, "ms": 2000}, "label": "speed knob turned further up", "chapter": "Faster"},
+      {"at": 6900, "press": 120, "label": "button pressed: next setting", "chapter": "Setting"},
+      {"at": 7900, "encoder_ramp": {"steps": 20, "each": 2, "every_ms": 50}, "label": "encoder: setting up by 20"},
+      {"at": 13900, "knob_ramp": {"to": 0, "ms": 2000}, "label": "speed knob back to zero", "chapter": "Stop"},
+      {"at": 17400, "press": 1300, "label": "button held: stop"}
     ]},
     {"after": "menu", "label": "back on the menu", "chapter": "Menu", "do": [
       {"at": 4000, "end": true}

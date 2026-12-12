@@ -49,7 +49,7 @@ class LiveSession:
         self.needles = runfile.secret_needles(server.cli.firmware_dir_of(info))
         self.session = emulator.Session(
             server.tools, flash, info["elf"], self.raw, scenario=scenario, end_tick=0, wall_s=args.wall_s,
-            stacks=stacks, heap=args.tasks, icount=self.server.cli.icount_of(args), seed=args.seed, gdb_port=args.gdb_port,
+            stacks=stacks, heap=args.tasks, icount=not args.no_icount, seed=args.seed, gdb_port=args.gdb_port,
             live={"host": "127.0.0.1", "port": self.listener.getsockname()[1]})
 
     def hello(self, role):

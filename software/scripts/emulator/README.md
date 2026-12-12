@@ -31,8 +31,8 @@ python3 software/scripts/emulator/ossm_emu.py doctor
 
 `setup.sh` downloads Espressif's two release archives (GitHub, or Espressif's mirror of the same
 files), refuses one whose sha256 differs, and unpacks them under `~/.cache/ossm-emulator/tools` (or
-the prefix you pass). With apt it also installs `libslirp0` and `libsdl2-2.0-0`. The tooling itself
-uses the Python standard library only.
+the prefix you pass). With apt it also installs the libraries the two need when they are missing
+(`libslirp0`, `libsdl2-2.0-0`, `libatomic1`). The tooling itself uses the Python standard library only.
 
 Everything the tooling writes lives outside the repository, under `~/.cache/ossm-emulator`
 (`OSSM_EMU_HOME` moves it): `tools/`, `src/<sha>/` (a Git worktree per built commit),
@@ -81,9 +81,9 @@ treat it like any device log.
 
 | Option | Records | Cost |
 | --- | --- | --- |
-| (default) | world + `stacks`: motion, screen, inputs, settings, free RAM at 4 Hz, every task's life, state, stack depth and high water, CPU share, failed allocations, a heap walk at 1 Hz (largest block) | see "Speed" |
-| `--tasks` | adds `heap`: every allocation, reallocation and free with its owning task and call site (RAM by task) | about twice the time |
-| `--no-stacks` | world only | a little faster |
+| (default) | world + `stacks`: motion, screen, inputs, settings, free RAM at 4 Hz and the heap's low-water mark, every task's life, state, stack depth and high water, CPU share, failed allocations, a heap walk at 1 Hz (largest block) | see "Speed" |
+| `--tasks` | adds `heap`: every allocation, reallocation and free with its owning task and call site (RAM by task) | about a third more time |
+| `--no-stacks` | world only | no faster |
 
 Built-in scenarios (`scenarios/*.scenario.json`):
 
@@ -92,6 +92,18 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
+
+### The summary
+
+| Key | Meaning |
+| --- | --- |
+| `ram_free_min` | lowest free internal RAM of the run: the heap's own low-water mark. It falls lowest while the firmware starts |
+| `ram_free_min_after_homing` | lowest 4 Hz sample from the menu after homing on: what a play mode costs |
+| `ram_largest_min` | smallest "largest free block" of the 1 Hz heap walks (a short dip between two walks is not in it) |
+| `ram_min_since_boot` | the firmware's own `ram_min` from its last `RAD_HEALTH` line |
+| `failed_allocs`, `restarts`, `endstop_contacts`, `homing` | counted from the records |
+| `stack_peaks` | per task: deepest stack use and stack size, in bytes |
+| `verdict`, `notes` | below |
 
 ### Verdict
 
@@ -149,14 +161,19 @@ milliseconds after the milestone.
 ```
 
 - Milestones: `homing pass 1`, `homing pass 2`, `homing failed`, `menu`, `preflight`,
-  `simple penetration`, `play controls`, `stroke engine`. Add your own with
+  `simple penetration`, `play controls`, `pattern controls`, `stroke engine`. Add your own with
   `"milestones": [{"symbol": "<C++ function>", "label": "<name>"}]`. A function the build does not
   have is skipped and named in the run's notes.
 - Step keys: `after`, `nth` (wait for the nth time), `label`, `chapter` (a mark on the viewer's
   chapter bar), `timeout_ms` (give up when the next step has not started this long after this one).
 - Actions: `encoder` (raw counts: 6 is one menu row, 2 is 1 % of a setting), `encoder_ramp`, `knob`
   (percent), `knob_ramp`, `press` (held milliseconds; 120 is a click, 1300 a long press), `button`
-  (`"down"`, `"up"`), `end`. `retry_until` repeats a click the firmware did not take, up to four times.
+  (`"down"`, `"up"`), `end`. `"times": 2` (with `gap_ms`, 150 by default) makes a press a double
+  press. `retry_until` repeats a click or double press the firmware did not take, up to four times.
+- Give every page change its own step. The firmware does not take every scripted click (one of two
+  hosted runs missed the double press): a step that waits for the page's milestone, with
+  `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens
+  ends the run as `incomplete` instead of passing on another path.
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,
   "stack_peak_pct_at_most": 90}` (any number of the summary with `_at_least` or `_at_most`).
 - Simple Penetration starts at stroke 0: turn the encoder before expecting motion.
@@ -183,8 +200,11 @@ WebSocket. The first client drives, later clients watch.
   `{"type":"control","op":"pause"|"resume"|"stop"|"save"}`.
 - `ws://host:8765/live?ref=<branch|tag|sha>` restarts the session on another commit, building it first
   if needed. `--token` requires `?token=`; `--origin` limits browser clients.
-- `--scenario` plays a scenario while live input stays possible; `--no-icount` runs on QEMU's wall
-  clock (see "Speed"); `--tasks` and `--no-stacks` choose the recorders as for `run`.
+- `--scenario` plays a scenario while live input stays possible; `--tasks` and `--no-stacks` choose
+  the recorders as for `run`.
+- A session runs slower than real time (see "Speed"): draw time from the stream's `t`, never from the
+  wall clock. An input showed up in the stream 30 to 500 ms after it was sent.
+- `serve` ends its session, QEMU and GDB on Ctrl-C and on SIGTERM (what a container stop sends).
 
 `client` is the test client: it prints the stream, sends scripted input (`--demo`, or `--script` with
 `[[seconds, message], ...]`), and reports the measured speed and how long an input took to show up.
@@ -201,6 +221,43 @@ folder. To put it behind a URL it needs:
   must hold no secrets and reach nothing private; or `--build` with builds made elsewhere;
 - one container per session: the server runs one firmware at a time.
 
+## Speed
+
+Measured with the Stroke Engine demo of `client --demo` (32 s of firmware time) on a shared 4-CPU
+machine, and with the three scenarios on GitHub's `ubuntu-24.04` runners (two workflow runs). Figures
+are firmware milliseconds per wall second; 1000 would be real time.
+
+| Clock | Recorders | Starting | Homing | Menu | Playing | Whole demo |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| instruction-counted (default) | world + stacks (default) | 95 | 47 | 132 | 58 | 32.0 s in 548 s |
+| instruction-counted | world only (`--no-stacks`) | 152 | 44 | 150 | 53 | 32.1 s in 572 s |
+| instruction-counted | world + stacks + heap (`--tasks`) | 62 | 35 | 99 | 49 | 32.2 s in 728 s |
+| wall clock (`--no-icount`) | world + stacks | 688 | 600 | 636 | 658 | 450 s in 690 s |
+| wall clock (`--no-icount`) | world only | 732 | – | – | – | homing failed |
+
+| On a hosted runner (default recorders) | Firmware time | Emulator time | Speed |
+| --- | ---: | ---: | ---: |
+| `boot-menu` | 17.2 s | 3.0 to 4.0 min | 72 to 95 |
+| `simple-penetration` | 49.5 s | 9.8 to 12.8 min | 65 to 84 |
+| `stroke-engine` | 53.9 s | 8.6 to 12.4 min | 72 to 104 |
+
+- **A run is 10 to 20 times slower than real time, whatever is recorded.** The time goes into debugger
+  stops, not into the firmware's instructions: the world stops the emulator about 1,350 times per
+  firmware second (the stepper queue check 615, ADC reads 450, the stepper task's cycle 250), and
+  QEMU's GDB stub discards all its translated code at every stop, so each stop costs 10 to 20 ms of
+  translating the same code again. Sampling QEMU showed it translating in 11 of 15 samples and
+  executing in 1. Counting 64 ns per instruction instead of 8 gave the same speed.
+- **`--no-icount` is for experiments only.** The firmware's clock then runs at about two thirds of real
+  time while its processor gets a small fraction of that: starting took 295 firmware seconds instead of
+  1.1, the carriage stayed on the hard stop for 9 to 11 s instead of 0.14 s, and one of two sessions
+  failed homing. Once the menu was reached, the demo's 16 s of play took 28 s.
+- **Live use.** Good for stepping through menus and settings and watching RAM and stacks move: the
+  screen answers an input within half a second. Not for feeling motion: a one-second stroke takes
+  about 20 s to watch.
+- **What would make it faster.** Fewer stops. A QEMU built without the flush in its GDB stub's stop
+  handler, or with the ADC and the stepper pulse counter modelled inside QEMU, would remove most of
+  the cost; both mean maintaining a QEMU build instead of using Espressif's release as it is.
+
 ## The pull request workflow
 
 `.github/workflows/emulator-runs.yml` runs for pull requests into `staging` or `main` and pushes to
@@ -214,6 +271,13 @@ them that touch `software/firmware/**`, this folder or the workflow, and by hand
 3. **Emulator runs**: `index.json`, a second `check`, the summary table (with differences from the
    base branch's newest run files when there are any), and the artifact `emulator-runs-<sha>`:
    `index.json` and `<scenario>.ossmrun.json.gz`, kept 90 days. It fails if a scenario did not pass.
+
+One workflow run took 23 to 25 minutes from start to finish and 37 to 39 runner-minutes in all (build
+9 to 11 minutes with the priming boot, the three scenarios 4 to 14 minutes each in parallel, the report
+half a minute; two runs measured). Its artifact is about 70 KB.
+
+`.github/workflows/emulator-container.yml` builds the `Dockerfile` and starts its tools when the
+container's own inputs change.
 
 To read a run from CI: download `emulator-runs-<sha>` from the workflow run's page (or
 `gh run download <run id> -n emulator-runs-<sha>`), then open it in the viewer or use `check`,

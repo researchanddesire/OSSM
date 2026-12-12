@@ -45,6 +45,11 @@ for attempt in range(40):                         # QEMU may still be opening it
             raise
         time.sleep(0.5)
 
+# For looking into the tooling itself: extra GDB commands, e.g. OSSM_EMU_GDB_EXTRA="set debug remote 1"
+# writes every packet between GDB and QEMU to gdb.log.
+for command in filter(None, (c.strip() for c in os.environ.get("OSSM_EMU_GDB_EXTRA", "").split(";"))):
+    gdb.execute(command)
+
 bridge = None
 if CFG.get("live"):
     import live

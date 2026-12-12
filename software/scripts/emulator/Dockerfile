@@ -13,7 +13,7 @@ FROM ${BASE_IMAGE}
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git xz-utils libslirp0 libsdl2-2.0-0 \
-      libglib2.0-0 libpixman-1-0 libgcrypt20 \
+      libglib2.0-0 libpixman-1-0 libgcrypt20 libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt setup.sh /opt/ossm-emulator-setup/

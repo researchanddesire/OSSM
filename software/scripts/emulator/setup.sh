@@ -4,7 +4,7 @@
 # Linux x86_64 only. The two archives are Espressif's own releases (the files ESP-IDF's
 # tools/tools.json lists). Each is checked against its sha256 before it is unpacked; a
 # mismatch stops the script. Nothing is installed system-wide except, when apt is there,
-# the two libraries QEMU needs (libslirp0, libsdl2-2.0-0).
+# the libraries QEMU and the GDB need and the machine lacks (libslirp0, libsdl2-2.0-0, libatomic1).
 #
 # Default prefix: $OSSM_EMU_TOOLS, else ${OSSM_EMU_HOME:-~/.cache/ossm-emulator}/tools, which is
 # where ossm_emu.py looks. To move to a newer release, take the URL and sha256 from
@@ -49,16 +49,21 @@ if [[ ! -x "$QEMU_BIN" || ! -x "$GDB_BIN" ]]; then
   tar -xzf "$D/gdb.tar.gz" -C "$PREFIX/xgdb"
 fi
 
-# QEMU's user networking and display libraries
-if ldd "$QEMU_BIN" | grep -q "not found"; then
+# Shared libraries: QEMU's user networking and display, and libatomic for the GDB builds with Python.
+# Without libatomic the GDB wrapper silently falls back to its build without Python.
+GDB_PYTHON=$(find "$PREFIX/xgdb/xtensa-esp-elf-gdb/bin" -name 'xtensa-esp-elf-gdb-3.*' | sort | head -n 1)
+# (Each Python build of the GDB wants its own libpython; the final check below covers that.)
+missing() { ldd "$QEMU_BIN" "$GDB_PYTHON" 2>/dev/null | grep "not found" | grep -v libpython || true; }
+if [[ -n "$(missing)" ]]; then
   if command -v apt-get >/dev/null; then
     SUDO=""
     if [[ $EUID -ne 0 ]]; then SUDO=sudo; fi
     $SUDO apt-get update -qq
-    $SUDO apt-get install -y -qq --no-install-recommends libslirp0 libsdl2-2.0-0 >/dev/null
+    $SUDO apt-get install -y -qq --no-install-recommends libslirp0 libsdl2-2.0-0 libatomic1 >/dev/null
   fi
-  if ldd "$QEMU_BIN" | grep "not found"; then
-    echo "QEMU still misses the libraries above" >&2
+  if [[ -n "$(missing)" ]]; then
+    missing >&2
+    echo "QEMU or the Xtensa GDB still misses the libraries above" >&2
     exit 1
   fi
 fi
