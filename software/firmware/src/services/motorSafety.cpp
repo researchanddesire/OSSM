@@ -868,7 +868,10 @@ void report(void *) {
             const auto currentState = getMotorSafetyStatus();
             if (currentState.latched && reported != currentState.fault) {
                 reported = currentState.fault;
-                calibration.isHomed = false;
+                if (calibration.isHomed) {
+                    calibration.isHomed = false;
+                    logHomeDropped("motor-safety fault latched");
+                }
                 settings.speed = 0;
                 settings.speedBLE = 0;
                 errorState.message = motorSafetyReason();
@@ -1208,6 +1211,7 @@ bool completeMotorHomingSession(MotorHomingTicket ticket) {
 }
 
 MotorHomingTicket beginMotorHomingSession() {
+    HomeDropLog dropLog("homing started");
     // Reserve intent before any mutex/task allocation can block. A Stop during
     // the following command flush invalidates this exact ticket permanently.
     portENTER_CRITICAL(&guardMux);
@@ -1433,6 +1437,8 @@ bool motorSafetyBeginNormalOperation(MotorHomingTicket ticket) {
 bool motorSafetyBeginNormalOperation(uint64_t expectedRevision) {
     if (!required()) return motorSafetyEventCurrent(expectedRevision) &&
                             motorSafetyCanEnableOutputs();
+    // Mode entry drops a home whose guard bounds or RS-485 reference is gone.
+    HomeDropLog dropLog("mode entry: guard bounds or RS-485 position reference lost");
     const bool referenced = motorPositionUsesRs485();
     SafetyControlOwner owner{expectedRevision};
     portENTER_CRITICAL(&guardMux);

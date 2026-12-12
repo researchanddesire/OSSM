@@ -82,9 +82,12 @@ struct Constants {
     // Push per millimetre of following error at the drive's own gains.
     float feNewtonsPerMm = 20.0f;
     // Free travel, taken off the winding current's push.
-    float frictionNewtons = 4.0f;
-    float dragNewtonsPerMS = 2.0f;  // per m/s of carriage speed
-    float massKg = 1.0f;            // carriage plus rotor inertia at the belt
+    // Fitted on the R+D bench OSSM (2026-12-11, rod free, 977 readings at
+    // duty >= 15 %, Kt = newtonsPerAmp assumed): friction -2.6 N (so 0),
+    // drag 20.1 N per m/s, mass 0.47 kg (poorly pinned).
+    float frictionNewtons = 0.0f;
+    float dragNewtonsPerMS = 20.0f;  // per m/s of carriage speed
+    float massKg = 0.5f;             // carriage plus rotor inertia at the belt
     // The following error's weight by carriage speed.
     float feFullBelowMmS = 20.0f;
     float feNoneAboveMmS = 80.0f;
@@ -122,6 +125,22 @@ struct Constants {
     // 4.5, 6.3 A), with the power balancing against duty^2 V / R. At cap 10
     // (duty 9.8 %) it read 0.41 A, inside the drive's dead band.
     float balanceTrustDutyPercent = 15.0f;
+    // At or above this motor speed the power balance is used at any duty
+    // (dividing by at least balanceMinDutyPercent): the R/Ke model's error
+    // grows with speed (Ke fits fell from 0.018 to 0.012 between speeds 20
+    // and 100) and gave the whole free-travel p95 on the bench rerun (110 N
+    // below 15 % duty against 9.7 N from the balance). Near standstill the
+    // model stays: there it has no Ke term, and the balance under-reads in
+    // the dead band.
+    float balanceMovingRpm = 60.0f;
+    // 0x0F's floor: it reads 0.004 A with the motor doing nothing. At or
+    // under supplyQuietAmps the winding current is near zero whatever the
+    // model says (bench rerun on 4a60e5f: slow rows at 6-52 rpm, duty 2.9 to
+    // 7.4 %, 0x0F at its floor, where the model read 0.8-1.3 A because the
+    // rest duty offset does not hold for a positive duty). The balance, with
+    // the floor taken off 0x0F, is used there too.
+    float supplyFloorAmps = 0.004f;
+    float supplyQuietAmps = 0.010f;
     // The supply voltage the Force Limit's scale was measured at
     // (drive_cap::Model::referenceVolts).
     float referenceVolts = 19.2f;
@@ -233,9 +252,15 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     out.windingAmps = winding;
     out.balanceAmps = balanceAmps(in.dutyPercent, in.supplyAmps, c.balanceMinDutyPercent);
     if (std::isfinite(out.balanceAmps)) out.balanceNewtons = std::fabs(out.balanceAmps) * c.newtonsPerAmp;
-    if (std::isfinite(out.balanceAmps) && std::fabs(in.dutyPercent) >= c.balanceTrustDutyPercent) {
+    const bool haveSupply = std::isfinite(in.supplyAmps) && c.balanceMinDutyPercent > 0;
+    const bool moving = haveSupply && std::fabs(in.speedRpm) >= c.balanceMovingRpm;
+    const bool quiet = haveSupply && std::fabs(in.supplyAmps) <= c.supplyQuietAmps;
+    if (moving || quiet ||
+        (std::isfinite(out.balanceAmps) && std::fabs(in.dutyPercent) >= c.balanceTrustDutyPercent)) {
         // Measured, not modelled: signed like the duty.
-        out.windingAmps = in.dutyPercent < 0 ? -std::fabs(out.balanceAmps) : std::fabs(out.balanceAmps);
+        const float share = std::fmax(std::fabs(in.dutyPercent), c.balanceMinDutyPercent) / 100.0f;
+        const float amps = std::fmax(0.0f, std::fabs(in.supplyAmps) - c.supplyFloorAmps) / share;
+        out.windingAmps = in.dutyPercent < 0 ? -amps : amps;
         out.fromBalance = true;
     }
     if (std::fabs(out.windingAmps) > c.maxWindingAmps) {

@@ -790,6 +790,7 @@ bool setConstant(const char *name, float value) {
     if (strcmp(name, "ke") == 0 && value >= 0) c.keVoltsPerRpm = value;
     else if (strcmp(name, "r") == 0 && value > 0) c.ohms = value;
     else if (strcmp(name, "trust") == 0 && value >= 0) c.balanceTrustDutyPercent = value;
+    else if (strcmp(name, "moving") == 0 && value >= 0) c.balanceMovingRpm = value;
     else if (strcmp(name, "npa") == 0 && value > 0) c.newtonsPerAmp = value;
     else if (strcmp(name, "fe") == 0 && value >= 0) c.feNewtonsPerMm = value;
     else if (strcmp(name, "friction") == 0 && value >= 0) c.frictionNewtons = value;
