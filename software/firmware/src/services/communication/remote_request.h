@@ -38,7 +38,8 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "simplePenetration") ||
            startsWith(state, "streaming") ||
            startsWith(state, "pressureHold") ||
-           startsWith(state, "teach");
+           startsWith(state, "teach") ||
+           startsWith(state, "findDepth");
 }
 
 enum class MenuRequest {

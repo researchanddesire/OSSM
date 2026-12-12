@@ -551,6 +551,18 @@ snaps back when the output returns. Only where this board owns the bus in
 STEP/DIR. USB serial has `teach`; RAD BLE has `motion.teach`; Bluetooth
 `go:teach` enters it. Its constants are not measured yet.
 
+## Find Depth (auto-depth by touch)
+
+Menu › Find Depth (`auto-depth.md`): a press moves the carriage out at
+15 mm/s with Warm Up Mode's cap at that speed (through the Force Limit's
+pressure-cap writer, confirmed before it moves), stops on the constant-pressure
+hold's contact detector, reads the settled following error with a full read
+(`requestOssmHatDriveConfigRead`) for the contact point, and retracts at once.
+Depth (contact less a margin) is kept for the next Stroke Engine and Streaming
+sessions on the same rail. Only where this board owns the bus in STEP/DIR.
+USB serial has `finddepth`; RAD BLE has `motion.findDepth`. Its constants are
+not measured yet.
+
 ## Inspecting the running ESP32
 
 The existing USB input reader accepts the read-only `hat` command on every track.
