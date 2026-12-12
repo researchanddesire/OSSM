@@ -1,6 +1,7 @@
 #include "actions.h"
 
 #include "ossm/drive_lab/drive_lab.h"
+#include "ossm/pressure_hold/pressure_hold.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -231,6 +232,10 @@ void ossmStartStrokeEngine() {
 
 void ossmEmergencyStop() {
     driveGuard::setPlaying(false);
+    // A constant-pressure hold leaves its carriage pressing (a servo keeps
+    // pressing, enable pin or not): the cap goes to the least at once. Does
+    // nothing unless the hold set a cap.
+    if (forceLimit::pressureCapRegister() != 0) pressure_hold::slack();
     cancelMotorHomingSession();
     stiffness::rest();
     driveTuning::restore();
@@ -343,3 +348,42 @@ void ossmStartDriveLab() { drive_lab::start(); }
 void ossmDriveLabPress() { drive_lab::press(); }
 
 void ossmDriveLabBack() { drive_lab::back(); }
+
+void ossmResetSettingsPressureHold() {
+    sessionId = uuid();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
+    // Past 5 mm (25 % of 20), steady, half swing. Force Limit off: the hold
+    // sets the cap itself.
+    settings.depth = 25;
+    settings.sensation = 50;
+    settings.stroke = 50;
+    settings.force = force_limit::offPercent;
+    forceLimit::restart();
+    session.playControl = PlayControls::DEPTH;
+    session.startTime = millis();
+}
+
+void ossmStartPressureHold() {
+    // The drive guard limits moves while play runs (services/driveGuard.h).
+    driveGuard::setPlaying(true);
+    pressure_hold::start();
+    // The Stiffness setting is written once the carriage rests: a hold's
+    // turn-rounds are its pressing, not a stroke's end.
+    stiffness::play(false);
+}
+
+void ossmPressureHoldPress() { pressure_hold::press(); }
+
+void ossmPressureHoldRelease() { pressure_hold::release(); }
+
+void ossmPressureHoldLeave(bool unhome) { pressure_hold::leave(unhome); }
+
+void ossmPressureHoldSlack() { pressure_hold::slack(); }
+
+bool ossmPressureHoldLeaving() { return pressure_hold::leaving(); }
+
+bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event) {
+    return motorSafetyEventCurrent(event.revision);
+}

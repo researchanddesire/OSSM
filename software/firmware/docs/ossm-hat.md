@@ -524,6 +524,19 @@ an alarm. It writes nothing to the drive and works on every bus mode. The
 wired remote's Menu > Motor Health (under Help) shows it all; RAD BLE has
 `motor.health`; USB serial has `guard`. Its thresholds are not measured yet.
 
+## Constant-pressure hold and grind
+
+Menu › Pressure Hold (`pressure-hold.md`): the carriage approaches at a low
+output cap, stops at contact (the hold detection's lag, or the force
+reading), and presses a few millimetres past it at the cap the speed knob
+sets, steady, pulsing or as a slow wave. The pressure is register 0x18,
+written through the Force Limit's cap writer (RAM only, units digit 0, never
+above the servo's own); the drive's 3 s stall halving is kept off by writing
+the same cap again before then. Every way out retracts or drops the cap to
+the least first. Only where this board owns the bus in STEP/DIR. USB serial
+has `pressure`; RAD BLE has `motion.pressureHold`; Bluetooth
+`go:pressureHold` enters it. Its constants are not measured yet.
+
 ## Inspecting the running ESP32
 
 The existing USB input reader accepts the read-only `hat` command on every track.

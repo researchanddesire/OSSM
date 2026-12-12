@@ -41,6 +41,12 @@ struct InspectBoot {};
 struct DriveAlarm {};
 struct ThermalStop {};
 
+// Posted by the constant-pressure hold's task once it has retracted after a
+// long press or a menu request (src/ossm/pressure_hold): the mode can end.
+// `unhome` for a long press, which leaves the machine unhomed as in every
+// other mode.
+struct PressureHoldLeft { uint64_t revision; bool unhome; };
+
 struct BleClick {};
 struct ReturnToMenu {};
 

@@ -256,6 +256,37 @@ struct OSSMStateMachine {
             "stiffness.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "stiffness.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
 
+            // Constant-pressure hold and grind (src/ossm/pressure_hold,
+            // docs/pressure-hold.md). The speed knob is the pressure, so the
+            // knob must be at zero to start, as in every play mode. A long
+            // press or a menu request asks the mode's task to retract first;
+            // it posts PressureHoldLeft when done, and a second long press
+            // while it retracts stops at once. Every way out drops the cap to
+            // the least (emergencyStop -> pressure_hold::slack).
+            "menu.idle"_s + buttonPress[isOption(Menu::PressureHold) && hasForceLimit] = "pressureHold"_s,
+            "pressureHold"_s [isNotHomed] = "homing"_s,
+            "pressureHold"_s [isPreflightSafe] / (resetSettingsPressureHold, startPressureHold) = "pressureHold.idle"_s,
+            "pressureHold"_s / drawPreflight = "pressureHold.preflight"_s,
+            "pressureHold.preflight"_s + done / (resetSettingsPressureHold, startPressureHold) = "pressureHold.idle"_s,
+            "pressureHold.preflight"_s + longPress = "menu"_s,
+            "pressureHold.preflight"_s + returnToMenu = "menu"_s,
+            "pressureHold.preflight"_s + emergencyStopEvent / setNotHomed = "menu"_s,
+            "pressureHold.preflight"_s + home / setNotHomed = "homing"_s,
+            "pressureHold.preflight"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "pressureHold.idle"_s + buttonPress / pressureHoldPress,
+            "pressureHold.idle"_s + doublePress / pressureHoldRelease,
+            "pressureHold.idle"_s + longPress[pressureHoldLeaving] / (emergencyStop, setNotHomed) = "menu"_s,
+            "pressureHold.idle"_s + longPress / pressureHoldLeaveUnhomed,
+            "pressureHold.idle"_s + event<ReturnToMenu>[pressureHoldLeaving] / emergencyStop = "menu"_s,
+            "pressureHold.idle"_s + event<ReturnToMenu> / pressureHoldLeave,
+            "pressureHold.idle"_s + event<PressureHoldLeft>[pressureHoldLeftCurrent && pressureHoldLeftUnhomes] / (emergencyStop, setNotHomed) = "menu"_s,
+            "pressureHold.idle"_s + event<PressureHoldLeft>[pressureHoldLeftCurrent] / emergencyStop = "menu"_s,
+            "pressureHold.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "pressureHold.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "pressureHold.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "pressureHold.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "pressureHold.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
             // Motor Health: temperature, supply and alarms (a readout; press
             // to go back). It writes nothing.
             "menu.idle"_s + buttonPress[isOption(Menu::MotorHealth) && hasForceLimit] = "health"_s,

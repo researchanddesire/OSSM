@@ -14,6 +14,7 @@
 #include "services/stiffness.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
+#include "ossm/pressure_hold/pressure_hold.h"
 #include "services/registerScan.h"
 #include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
@@ -396,6 +397,10 @@ void console(void*) {
             // <hz>`, `guard reset`; development builds `guard sim ...`,
             // `guard set ...`.
             else if (driveGuard::consoleCommand(command)) {}
+            // The constant-pressure hold (docs/pressure-hold.md): `pressure`,
+            // `pressure stream <hz>`; development builds `pressure enter`,
+            // `pressure knob ...` and the rest of its bench commands.
+            else if (pressure_hold::consoleCommand(command)) {}
             // Development builds: read-only scan of undocumented drive
             // registers (docs/force-reading.md, "Register scan").
             else if (registerScan::consoleCommand(command)) {}
@@ -413,6 +418,7 @@ void console(void*) {
 #endif
         forceLimit::consolePoll();
         driveGuard::consolePoll();
+        pressure_hold::consolePoll();
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);

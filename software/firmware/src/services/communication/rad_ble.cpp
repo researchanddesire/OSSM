@@ -35,6 +35,7 @@
 #include "services/led.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
+#include "ossm/pressure_hold/pressure_hold.h"
 #include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
@@ -87,6 +88,8 @@ const radble::Resource RESOURCES[] = {
     {"motor_drive", "motor.drive", "motor", "object", "", RS, ""},
     // Thermal and supply guard, alarm text (services/driveGuard.h).
     {"motor_health", "motor.health", "motor", "object", "", RS, ""},
+    // Constant-pressure hold and grind (src/ossm/pressure_hold).
+    {"motion_pressure_hold", "motion.pressureHold", "motion", "object", "", RS, ""},
     {"motor_serial", "motor.serial", "motor", "object", "", RS, ""},
     {"motor_serial_tx", "motor.serialTx", "motor", "object", "", RS, ""},
     {"motor_serial_probe", "motor.serialProbe", "motor", "object", "", RS, ""},
@@ -581,6 +584,28 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["accelShare"] = health.accelShare;
             document["lowSupply"] = health.lowSupply;
             document["playing"] = health.playing;
+        }
+        else if (path == "motion.pressureHold") {
+            // The constant-pressure hold (docs/pressure-hold.md): its phase,
+            // the cap it asks for and what the drive holds, the contact.
+            const auto hold = pressure_hold::status();
+            document["running"] = hold.running;
+            document["phase"] = pressure_hold::phaseName(hold.phase);
+            document["lastRetract"] = pressure_hold::retractName(hold.lastRetract);
+            document["keeper"] = pressure_hold::stallKeeperName(hold.keeper);
+            document["pressure"] = hold.pressure;
+            document["pastMm"] = hold.pastMm;
+            document["motion"] = pressure_hold::motionName(hold.motion.motion);
+            document["hz"] = hold.motion.hz;
+            document["swing"] = hold.swing;
+            if (std::isfinite(hold.capPercent)) document["capPercent"] = hold.capPercent;
+            document["capRegister"] = hold.capRegister;
+            document["capKnown"] = hold.capKnown;
+            document["capInForce"] = hold.capInForce;
+            if (std::isfinite(hold.contactMm)) document["contactMm"] = hold.contactMm;
+            document["force"] = hold.forcePercent;
+            document["halved"] = hold.halved;
+            document["holdMs"] = hold.holdMs;
         }
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();

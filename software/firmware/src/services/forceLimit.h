@@ -118,6 +118,27 @@ void setSource(force_estimate::Source source);
 force_estimate::Constants constants();
 void setConstants(const force_estimate::Constants &constants);
 
+// The constant-pressure hold (src/ossm/pressure_hold, docs/pressure-hold.md)
+// sets the servo's output cap itself: `referencePercent` is a cap at the
+// reference supply (drive_cap::Model), scaled by the settled supply, never
+// above the servo's own and with units digit 0. NAN or 0 hands the cap back
+// to the Force Limit, which raises it only once the carriage is not held
+// (rest(), or the next play mode). Only after restart() armed the cap, on a
+// bus this board owns in STEP/DIR; homing's release still wins. Never blocks.
+void setPressureCapPercent(float referencePercent);
+// The register value the hold asks for now; 0 for none.
+uint16_t pressureCapRegister();
+// The drive confirmed the hold's cap: it holds what the hold asks for.
+// Nothing presses until this is true.
+bool pressureCapInForce();
+// Record the servo's own cap (NVS) and allow lowering it, as a play mode's
+// restart() does; false until the servo's cap has been read on a bus this
+// board may write. From a task (one flash write per machine).
+bool armPressureCap();
+// Write the hold's cap once more, before the servo's 3 s stall halving
+// (requestOssmHatOutputCapRewrite). Never blocks.
+void rewritePressureCap();
+
 struct ForceReading {
     bool available = false;
     force_estimate::Source source = force_estimate::Source::Blend;

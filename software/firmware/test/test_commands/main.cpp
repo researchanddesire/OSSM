@@ -320,6 +320,8 @@ void test_force_limit_and_warm_up_commands() {
     TEST_ASSERT_TRUE(isValidBleCommand("go:warmUp"));
     TEST_ASSERT_FALSE(isValidBleCommand("go:warmup"));
     TEST_ASSERT_EQUAL(Commands::goToWarmUp, commandFromString(String("go:warmUp")).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("go:pressureHold"));
+    TEST_ASSERT_EQUAL(Commands::goToPressureHold, commandFromString(String("go:pressureHold")).command);
 }
 
 void test_stiffness_command() {

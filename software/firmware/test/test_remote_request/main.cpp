@@ -19,7 +19,8 @@ static const char *const kPlay[] = {
     "strokeEngine",        "strokeEngine.preflight", "strokeEngine.idle",
     "strokeEngine.pattern", "simplePenetration",     "simplePenetration.preflight",
     "simplePenetration.idle", "streaming",           "streaming.preflight",
-    "streaming.idle"};
+    "streaming.idle", "pressureHold",        "pressureHold.preflight",
+    "pressureHold.idle"};
 static const char *const kError[] = {"error", "error.idle", "error.help"};
 static const char *const kPages[] = {
     "help.idle",        "pairing.idle",  "pairing.failed", "pairing.success.idle",

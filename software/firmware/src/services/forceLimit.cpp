@@ -103,6 +103,10 @@ std::atomic<bool> capResting{false};
 // What NVS holds: the servo's own cap as last recorded, 0 for none.
 std::atomic<uint16_t> capStored{0};
 std::atomic<bool> capBootChecked{false};
+// The constant-pressure hold's cap (setPressureCapPercent): a cap at the
+// reference supply, NAN for none, and the register value it came to.
+std::atomic<float> pressureReference{NAN};
+std::atomic<uint16_t> pressureRegister{0};
 
 constexpr const char *capNamespace = "ossmHat";
 constexpr const char *capKey = "outputCap";
@@ -345,15 +349,28 @@ void watch(void *) {
         // be told from a free one: the servo keeps its own cap and the
         // current reading does the limiting.
         const bool control = armed && !homing && bus.possible && in.sampleValid;
+        // The constant-pressure hold sets the cap itself (setPressureCapPercent),
+        // scaled by the settled supply like every other cap, never above the
+        // servo's own and with units digit 0 (drive_cap::toRegister). It
+        // needs no carriage reading: the cap is the pressure.
+        const float pressure = pressureReference.load();
+        uint16_t pressureCap = 0;
+        if (std::isfinite(pressure) && original != 0)
+            pressureCap = drive_cap::toRegister(
+                std::floor(drive_cap::fromReference(capModel(), pressure, capController.supplyVolts()) + 0.5f),
+                original);
+        pressureRegister = pressureCap;
         if (capRelease.load() && original != 0) requestOssmHatOutputCap(original, true);
         else if (!armed) requestOssmHatOutputCap(0, false);
         else if (homing) requestOssmHatOutputCap(original, false);
+        else if (pressureCap != 0 && bus.possible)
+            requestOssmHatOutputCap(pressureCap, bus.known == 0 || pressureCap < bus.known);
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
         // Play is over and the servo has its own cap again: nothing is
         // requested until a play mode arms the cap.
-        if (in.resting && armed && !out.pressing && bus.known >= original) {
+        if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original) {
             capArmed = false;
             capRestoreOwed = false;
             capResting = false;
@@ -573,6 +590,7 @@ bool releaseDriveCap(uint32_t timeoutMs) {
         // Nothing is requested again until a play mode arms the cap.
         capArmed = false;
         capRestoreOwed = false;
+        pressureReference = NAN;
     }
     capRelease = false;
     return released;
@@ -617,11 +635,58 @@ void rest() {
 void restart() {
 #if OSSM_HAT_SERIAL_BACKEND
     armCap();
+    // A play mode starts: whatever the constant-pressure hold left (its
+    // least cap after a Stop) goes. The cap then comes up only once the
+    // carriage is not held (drive_cap::Controller: never while pressing).
+    pressureReference = NAN;
 #endif
     restartPending = true;
     yieldAtMs = 0;
     drawnBrakeAtMs = 0;
     scale = 1.0f;
+}
+
+void setPressureCapPercent(float referencePercent) {
+#if OSSM_HAT_SERIAL_BACKEND
+    pressureReference = std::isfinite(referencePercent) && referencePercent > 0 ? referencePercent : NAN;
+#else
+    (void)referencePercent;
+#endif
+}
+
+uint16_t pressureCapRegister() {
+#if OSSM_HAT_SERIAL_BACKEND
+    return std::isfinite(pressureReference.load()) ? pressureRegister.load() : 0;
+#else
+    return 0;
+#endif
+}
+
+bool pressureCapInForce() {
+#if OSSM_HAT_SERIAL_BACKEND
+    const uint16_t wanted = pressureCapRegister();
+    if (!capArmed.load() || wanted == 0) return false;
+    const OssmHatOutputCap bus = getOssmHatOutputCap();
+    return bus.possible && !bus.unreliable && bus.known == wanted;
+#else
+    return false;
+#endif
+}
+
+bool armPressureCap() {
+#if OSSM_HAT_SERIAL_BACKEND
+    available();
+    armCap();
+    return capArmed.load();
+#else
+    return false;
+#endif
+}
+
+void rewritePressureCap() {
+#if OSSM_HAT_SERIAL_BACKEND
+    if (std::isfinite(pressureReference.load()) && pressureRegister.load() != 0) requestOssmHatOutputCapRewrite();
+#endif
 }
 
 Status status() {

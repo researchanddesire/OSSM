@@ -182,6 +182,12 @@ OssmHatOutputCap getOssmHatOutputCap();
 // value at once instead of waiting for it to differ by a whole step. Never
 // blocks; safe from a timer callback.
 void requestOssmHatOutputCap(uint16_t value, bool urgent);
+// Write the cap in force once more although the drive holds it. A 57AIM30
+// that has pressed for 3 s halves its output (and rewrites 0x18 to half by
+// itself); a write of the cap gives it back (constant-pressure hold,
+// lib/OSSMLogic/src/pressure_hold_logic.h). Ends with the next confirmed
+// write, or a request for another value. Never blocks.
+void requestOssmHatOutputCapRewrite();
 
 // Drive tuning (lib/OSSMLogic/src/drive_tuning_logic.h, used through
 // src/services/driveTuning.h): single-register RAM writes of the registers in
