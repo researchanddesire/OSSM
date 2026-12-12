@@ -92,7 +92,16 @@ public:
     int8_t setSpeedInHz(uint32_t value) override {
         wantedSpeedHz_ = value;
         const uint32_t guarded = drive_guard::clampSpeedHz(value, driveGuard::speedCeilingHz());
-        if (!serialSelected()) return pulse_->setSpeedInHz(guarded);
+        guardedSpeedHz_ = guarded;
+        if (!serialSelected()) {
+            // Warm Up Mode's lead limit (services/leadLimit.h) may hold the
+            // pulses slower than this while the carriage is behind.
+            const uint32_t lead = leadLimitHz_.load();
+            const uint32_t pulse = lead != 0 && lead < guarded ? lead : guarded;
+            const auto result = pulse_->setSpeedInHz(pulse);
+            if (result == 0) appliedLeadHz_ = lead != 0 && lead < guarded ? lead : 0;
+            return result;
+        }
         portENTER_CRITICAL(&mux_); speed_ = guarded; portEXIT_CRITICAL(&mux_);
         return value == 0 ? -1 : 0;
     }
@@ -129,6 +138,42 @@ public:
         return value > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(value);
     }
     void applySpeedAcceleration() override { if (!serialSelected()) pulse_->applySpeedAcceleration(); }
+    // Warm Up Mode's lead limit (services/leadLimit.h): hold the running
+    // pulse move at most at `hz` (0 = the mode's own speed back). The speed
+    // the mode asked for is kept and returns when the limit lets go, at the
+    // move's own acceleration. STEP/DIR only; never during a brake. From the
+    // esp_timer task: only the pulse engine's speed is written.
+    void setLeadLimitHz(uint32_t hz) {
+        if (serial_.load()) hz = 0;
+        leadLimitHz_ = hz;
+        if (serial_.load() || pulse_ == nullptr) return;
+        const uint32_t guarded = guardedSpeedHz_.load();
+        if (guarded == 0) return;
+        const uint32_t target = hz != 0 && hz < guarded ? hz : 0;
+        const uint32_t applied = appliedLeadHz_.load();
+        if (target == applied) return;
+        // Small changes are not worth a new ramp; letting go always is.
+        if (target != 0 && applied != 0) {
+            const uint32_t diff = target > applied ? target - applied : applied - target;
+            if (diff * 50 < applied && diff < 20) return;
+        }
+        const bool running = pulse_->isRampGeneratorActive() && !pulse_->isStopping() && !driveGuard::braking();
+        if (target == 0) {
+            // Always put the mode's speed back, running or not: a mode that
+            // starts its next move without setting a speed (Simple
+            // Penetration sets it only when the knob moves) must not get
+            // the creep speed.
+            if (pulse_->setSpeedInHz(guarded) != 0) return;
+            if (running) pulse_->applySpeedAcceleration();
+            appliedLeadHz_ = 0;
+            return;
+        }
+        if (!running) return;
+        if (pulse_->setSpeedInHz(target) != 0) return;
+        pulse_->applySpeedAcceleration();
+        appliedLeadHz_ = target;
+    }
+    uint32_t guardedSpeedHz() const { return guardedSpeedHz_.load(); }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         return moveToForOwner(logical, 0, nullptr, blocking);
     }
@@ -571,6 +616,11 @@ private:
     // What the mode asked for, before the drive guard's limits.
     std::atomic<uint32_t> wantedSpeedHz_{0};
     std::atomic<int32_t> wantedAcceleration_{0};
+    // The mode's speed under the drive guard, the lead limit asked for, and
+    // the limit the pulse engine was last given (0 = none).
+    std::atomic<uint32_t> guardedSpeedHz_{0};
+    std::atomic<uint32_t> leadLimitHz_{0};
+    std::atomic<uint32_t> appliedLeadHz_{0};
     uint32_t guardGeneration_ = 0;
     int32_t seedLogical_ = 0;
     int32_t commandTarget_ = 0;
@@ -600,6 +650,8 @@ bool mirrorMotorMotionFrame(int32_t keepoutSteps) { return axis.mirror(keepoutSt
 MotorMotionStatus getMotorMotionStatus() { return axis.status(); }
 
 FastAccelStepper *getMotorPulseStepper() { return pulseEngine; }
+void setMotorLeadLimitHz(uint32_t hz) { axis.setLeadLimitHz(hz); }
+uint32_t motorGuardedSpeedHz() { return axis.guardedSpeedHz(); }
 
 
 drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, bool serial, uint16_t crossing, unsigned followingHolds, bool appendSeparateTail) {

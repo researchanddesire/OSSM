@@ -15,6 +15,7 @@
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
 #include "services/driveGuard.h"
+#include "services/leadLimit.h"
 #include "services/motor.h"
 #include "services/motorFeedback.h"
 #include "services/motorMotion.h"
@@ -322,7 +323,16 @@ void watch(void *) {
         const bool braking = takenAt != 0 && now - takenAt < brakeWindowMs;
         if (counter && pulse != nullptr && pulse->isRampGeneratorActive() && !braking) {
             in.planned = true;
-            in.plannedSpeedMmS = pulse->getSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
+            // The mode's own speed, not the pulse engine's: while Warm Up
+            // Mode's lead limit holds the pulses slower, sizing the cap's
+            // running floor by the held speed lowered the cap, which slowed
+            // the carriage, which held the pulses slower still.
+            const uint32_t modeHz = motorGuardedSpeedHz();
+            const uint32_t pulseMilliHz = pulse->getSpeedInMilliHz();
+            in.plannedSpeedMmS = (modeHz != 0 && uint64_t{modeHz} * 1000 > pulseMilliHz
+                                      ? static_cast<float>(modeHz)
+                                      : pulseMilliHz / 1000.0f) /
+                                 Config::Driver::stepsPerMM;
             in.plannedAccelMmS2 = pulse->getAcceleration() / Config::Driver::stepsPerMM;
             in.remainingMm = static_cast<float>(pulse->targetPos() - position) / Config::Driver::stepsPerMM;
             in.targetMm = axis * static_cast<float>(pulse->targetPos()) / Config::Driver::stepsPerMM;
@@ -343,6 +353,12 @@ void watch(void *) {
         supplyVoltsNow = capController.supplyVolts();
         pressingNow = out.pressing;
         lagNow = out.lagMm;
+        // Warm Up Mode's lead limit eases the pulses while the carriage is
+        // behind them (services/leadLimit.h), from this same reading.
+        leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
+                        in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
+                        counter && frame == StepperFrame::StrokeEngine);
+        const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
         holdCount = capController.holds();
         const bool armed = capArmed.load() && original != 0;
         // Without a reading of where the carriage is, a held carriage cannot
@@ -363,6 +379,9 @@ void watch(void *) {
         if (capRelease.load() && original != 0) requestOssmHatOutputCap(original, true);
         else if (!armed) requestOssmHatOutputCap(0, false);
         else if (homing) requestOssmHatOutputCap(original, false);
+        else if (simCap != 0 && armed && bus.possible)
+            // Development builds' simulated obstacle (`lead sim`).
+            requestOssmHatOutputCap(simCap < original ? simCap : original, true);
         else if (pressureCap != 0 && bus.possible)
             requestOssmHatOutputCap(pressureCap, bus.known == 0 || pressureCap < bus.known);
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);

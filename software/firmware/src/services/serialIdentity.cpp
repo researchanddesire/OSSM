@@ -12,6 +12,7 @@
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/stiffness.h"
+#include "services/leadLimit.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
@@ -395,6 +396,10 @@ void console(void*) {
             // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
             // and on development builds the source and constants.
             else if (forceLimit::consoleCommand(command)) {}
+            // Warm Up Mode's lead limit (docs/warm-up-lead-limit.md): `lead`,
+            // `lead stream <hz>`, `lead reset`; development builds `lead
+            // on|off`, `lead mm|band|trail|creep <value>`, `lead sim ...`.
+            else if (leadLimit::consoleCommand(command)) {}
             // The drive guard (docs/drive-guard.md): `guard`, `guard stream
             // <hz>`, `guard reset`; development builds `guard sim ...`,
             // `guard set ...`.
@@ -426,6 +431,7 @@ void console(void*) {
         if (const auto poll = developmentPoll.load()) poll();
 #endif
         forceLimit::consolePoll();
+        leadLimit::consolePoll();
         driveGuard::consolePoll();
         pressure_hold::consolePoll();
         teach::consolePoll();
