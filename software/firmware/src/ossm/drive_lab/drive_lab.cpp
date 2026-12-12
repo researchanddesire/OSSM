@@ -61,6 +61,21 @@ std::atomic<bool> liveStatusRequest{false};
 std::atomic<bool> liveStartRequest{false};
 std::atomic<bool> liveRunning{false};
 std::atomic<bool> liveLeaveRequest{false};
+// Live tune's bench settings (live_tune::Settings), kept across runs until
+// a restart; serial `livetune ratio|trip|dwell|where` changes them.
+std::atomic<int32_t> liveRatioX100{125};
+std::atomic<int32_t> liveTripX100{200};
+std::atomic<int32_t> liveDwellMs{0};
+std::atomic<bool> liveAtTurns{true};
+
+live_tune::Settings liveSettings() {
+    live_tune::Settings settings;
+    settings.ratio = live_tune::clampRatio(liveRatioX100.load() / 100.0f);
+    settings.tripMm = live_tune::clampTrip(liveTripX100.load() / 100.0f);
+    settings.dwellMs = live_tune::clampDwell(liveDwellMs.load());
+    settings.atTurns = liveAtTurns.load();
+    return settings;
+}
 
 struct Start {
     uint32_t screen;
@@ -854,9 +869,11 @@ void Lab::manualTune() {
 // The three loop gains changed while the carriage strokes, so they can be
 // felt (docs/drive-tuning-lab.md, "Live tune"). Turn: the selected line's
 // value; press: the next line (0x07, 0x05, 0x06, speed); double press: back.
-// Each change is written once the knob rests, at most maxRatio a write, and
-// the following error around every write is measured: a write that makes
-// the carriage jump stops the stroke and puts the drive's own values back.
+// Each change is written once the knob rests, one step (Settings::ratio)
+// per turn-round, while the carriage stands still between strokes; the
+// next stroke waits until the following error around the write has been
+// judged. A write that makes the carriage jump stops the stroke and puts
+// the drive's own values back.
 void Lab::liveTune() {
     using namespace live_tune;
     const uint16_t regs[3] = {drive_tuning::positionGainRegister, drive_tuning::speedGainRegister,
@@ -891,8 +908,13 @@ void Lab::liveTune() {
     liveOwnRequest = false;
     liveLeaveRequest = false;
     liveRunning = true;
-    Serial.printf("DRIVELAB,live,start,low=%.1f,high=%.1f,own07=%u,own05=%u,own06=%u\n", low, high, own[0], own[1],
-                  own[2]);
+    {
+        const auto settings = liveSettings();
+        Serial.printf("DRIVELAB,live,start,low=%.1f,high=%.1f,own07=%u,own05=%u,own06=%u,ratio=%.2f,trip=%.2f,"
+                      "dwell=%lu,where=%s\n",
+                      low, high, own[0], own[1], own[2], settings.ratio, settings.tripMm,
+                      static_cast<unsigned long>(settings.dwellMs), settings.atTurns ? "turn" : "stroke");
+    }
 
     float speed = defaultSpeedMmS;
     int selected = 0;
@@ -914,9 +936,16 @@ void Lab::liveTune() {
     bool goingOut = false;
     bool stopped = false;
     uint32_t knobMovedAt = 0, lastWrite = 0, drawnAt = 0, statAt = 0, lastSequence = 0;
+    // When the current turn-round began (0: stroking), and whether it has
+    // had its write.
+    uint32_t turnAt = 0;
+    bool wroteThisTurn = false;
+    // A turn-round's write waits this long for the carriage to settle.
+    constexpr uint32_t turnSettleMs = 40;
     uint32_t writes = 0, overPass = 0;
     float worstJump = 0, lastErr = NAN, amps = NAN;
     int writingIndex = -1;
+    bool writingAtTurn = false;
     uint16_t writingFrom = 0;
     char note[24] = "";
     auto printStatus = [&](const char *why) {
@@ -982,10 +1011,46 @@ void Lab::liveTune() {
         }
         if (liveStatusRequest.exchange(false)) printStatus("asked");
 
-        // ── Stroke ──
-        if (!stopped && !stepper->isRunning()) {
-            goingOut = !goingOut;
-            command(goingOut ? high : low, speed, accelMmS2);
+        // ── Stroke: the next one starts once a turn-round's write is judged ──
+        const auto settings = liveSettings();
+        const bool running = stepper->isRunning();
+        if (stopped || running) {
+            turnAt = 0;
+        } else if (turnAt == 0) {
+            turnAt = now == 0 ? 1 : now;
+            wroteThisTurn = false;
+        }
+        const bool atTurn = turnAt != 0 && static_cast<int32_t>(now - turnAt) >= static_cast<int32_t>(turnSettleMs);
+        const bool canWrite = !stopped && !meter.measuring() && writingIndex < 0 &&
+                              static_cast<int32_t>(now - knobMovedAt) >= static_cast<int32_t>(knobRestMs) &&
+                              static_cast<int32_t>(now - lastWrite) >= static_cast<int32_t>(writeGapMs) &&
+                              mayWrite(settings, atTurn) && !(settings.atTurns && wroteThisTurn);
+        int pending = -1;
+        uint16_t pendingValue = 0;
+        for (int i = 0; canWrite && i < 3 && pending < 0; ++i) {
+            const uint16_t next = stepToward(regs[i], held[i], wanted[i], own[i], settings.ratio);
+            if (next != held[i]) {
+                pending = i;
+                pendingValue = next;
+            }
+        }
+        if (turnAt != 0) {
+            // Stay at the turn-round while its write is out or being judged,
+            // and for the dwell.
+            const bool judging = writingIndex >= 0 || meter.measuring();
+            const bool writeDue = settings.atTurns && !wroteThisTurn && pending >= 0;
+            bool anyWanted = false;
+            for (int i = 0; i < 3; ++i)
+                anyWanted = anyWanted || stepToward(regs[i], held[i], wanted[i], own[i], settings.ratio) != held[i];
+            // Wait out the settle only when there is something to write.
+            const bool settling = settings.atTurns && !atTurn && !wroteThisTurn && anyWanted &&
+                                  static_cast<int32_t>(now - knobMovedAt) >= static_cast<int32_t>(knobRestMs);
+            if (!judging && !writeDue && !settling &&
+                static_cast<int32_t>(now - turnAt) >= static_cast<int32_t>(settings.dwellMs)) {
+                goingOut = !goingOut;
+                command(goingOut ? high : low, speed, accelMmS2);
+                turnAt = 0;
+            }
         }
 
         // ── Following error and the jump around each write ──
@@ -1011,28 +1076,27 @@ void Lab::liveTune() {
             if (jump > worstJump) worstJump = jump;
             if (jump > passJumpMm) ++overPass;
             if (writingIndex >= 0)
-                Serial.printf("DRIVELAB,live,write,0x%02X,%u,%u,speed=%.0f,out=%d,baseline=%.2f,after=%.2f,jump=%.2f\n",
+                Serial.printf("DRIVELAB,live,write,0x%02X,%u,%u,speed=%.0f,out=%d,turn=%d,baseline=%.2f,after=%.2f,jump=%.2f\n",
                               static_cast<unsigned>(regs[writingIndex]), writingFrom, held[writingIndex], speed,
-                              goingOut ? 1 : 0, meter.baselineMm(), meter.afterMm(), jump);
-            if (meter.stops() && !stopped) {
+                              goingOut ? 1 : 0, writingAtTurn ? 1 : 0, meter.baselineMm(), meter.afterMm(), jump);
+            if (meter.stops(settings.tripMm) && !stopped) {
                 snprintf(note, sizeof(note), "jump %.1fmm: stop", jump);
                 putBackOwn("jump");
             }
             writingIndex = -1;
         }
 
-        // ── Writes: one at a time, after the knob rests, between jump windows ──
-        if (!stopped && !meter.measuring() && writingIndex < 0 &&
-            static_cast<int32_t>(now - knobMovedAt) >= static_cast<int32_t>(knobRestMs) &&
-            static_cast<int32_t>(now - lastWrite) >= static_cast<int32_t>(writeGapMs)) {
-            for (int i = 0; i < 3; ++i) {
-                const uint16_t next = stepToward(regs[i], held[i], wanted[i], own[i]);
-                if (next == held[i]) continue;
+        // ── Writes: one step, after the knob rests, between jump windows ──
+        if (canWrite && pending >= 0 && !stopped) {
+            for (int i = pending; i == pending; ++i) {
+                const uint16_t next = pendingValue;
+                if (turnAt != 0) wroteThisTurn = true;
                 uint16_t sent = 0;
                 const auto result = driveTuning::set(regs[i], next, &sent, 1000);
                 lastWrite = millis();
                 if (result == driveTuning::Result::Applied) {
                     writingIndex = i;
+                    writingAtTurn = turnAt != 0;
                     writingFrom = held[i];
                     held[i] = sent;
                     ++writes;
@@ -1130,6 +1194,28 @@ bool consoleCommand(const char *command) {
         Serial.printf("DRIVELAB,live,startRequest,%s\n", pressed ? "menu" : inLab ? "lab" : "refused");
         return true;
     }
+    // Bench settings: taken at once, also before Live tune starts.
+    float number = NAN;
+    char where[8] = "";
+    if (sscanf(rest, "ratio %f", &number) == 1) {
+        liveRatioX100 = static_cast<int32_t>(std::lround(live_tune::clampRatio(number) * 100.0f));
+    } else if (sscanf(rest, "trip %f", &number) == 1) {
+        liveTripX100 = static_cast<int32_t>(std::lround(live_tune::clampTrip(number) * 100.0f));
+    } else if (sscanf(rest, "dwell %f", &number) == 1) {
+        liveDwellMs = static_cast<int32_t>(live_tune::clampDwell(static_cast<int32_t>(number)));
+    } else if (sscanf(rest, "where %7s", where) == 1 && (strcmp(where, "turn") == 0 || strcmp(where, "stroke") == 0)) {
+        liveAtTurns = strcmp(where, "turn") == 0;
+    } else {
+        number = NAN;
+        where[0] = '\0';
+    }
+    if (std::isfinite(number) || where[0] != '\0') {
+        const auto settings = liveSettings();
+        Serial.printf("DRIVELAB,live,settings,ratio=%.2f,trip=%.2f,dwell=%lu,where=%s\n", settings.ratio,
+                      settings.tripMm, static_cast<unsigned long>(settings.dwellMs),
+                      settings.atTurns ? "turn" : "stroke");
+        return true;
+    }
     if (!liveRunning.load()) {
         Serial.println("DRIVELAB,live,notRunning (Drive Tuning Lab > Live tune, or `livetune start`)");
         return true;
@@ -1148,7 +1234,7 @@ bool consoleCommand(const char *command) {
             return true;
         }
     } else {
-        Serial.println("DRIVELAB,live,usage: livetune [start|own|stop|speed <mm/s>|07|05|06 <value>]");
+        Serial.println("DRIVELAB,live,usage: livetune [start|own|stop|speed <mm/s>|07|05|06 <value>|ratio <x>|trip <mm>|dwell <ms>|where turn|stroke]");
         return true;
     }
     Serial.printf("DRIVELAB,live,ok,%s\n", rest);

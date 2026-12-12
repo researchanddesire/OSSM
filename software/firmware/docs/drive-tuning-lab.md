@@ -190,20 +190,33 @@ motion. Its first run is also the live-write safety check (test 4 in
    in percent of the drive's own value (1 to 400 %), 0x06 in ms (2 to 2000),
    speed 10 to 250 mm/s. Double press to go back to the lab's list; the drive
    gets its own values back there.
-3. A change is written 150 ms after the knob stops, one register at a time, at
-   most 1.5 times up or down per write (300 ms apart), clamped to the layer's
-   ranges with 0x05/0x07's parity kept. A big change takes several writes.
+3. A change is written at the next turn-round, where the carriage stands
+   still between strokes: one step per turn-round, at most 1.25 times up or
+   down (`livetune ratio`), clamped to the layer's ranges with 0x05/0x07's
+   parity kept. A big change takes a few strokes. The next stroke waits
+   until the write has been judged (about 250 ms); with nothing to write the
+   strokes run straight on.
 4. Around every write the following error is watched for 200 ms: its biggest
    change between readings after the write, less the same before it, is the
-   write's jump. Over 2 mm stops the stroke and puts the drive's own values
-   back; so do a lag over 20 mm, a current over 3.5 A or a drive alarm. Press
-   to stroke again (at the drive's own values).
+   write's jump. Over 2 mm (`livetune trip`) stops the stroke and puts the
+   drive's own values back; so do a lag over 20 mm, a current over 3.5 A or a
+   drive alarm. Press to stroke again (at the drive's own values).
+
+Why at the turn-rounds: the first run (2026-12-12, 23.2 V, 60 mm strokes)
+wrote mid-stroke; writes jumped up to 1.1 mm at 40 mm/s and 2.2 mm at
+120 mm/s (7 of 14 over 1 mm), which tripped the stop. A gain change while
+moving changes the following error at speed by itself.
 
 Serial (development builds): `livetune` (status), `livetune 07 <value>`,
 `livetune 05 <value>`, `livetune 06 <ms>` (values in the register's own units),
 `livetune speed <mm/s>`, `livetune own`, `livetune stop`, `livetune start`.
+Bench settings, kept until a restart and taken at once: `livetune ratio
+<1.05-1.5>` (most change per write), `livetune trip <0.5-20>` (mm),
+`livetune dwell <0-2000>` (ms of pause at every turn-round), `livetune where
+turn|stroke` (`stroke`: write anywhere, as the first version did).
 
-Log: `DRIVELAB,live,start|write|failed|abort|stopped,...` and once a second
+Log: `DRIVELAB,live,start|settings|write|failed|abort|stopped,...` (`write`
+has `turn=1` for a write at a turn-round) and once a second
 `DRIVELAB,livestat,...` (held and wanted values, speed, following error,
 current, writes, worst jump, writes over 1 mm).
 
@@ -211,8 +224,10 @@ Safety check (automatable): `livetune start`; at speed 40, 120 and 200 send
 `livetune 07 <35 % of own>` then `livetune own`, then the same for 05 and for
 06 (`livetune 06 2000`), 10 s apart, for 60 s at each speed. Pass: no
 `abort` or `stopped` line, no drive alarm, every `write` line's `jump` under
-1.0 mm (`overPass=0` in the last `livestat`). Then `liveWritesKnownSafe` in
-`lib/OSSMLogic/src/stiffness_logic.h` can be set true.
+1.0 mm (`overPass=0` in the last `livestat`). A pass as it is (`where turn`)
+shows that writes at the turn-rounds are safe; `liveWritesKnownSafe` in
+`lib/OSSMLogic/src/stiffness_logic.h` (writes anywhere) needs a pass with
+`livetune where stroke`, which failed at 120 mm/s on 2026-12-12.
 
 ### After the tests
 
