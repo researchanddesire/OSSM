@@ -18,7 +18,13 @@ namespace {
 // own gains) but no faster than `give` while something is in the way, and
 // the governor sees each telemetry reading `delayMs` late, one every 20 ms.
 struct Bench {
-    Governor governor;
+    Governor governor{noGrace()};
+    static Tuning noGrace() {
+        Tuning t;
+        t.graceMs = 0;
+        return t;
+    }
+    float offsetMm = 0;      // a free carriage that also trails by this much
     float wanted = 100;      // mm/s the pattern asked for
     float accel = 2000;      // mm/s2, the move's own
     float give = 1e9f;       // carriage speed limit while blocked
@@ -42,7 +48,7 @@ struct Bench {
         wanted = v;
         speed = v;
         carriageSpeed = v;
-        command = 0.017f * lagScale * v;
+        command = 0.017f * lagScale * v + offsetMm;
         carriage = 0;
         for (auto &p : past) p = {command, 0, 0};
     }
@@ -50,7 +56,7 @@ struct Bench {
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end; now += 5, ++ticks) {
             // Carriage.
-            float want = (command - carriage) / (0.017f * lagScale);
+            float want = (command - offsetMm - carriage) / (0.017f * lagScale);
             if (want > give) want = give;
             float change = want - carriageSpeed;
             const float most = 20000.0f * 0.005f;
@@ -131,8 +137,10 @@ void test_a_carriage_that_gives_way_is_followed_a_few_mm_behind_the_command() {
     b.run(3000);
     TEST_ASSERT_TRUE(b.governor.governing());
     TEST_ASSERT_FLOAT_WITHIN(1.0f, 30.0f, b.speed);
-    // Allowed: 4 mm plus the trail at 30 mm/s (0.9 mm).
-    TEST_ASSERT_FLOAT_WITHIN(0.3f, 4.9f, b.lead());
+    // Allowed: 4 mm past the free lead learned at 100 mm/s (1.7 mm), which
+    // is more than the trail model gives at 30 mm/s (0.9 mm).
+    TEST_ASSERT_FLOAT_WITHIN(0.6f, 1.5f, b.governor.freeLeadMm());
+    TEST_ASSERT_FLOAT_WITHIN(0.6f, 4.0f + b.governor.freeLeadMm() + 0.3f, b.lead());
     TEST_ASSERT_TRUE(b.peakLead < 9.0f);
 }
 
@@ -208,7 +216,7 @@ void test_free_ramps_are_never_governed() {
 }
 
 void test_a_retraction_is_judged_the_other_way() {
-    Governor g;
+    Governor g{Bench::noGrace()};
     // Retracting at 50 mm/s, carriage retracting at 50 too: the command is
     // behind the carriage on the extension axis (lag negative) and leads.
     // Then the carriage stops: the lag grows the other way.
@@ -224,14 +232,14 @@ void test_a_retraction_is_judged_the_other_way() {
 }
 
 void test_a_creeping_command_keeps_its_direction() {
-    Governor g;
+    Governor g{Bench::noGrace()};
     g.tick(reading(0, 1, 8.0f, 50.0f, 10));
     TEST_ASSERT_TRUE(g.tick(reading(20, 2, 8.0f, 50.0f, 10)).governing);
     TEST_ASSERT_TRUE(g.tick(reading(40, 3, 8.0f, 50.0f, 0)).governing);
 }
 
 void test_stale_or_missing_readings_let_go() {
-    Governor g;
+    Governor g{Bench::noGrace()};
     g.tick(reading(0, 1, 8.0f, 50.0f, 10));
     TEST_ASSERT_TRUE(g.tick(reading(20, 2, 8.0f, 50.0f, 10)).governing);
     Input same = reading(40, 2, 8.0f, 50.0f, 10);
@@ -245,7 +253,7 @@ void test_stale_or_missing_readings_let_go() {
 }
 
 void test_disabled_never_governs() {
-    Governor g;
+    Governor g{Bench::noGrace()};
     Input in = reading(0, 1, 20.0f, 50.0f, 10);
     in.enabled = false;
     g.tick(in);
@@ -268,6 +276,24 @@ void test_tuning_keeps_the_lead_above_the_hold() {
     TEST_ASSERT_TRUE(Tuning::minLeadMm > 3.0f);
 }
 
+void test_a_free_carriage_that_trails_far_is_learned_not_governed() {
+    // A low cap or a soft drive: a free carriage 13 mm behind at cruise.
+    // With the grace period the free lead is learned and nothing is governed.
+    Tuning t;
+    Bench b;
+    b.governor = Governor(t);
+    b.offsetMm = 13;
+    b.start(15);
+    b.run(10000);
+    TEST_ASSERT_EQUAL_UINT32(0, b.governor.engagements());
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 13.25f, b.governor.freeLeadMm());
+    // ...and a body that then slows it is still governed, leadMm past that.
+    b.give = 5;
+    b.run(3000);
+    TEST_ASSERT_TRUE(b.governor.governing());
+    TEST_ASSERT_TRUE(b.lead() < 13.25f + 4.0f + 1.0f);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_free_carriage_is_never_governed);
@@ -282,5 +308,6 @@ int main() {
     RUN_TEST(test_stale_or_missing_readings_let_go);
     RUN_TEST(test_disabled_never_governs);
     RUN_TEST(test_tuning_keeps_the_lead_above_the_hold);
+    RUN_TEST(test_a_free_carriage_that_trails_far_is_learned_not_governed);
     return UNITY_END();
 }

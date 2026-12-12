@@ -66,6 +66,11 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
         governor.setTuning(tuning);
     }
     if (clearStatsOwed.exchange(false)) governor.clearStats();
+    // A new Warm Up session learns its free lead afresh.
+    static bool wasWarmUp = false;
+    const bool warmUp = session.warmUp;
+    if (warmUp && !wasWarmUp) governor.restart();
+    wasWarmUp = warmUp;
 
     FastAccelStepper *pulse = motorMotionSerialLatched() ? nullptr : getMotorPulseStepper();
     lead_limit::Input in;
@@ -77,7 +82,7 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     in.measuredAtMs = measuredAtMs;
     in.lagScale = lagScale;
     const float stepsPerMm = Config::Driver::stepsPerMM;
-    const bool active = session.warmUp && strokeFrame && pulse != nullptr && pulse->isRampGeneratorActive() &&
+    const bool active = warmUp && strokeFrame && pulse != nullptr && pulse->isRampGeneratorActive() &&
                         !pulse->isStopping() && !driveGuard::braking();
     // `lead off` still reports the lead, for comparison.
     in.enabled = active && enabledFlag.load();
@@ -105,6 +110,7 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     s.commandedMmS = in.commandedMmS;
     s.wantedMmS = in.wantedMmS;
     s.carriageMmS = out.carriageMmS;
+    s.freeLeadMm = governor.freeLeadMm();
     s.measuredMm = sampleValid ? measuredMm : NAN;
     s.sequence = sampleValid ? sequence : 0;
     s.engagements = governor.engagements();
@@ -177,6 +183,7 @@ void announce() {
     printNumber("commandedMmS", s.commandedMmS);
     printNumber("wantedMmS", s.wantedMmS);
     printNumber("carriageMmS", s.carriageMmS);
+    printNumber("freeLeadMm", s.freeLeadMm);
     printNumber("peakLeadMm", s.peakLeadMm);
     Serial.printf("\"engagements\":%lu,", static_cast<unsigned long>(s.engagements));
     Serial.printf("\"tuning\":{");
@@ -184,7 +191,10 @@ void announce() {
     printNumber("gainPerSecond", s.tuning.gainPerSecond);
     printNumber("engageRoomMm", s.tuning.engageRoomMm);
     printNumber("trailSecondsOfSpeed", s.tuning.trailSecondsOfSpeed);
-    printNumber("creepMmS", s.tuning.creepMmS, "},");
+    printNumber("creepMmS", s.tuning.creepMmS);
+    printNumber("freeShare", s.tuning.freeShare);
+    printNumber("learnSeconds", s.tuning.learnSeconds);
+    Serial.printf("\"graceMs\":%lu},", static_cast<unsigned long>(s.tuning.graceMs));
 #if defined(VERSIONDEV)
     Serial.printf("\"sim\":{\"capPercent\":%.1f,", simCapRegister.load() / 10.0f);
     printNumber("fromMm", simFromMm.load());
@@ -203,6 +213,9 @@ bool setTuning(const char *name, float value) {
     else if (strcmp(name, "engage") == 0) t.engageRoomMm = value;
     else if (strcmp(name, "trail") == 0) t.trailSecondsOfSpeed = value;
     else if (strcmp(name, "creep") == 0) t.creepMmS = value;
+    else if (strcmp(name, "free") == 0) t.freeShare = value;
+    else if (strcmp(name, "learn") == 0) t.learnSeconds = value;
+    else if (strcmp(name, "grace") == 0 && value >= 0) t.graceMs = static_cast<uint32_t>(value);
     else return false;
     t = lead_limit::sanitized(t);
     portENTER_CRITICAL(&mux);
@@ -232,7 +245,7 @@ bool consoleCommand(const char *command) {
         Serial.printf("LEAD_STREAM %u\n", hz);
         if (hz != 0)
             Serial.println("LEAD_COLUMNS ms,sequence,governing,leadMm,allowedMm,limitMmS,commandedMmS,wantedMmS,"
-                           "carriageMmS,measuredMm,simCapPercent");
+                           "carriageMmS,measuredMm,simCapPercent,freeLeadMm");
         return true;
     }
     if (strcmp(rest, "reset") == 0) {
@@ -324,9 +337,9 @@ void consolePoll() {
     if (s.sequence == 0 || s.sequence == streamedSequence) return;
     streamedSequence = s.sequence;
     streamedAtMs = now;
-    Serial.printf("LEAD,%lu,%lu,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.2f,%.1f\n", static_cast<unsigned long>(now),
+    Serial.printf("LEAD,%lu,%lu,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.2f,%.1f,%.2f\n", static_cast<unsigned long>(now),
                   static_cast<unsigned long>(s.sequence), s.governing ? 1 : 0, s.leadMm, s.allowedMm, s.limitMmS,
-                  s.commandedMmS, s.wantedMmS, s.carriageMmS, s.measuredMm, s.simCap / 10.0f);
+                  s.commandedMmS, s.wantedMmS, s.carriageMmS, s.measuredMm, s.simCap / 10.0f, s.freeLeadMm);
 }
 
 }  // namespace leadLimit

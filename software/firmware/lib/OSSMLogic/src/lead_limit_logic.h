@@ -68,6 +68,18 @@ struct Tuning {
     float speedSmoothingSeconds = 0.01f;
     // No new reading for this long: stop governing (do nothing blind).
     uint32_t staleMs = 60;
+    // The free lead is also learned: readings where the carriage keeps up
+    // with the pulses (at least `freeShare` of their speed, not governed)
+    // are averaged over `learnSeconds`, and the allowance is `leadMm` past
+    // the larger of that and the trail above. A low cap or a soft Stiffness
+    // can leave a free carriage further behind than the trail says (on the
+    // bench, 13 mm at Warm Up speed 15 %). Nothing is governed for the
+    // first `graceMs` of motion in a session, so there is something to
+    // learn from.
+    float freeShare = 0.9f;
+    float learnSeconds = 0.5f;
+    float maxFreeLeadMm = 25.0f;
+    uint32_t graceMs = 2500;
 
     static constexpr float minLeadMm = 3.5f;   // above holdLagMm
     static constexpr float maxLeadMm = 40.0f;
@@ -91,6 +103,11 @@ inline Tuning sanitized(Tuning t) {
     if (t.trailSecondsOfSpeed > 0.5f) t.trailSecondsOfSpeed = 0.5f;
     if (!std::isfinite(t.creepMmS) || t.creepMmS <= 0) t.creepMmS = d.creepMmS;
     if (!std::isfinite(t.speedSmoothingSeconds) || t.speedSmoothingSeconds < 0) t.speedSmoothingSeconds = 0;
+    if (!std::isfinite(t.freeShare) || t.freeShare < 0.5f) t.freeShare = 0.5f;
+    if (t.freeShare > 1) t.freeShare = 1;
+    if (!std::isfinite(t.learnSeconds) || t.learnSeconds < 0.05f) t.learnSeconds = 0.05f;
+    if (!std::isfinite(t.maxFreeLeadMm) || t.maxFreeLeadMm < 0) t.maxFreeLeadMm = 0;
+    if (t.graceMs > 30000) t.graceMs = 30000;
     return t;
 }
 
@@ -126,6 +143,8 @@ struct Output {
     // The carriage's measured speed (smoothed, extension axis); NAN until
     // two readings are known.
     float carriageMmS = NAN;
+    // The free lead learned so far (see Tuning::freeShare).
+    float freeLeadMm = 0;
 };
 
 class Governor {
@@ -134,6 +153,14 @@ class Governor {
 
     void setTuning(const Tuning &tuning) { tuning_ = sanitized(tuning); }
     const Tuning &tuning() const { return tuning_; }
+
+    // A new session: forget the learned free lead and start the grace again.
+    void restart() {
+        reset();
+        movingSeen_ = false;
+        haveLearned_ = false;
+        freeLead_ = 0;
+    }
 
     void reset() {
         governing_ = false;
@@ -147,6 +174,7 @@ class Governor {
     Output tick(const Input &in) {
         Output out;
         // The carriage's own speed, from each new reading.
+        freshReading_ = in.sampleValid && (!haveSample_ || in.sequence != sequence_);
         if (in.sampleValid && std::isfinite(in.measuredMm) && (!haveSample_ || in.sequence != sequence_)) {
             if (haveMeasured_ && in.measuredAtMs != measuredAtMs_) {
                 const float dt = static_cast<float>(in.measuredAtMs - measuredAtMs_) / 1000.0f;
@@ -195,12 +223,33 @@ class Governor {
         float carriage = carriage_ * dir;
         if (carriage < 0) carriage = 0;
         out.leadMm = in.lagMm * dir;
-        // The trail at the carriage's own speed: easing the command does not
-        // change it, so the allowance cannot chase the easing.
-        out.allowedMm = tuning_.leadMm + tuning_.trailSecondsOfSpeed * scale * carriage;
+        const float pulse = std::fabs(in.commandedMmS);
+        if (!movingSeen_) {
+            movingSeen_ = true;
+            movingSinceMs_ = in.nowMs;
+        }
+        const bool grace = in.nowMs - movingSinceMs_ < tuning_.graceMs;
+        // Learn the free lead from readings where the carriage keeps up.
+        if (freshReading_ && !governing_ && pulse > 2.0f && carriage >= tuning_.freeShare * pulse &&
+            out.leadMm > 0) {
+            float dt = haveLearned_ ? static_cast<float>(in.measuredAtMs - learnedAtMs_) / 1000.0f : 1.0f;
+            if (!(dt > 0)) dt = 0.02f;
+            const float keep = tuning_.learnSeconds / (tuning_.learnSeconds + dt);
+            freeLead_ = haveLearned_ ? keep * freeLead_ + (1 - keep) * out.leadMm : out.leadMm;
+            if (freeLead_ > tuning_.maxFreeLeadMm) freeLead_ = tuning_.maxFreeLeadMm;
+            haveLearned_ = true;
+            learnedAtMs_ = in.measuredAtMs;
+        }
+        out.freeLeadMm = freeLead_;
+        // The trail at the carriage's own speed, or what was learned:
+        // easing the command changes neither, so the allowance cannot chase
+        // the easing.
+        float trail = tuning_.trailSecondsOfSpeed * scale * carriage;
+        if (freeLead_ > trail) trail = freeLead_;
+        out.allowedMm = tuning_.leadMm + trail;
         const float room = out.allowedMm - out.leadMm;
         const float limit = carriage + tuning_.gainPerSecond * room;
-        if (limit >= in.wantedMmS || (!governing_ && room > tuning_.engageRoomMm)) {
+        if (grace || limit >= in.wantedMmS || (!governing_ && room > tuning_.engageRoomMm)) {
             governing_ = false;
             out.governing = false;
             out.speedLimitMmS = 0;
@@ -219,6 +268,7 @@ class Governor {
     const Output &last() const { return last_; }
     uint32_t engagements() const { return engagements_; }
     float peakLeadMm() const { return peakLeadMm_; }
+    float freeLeadMm() const { return freeLead_; }
     void clearStats() {
         engagements_ = 0;
         peakLeadMm_ = 0;
@@ -254,6 +304,12 @@ class Governor {
     float measuredMm_ = 0;
     uint32_t measuredAtMs_ = 0;
     float carriage_ = NAN;
+    bool freshReading_ = false;
+    bool movingSeen_ = false;
+    uint32_t movingSinceMs_ = 0;
+    bool haveLearned_ = false;
+    uint32_t learnedAtMs_ = 0;
+    float freeLead_ = 0;
     Output last_;
     uint32_t engagements_ = 0;
     float peakLeadMm_ = 0;

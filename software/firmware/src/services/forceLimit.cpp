@@ -323,7 +323,16 @@ void watch(void *) {
         const bool braking = takenAt != 0 && now - takenAt < brakeWindowMs;
         if (counter && pulse != nullptr && pulse->isRampGeneratorActive() && !braking) {
             in.planned = true;
-            in.plannedSpeedMmS = pulse->getSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
+            // The mode's own speed, not the pulse engine's: while Warm Up
+            // Mode's lead limit holds the pulses slower, sizing the cap's
+            // running floor by the held speed lowered the cap, which slowed
+            // the carriage, which held the pulses slower still.
+            const uint32_t modeHz = motorGuardedSpeedHz();
+            const uint32_t pulseMilliHz = pulse->getSpeedInMilliHz();
+            in.plannedSpeedMmS = (modeHz != 0 && uint64_t{modeHz} * 1000 > pulseMilliHz
+                                      ? static_cast<float>(modeHz)
+                                      : pulseMilliHz / 1000.0f) /
+                                 Config::Driver::stepsPerMM;
             in.plannedAccelMmS2 = pulse->getAcceleration() / Config::Driver::stepsPerMM;
             in.remainingMm = static_cast<float>(pulse->targetPos() - position) / Config::Driver::stepsPerMM;
             in.targetMm = axis * static_cast<float>(pulse->targetPos()) / Config::Driver::stepsPerMM;

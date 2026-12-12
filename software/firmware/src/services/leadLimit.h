@@ -39,6 +39,7 @@ struct Status {
     float commandedMmS = 0;
     float wantedMmS = 0;
     float carriageMmS = 0;   // measured, along the extension axis
+    float freeLeadMm = 0;    // the free lead learned this session
     float measuredMm = 0;
     uint32_t sequence = 0;
     uint32_t engagements = 0;
@@ -51,7 +52,7 @@ Status status();
 // USB serial: `lead` prints RAD_LEAD {...}; `lead stream <hz>` prints a
 // LEAD,... line per carriage reading (at most 50 a second, 0 stops); `lead
 // reset` clears the peak and count. Development builds also take `lead
-// on|off`, `lead mm|gain|engage|trail|creep <value>`, `lead defaults` and `lead sim
+// on|off`, `lead mm|gain|engage|trail|creep|free|learn|grace <value>`, `lead defaults` and `lead sim
 // <capPercent> <fromMm> [holdMs]` / `lead sim off`, and for scripted runs
 // `lead play <speed%>` (Warm Up Mode from the menu, speed as a Bluetooth
 // controller sets it), `lead speed <speed%>` and `lead stop` (back to the

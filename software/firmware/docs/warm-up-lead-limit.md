@@ -21,9 +21,16 @@ measured position, along the way the command is going (the Force Limit's own
 
     allowed = leadMm + trail x lag scale x carriage speed
 
-`leadMm` (4 mm) plus what a free carriage trails anyway at its measured speed
-(17 ms of travel with the drive's own gains; `trail` is 0.03 s, and the
-Stiffness lag scale widens it for a softer drive). Once the lead is within
+`leadMm` (4 mm) plus what a free carriage trails anyway: the larger of the
+trail at its measured speed (17 ms of travel with the drive's own gains;
+`trail` is 0.03 s, and the Stiffness lag scale widens it for a softer drive)
+and the **free lead learned** this session. A low cap or a soft drive can
+leave a free carriage much further behind than the trail says: the first
+bench run (2026-12-12, Warm Up at speed 15 %) had a free carriage 13 mm
+behind, and the model alone governed it. So readings where the carriage
+keeps up (at least 90 % of the pulse speed, not governed) are averaged over
+0.5 s, and nothing is governed in the first 2.5 s of motion of each Warm Up
+session, so there is something to learn from. Once the lead is within
 `engage` (1 mm) of that, the running move's pulse speed is held at
 
     carriage speed + gain x (allowed - lead)
@@ -42,6 +49,11 @@ again. So:
 - When the body **moves away**, the carriage speeds up, and the command with
   it, at the move's own acceleration, back to the pattern's speed. What the
   carriage makes up is at most the lead it was held at.
+
+The Force Limit's cap is sized from the mode's own speed, not the held pulse
+speed (`forceLimit.cpp`, `plannedSpeedMmS`): sized from the held speed, the
+cap's running floor came down, the carriage slowed, and the pulses were held
+slower still.
 
 `settings.speed`, the knob and the Bluetooth speed are never changed: only the
 running move's pulse rate is held lower, like the drive guard's speed ceiling.
@@ -65,7 +77,7 @@ All builds: `lead` prints `RAD_LEAD {...}` (state, last lead and limit, peak
 lead and engagements since `lead reset`, tuning); `lead stream <hz>` prints
 one line per reading, at most 50 a second:
 
-    LEAD,ms,sequence,governing,leadMm,allowedMm,limitMmS,commandedMmS,wantedMmS,carriageMmS,measuredMm,simCapPercent
+    LEAD,ms,sequence,governing,leadMm,allowedMm,limitMmS,commandedMmS,wantedMmS,carriageMmS,measuredMm,simCapPercent,freeLeadMm
 
 Development builds (RAM only, back to the defaults at restart):
 
@@ -77,6 +89,9 @@ Development builds (RAM only, back to the defaults at restart):
 | `lead engage <v>` | mm of room left when governing starts (default 1). |
 | `lead trail <v>` | Seconds of free trail per mm/s (default 0.03). |
 | `lead creep <v>` | Slowest pulse speed, mm/s (default 0.1). |
+| `lead free <v>` | Share of the pulse speed at which a carriage counts as free, for learning (default 0.9). |
+| `lead learn <v>` | Seconds the free lead is averaged over (default 0.5). |
+| `lead grace <ms>` | Motion at the start of a session that only learns (default 2500). |
 | `lead defaults` | All of the above back. |
 | `lead play <speed%>` | From the menu, start Warm Up Mode at that speed the way a Bluetooth controller that does not use the knob as a limit would (no knob preflight). |
 | `lead speed <speed%>` | Change that speed. |
@@ -89,7 +104,9 @@ Development builds (RAM only, back to the defaults at restart):
 `software/scripts/lead_limit/bench_lead_limit.py --port <port>` on a homed
 development build in the menu, nothing on the carriage:
 
-1. **Free**: Warm Up at 15 % for 8 s. Pass: never governed.
+1. **Free**: Warm Up at 15 % until the pattern has turned round five times
+   (the stroke and its period are measured here, so slow speeds work). Pass:
+   never governed.
 2. **On**: the same with `lead sim 9 <60 % of the stroke> 800` (9 % gives way,
    per the Test Rig runs in `docs/ossm-hat.md`). Pass: the lead when the
    obstacle goes is within the limit (+1 mm).

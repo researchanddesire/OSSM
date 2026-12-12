@@ -14,7 +14,8 @@ writes a drive register itself.
         [--log out.log] [--csv out.csv] [--json out.json]
 
 Three runs of Warm Up Mode at --speed:
-  free   no obstacle: the limit must never engage.
+  free   no obstacle, at least five turn-rounds (the stroke and its period
+         are measured here, so slow speeds work): the limit must never engage.
   on     an obstacle (cap --cap % from 60 % of the stroke, for --hold-ms,
          then gone) with the lead limit on.
   off    the same obstacle with the lead limit off (`lead off`).
@@ -34,7 +35,7 @@ except ImportError:  # pragma: no cover
     sys.exit("pip install pyserial")
 
 COLUMNS = ["ms", "sequence", "governing", "leadMm", "allowedMm", "limitMmS", "commandedMmS",
-           "wantedMmS", "carriageMmS", "measuredMm", "simCapPercent"]
+           "wantedMmS", "carriageMmS", "measuredMm", "simCapPercent", "freeLeadMm"]
 
 
 class Board:
@@ -95,6 +96,33 @@ class Board:
                 except ValueError:
                     pass
         return out
+
+
+def reversals(rows):
+    """Times (ms) where the command turned round."""
+    out, last = [], 0
+    for r in rows:
+        v = r["commandedMmS"]
+        sign = 1 if v > 1 else -1 if v < -1 else 0
+        if sign and last and sign != last:
+            out.append(r["ms"])
+        if sign:
+            last = sign
+    return out
+
+
+def run_free(board, min_turns=5, longest=60):
+    """Free running until the command has turned round `min_turns` times, so
+    the stroke and its period are known at any speed."""
+    i = board.mark()
+    end = time.time() + longest
+    while time.time() < end:
+        board.pump(1)
+        if len(reversals(board.rows(i))) >= min_turns:
+            break
+    rows = board.rows(i)
+    print(f"  free: {len(rows)} readings, {len(reversals(rows))} turn-rounds")
+    return rows
 
 
 def run(board, name, seconds):
@@ -158,19 +186,27 @@ def main():
     results = {"speed": a.speed, "cap": a.cap, "holdMs": a.hold_ms}
     all_rows = {}
     try:
-        b.pump(3)  # settle into the pattern
+        b.pump(4)  # settle into the pattern and past the learning grace (2.5 s)
         print("free run")
-        free = run(b, "free", 8)
+        free = run_free(b)
         all_rows["free"] = free
         results["free"] = summarize(free)
-        positions = [r["measuredMm"] for r in free]
-        if not positions:
-            raise SystemExit("no LEAD readings: no carriage position from the HAT?")
+        turns = reversals(free)
+        if len(turns) < 3:
+            raise SystemExit("the pattern did not turn round 3 times in 60 s: speed too low, or held?")
+        # Whole strokes only, from the first turn-round to the last.
+        span = [r for r in free if turns[0] <= r["ms"] <= turns[-1]]
+        positions = [r["measuredMm"] for r in span]
         low, high = min(positions), max(positions)
+        if high - low < 10:
+            raise SystemExit(f"stroke only {high - low:.1f} mm: set a longer stroke before the run")
         from_mm = low + 0.6 * (high - low)
+        period_s = 2 * (turns[-1] - turns[0]) / (len(turns) - 1) / 1000.0
         results["strokeMm"] = [low, high]
+        results["strokePeriodS"] = period_s
         results["obstacleFromMm"] = from_mm
-        seconds = max(6.0, a.strokes * 2.5)
+        results["freeLeadMm"] = free[-1]["freeLeadMm"]
+        seconds = max(6.0, a.strokes * period_s)
         for name, on in (("on", True), ("off", False)):
             b.ask("lead on" if on else "lead off", r"^RAD_LEAD ")
             b.ask(f"lead sim {a.cap} {from_mm:.1f} {a.hold_ms}", r"^RAD_LEAD ")
