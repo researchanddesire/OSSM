@@ -319,7 +319,7 @@ class ContactDetector {
     // One reading; true once `contactReadings` new readings in a row show
     // contact.
     bool sample(const ContactReading &in, const Config &config = {}) {
-        if (in.nowMs - startedAtMs_ < config.ignoreFirstMs) return false;
+        if (static_cast<int32_t>(in.nowMs - startedAtMs_) < static_cast<int32_t>(config.ignoreFirstMs)) return false;
         if (haveSequence_ && in.sequence == lastSequence_) return count_ >= config.contactReadings;
         haveSequence_ = true;
         lastSequence_ = in.sequence;
@@ -408,9 +408,13 @@ inline bool rewriteDue(StallKeeper keeper, uint32_t sinceLastWriteMs, const Conf
     return keeper == StallKeeper::Rewrite && config.rewriteEveryMs > 0 && sinceLastWriteMs >= config.rewriteEveryMs;
 }
 
-// A reading is too old to press on.
+// A reading is too old to press on. A reading stamped after nowMs (it
+// landed on the timer task after the caller read the clock) is fresh, not
+// 49 days old: the age is signed.
 inline bool telemetryLost(bool available, uint32_t readingAtMs, uint32_t nowMs, const Config &config = {}) {
-    return !available || readingAtMs == 0 || nowMs - readingAtMs > config.staleMs;
+    if (!available || readingAtMs == 0) return true;
+    const int32_t age = static_cast<int32_t>(nowMs - readingAtMs);
+    return age > static_cast<int32_t>(config.staleMs);
 }
 
 // The drive halves its output after a stall: the held force fell to about
