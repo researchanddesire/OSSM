@@ -27,15 +27,21 @@ The knob must be at zero to start, as in every play mode (preflight).
 
 ## How it works
 
-1. **Approach.** The cap goes to 12 % (`approachCap`); nothing moves until the
+1. **Approach.** The cap goes to 20 % (`approachCap`; 12 % fell 6 mm behind
+   in free travel on the first bench run); nothing moves until the
    drive confirms it (`capInForce`). The carriage moves out at 15 mm/s
    (`approachMmS`) towards the end of travel less the 6 mm keepout.
 2. **Contact.** Three new readings in a row (`contactReadings`) that show
    contact, ignoring the first 300 ms: the Force Limit's hold detection says
    held, or the carriage trails its command by more than 1.5 mm plus 30 ms of
-   travel (times the Stiffness lag scale; `contactLag`), or the force reading
+   travel (times the Stiffness lag scale; `contactLag`) while the drive's own
+   speed reading is under 40 % of the approach speed (a carriage that trails
+   but still moves has met nothing), or the force reading
    reaches 40 on the Force Limit's scale (`contactForce`). The carriage stops;
    the measured position is the contact point.
+   A hold that sits at its target with lag under 0.3 mm and force under 5 for
+   1.5 s pressed on nothing: `PRESSURE,falseContact` and the approach goes on
+   from there (at most 3 times an approach).
 3. **Press and hold.** The cap goes to the pressure (modulated), and the target
    to the contact point plus Past, at 10 mm/s. The servo cannot reach it and
    presses at the cap.
@@ -140,7 +146,7 @@ it by hand, or the stroke readout).
    capture); knob to zero. Then `hat off`, reset, home, `pressure enter`;
    afterwards `hat auto` and reset.
    Pass: `RAD_PRESSURE_ENTER ok`, state `pressureHold.idle`, `phase:"waiting"`,
-   `capRegister` 120 at 19.2 V (scaled by supply), `capKnown` equal within
+   `capRegister` 200 at 19.2 V (scaled by supply), `capKnown` equal within
    200 ms, `capInForce:true`. Preflight waits for the knob. With `hat off`:
    `PRESSURE,unavailable`, the page says so and the menu is back within 3 s;
    no 0x18 write (`force` `capWrites` unchanged).

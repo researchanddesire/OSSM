@@ -37,10 +37,11 @@ namespace pressure_hold {
 struct Config {
     // Approach: slow, and with the cap low enough that meeting a body is
     // gentle. The Force Limit's running floor (drive_cap::slowFloor) is 8 %
-    // at rest and about 10 % at 15 mm/s; 12 % leaves a margin for friction.
+    // at rest and about 10 % at 15 mm/s. On the bench 12 % fell 6 mm behind
+    // in free travel over 3 s (it clamps the output), so 20 %.
     float approachMmS = 15.0f;
     float approachMmS2 = 300.0f;
-    float approachCapPercent = 12.0f;  // at the reference supply (19.2 V)
+    float approachCapPercent = 20.0f;  // at the reference supply (19.2 V)
     // Contact: a carriage this far behind its command, beyond what free
     // travel trails by (drive_cap::PressTuning: 1.5 mm plus 30 ms of travel,
     // times the Stiffness lag scale), or a force reading this high on the
@@ -51,6 +52,21 @@ struct Config {
     float contactForcePercent = 40.0f;
     uint8_t contactReadings = 3;
     uint32_t ignoreFirstMs = 300;
+    // Lag alone is no contact: a carriage that trails its command but still
+    // moves (a weak cap, friction) has met nothing. Lag counts only while
+    // the drive's own speed reading is under this share of the approach
+    // speed, i.e. the carriage has stopped.
+    float contactStallShare = 0.4f;
+    // A hold that reaches its target with no lag and no force pressed on
+    // nothing (a false contact): after this long the approach goes on from
+    // there, at most `maxResumes` times an approach.
+    float freeHoldLagMm = 0.3f;
+    float freeHoldForcePercent = 5.0f;
+    uint32_t freeHoldMs = 1500;
+    uint8_t maxResumes = 3;
+    // The knob must move this far before the pressure follows it, so a knob
+    // reading that jitters does not flip the cap between two registers.
+    float knobHysteresisPercent = 2.0f;
     // Press: how far the target goes past the contact point (the Past
     // control, 0-100, maps onto 0 to this) and how fast it goes there.
     float maxPastContactMm = 20.0f;
@@ -292,6 +308,7 @@ struct ContactReading {
     float lagScale = 1;        // Stiffness: free lag times this
     bool held = false;         // the Force Limit's hold detection says held
     float forcePercent = NAN;  // force reading on the Force Limit's scale
+    float measuredSpeedMmS = NAN;  // the drive's own speed reading (NAN = none)
 };
 
 enum class ContactCause : uint8_t { None, Held, Lag, Force };
@@ -327,7 +344,9 @@ class ContactDetector {
         const float allowance = (config.contactLagMm + config.lagSecondsOfSpeed * std::fabs(in.speedMmS)) * scale;
         ContactCause cause = ContactCause::None;
         if (in.held) cause = ContactCause::Held;
-        else if (std::isfinite(in.lagMm) && in.lagMm > allowance) cause = ContactCause::Lag;
+        else if (std::isfinite(in.lagMm) && in.lagMm > allowance && std::isfinite(in.measuredSpeedMmS) &&
+                 std::fabs(in.measuredSpeedMmS) < config.contactStallShare * std::fabs(in.speedMmS))
+            cause = ContactCause::Lag;
         else if (std::isfinite(in.forcePercent) && in.forcePercent >= config.contactForcePercent)
             cause = ContactCause::Force;
         if (cause == ContactCause::None) {
@@ -352,6 +371,32 @@ class ContactDetector {
     bool haveSequence_ = false;
     uint8_t count_ = 0;
     ContactCause cause_ = ContactCause::None;
+};
+
+// A hold with nothing to press on: at its target, no lag, no force.
+inline bool holdLooksFree(float lagMm, float forcePercent, const Config &config = {}) {
+    return std::isfinite(lagMm) && std::fabs(lagMm) < config.freeHoldLagMm && std::isfinite(forcePercent) &&
+           forcePercent < config.freeHoldForcePercent;
+}
+
+// The knob with hysteresis: follows a move of at least
+// knobHysteresisPercent, and always follows to zero (and to 100).
+class SteadyKnob {
+  public:
+    void reset() { have_ = false; }
+    float update(float raw, const Config &config = {}) {
+        if (!std::isfinite(raw)) return raw;
+        if (!have_ || std::fabs(raw - value_) >= config.knobHysteresisPercent ||
+            raw <= config.knobDeadZonePercent || raw >= 100.0f) {
+            value_ = raw;
+            have_ = true;
+        }
+        return value_;
+    }
+
+  private:
+    float value_ = 0;
+    bool have_ = false;
 };
 
 // ── Targets ─────────────────────────────────────────────────────────────
