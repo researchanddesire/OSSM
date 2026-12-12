@@ -18,7 +18,8 @@
 namespace live_tune {
 
 // One write changes a gain by at most this factor up or down; a bigger
-// change takes several writes, one per `writeGapMs`.
+// change takes several writes, one per `writeGapMs`. Live tune's default
+// step is smaller (Settings::ratio); this is the largest it may be set to.
 constexpr float maxRatio = 1.5f;
 constexpr uint32_t writeGapMs = 300;
 // A knob change is written once the knob has rested this long.
@@ -30,6 +31,36 @@ constexpr uint32_t jumpWindowMs = 200;
 constexpr float stopJumpMm = 2.0f;
 // Test 4's pass rule: no write jumps more than this.
 constexpr float passJumpMm = 1.0f;
+
+// What the bench can change over serial (`livetune ratio|trip|dwell|where`).
+// Bench run 2026-12-12 (23.2 V, 60 mm strokes): writes mid-stroke jumped
+// up to 1.1 mm at 40 mm/s and 2.2 mm at 120 mm/s (7 of 14 over 1 mm), so
+// by default a write waits for a turn-round, where the carriage stands
+// still, and its jump is judged there before the next stroke starts.
+struct Settings {
+    float ratio = 1.25f;      // most change per write (1.05 to maxRatio)
+    float tripMm = 2.0f;      // a jump over this stops the stroke (0.5 to 20)
+    uint32_t dwellMs = 0;     // extra pause at every turn-round (0 to 2000)
+    bool atTurns = true;      // write only at turn-rounds (false: anywhere)
+};
+inline float clampRatio(float r) {
+    if (!std::isfinite(r) || r < 1.05f) return 1.05f;
+    return r > maxRatio ? maxRatio : r;
+}
+inline float clampTrip(float mm) {
+    if (!std::isfinite(mm) || mm < 0.5f) return 0.5f;
+    return mm > 20.0f ? 20.0f : mm;
+}
+inline uint32_t clampDwell(int32_t ms) {
+    if (ms < 0) return 0;
+    return ms > 2000 ? 2000u : static_cast<uint32_t>(ms);
+}
+
+// Whether a write may go out now: at a turn-round (the stroke's move has
+// ended and the next has not started) or, with atTurns false, anywhere.
+inline bool mayWrite(const Settings &settings, bool atTurnRound) {
+    return atTurnRound || !settings.atTurns;
+}
 
 // Stroke speed range on the wired remote and serial, mm/s.
 constexpr float minSpeedMmS = 10.0f;
@@ -51,15 +82,18 @@ inline bool liveRegister(uint16_t reg) {
 }
 
 // The next value to write on the way from `held` to `wanted`: at most
-// maxRatio away from `held`, shaped (range, parity) as the layer writes it.
-// `held` itself when there is nothing to write.
-inline uint16_t stepToward(uint16_t reg, uint16_t held, int32_t wanted, uint16_t original) {
+// `ratio` (clamped to 1.05..maxRatio) away from `held`, shaped (range,
+// parity) as the layer writes it. `held` itself when there is nothing to
+// write.
+inline uint16_t stepToward(uint16_t reg, uint16_t held, int32_t wanted, uint16_t original,
+                           float ratio = maxRatio) {
     if (!liveRegister(reg) || held == 0) return held;
     const uint16_t target = drive_tuning::shape(reg, wanted, original);
     if (target == held) return held;
     int32_t next = target;
-    const float up = held * maxRatio;
-    const float down = held / maxRatio;
+    ratio = clampRatio(ratio);
+    const float up = held * ratio;
+    const float down = held / ratio;
     if (next > up) next = static_cast<int32_t>(std::floor(up));
     if (next < down) next = static_cast<int32_t>(std::ceil(down));
     uint16_t shaped = drive_tuning::shape(reg, next, original);
@@ -113,7 +147,7 @@ class JumpMeter {
     float afterMm() const { return after_; }
     // How much more the error moved after the write than it did before.
     float jumpMm() const { return std::fmax(0.0f, after_ - baseline_); }
-    bool stops() const { return jumpMm() > stopJumpMm; }
+    bool stops(float tripMm = stopJumpMm) const { return jumpMm() > tripMm; }
 
   private:
     float last_ = 0;
