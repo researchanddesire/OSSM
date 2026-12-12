@@ -43,9 +43,14 @@ void setPercent(int value, bool storeNow = true);
 void store();
 
 // State-machine actions: a play mode starts, or play is over (menu, Stop,
-// error). Never block.
+// error; this also ends a preview). Never block.
 void play();
 void rest();
+// The Stiffness page holds the carriage still with the motor on, so the
+// setting can be felt by hand: while on, the setting is applied as it is
+// turned, exactly as during play at rest, and the drive's own values go
+// back when the page closes (rest()). Never blocks.
+void preview(bool on);
 
 // The drive can take a stiffness setting here (same as drive tuning).
 bool available();
@@ -54,6 +59,7 @@ struct Status {
     bool available = false;
     int percent = defaultPercent;
     bool playing = false;
+    bool previewing = false;   // the Stiffness page holds the carriage
     bool session = false;      // the drive's own gains are on record
     bool pending = false;      // a change waits to be written
     bool waitingForRest = false;  // ...for the carriage to stand still

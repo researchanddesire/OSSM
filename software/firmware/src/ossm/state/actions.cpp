@@ -25,6 +25,7 @@
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
+#include "ossm/state/state.h"
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
 #include "services/encoder.h"
@@ -338,6 +339,19 @@ void ossmSetHomed(const HomingPassDone &event) {
 }
 
 void ossmSetNotHomed() {
+    if (calibration.isHomed) {
+        // A Stop from the app or the wired remote, a long press, a
+        // home request or a motor-safety fault: the state machine's own
+        // drop. Naming the state it left shows which.
+        String state;
+        if (stateMachine != nullptr)
+            stateMachine->visit_current_states([&state](auto s) { state = s.c_str(); });
+        char why[64];
+        snprintf(why, sizeof(why), "stop/long press/home/fault in %s", state.c_str());
+        calibration.isHomed = false;
+        logHomeDropped(why);
+        return;
+    }
     calibration.isHomed = false;
 }
 

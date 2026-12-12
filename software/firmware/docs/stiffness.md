@@ -27,14 +27,21 @@ serial control or the ALT board the setting is kept but nothing is written.
 
 - The setting is mapped to a table of (0x07, 0x05, 0x06) rows, as shares of
   the drive's own values, interpolated between rows (the integral time
-  geometrically). Rows at 0/25/50/75/100: position share 0.35/0.50/0.65/0.82/1,
-  speed share 0.50/0.62/0.75/0.88/1, integral at least 2000/1000/400/150 ms/own.
+  geometrically). Rows at 0/25/50/75/100: position share 0.08/0.25/0.50/0.75/1,
+  speed share 0.15/0.35/0.60/0.82/1, integral at least 2000/1000/400/150 ms/own.
+  On the bench drive (own 0x07=3000, 0x05=3000, 0x06=10) Stiffness 0 is
+  0x07=240, 0x05=450, 0x06=2000: near the bottom of the manual's ranges
+  (0x07 from 60, 0x05 from the layer's floor of 100).
   **None of this is measured yet**; the rows come from the manual's ranges and
   are to be replaced from the Drive Tuning Lab's sweeps and the checklist below.
-- Floors: never under 35 % of the own position gain or 40 % of the own speed
+- Floors: never under 8 % of the own position gain or 15 % of the own speed
   gain; never firmer than the drive's own values; 0x05/0x07 keep the parity of
   their units digit; everything clamped to the tuning layer's ranges.
-- Only during play. When a play mode starts with a setting under 100, a
+- On the Stiffness page (feel test): after homing, the page turns the motor
+  on and holds the carriage where it stands, opens the same session and
+  writes each change 250 ms after the knob stops, so it can be felt by
+  pushing the rod. Leaving the page puts the drive's own values back.
+- During play. When a play mode starts with a setting under 100, a
   tuning session records the drive's own 0x05/0x06/0x07 (never 0x18 or 0x03),
   then the change is written once the commanded carriage has stood still for
   250 ms: at the start of play (speed 0), or when the pattern is stopped with
@@ -58,8 +65,12 @@ serial control or the ALT board the setting is kept but nothing is written.
 ## Controls and readouts
 
 - Wired remote: menu entry **Stiffness** (under Warm Up Mode, with an OSSM
-  HAT). Turn to set, press (or double or long press) to go back. The page shows
-  the value each register will get against the drive's own. The setting is
+  HAT). It homes first if needed. Turn to set, press (or double or long
+  press) to go back; a long press here does not drop the home. The page
+  holds the carriage and applies each value live; the top right reads
+  `feel` (holding, at 100), `...` (waiting for the knob to rest), `live`
+  (the drive has it) or `fail`, and the register lines show what the drive
+  holds now against its own. The setting is
   stored when the menu opens; a Bluetooth or serial change is stored at once
   outside play, and during play once it has been applied.
 - Bluetooth: legacy text command `set:stiffness:<0-100>` (does not take motion
@@ -71,7 +82,10 @@ serial control or the ALT board the setting is kept but nothing is written.
   with the serial backend). Development builds also take `stiffness <0-100>`,
   which sets it as the page would and prints the line. The service prints
   `STIFFNESS,session,...`, `STIFFNESS,applied,...`, `STIFFNESS,failed,...`,
-  `STIFFNESS,restored,...` and `STIFFNESS,stack,free=...`. `driveconfig`
+  `STIFFNESS,restored,...`, `STIFFNESS,preview,...` (page opened, carriage
+  held) and `STIFFNESS,stack,free=...`. Every place that drops the home prints
+  `HOME,dropped,ms=...,why=...` (a Stop, long press, home or fault names the
+  state it left). `driveconfig`
   shows registers 0x05, 0x06, 0x07 as the drive holds them.
 
 ## Bench checklist
@@ -158,6 +172,17 @@ Before and after the whole run, send `driveconfig` and keep both replies.
     Log: `RAD_HEALTH` (`ram_free`, `ram_min`) and `STIFFNESS,stack,free`.
     Pass: `ram_min` inside the budget in `software/scripts/hil/ossm_play.py`;
     stack free above 512 bytes.
+
+11. **Page feel at the soft end.**
+    Steps: open Stiffness (homes first if needed), turn to 100, 50, 25, 0,
+    pausing 2 s at each, pushing the rod by hand at each; then back to 100 and
+    press out.
+    Log: `STIFFNESS,preview`, `STIFFNESS,applied` for each, `driveconfig` on
+    the page at 0, then after leaving.
+    Pass: an `applied` line within 1 s of each pause; at 0 the rod gives
+    clearly more than at 100 and settles back without oscillating, and no drive
+    alarm (watch for position-deviation alarms at 0 when pushed hard); after
+    leaving `restored` and own values in `driveconfig`; no `HOME,dropped` line.
 
 Send the logs back; the table rows, the 250 ms rest time, the floors and
 `liveWritesKnownSafe` are updated from them.
