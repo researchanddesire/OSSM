@@ -51,6 +51,13 @@ OssmHatTelemetry publishedSample;
 OssmHatControlSnapshot publishedControls;
 OssmHatDriveConfig publishedDriveConfig;
 std::atomic<bool> driveConfigReadAsked{false};
+std::atomic<bool> followingErrorWanted{false};
+// Development register scan: one read asked for (under stateMux), and its
+// answer.
+bool registerReadAsked = false;
+uint16_t registerReadStart = 0, registerReadCount = 0;
+uint32_t registerReadSerial = 0;
+OssmHatRegisterRead publishedRegisterRead;
 // Whether this board has had a HAT before (read once, before the reader starts).
 bool hatExpectedAtBoot = false;
 OssmHatStopStatus publishedStop;
@@ -409,6 +416,19 @@ void reader(void *) {
     bool attempted = false;
     bool awaiting = false;
     bool awaitingControls = false;  // the outstanding poll is the full read
+    bool awaitingScan = false;      // ...or a development register scan read
+    uint32_t lastScanAt = 0;
+    auto finishScan = [&](OssmHatRegisterRead::Outcome outcome, const ossm_hat::Decoder *from) {
+        portENTER_CRITICAL(&stateMux);
+        publishedRegisterRead.outcome = outcome;
+        publishedRegisterRead.atMs = millis();
+        if (from != nullptr) {
+            publishedRegisterRead.exception = from->capturedException();
+            const uint16_t count = from->capturedCount();
+            for (uint16_t i = 0; i < count && i < 16; ++i) publishedRegisterRead.words[i] = from->capturedWord(i);
+        }
+        portEXIT_CRITICAL(&stateMux);
+    };
     // How long the pending read may wait for its reply.
     uint32_t replyWaitMs = ossm_hat::replyTimeoutMs;
     uint32_t slotAt = millis();
@@ -749,6 +769,13 @@ void reader(void *) {
                 const bool lateOwn = latePositionReply.push(byte, now) || lateCap;
                 const uint8_t events = decoder.push(byte, now);
                 ++bytesSinceSample;
+                if ((events & ossm_hat::Decoder::Captured) && awaitingScan) {
+                    awaitingScan = false;
+                    awaiting = false;
+                    finishScan(decoder.capturedException() ? OssmHatRegisterRead::Outcome::Exception
+                                                           : OssmHatRegisterRead::Outcome::Words,
+                               &decoder);
+                }
                 // The full read carries the drive's own output cap.
                 if ((events & ossm_hat::Decoder::Controls) && driveConfig.continuity != 0 &&
                     driveConfig.observedAtMs == now) {
@@ -838,6 +865,11 @@ void reader(void *) {
             decoder.reset();
             controlsPolled = ossm_hat::controlsPolledAfterLostReply(controlsPolled, awaitingControls);
             awaitingControls = false;
+            if (awaitingScan) {
+                awaitingScan = false;
+                decoder.cancelCapture();
+                finishScan(OssmHatRegisterRead::Outcome::NoReply, nullptr);
+            }
         }
 
         if (lockedBaud && ossm_hat_emergency::configurationAllowed() &&
@@ -1058,12 +1090,51 @@ void reader(void *) {
             // Once a serial position session has been requested, retain full
             // controls in every existing telemetry transaction, even after
             // cancellation/fault while final disabled quiet is being proven.
+            // A development register scan read takes this slot, on a bus
+            // this board owns, with nothing else in flight.
+            // Never in place of a full read that is due (the controls
+            // snapshot gates STEP/DIR motion), and at most one in three
+            // slots, so telemetry keeps coming at least every 50 ms.
+            const bool controlsDue = getOssmHatEmergencyStatus().available ||
+                driveConfigReadAsked.load(std::memory_order_relaxed) ||
+                ossm_hat::fullControlPoll(positionRequested, controlsPolled, now, lastControlPollAt);
+            portENTER_CRITICAL(&stateMux);
+            const bool scanNow = registerReadAsked && lockedBaud && status.detected && !status.passive &&
+                                 !positionRequested && !pendingStop && !stopInFlight && !procedureBusy &&
+                                 !controlsDue && static_cast<uint32_t>(now - lastScanAt) >= 50;
+            const uint16_t scanStart = registerReadStart, scanCount = registerReadCount;
+            if (scanNow) registerReadAsked = false;
+            portEXIT_CRITICAL(&stateMux);
+            if (scanNow) {
+                const size_t length = AimFrame::buildRead(request, ossm_hat::motorId, scanStart, scanCount);
+                decoder.reset();
+                decoder.expectRead(ossm_hat::motorId, scanStart, scanCount, now);
+                decoder.captureNext();
+                awaitingScan = true;
+                awaitingControls = false;
+                lastScanAt = now;
+                awaiting = true;
+                attempted = true;
+                replyWaitMs = ossm_hat::pollReplyWaitMs(status.baudRate, scanCount);
+                requestAt = now;
+                lastPollAt = now;
+                ownerWrite(request, length);
+                Serial2.flush();
+            } else {
+            if (awaitingScan) {
+                // Its exchange was cut short (a stop, a reconnect): say so.
+                awaitingScan = false;
+                finishScan(OssmHatRegisterRead::Outcome::NoReply, nullptr);
+            }
             const bool fullReadAsked =
                 driveConfigReadAsked.exchange(false, std::memory_order_relaxed);
             const bool includeControls = getOssmHatEmergencyStatus().available || fullReadAsked ||
                 ossm_hat::fullControlPoll(positionRequested, controlsPolled, now, lastControlPollAt);
-            const uint16_t firstRegister = includeControls ? 0 : ossm_hat::telemetryStart;
-            const uint16_t registerCount = includeControls ? 26 : ossm_hat::telemetryCount;
+            const bool widen = followingErrorWanted.load(std::memory_order_relaxed);
+            const uint16_t firstRegister = includeControls ? 0
+                : widen ? ossm_hat::widenedTelemetryStart : ossm_hat::telemetryStart;
+            const uint16_t registerCount = includeControls ? 26
+                : widen ? ossm_hat::widenedTelemetryCount : ossm_hat::telemetryCount;
             const size_t length = AimFrame::buildRead(
                 request, ossm_hat::motorId, firstRegister, registerCount);
             decoder.reset();
@@ -1086,6 +1157,7 @@ void reader(void *) {
             Serial2.flush();
             // As bus master the request is this reader's own.
             feedbackTimingMark(Stage::RequestSeen, millis());
+            }
         }
 
         feedbackTimingPoint(ReaderPoint::Publishing);
@@ -1243,6 +1315,39 @@ bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
     const uint32_t now = millis();
     out.valid = ossm_hat::controlsFresh(out, sample, now);
     return out.valid;
+}
+
+uint32_t requestOssmHatRegisterRead(uint16_t start, uint16_t count) {
+    // Never the documented registers (see ossmHat.h), never more than the
+    // decoder keeps, never past the 16-bit address space.
+    if (start < 0x1A || count == 0 || count > 16 || uint32_t{start} + count > 0x10000U) return 0;
+    portENTER_CRITICAL(&stateMux);
+    const bool refused = publishedStatus.passive || !publishedStatus.detected;
+    uint32_t serial = 0;
+    if (!refused) {
+        serial = ++registerReadSerial;
+        if (serial == 0) serial = ++registerReadSerial;
+        registerReadAsked = true;
+        registerReadStart = start;
+        registerReadCount = count;
+        publishedRegisterRead = OssmHatRegisterRead{};
+        publishedRegisterRead.serial = serial;
+        publishedRegisterRead.start = start;
+        publishedRegisterRead.count = count;
+    }
+    portEXIT_CRITICAL(&stateMux);
+    return serial;
+}
+
+OssmHatRegisterRead getOssmHatRegisterRead() {
+    portENTER_CRITICAL(&stateMux);
+    const OssmHatRegisterRead out = publishedRegisterRead;
+    portEXIT_CRITICAL(&stateMux);
+    return out;
+}
+
+void requestOssmHatFollowingError(bool wanted) {
+    followingErrorWanted.store(wanted, std::memory_order_relaxed);
 }
 
 void requestOssmHatDriveConfigRead() {

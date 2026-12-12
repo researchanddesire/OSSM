@@ -200,6 +200,8 @@ void runPlay() {
             }
             const float scale = lagScale(applied, own);
             forceLimit::setLagScale(scale);
+            forceLimit::setLoopGainShares(gainShare(applied.position, own.position),
+                                          gainShare(applied.speed, own.speed));
             const bool done = applied == want;
             if (done) {
                 store();
@@ -242,6 +244,8 @@ void runPlay() {
         }
         const float scale = lagScale(applied, own);
         forceLimit::setLagScale(scale);
+        forceLimit::setLoopGainShares(gainShare(applied.position, own.position),
+                                      gainShare(applied.speed, own.speed));
         if (ok && applied == want) {
             // A change made during play survives a reset or a power cut.
             store();
@@ -267,6 +271,7 @@ void runPlay() {
                           own.integral);
     }
     forceLimit::setLagScale(1.0f);
+    forceLimit::setLoopGainShares(1.0f, 1.0f);
     update([&](Status &s) {
         s.session = false;
         s.pending = false;

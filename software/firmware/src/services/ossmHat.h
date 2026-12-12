@@ -27,6 +27,15 @@ struct OssmHatTelemetry {
     float temperatureC = 0;
     float outputPercent = 0;
     uint16_t alarm = 0;
+    // Following error (registers 0x0C/0x0D, target minus carriage, encoder
+    // counts), from the last read that covered them: the full read, or a
+    // telemetry read widened by requestOssmHatFollowingError. Known stays true
+    // once read; followingErrorAtMs says how old it is.
+    bool followingErrorKnown = false;
+    int32_t followingErrorCounts = 0;
+    uint32_t followingErrorAtMs = 0;
+    // The speed (0x10, rpm) read in the same frame as the following error.
+    float followingErrorSpeedRpm = 0;
     uint32_t updatedAtMs = 0;
     uint32_t sequence = 0;
     // Changes after any telemetry gap longer than freshness. Position
@@ -111,12 +120,42 @@ bool readOssmHatDriveConfig(OssmHatDriveConfig &out);
 // 0x19) instead of waiting for the once-a-second one. Does nothing on a bus
 // another master owns: there the full reads are that master's. Never blocks.
 void requestOssmHatDriveConfigRead();
+// Widen every telemetry read to start at 0x0C, so the following error
+// (0x0C/0x0D) arrives with each reading, while `wanted`. Costs four bytes a
+// read: about 2 ms at 19200 baud, a tenth of the reading rate. The force
+// reading asks for it only while the carriage is slow, where the following
+// error counts (lib/OSSMLogic/src/force_estimate_logic.h). Does nothing on a
+// bus another master owns. Never blocks; safe from a timer callback.
+void requestOssmHatFollowingError(bool wanted);
 // Device processing timestamps, independently sampled for fault diagnosis.
 // They do not assert when a byte reached the UART pins.
 struct OssmHatRxProgress {
     uint32_t pollAtMs, byteAtMs, publishAtMs, bytesSinceSample, crcSinceSample;
 };
 OssmHatRxProgress getOssmHatRxProgress();
+#endif
+
+#if OSSM_HAT_SERIAL_BACKEND
+// Development builds only (src/services/registerScan.cpp): one read-only
+// FC03 read of `count` (1-16) registers from `start`, sent by the UART owner
+// in place of one telemetry read, under the same conditions as the output
+// cap (this board the bus's one master, HAT detected, no serial position
+// session, no stop on the bus). Registers below 0x1A are refused: the
+// decoder treats a read of those as another master's request if its echo
+// is heard. Never writes anything. Never blocks.
+struct OssmHatRegisterRead {
+    enum class Outcome : uint8_t { Pending, Words, Exception, NoReply, Refused };
+    uint32_t serial = 0;  // which request this answers
+    Outcome outcome = Outcome::Pending;
+    uint16_t start = 0;
+    uint16_t count = 0;
+    uint16_t words[16] = {};
+    uint8_t exception = 0;
+    uint32_t atMs = 0;
+};
+// Returns the request's serial, 0 when refused at once.
+uint32_t requestOssmHatRegisterRead(uint16_t start, uint16_t count);
+OssmHatRegisterRead getOssmHatRegisterRead();
 #endif
 
 #if OSSM_HAT_SERIAL_BACKEND

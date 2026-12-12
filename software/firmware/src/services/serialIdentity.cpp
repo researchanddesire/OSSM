@@ -12,6 +12,9 @@
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/stiffness.h"
+#include "services/forceLimit.h"
+#include "services/registerScan.h"
+#include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
 #include "services/wm.h"
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -385,6 +388,13 @@ void console(void*) {
             // prints its code here (never in production builds).
             else if (strcmp(command, "blepair") == 0) ble_pairing::openWindowFromConsole();
 #endif
+            // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
+            // and on development builds the source and constants.
+            else if (forceLimit::consoleCommand(command)) {}
+            // Development builds: read-only scan of undocumented drive
+            // registers (docs/force-reading.md, "Register scan").
+            else if (registerScan::consoleCommand(command)) {}
+            else if (stall_test::consoleCommand(command)) {}
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
             else if (heapDiagCommand(command)) {}
@@ -396,6 +406,8 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
+        forceLimit::consolePoll();
+        registerScan::consolePoll();
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE

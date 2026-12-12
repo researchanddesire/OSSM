@@ -286,6 +286,10 @@ radble::Result settingValue(const String& path) {
         document["holds"] = force.holds;
         document["capWrites"] = force.capWrites;
         document["capFailures"] = force.capFailures;
+        // The force reading (docs/force-reading.md): the push it estimates
+        // and where it comes from ("blend" or "supply").
+        document["pushNewtons"] = force.pushNewtons;
+        document["forceSource"] = force_estimate::sourceName(force.source);
     }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
