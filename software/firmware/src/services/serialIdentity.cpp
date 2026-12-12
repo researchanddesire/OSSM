@@ -16,6 +16,7 @@
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
 #include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
 #include "services/registerScan.h"
 #include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
@@ -401,6 +402,9 @@ void console(void*) {
             // <hz>`, `teach pattern`; development builds `teach enter`,
             // `teach record` and the rest of its bench commands.
             else if (teach::consoleCommand(command)) {}
+            // Find Depth (docs/auto-depth.md): `finddepth`, `finddepth stream
+            // <hz>`; development builds `finddepth enter|go|margin|repeat ...`.
+            else if (find_depth::consoleCommand(command)) {}
             // Development builds: read-only scan of undocumented drive
             // registers (docs/force-reading.md, "Register scan").
             else if (registerScan::consoleCommand(command)) {}
@@ -420,6 +424,7 @@ void console(void*) {
         driveGuard::consolePoll();
         pressure_hold::consolePoll();
         teach::consolePoll();
+        find_depth::consolePoll();
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);

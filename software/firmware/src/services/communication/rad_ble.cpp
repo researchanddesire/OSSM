@@ -37,6 +37,7 @@
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
 #include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
 #include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
@@ -93,6 +94,8 @@ const radble::Resource RESOURCES[] = {
     {"motion_pressure_hold", "motion.pressureHold", "motion", "object", "", RS, ""},
     // Teach by hand (src/ossm/teach).
     {"motion_teach", "motion.teach", "motion", "object", "", RS, ""},
+    // Find Depth (src/ossm/find_depth).
+    {"motion_find_depth", "motion.findDepth", "motion", "object", "", RS, ""},
     {"motor_serial", "motor.serial", "motor", "object", "", RS, ""},
     {"motor_serial_tx", "motor.serialTx", "motor", "object", "", RS, ""},
     {"motor_serial_probe", "motor.serialProbe", "motor", "object", "", RS, ""},
@@ -633,6 +636,22 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["rmsMm"] = t.rmsErrorMm;
             document["maxMm"] = t.maxErrorMm;
             document["savedSlot"] = t.savedSlot;
+        }
+        else if (path == "motion.findDepth") {
+            // Find Depth (docs/auto-depth.md): the phase, the last touch and
+            // the depth kept for the next session.
+            const auto f = find_depth::status();
+            document["running"] = f.running;
+            document["phase"] = auto_depth::phaseName(f.phase);
+            document["lastAbort"] = auto_depth::abortName(f.lastAbort);
+            document["contactCause"] = pressure_hold::contactCauseName(f.contactCause);
+            if (std::isfinite(f.contactMm)) document["contactMm"] = f.contactMm;
+            document["marginMm"] = f.marginMm;
+            document["found"] = std::isfinite(f.depthMm);
+            if (std::isfinite(f.depthMm)) document["depthMm"] = f.depthMm;
+            if (std::isfinite(f.strokeEnginePercent)) document["strokeEngineDepth"] = f.strokeEnginePercent;
+            if (std::isfinite(f.streamingPercent)) document["streamingDepth"] = f.streamingPercent;
+            document["touches"] = f.touches;
         }
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();

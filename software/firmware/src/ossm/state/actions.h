@@ -65,6 +65,12 @@ void ossmTeachAgain();
 void ossmTeachLeave(bool unhome);
 bool ossmTeachLeaving();
 bool ossmTeachLeftCurrent(const TeachLeft &event);
+void ossmStartFindDepth();
+void ossmFindDepthPress();
+void ossmFindDepthForget();
+void ossmFindDepthLeave();
+bool ossmFindDepthLeaving();
+bool ossmFindDepthLeftCurrent(const FindDepthLeft &event);
 
 namespace actions {
 
@@ -197,6 +203,14 @@ namespace actions {
     constexpr auto teachLeaving = []() { return ossmTeachLeaving(); };
     constexpr auto teachLeftCurrent = [](const TeachLeft &event) { return ossmTeachLeftCurrent(event); };
     constexpr auto teachLeftUnhomes = [](const TeachLeft &event) { return event.unhome; };
+
+    // Find Depth (src/ossm/find_depth).
+    constexpr auto startFindDepth = []() { ossmStartFindDepth(); };
+    constexpr auto findDepthPress = []() { ossmFindDepthPress(); };
+    constexpr auto findDepthForget = []() { ossmFindDepthForget(); };
+    constexpr auto findDepthLeave = []() { ossmFindDepthLeave(); };
+    constexpr auto findDepthLeaving = []() { return ossmFindDepthLeaving(); };
+    constexpr auto findDepthLeftCurrent = [](const FindDepthLeft &event) { return ossmFindDepthLeftCurrent(event); };
 
 }  // namespace actions
 

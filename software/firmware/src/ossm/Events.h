@@ -53,6 +53,10 @@ struct PressureHoldLeft { uint64_t revision; bool unhome; };
 // output was off (the next play homes first).
 struct TeachLeft { uint64_t revision; bool unhome; };
 
+// Posted by Find Depth's task once it has retracted and dropped the cap
+// (src/ossm/find_depth): the mode can end.
+struct FindDepthLeft { uint64_t revision; };
+
 struct BleClick {};
 struct ReturnToMenu {};
 

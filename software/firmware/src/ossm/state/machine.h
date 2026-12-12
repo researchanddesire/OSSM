@@ -309,6 +309,29 @@ struct OSSMStateMachine {
             "teach.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
             "teach.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
 
+            // Find Depth (src/ossm/find_depth, docs/auto-depth.md). The knob
+            // is not used: a press touches (slow approach at Warm Up Mode's
+            // cap, stop on contact, retract at once), so there is no
+            // preflight. A long press or a menu request asks the task to
+            // retract if the carriage is out; it posts FindDepthLeft when
+            // done, and a second long press while it does stops at once.
+            // Every way out drops the cap to the least (emergencyStop).
+            "menu.idle"_s + buttonPress[isOption(Menu::FindDepth) && hasForceLimit] = "findDepth"_s,
+            "findDepth"_s [isNotHomed] = "homing"_s,
+            "findDepth"_s / startFindDepth = "findDepth.idle"_s,
+            "findDepth.idle"_s + buttonPress / findDepthPress,
+            "findDepth.idle"_s + doublePress / findDepthForget,
+            "findDepth.idle"_s + longPress[findDepthLeaving] / emergencyStop = "menu"_s,
+            "findDepth.idle"_s + longPress / findDepthLeave,
+            "findDepth.idle"_s + event<ReturnToMenu>[findDepthLeaving] / emergencyStop = "menu"_s,
+            "findDepth.idle"_s + event<ReturnToMenu> / findDepthLeave,
+            "findDepth.idle"_s + event<FindDepthLeft>[findDepthLeftCurrent] / emergencyStop = "menu"_s,
+            "findDepth.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "findDepth.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "findDepth.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "findDepth.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "findDepth.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
             // Motor Health: temperature, supply and alarms (a readout; press
             // to go back). It writes nothing.
             "menu.idle"_s + buttonPress[isOption(Menu::MotorHealth) && hasForceLimit] = "health"_s,

@@ -3,6 +3,7 @@
 #include "ossm/drive_lab/drive_lab.h"
 #include "ossm/pressure_hold/pressure_hold.h"
 #include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -37,6 +38,9 @@
 #include "services/motorSafety.h"
 #include "services/wm.h"
 #include "utils/random.h"
+#include "constants/Config.h"
+
+#include <cmath>
 
 void ossmDrawHello() {
     pages::drawHello();
@@ -116,6 +120,14 @@ void ossmResetSettingsStrokeEngine() {
     settings.force = session.warmUp ? force_limit::warmUpPercent : force_limit::offPercent;
     if (session.warmUp) session.playControl = PlayControls::FORCE;
     forceLimit::restart();
+    // A depth found by touch (src/ossm/find_depth) starts every session on
+    // the rail it was found on.
+    {
+        float depth = 0;
+        if (find_depth::takeDepthPercent(auto_depth::Target::StrokeEngine,
+                                         std::fabs(calibration.measuredStrokeSteps / Config::Driver::stepsPerMM), depth))
+            settings.depth = depth;
+    }
 
     // Prepare the encoder
     encoder.setBoundaries(0, 100, false);
@@ -164,6 +176,14 @@ void ossmResetSettingsStreaming() {
     settings.force = force_limit::offPercent;
     forceLimit::restart();
     session.playControl = PlayControls::DEPTH;
+    // A depth found by touch (src/ossm/find_depth); a stroke just taught
+    // (below) still wins with its own window.
+    {
+        float depth = 0;
+        if (find_depth::takeDepthPercent(auto_depth::Target::Streaming,
+                                         std::fabs(calibration.measuredStrokeSteps / Config::Driver::stepsPerMM), depth))
+            settings.depth = depth;
+    }
     // A stroke just taught by hand plays where it was recorded: its Depth and
     // Stroke, once (src/ossm/teach).
     {
@@ -408,5 +428,33 @@ void ossmTeachLeave(bool unhome) { teach::leave(unhome); }
 bool ossmTeachLeaving() { return teach::leaving(); }
 
 bool ossmTeachLeftCurrent(const TeachLeft &event) {
+    return motorSafetyEventCurrent(event.revision);
+}
+
+void ossmStartFindDepth() {
+    sessionId = uuid();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
+    // Force Limit off: Find Depth sets the cap itself (Warm Up Mode's).
+    settings.force = force_limit::offPercent;
+    forceLimit::restart();
+    session.startTime = millis();
+    driveGuard::setPlaying(true);
+    find_depth::start();
+    // The Stiffness setting's gains, written once the carriage rests: a touch
+    // measures with the gains play will use.
+    stiffness::play();
+}
+
+void ossmFindDepthPress() { find_depth::press(); }
+
+void ossmFindDepthForget() { find_depth::forget(); }
+
+void ossmFindDepthLeave() { find_depth::leave(); }
+
+bool ossmFindDepthLeaving() { return find_depth::leaving(); }
+
+bool ossmFindDepthLeftCurrent(const FindDepthLeft &event) {
     return motorSafetyEventCurrent(event.revision);
 }

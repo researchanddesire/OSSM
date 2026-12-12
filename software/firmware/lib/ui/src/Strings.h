@@ -42,6 +42,7 @@ namespace ui {
         static const char motorHealth[] PROGMEM = "Motor Health";
         static const char pressureHold[] PROGMEM = "Pressure Hold";
         static const char teach[] PROGMEM = "Teach by Hand";
+        static const char findDepth[] PROGMEM = "Find Depth";
         static const char update[] PROGMEM = "Update";
         static const char wifi[] PROGMEM = "Wi-Fi";
 
