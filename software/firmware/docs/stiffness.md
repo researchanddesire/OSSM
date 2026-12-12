@@ -45,9 +45,18 @@ serial control or the ALT board the setting is kept but nothing is written.
   tuning session records the drive's own 0x05/0x06/0x07 (never 0x18 or 0x03),
   then the change is written once the commanded carriage has stood still for
   250 ms: at the start of play (speed 0), or when the pattern is stopped with
-  the speed at 0. A change during a running pattern waits for such a pause.
-  Live writes while moving wait for test 4 below
-  (`stiffness::liveWritesKnownSafe`).
+  the speed at 0. A change during a running pattern goes in at the
+  turn-rounds instead: one step (at most 1.25x of one register, in write
+  order) each time the stepper ends a move or reverses
+  (`stiffness::TurnDetector`, `turnStep`). The Drive Tuning Lab's Live tune
+  showed writes at a stopped turn-round jump 0.18 mm at most at 40 to
+  200 mm/s, and writes mid-stroke 3 to 4 mm at 120 to 200 mm/s
+  (2026-12-12), so writes anywhere stay off (`liveWritesKnownSafe`). A
+  pattern does not stop at its turn-rounds, so each turn-round write's jump
+  is measured on the Force Limit's lag (`STIFFNESS,turnwrite,...`); one over
+  2 mm turns turn-round writes off until play ends
+  (`STIFFNESS,turnwrites,off`), and changes wait for rest again. Going from
+  100 to 0 takes about 30 turn-rounds.
 - Write order keeps the inner loop at least as stiff as the outer one: softer
   writes 0x07, then 0x05, then 0x06; firmer the reverse.
 - The drive's own values go back on every way out of play: menu, long press,
@@ -137,12 +146,16 @@ Before and after the whole run, send `driveconfig` and keep both replies.
    position at a write, every write read back. Until this passes, changes
    wait for rest.
 
-5. **Change during play waits for rest.**
+5. **Change during play goes in at the turn-rounds.**
    Steps: `stiffness 100`, `go:strokeEngine`, `set:speed:40`, then
-   `stiffness 20`; after 5 s `set:speed:0`; after 2 s `stiffness`.
-   Pass: while moving `RAD_STIFFNESS` shows `pending:true,
-   waitingForRest:true` and no `applied` line; `applied` within 1 s of the
-   speed reaching 0.
+   `stiffness 0`; wait 30 s; `stiffness 100`; wait 30 s. Repeat at speed 70
+   and 100, and in Simple Penetration.
+   Log: `STIFFNESS,turnwrite` (each write's jump), `STIFFNESS,applied ...
+   at=turns`, any `STIFFNESS,turnwrites,off`, drive alarms.
+   Pass: `applied ... at=turns` both ways at each speed, every `turnwrite`
+   jump under 1.0 mm, no `turnwrites,off`, no alarm, and the stroke shows no
+   visible kick at the ends. A `turnwrites,off` line means changes in that
+   play waited for rest (`waitingForRest:true`), as before.
 
 6. **Stability at both ends.**
    Steps: at 0 and at 100, Simple Penetration at speed 100 and Stroke Engine
