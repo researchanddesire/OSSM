@@ -129,9 +129,9 @@ Before and after the whole run, send `driveconfig` and keep both replies.
    give; record deflection with the Drive Tuning Lab's push test.
 
 4. **Live writes (decides `liveWritesKnownSafe`).**
-   Steps: in Stroke Engine at speed 40, use the Drive Tuning Lab's Manual
-   tune (or a build with `liveWritesKnownSafe = true`) to step 0x07 between
-   own and 35 % of own every 2 s for 60 s, then 0x05 and 0x06 likewise.
+   Steps: the Drive Tuning Lab's Live tune safety check
+   (`drive-tuning-lab.md`, test 9: `livetune start`, then `livetune 07/05/06
+   ...` while the carriage strokes), at 40, 120 and 200 mm/s.
    Log: `DRIVELAB` lines, alarms, any audible clunk, carriage position.
    Pass for "safe": no alarm, no jump of more than 1 mm in the carriage
    position at a write, every write read back. Until this passes, changes
