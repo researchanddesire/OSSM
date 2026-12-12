@@ -46,6 +46,8 @@ void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
 void ossmRestart();
 void ossmDrawStiffness();
+void ossmDrawHealth();
+void ossmDrawCoolDown();
 void ossmStartDriveLab();
 void ossmDriveLabPress();
 void ossmDriveLabBack();
@@ -146,6 +148,10 @@ namespace actions {
     // servo's loop settings (src/ossm/drive_lab/drive_lab.h).
     // Stiffness setting page (src/ossm/pages/stiffness.h).
     constexpr auto drawStiffness = []() { ossmDrawStiffness(); };
+
+    // Motor Health page and the cool-down page (src/ossm/pages/health.h).
+    constexpr auto drawHealth = []() { ossmDrawHealth(); };
+    constexpr auto drawCoolDown = []() { ossmDrawCoolDown(); };
 
     constexpr auto startDriveLab = []() { ossmStartDriveLab(); };
     constexpr auto driveLabPress = []() { ossmDriveLabPress(); };

@@ -13,6 +13,7 @@
 #include "services/ossmHatMode.h"
 #include "services/stiffness.h"
 #include "services/forceLimit.h"
+#include "services/driveGuard.h"
 #include "services/registerScan.h"
 #include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
@@ -391,6 +392,10 @@ void console(void*) {
             // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
             // and on development builds the source and constants.
             else if (forceLimit::consoleCommand(command)) {}
+            // The drive guard (docs/drive-guard.md): `guard`, `guard stream
+            // <hz>`, `guard reset`; development builds `guard sim ...`,
+            // `guard set ...`.
+            else if (driveGuard::consoleCommand(command)) {}
             // Development builds: read-only scan of undocumented drive
             // registers (docs/force-reading.md, "Register scan").
             else if (registerScan::consoleCommand(command)) {}
@@ -407,6 +412,7 @@ void console(void*) {
         if (const auto poll = developmentPoll.load()) poll();
 #endif
         forceLimit::consolePoll();
+        driveGuard::consolePoll();
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);

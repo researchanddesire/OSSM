@@ -1,5 +1,6 @@
 #include "OSSM.h"
 
+#include <cmath>
 #include <mutex>
 
 #include "FirmwareProvenance.h"
@@ -19,6 +20,7 @@
 #include "services/board.h"
 #include "services/forceLimit.h"
 #include "services/stiffness.h"
+#include "services/driveGuard.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
 #include "services/communication/remote_request.h"
@@ -110,6 +112,14 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
 // dropped: homing ends in the menu and the remote asks again.
 static void requestModeFromBle(Menu option, const String &stateName) {
     if (stateMachine == nullptr) return;
+    // Too hot to play (docs/drive-guard.md): the cool-down page stays up
+    // instead of a mode that the guard would stop again at once.
+    if (driveGuard::hot()) {
+        ESP_LOGW("OSSM", "BLE mode request %d refused: motor cooling down",
+                 (int)option);
+        Serial.printf("RAD_DRIVE_GUARD_REFUSED mode=%d\n", (int)option);
+        return;
+    }
     const auto request = remote_request::modeRequest(stateName.c_str());
     // Info pages (help, pairing, Wi-Fi, an offered update) go back to the menu.
     if (request == remote_request::ModeRequest::LeaveThenPress)
@@ -287,6 +297,13 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.hat = forceLimit::available();
     input.force = force_limit::clampPercent(settings.force);
     input.stiffness = stiffness::percent();
+    if (input.hat) {
+        const auto health = driveGuard::status();
+        if (health.available && std::isfinite(health.temperatureC))
+            input.tempC = static_cast<int>(lroundf(health.temperatureC));
+        input.guard = health.available ? drive_guard::noticeId(health.notice) : nullptr;
+        input.alarm = health.available ? health.alarm : 0;
+    }
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;

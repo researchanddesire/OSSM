@@ -120,6 +120,20 @@ void test_force_limit_reported_only_with_a_hat() {
     TEST_ASSERT_TRUE(doc["hat"].as<bool>());
     TEST_ASSERT_EQUAL(30, doc["force"].as<int>());
     TEST_ASSERT_EQUAL(40, doc["stiffness"].as<int>());
+    // The drive guard's keys only when they say something.
+    TEST_ASSERT_FALSE(doc["tempC"].is<JsonVariant>());
+    TEST_ASSERT_FALSE(doc["guard"].is<JsonVariant>());
+    TEST_ASSERT_FALSE(doc["alarm"].is<JsonVariant>());
+    in.tempC = 41;
+    in.guard = "ok";
+    doc = parse(buildStateJson(in));
+    TEST_ASSERT_EQUAL(41, doc["tempC"].as<int>());
+    TEST_ASSERT_FALSE(doc["guard"].is<JsonVariant>());
+    in.guard = "derating";
+    in.alarm = 0x15;
+    doc = parse(buildStateJson(in));
+    TEST_ASSERT_EQUAL_STRING("derating", doc["guard"].as<const char*>());
+    TEST_ASSERT_EQUAL(0x15, doc["alarm"].as<int>());
 }
 
 void test_longest_payload_still_fits() {
@@ -136,11 +150,15 @@ void test_longest_payload_still_fits() {
     in.hat = true;
     in.force = 100;
     in.stiffness = 100;
+    in.tempC = 100;
+    in.guard = "lowSupply";
+    in.alarm = 0x15;
     const String json = buildStateJson(in);
     JsonDocument doc;
     TEST_ASSERT_FALSE(deserializeJson(doc, json.c_str()));
     TEST_ASSERT_EQUAL(100, doc["force"].as<int>());
     TEST_ASSERT_EQUAL(100, doc["stiffness"].as<int>());
+    TEST_ASSERT_EQUAL(0x15, doc["alarm"].as<int>());
     TEST_ASSERT_EQUAL_STRING("10.20.300", doc["targetVersion"].as<const char*>());
 }
 

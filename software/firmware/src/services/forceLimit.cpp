@@ -14,6 +14,7 @@
 #include "force_gauge_logic.h"
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
+#include "services/driveGuard.h"
 #include "services/motor.h"
 #include "services/motorFeedback.h"
 #include "services/motorMotion.h"
@@ -229,14 +230,25 @@ bool carriageCounter(int32_t &position) {
 
 // The ceiling for the part of a reading that free travel does not explain,
 // where the limit is enforced from the readings. NAN when the limit is off.
+// The setting in force: the user's, or the thermal guard's when that is
+// lower (services/driveGuard.h). Never above the user's.
+std::atomic<int> guardPercentNow{100};
+
+float effectivePercent() {
+    const float user = settings.force;
+    const int guard = guardPercentNow.load();
+    return guard < 100 && guard < user ? static_cast<float>(guard) : user;
+}
+
 float ceilingNow() {
-    return force_limit::ceilingAmps(settings.force, Config::Hat::forceLimitMinimumAmps,
+    return force_limit::ceilingAmps(effectivePercent(), Config::Hat::forceLimitMinimumAmps,
                                     Config::Hat::forceLimitMaximumAmps);
 }
 
 // The setting as the share of the range it asks for; NAN when off.
 float limitShareNow() {
-    return force_limit::enabled(settings.force) ? force_limit::shareOfPercent(settings.force) : NAN;
+    const float percent = effectivePercent();
+    return force_limit::enabled(percent) ? force_limit::shareOfPercent(percent) : NAN;
 }
 
 // Where a reading (already less free travel) sits on the setting's own 0-100
@@ -578,11 +590,17 @@ int takePeakPercent() {
 void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
     if (stepper == nullptr) return;
     const uint32_t start = millis();
+    // The brake against a body is never softened by the drive guard; the
+    // stroke's own ramp goes back under the guard's limits afterwards.
+    driveGuard::setBraking(true);
     force_limit::endStroke(*stepper,
         static_cast<uint32_t>(Config::Driver::maxAcceleration * (1_mm)), owner, validator, [&] {
             vTaskDelay(1);
             return millis() - start < 400 && (validator == nullptr || validator(owner));
         });
+    driveGuard::setBraking(false);
+    const uint32_t ramp = stepper->getAcceleration();
+    if (ramp > 0) stepper->setAcceleration(static_cast<int32_t>(ramp));
 }
 
 int loadPercent() {
@@ -644,6 +662,7 @@ Status status() {
     out.capWrites = bus.writes;
     out.capFailures = bus.failures;
 #endif
+    out.guardPercent = guardPercentNow.load();
     out.source = source();
     {
         portENTER_CRITICAL(&estimateMux);
@@ -656,6 +675,12 @@ Status status() {
 void setLagScale(float scale) {
     lagScaleNow = std::isfinite(scale) && scale > 1 ? scale : 1.0f;
 }
+
+void setGuardPercent(int percent) {
+    guardPercentNow = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+}
+
+int guardPercent() { return guardPercentNow.load(); }
 
 void setLoopGainShares(float position, float speed) {
     positionShareNow = force_estimate::clampShare(position);

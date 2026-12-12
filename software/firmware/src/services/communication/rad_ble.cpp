@@ -34,6 +34,7 @@
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
+#include "services/driveGuard.h"
 #include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
@@ -84,6 +85,8 @@ const radble::Resource RESOURCES[] = {
     {"motor_guard_fault", "motor.guardFault", "motor", "object", "", RS, ""},
     {"motor_drive_safety", "motor.driveSafety", "motor", "object", "", RS, ""},
     {"motor_drive", "motor.drive", "motor", "object", "", RS, ""},
+    // Thermal and supply guard, alarm text (services/driveGuard.h).
+    {"motor_health", "motor.health", "motor", "object", "", RS, ""},
     {"motor_serial", "motor.serial", "motor", "object", "", RS, ""},
     {"motor_serial_tx", "motor.serialTx", "motor", "object", "", RS, ""},
     {"motor_serial_probe", "motor.serialProbe", "motor", "object", "", RS, ""},
@@ -286,6 +289,9 @@ radble::Result settingValue(const String& path) {
         document["holds"] = force.holds;
         document["capWrites"] = force.capWrites;
         document["capFailures"] = force.capFailures;
+        // The thermal guard's ceiling on the setting (100 = none;
+        // docs/drive-guard.md). `value` stays what the user set.
+        document["guardPercent"] = force.guardPercent;
         // The force reading (docs/force-reading.md): the push it estimates
         // and where it comes from ("blend" or "supply").
         document["pushNewtons"] = force.pushNewtons;
@@ -546,6 +552,35 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return radble::Result::failure("unavailable", "Fresh RS485 motor telemetry is unavailable");
             document["value"] = value;
             document["source"] = "rs485";
+        }
+        else if (path == "motor.health") {
+            // The drive guard (docs/drive-guard.md): readings, what it does
+            // about them, and the alarm in plain words.
+            const auto health = driveGuard::status();
+            const auto alarm = drive_guard::describeAlarm(health.alarm);
+            document["available"] = health.available;
+            document["notice"] = drive_guard::noticeId(health.notice);
+            document["thermal"] = drive_guard::thermalName(health.thermal);
+            document["temperatureC"] = health.temperatureC;
+            document["peakC"] = health.peakC;
+            document["supplyVolts"] = health.settledVolts;
+            document["peakVolts"] = health.peakVolts;
+            document["maxPeakVolts"] = health.maxPeakVolts;
+            document["alarm"] = health.alarm;
+            document["alarmId"] = alarm.id;
+            if (health.alarm != 0) {
+                document["alarmTitle"] = alarm.title;
+                document["alarmMessage"] = alarm.message;
+                document["alarmRecovery"] = alarm.recovery;
+            }
+            document["alarms"] = health.alarms;
+            document["speedShare"] = health.thermalSpeedShare;
+            document["capPercent"] = health.capPercent;
+            document["supplyTopMmS"] = health.supplyTopMmS;
+            document["ceilingMmS"] = health.ceilingMmS;
+            document["accelShare"] = health.accelShare;
+            document["lowSupply"] = health.lowSupply;
+            document["playing"] = health.playing;
         }
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();

@@ -25,6 +25,9 @@ enum Menu {
     DriveLab,
     // Offered only when an OSSM HAT answers (shown under Warm Up Mode).
     Stiffness,
+    // Offered only when an OSSM HAT answers (shown under Help): temperature,
+    // supply and alarms (services/driveGuard.h).
+    MotorHealth,
     NUM_OPTIONS
 };
 
@@ -36,23 +39,26 @@ static const char* menuStrings[Menu::NUM_OPTIONS] = {
     ui::strings::savedPatterns,     ui::strings::warmUp,
     ui::strings::bluetoothPairing,  ui::strings::forgetBluetooth,
     ui::strings::driveLab,          ui::strings::stiffness,
+    ui::strings::motorHealth,
 };
 
 // The main menu's rows, top to bottom. Warm Up Mode sits under Stroke Engine
 // and only on a machine that can limit force; the Bluetooth rows sit under
 // Wi-Fi Setup and only on builds that pair; the Drive Tuning Lab sits under
 // Help and only on development builds with an OSSM HAT; Stiffness sits under
-// Warm Up Mode, on a machine with an OSSM HAT. Returns the row count.
+// Warm Up Mode, on a machine with an OSSM HAT; Motor Health sits under
+// Help, on a machine with an OSSM HAT. Returns the row count.
 inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
                               bool bluetooth = false, bool driveLab = false,
-                              bool stiffness = false) {
+                              bool stiffness = false, bool health = false) {
     int count = 0;
     for (int option = 0; option < Menu::NUM_OPTIONS; ++option) {
         if (option == Menu::WarmUp || option == Menu::BluetoothPairing ||
             option == Menu::ForgetBluetooth || option == Menu::DriveLab ||
-            option == Menu::Stiffness)
+            option == Menu::Stiffness || option == Menu::MotorHealth)
             continue;
         out[count++] = static_cast<Menu>(option);
+        if (option == Menu::Help && health) out[count++] = Menu::MotorHealth;
         if (option == Menu::Help && driveLab) out[count++] = Menu::DriveLab;
         if (option == Menu::StrokeEngine && warmUp) out[count++] = Menu::WarmUp;
         if (option == Menu::StrokeEngine && stiffness) out[count++] = Menu::Stiffness;

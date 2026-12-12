@@ -93,6 +93,14 @@ int loadPercent();
 // 1 = the drive's own gains. Never blocks.
 void setLagScale(float scale);
 
+// The thermal guard (services/driveGuard.h) lowers the setting in force to
+// at most `percent` (100 = no limit from the guard) while the motor is hot:
+// the cap then comes down by the Force Limit's own rules (in the motor: never
+// raised while held, RAM only). settings.force, what the user set, is not
+// changed. Never blocks.
+void setGuardPercent(int percent);
+int guardPercent();
+
 // The Stiffness setting's gains in the drive now, as shares of the drive's
 // own: position gain 0x07 and speed gain 0x05 (1 = own). The force reading
 // scales the following error's push by them. Never blocks.
@@ -167,6 +175,7 @@ struct Status {
     uint32_t holds = 0;      // strokes that waited at the cap
     uint32_t capWrites = 0;
     uint32_t capFailures = 0;
+    int guardPercent = 100;  // the thermal guard's ceiling on the setting
     // The force reading (see ForceReading).
     force_estimate::Source source = force_estimate::Source::Blend;
     float pushNewtons = 0;
