@@ -199,8 +199,10 @@ inline bool lagTooLarge(float lagMm, uint32_t nowMs, uint32_t &farSinceMs, const
     return nowMs - farSinceMs >= config.lagForMs;
 }
 
+// The age is signed: a reading stamped after nowMs (on the timer task, after
+// the caller read the clock) is fresh, not 49 days old.
 inline bool readingsStale(bool available, uint32_t readingAtMs, uint32_t nowMs, const Config &config = Config{}) {
-    return !available || nowMs - readingAtMs > config.staleMs;
+    return !available || static_cast<int32_t>(nowMs - readingAtMs) > static_cast<int32_t>(config.staleMs);
 }
 
 // ── The log ───────────────────────────────────────────────────────────────

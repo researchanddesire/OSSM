@@ -64,6 +64,8 @@ void test_a_lag_must_last_before_it_stops_the_recording() {
     TEST_ASSERT_TRUE(readingsStale(false, 1000, 1000, config));
     TEST_ASSERT_FALSE(readingsStale(true, 1000, 1000 + config.staleMs, config));
     TEST_ASSERT_TRUE(readingsStale(true, 1000, 1001 + config.staleMs, config));
+    // Stamped a few ms after the caller read the clock: fresh.
+    TEST_ASSERT_FALSE(readingsStale(true, 1005, 1000, config));
 }
 
 void test_the_recorder_keeps_the_stroke_counts_excursions_and_stops_when_full() {
