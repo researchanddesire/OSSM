@@ -133,6 +133,14 @@ struct Constants {
     // model stays: there it has no Ke term, and the balance under-reads in
     // the dead band.
     float balanceMovingRpm = 60.0f;
+    // 0x0F's floor: it reads 0.004 A with the motor doing nothing. At or
+    // under supplyQuietAmps the winding current is near zero whatever the
+    // model says (bench rerun on 4a60e5f: slow rows at 6-52 rpm, duty 2.9 to
+    // 7.4 %, 0x0F at its floor, where the model read 0.8-1.3 A because the
+    // rest duty offset does not hold for a positive duty). The balance, with
+    // the floor taken off 0x0F, is used there too.
+    float supplyFloorAmps = 0.004f;
+    float supplyQuietAmps = 0.010f;
     // The supply voltage the Force Limit's scale was measured at
     // (drive_cap::Model::referenceVolts).
     float referenceVolts = 19.2f;
@@ -244,12 +252,14 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     out.windingAmps = winding;
     out.balanceAmps = balanceAmps(in.dutyPercent, in.supplyAmps, c.balanceMinDutyPercent);
     if (std::isfinite(out.balanceAmps)) out.balanceNewtons = std::fabs(out.balanceAmps) * c.newtonsPerAmp;
-    const bool moving = std::fabs(in.speedRpm) >= c.balanceMovingRpm && std::isfinite(in.supplyAmps) &&
-                        c.balanceMinDutyPercent > 0;
-    if (moving || (std::isfinite(out.balanceAmps) && std::fabs(in.dutyPercent) >= c.balanceTrustDutyPercent)) {
+    const bool haveSupply = std::isfinite(in.supplyAmps) && c.balanceMinDutyPercent > 0;
+    const bool moving = haveSupply && std::fabs(in.speedRpm) >= c.balanceMovingRpm;
+    const bool quiet = haveSupply && std::fabs(in.supplyAmps) <= c.supplyQuietAmps;
+    if (moving || quiet ||
+        (std::isfinite(out.balanceAmps) && std::fabs(in.dutyPercent) >= c.balanceTrustDutyPercent)) {
         // Measured, not modelled: signed like the duty.
         const float share = std::fmax(std::fabs(in.dutyPercent), c.balanceMinDutyPercent) / 100.0f;
-        const float amps = std::fabs(in.supplyAmps) / share;
+        const float amps = std::fmax(0.0f, std::fabs(in.supplyAmps) - c.supplyFloorAmps) / share;
         out.windingAmps = in.dutyPercent < 0 ? -amps : amps;
         out.fromBalance = true;
     }

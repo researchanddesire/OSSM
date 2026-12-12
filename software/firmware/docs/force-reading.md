@@ -78,6 +78,7 @@ Every constant is a named starting point (`force_estimate::Constants`):
 | R, effective winding resistance | 1.5 ohm | stall test: 1.79 / 1.50 / 1.41 ohm at caps 20 / 30 / 40 | `r` |
 | Duty at which the power balance is used | 15 % | stall test dead band | `trust` |
 | Motor speed above which the power balance is used at any duty | 60 rpm | bench rerun: the R/Ke fallback gave the whole free-travel p95 (110 N) | `moving` |
+| 0x0F floor / quiet supply (balance used, floor taken off) | 0.004 / 0.010 A | bench rerun on 4a60e5f: slow rows with 0x0F at its floor read 26-44 N on the model | |
 | Push per winding amp | 34 N/A | Kt over the 6.37 mm pulley radius | `npa` |
 | Push per mm of following error at own gains | 20 N/mm | guess | `fe` |
 | Friction | 0 N | bench fit -2.6 N (rod free, duty >= 15 %) | `friction` |
@@ -137,7 +138,9 @@ blank below 5 % duty (`balanceMinDutyPercent`) and noisy near it, and it
 counts bridge and driver losses as winding current. Since the stall test it is
 the winding current the estimate uses at or above 15 % duty, and at any duty
 while the motor turns at 60 rpm or more (dividing by at least 5 %); the R/Ke
-model is left for a slow or still carriage at low duty.
+model is left for a slow or still carriage at low duty with real supply
+current (above 0.010 A): with 0x0F at its 0.004 A floor the winding current
+is near zero, whatever the model says.
 
 ## Register scan (development builds only)
 
