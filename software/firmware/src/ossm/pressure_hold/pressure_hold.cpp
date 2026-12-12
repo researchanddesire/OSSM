@@ -468,18 +468,29 @@ void Mode::draw(bool force) {
         case Phase::Waiting:
             snprintf(lines[1], sizeof(lines[1]), "%s", needsKnobZero_ ? "Knob to 0, then up" : "Turn knob to press");
             break;
-        case Phase::Approach: snprintf(lines[1], sizeof(lines[1]), "Finding contact..."); break;
-        case Phase::Pressing: snprintf(lines[1], sizeof(lines[1]), "Pressing at %.0fmm", contactMm_); break;
+        // The load: the force reading on the Force Limit's scale (0 = free).
+        case Phase::Approach:
+            snprintf(lines[1], sizeof(lines[1]), "Approach  load %d%%", status_.forcePercent);
+            break;
+        case Phase::Pressing:
+            snprintf(lines[1], sizeof(lines[1]), "Press %.0fmm load %d%%", contactMm_, status_.forcePercent);
+            break;
         case Phase::Holding:
-            snprintf(lines[1], sizeof(lines[1]), "%s %.0fmm%s", status_.motion.motion == Motion::Steady ? "Holding" : motionName(status_.motion.motion),
-                     contactMm_, status_.relief ? " ~" : "");
+            snprintf(lines[1], sizeof(lines[1]), "%s %.0fmm%s load %d%%",
+                     status_.motion.motion == Motion::Steady ? "Hold" : motionName(status_.motion.motion), contactMm_,
+                     status_.relief ? "~" : "", status_.forcePercent);
             break;
         case Phase::Retracting: snprintf(lines[1], sizeof(lines[1]), "Retracting"); break;
         case Phase::Released: snprintf(lines[1], sizeof(lines[1]), "Released: dbl press"); break;
         case Phase::NoContact: snprintf(lines[1], sizeof(lines[1]), "No contact found"); break;
         case Phase::Unavailable: snprintf(lines[1], sizeof(lines[1]), "Not available"); break;
     }
-    snprintf(lines[2], sizeof(lines[2]), "Press %3.0f%% Force %3d%%", status_.pressure, status_.forcePercent);
+    // Knob: the pressure asked for. Cap: the output cap (0x18, % of the
+    // reference supply) in force now, approach and modulation included.
+    if (std::isfinite(status_.capPercent))
+        snprintf(lines[2], sizeof(lines[2]), "Knob%4.0f%%  Cap%5.1f%%", status_.pressure, status_.capPercent);
+    else
+        snprintf(lines[2], sizeof(lines[2]), "Knob%4.0f%%  Cap  off", status_.pressure);
     const PlayControls selected = session.playControl;
     const auto motion = motionFor(settings.sensation, config_);
     snprintf(lines[3], sizeof(lines[3]), "%cPast   %4.1f mm", selected == PlayControls::DEPTH ? '>' : ' ',
