@@ -26,6 +26,7 @@
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
+#include "ossm/drive_lab/drive_lab.h"
 #include <ArduinoJson.h>
 #include <serialIdentityBuild.h>
 #if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
@@ -377,6 +378,10 @@ void console(void*) {
                 stiffness::setPercent(static_cast<int>(argument));
                 announceStiffness();
             }
+#endif
+#if defined(OSSM_DRIVE_LAB)
+            // Drive Tuning Lab's Live tune: `livetune ...` (docs/drive-tuning-lab.md).
+            else if (drive_lab::consoleCommand(command)) {}
 #endif
 #if defined(RAD_HIL_VARIANT)
             else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
