@@ -58,7 +58,8 @@ extern "C" bool verifyRollbackLater() { return true; }
 // the backward homing pass unable to start. Bring MQTT and the pairing check
 // up once the boot homing run is over (capped so comms still come up if
 // something else stalls). Later re-homes pause and resume MQTT themselves.
-static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
+// It used 2,112 of 4,608 B (Test Rig, 2026-12-12) and logs what was left.
+static constexpr uint32_t bootWaitStackBytes = 3328;
 
 // Stack of the task that starts Bluetooth and Wi-Fi. It was 24 KB, which only
 // fits the largest heap region: the permanent Bluetooth and Wi-Fi blocks were

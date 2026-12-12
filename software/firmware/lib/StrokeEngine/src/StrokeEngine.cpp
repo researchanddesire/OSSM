@@ -326,12 +326,13 @@ bool StrokeEngine::_startPattern(motion_owner::Ticket owner) {
 
         if (!_ownerCurrent(owner)) return false;
         if (_taskStrokingHandle == NULL) {
-            // Create Stroke Task. It peaks under 1 KB of stack; internal RAM
-            // is fragmented, so a smaller block is likelier to be found.
+            // Create Stroke Task. It used 1,144 B of stack over every pattern
+            // (Test Rig, 2026-12-12); internal RAM is fragmented, so a smaller
+            // block is likelier to be found.
             if (xTaskCreatePinnedToCore(
                     this->_strokingImpl,   // Function that should be called
                     "Stroking",            // Name of the task (for debugging)
-                    3072,                  // Stack size (bytes)
+                    2304,                  // Stack size (bytes)
                     this,                  // Pass reference to this class instance
                     24,                    // Pretty high task priority
                     &_taskStrokingHandle,  // Task handle
