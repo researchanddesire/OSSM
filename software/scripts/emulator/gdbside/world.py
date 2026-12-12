@@ -376,12 +376,15 @@ class World:
                     heaps.append(int(h["heap"]))
                 node = h["next"]["sle_next"]
             self.heaps = heaps
-        free = 0
+        free = low = 0
         for handle in self.heaps:
             # struct multi_heap_info: lock, free_bytes, minimum_free_bytes, ...
             info = gdb.Value(handle).cast(gdb.lookup_type("struct multi_heap_info").pointer())
             free += int(info["free_bytes"])
-        self.emit("r", now, free=free)
+            low += int(info["minimum_free_bytes"])
+        # `low` is the heaps' own low-water mark (what heap_caps_get_minimum_free_size returns):
+        # a dip between two samples is in it, which the 4 Hz `free` values can miss.
+        self.emit("r", now, free=free, low=low)
 
     def sample_settings(self, now):
         raw = self.rd(self.settings_addr, 20)

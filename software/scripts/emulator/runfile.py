@@ -103,11 +103,18 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     notes = []
     recorded = facts.get("tasks_recorded")
     s = {"duration_ms": d["end"]}
-    s["ram_free_min"] = min((r[1] for r in d.get("ram", [])), default=None)
+    # Lowest free RAM: the heaps' own low-water mark when the run has it, and every figure
+    # that was sampled. The 4 Hz samples alone miss the short dip while the firmware starts.
+    known = [r[1] for r in d.get("ram", [])] + [r[1] for r in d["heap"]] + [h[3] for h in d["health"]]
+    if facts.get("ram_low") is not None:
+        known.append(facts["ram_low"])
+    s["ram_free_min"] = min(known, default=None)
+    homed = next((e["t"] for i, e in enumerate(events) if e["msg"] == "menu"
+                  and "homing pass 2" in msgs[:i]), None)
+    s["ram_free_min_after_homing"] = None if homed is None else min(
+        (r[1] for r in d.get("ram", []) if r[0] >= homed), default=None)
     if d["heap"]:
         s["ram_largest_min"] = min(r[2] for r in d["heap"])
-        if s["ram_free_min"] is None:
-            s["ram_free_min"] = min(r[1] for r in d["heap"])
     elif d["health"]:
         s["ram_largest_min"] = min(h[2] for h in d["health"])
         notes.append("largest block from the firmware's RAD_HEALTH lines (every 5 s), not from a heap walk")
@@ -280,6 +287,7 @@ def check_file(path, needles=None):
 
 # ------------------------------------------------------------------ compare ----
 METRICS = [("duration_ms", "Duration (ms)"), ("ram_free_min", "Free RAM, lowest (B)"),
+           ("ram_free_min_after_homing", "Free RAM, lowest after homing (B)"),
            ("ram_largest_min", "Largest block, lowest (B)"), ("ram_min_since_boot", "Firmware ram_min (B)"),
            ("failed_allocs", "Failed allocations"), ("restarts", "Restarts"),
            ("endstop_contacts", "End-stop contacts"), ("homing", "Homing"), ("verdict", "Verdict")]
@@ -341,7 +349,7 @@ def summary_markdown(entries, base=None, title="Emulator runs"):
         return text
 
     lines = [f"### {title}", "",
-             "| Scenario | Verdict | Firmware time | Free RAM low | Largest block low | Firmware ram_min | "
+             "| Scenario | Verdict | Firmware time | Free RAM low | Free RAM low after homing | Largest block low | "
              "Failed allocs | Homing | Fullest stack | Emulator time |",
              "|---|---|---:|---:|---:|---:|---:|---|---|---:|"]
     for e in entries:
@@ -349,13 +357,15 @@ def summary_markdown(entries, base=None, title="Emulator runs"):
         wall = e.get("wall_s")
         lines.append(
             f"| {e['scenario']} | {s['verdict']} | {s['duration_ms'] / 1000:.1f} s | {cell(e, 'ram_free_min')} | "
-            f"{cell(e, 'ram_largest_min')} | {cell(e, 'ram_min_since_boot')} | {cell(e, 'failed_allocs')} | "
+            f"{cell(e, 'ram_free_min_after_homing')} | {cell(e, 'ram_largest_min')} | {cell(e, 'failed_allocs')} | "
             f"{s['homing']} | {worst_stack(s)} | {f'{wall / 60:.1f} min' if wall else '–'} |")
     lines.append("")
     if base:
         lines.append("Bytes of internal RAM; the figure in brackets is the difference from the base branch's run.")
     else:
         lines.append("Bytes of internal RAM.")
+    lines.append("Free RAM low is the heap's low-water mark (it falls lowest while the firmware starts); "
+                 "the largest block is sampled once a second.")
     lines.append("Emulator figures compare builds; they are not what a real OSSM reports "
                  "(no radio traffic, no TLS, no HAT).")
     for e in entries:

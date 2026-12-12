@@ -1,0 +1,157 @@
+"""Tests of the run file helpers: summary and verdict, credential scan, index, check.
+
+    python3 -m unittest discover -s software/scripts/emulator -p 'test_*.py'
+"""
+import base64
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import runfile  # noqa: E402
+
+PAGE = base64.b64encode(bytes(1024)).decode()
+
+
+def packed(**over):
+    """The smallest packed run: homed, on the menu, one task."""
+    d = {
+        "motion": [[0, 0, 3.9, 0]], "frames": [[0, 0]], "uniq": [PAGE], "settings": [], "log": [],
+        "events": [{"t": 1000, "msg": "homing pass 1"}, {"t": 7000, "msg": "carriage reached a hard stop"},
+                   {"t": 8000, "msg": "homing pass 2"}, {"t": 12000, "msg": "carriage reached a hard stop"},
+                   {"t": 12300, "msg": "menu"}],
+        "health": [[5000, 50000, 44000, 40000], [10000, 48000, 42000, 39000]],
+        "enc": [], "button": [], "grid": [], "chapters": [["Homing", 1000]],
+        "tasks": [{"name": "ossmHat", "hwm": 3300, "stack": 4088}, {"name": "loopTask", "hwm": 2000, "stack": 8192}],
+        "heap": [[1000, 47000, 41000], [2000, 46000, 40500]], "heap_total": 300000, "failures": [],
+        "ram": [[250, 47500], [500, 45900], [13000, 46200], [14000, 46100]], "start": 0, "end": 15000,
+    }
+    d.update(over)
+    return d
+
+
+def run_of(d=None, result=None, scenario=None, facts=None):
+    d = d or packed()
+    scenario = scenario or {"id": "boot-menu", "name": "Boot to the menu"}
+    summary = runfile.summarize(d, facts or {"tasks_recorded": True, "boots": 1},
+                                result if result is not None else {"finished": True, "outcome": "scenario finished"},
+                                scenario)
+    source = {"repo": "researchanddesire/OSSM", "sha": "c3226e23a083" + "0" * 28, "ref": "staging", "dirty": False}
+    emulator = {"recorder": ["world", "stacks"], "icount": "shift=3,align=off,sleep=off"}
+    return runfile.envelope(d, source, scenario, json.dumps(scenario), emulator, "recorded", summary)
+
+
+class Summary(unittest.TestCase):
+    def test_a_finished_run_without_findings_passes(self):
+        s = run_of()["summary"]
+        self.assertEqual(s["verdict"], "pass")
+        self.assertEqual(s["homing"], "ok")
+        self.assertEqual(s["endstop_contacts"], 2)
+        self.assertEqual(s["ram_free_min"], 39000)          # the low-water mark, not the lowest 4 Hz sample
+        self.assertEqual(s["ram_free_min_after_homing"], 46100)
+        self.assertEqual(s["ram_largest_min"], 40500)       # from the heap walk
+        self.assertEqual(s["ram_min_since_boot"], 39000)    # the firmware's own figure
+        self.assertEqual(s["stack_peaks"]["ossmHat"], [3300, 4088])
+        self.assertEqual(s["failed_allocs"], 0)
+
+    def test_an_unfinished_run_is_incomplete_not_failed(self):
+        s = run_of(result={"finished": False, "outcome": "step timed out", "phase": "menu"})["summary"]
+        self.assertEqual(s["verdict"], "incomplete")
+        self.assertTrue(any("did not reach its end" in n for n in s["notes"]))
+
+    def test_a_panic_a_restart_and_a_failed_allocation_fail(self):
+        self.assertEqual(run_of(result={"finished": False, "panic": True, "panic_bt": ["abort"]})["summary"]["verdict"],
+                         "fail")
+        self.assertEqual(run_of(facts={"tasks_recorded": True, "boots": 2})["summary"]["verdict"], "fail")
+        s = run_of(packed(failures=[{"t": 9000, "task": "wifi", "size": 4096}]))["summary"]
+        self.assertEqual((s["verdict"], s["failed_allocs"]), ("fail", 1))
+
+    def test_failed_homing_fails_unless_the_scenario_expects_it(self):
+        d = packed(events=[{"t": 1000, "msg": "homing pass 1"}, {"t": 9000, "msg": "homing failed"}])
+        self.assertEqual(run_of(d)["summary"]["verdict"], "fail")
+        d = packed(events=[{"t": 1000, "msg": "homing pass 1"}, {"t": 9000, "msg": "homing failed"}])
+        wants = {"id": "no-rail", "name": "No rail", "expect": {"homing": "failed"}}
+        self.assertEqual(run_of(d, scenario=wants)["summary"]["verdict"], "pass")
+
+    def test_expectations_are_checked(self):
+        tight = {"id": "x", "name": "X", "expect": {"ram_free_min_at_least": 40000, "stack_peak_pct_at_most": 90}}
+        s = run_of(scenario=tight)["summary"]
+        self.assertEqual(s["verdict"], "fail")
+        self.assertTrue(any("ram_free_min is 39000" in n for n in s["notes"]))
+        loose = {"id": "x", "name": "X", "expect": {"ram_free_min_at_least": 38000, "stack_peak_pct_at_most": 90,
+                                                   "ram_free_min_after_homing_at_least": 46000}}
+        self.assertEqual(run_of(scenario=loose)["summary"]["verdict"], "pass")
+        self.assertEqual(run_of(facts={"tasks_recorded": True, "boots": 1, "ram_low": 37000},
+                                scenario=loose)["summary"]["verdict"], "fail")
+
+    def test_without_the_task_recorder_stacks_and_failures_are_unknown(self):
+        s = run_of(packed(tasks=[], heap=[]), facts={"tasks_recorded": False, "boots": 1})["summary"]
+        self.assertIsNone(s["failed_allocs"])
+        self.assertIsNone(s["stack_peaks"])
+        self.assertEqual(s["ram_largest_min"], 42000)       # falls back to RAD_HEALTH
+        self.assertEqual(s["verdict"], "pass")
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.platformio = os.path.join(self.dir.name, "platformio.ini")
+        with open(self.platformio, "w") as f:
+            f.write("[env]\nbuild_flags =\n    -D MQTT_USERNAME=\\\"bench-user\\\"\n    -D MQTT_PASSWORD=\\\"benchbench\\\"\n")
+        self.needles = runfile.secret_needles(self.dir.name)
+
+    def write(self, run, name="boot-menu.ossmrun.json"):
+        path = os.path.join(self.dir.name, name)
+        runfile.write_run(run, path)
+        return path
+
+    def test_a_good_run_file_checks_clean_plain_and_gzipped(self):
+        for name in ("a.ossmrun.json", "a.ossmrun.json.gz"):
+            problems, _, facts = runfile.check_file(self.write(run_of(), name), self.needles)
+            self.assertEqual(problems, [])
+            self.assertEqual(facts["secrets"], {"MQTT_USERNAME": 0, "MQTT_PASSWORD": 0})
+        self.assertEqual(runfile.read_run(os.path.join(self.dir.name, "a.ossmrun.json.gz"))["schema"], "ossm-run/1")
+
+    def test_credentials_are_found_and_scrubbed(self):
+        self.assertEqual(self.needles, {"MQTT_USERNAME": {"bench-user"}, "MQTT_PASSWORD": {"benchbench"}})
+        run = run_of(packed(log=[[900, "I", "mqtt", "login bench-user / benchbench"]]))
+        problems, _, _ = runfile.check_file(self.write(run), self.needles)
+        self.assertEqual(len(problems), 2)
+        self.assertFalse(any("bench-" in p for p in problems))          # counted, never shown
+        clean, replaced = runfile.scrub(run, self.needles)
+        self.assertEqual(replaced, 2)
+        self.assertEqual(runfile.check_file(self.write(clean), self.needles)[0], [])
+
+    def test_keys_elf_data_and_bad_frames_are_refused(self):
+        key = "-----BEGIN " + "PRIVATE KEY-----"
+        for d in (packed(log=[[1, "I", "x", key]]), packed(uniq=["AAAA"])):
+            self.assertTrue(runfile.check_file(self.write(run_of(d)), self.needles)[0])
+        run = run_of()
+        del run["summary"]["verdict"]
+        self.assertTrue(runfile.check_file(self.write(run), self.needles)[0])
+
+    def test_the_index_names_each_run_once(self):
+        self.write(run_of(), "boot-menu.ossmrun.json")
+        self.write(run_of(), "boot-menu.ossmrun.json.gz")
+        other = run_of(scenario={"id": "stroke-engine", "name": "Stroke Engine"})
+        self.write(other, "stroke-engine.ossmrun.json.gz")
+        index = runfile.write_index(self.dir.name)
+        self.assertEqual(index["schema"], "ossm-run-index/1")
+        self.assertEqual([r["id"] for r in index["runs"]], ["c3226e2-boot-menu", "c3226e2-stroke-engine"])
+        self.assertEqual(index["first"], "c3226e2-boot-menu")
+        self.assertEqual(index["runs"][0]["summary"]["verdict"], "pass")
+
+    def test_compare_shows_the_difference(self):
+        a, b = run_of(), run_of(packed(ram=[[250, 47500], [500, 45900], [13000, 45200]]))
+        text = runfile.compare_markdown(a, b, "staging", "branch").replace(",", "")
+        self.assertIn("staging", text)
+        self.assertIn("| Free RAM lowest after homing (B) | 46100 | 45200 | -900 |", text)
+        self.assertIn("| Free RAM lowest (B) | 39000 | 39000 | 0 |", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

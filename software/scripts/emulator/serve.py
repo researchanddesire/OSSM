@@ -49,13 +49,13 @@ class LiveSession:
         self.needles = runfile.secret_needles(server.cli.firmware_dir_of(info))
         self.session = emulator.Session(
             server.tools, flash, info["elf"], self.raw, scenario=scenario, end_tick=0, wall_s=args.wall_s,
-            stacks=stacks, heap=args.tasks, icount=not args.no_icount, seed=args.seed, gdb_port=args.gdb_port,
+            stacks=stacks, heap=args.tasks, icount=self.server.cli.icount_of(args), seed=args.seed, gdb_port=args.gdb_port,
             live={"host": "127.0.0.1", "port": self.listener.getsockname()[1]})
 
     def hello(self, role):
         versions = emulator.tool_versions(self.server.tools)
         versions.update({"tools": emulator.tooling_revision(),
-                         "icount": None if self.server.args.no_icount else emulator.ICOUNT,
+                         "icount": self.server.cli.icount_text(self.server.args),
                          "seed": self.server.args.seed, "recorder": self.recorder})
         source = {k: self.info[k] for k in ("repo", "ref", "sha", "env", "dirty", "elf_sha256", "build")
                   if k in self.info}
@@ -419,16 +419,16 @@ def main(args, cli):
 
 # ---------------------------------------------------------------- test client ----
 DEMO = [
-    # (wait for this event, then seconds later, message)
-    ("menu", 1.5, {"type": "input", "encoder": 6}),
-    (None, 1.0, {"type": "input", "button": "press"}),
-    ("stroke engine", 1.0, {"type": "input", "encoder": 60}),
-    (None, 0.5, {"type": "input", "encoder": 60}),
-    (None, 1.0, {"type": "input", "knob": 40}),
-    (None, 8.0, {"type": "input", "knob": 70}),
-    (None, 6.0, {"type": "input", "knob": 0}),
-    (None, 3.0, {"type": "input", "button": "long"}),
-    (None, 6.0, {"type": "control", "op": "stop"}),
+    # (wait for this event, then this many firmware ms later, message)
+    ("menu", 300, {"type": "input", "encoder": 6}),
+    (None, 300, {"type": "input", "button": "press"}),
+    ("stroke engine", 500, {"type": "input", "encoder": 60}),
+    (None, 300, {"type": "input", "encoder": 60}),
+    (None, 300, {"type": "input", "knob": 40}),
+    (None, 6000, {"type": "input", "knob": 70}),
+    (None, 5000, {"type": "input", "knob": 0}),
+    (None, 2000, {"type": "input", "button": "long"}),
+    (None, 4000, {"type": "control", "op": "stop"}),
 ]
 
 
@@ -440,7 +440,9 @@ def client_main(args):
     state = {"homed": False, "events": [], "t": 0, "end": None, "frames": 0}
     out = (lambda *a: None) if args.quiet else print
     stop_at = time.time() + args.seconds
+    # --script waits in wall seconds, the demo in firmware milliseconds (it must not depend on the speed)
     script = [(None, float(s), m) for s, m in json.loads(args.script)] if args.script else (DEMO if args.demo else [])
+    firmware_time = not args.script
     lock = threading.Lock()
 
     def send(msg):
@@ -450,8 +452,11 @@ def client_main(args):
         out(f"-> {json.dumps(msg)}")
         conn.send(json.dumps(msg))
 
+    def now():
+        return state["t"] if firmware_time else time.time()
+
     def play():
-        base = time.time()
+        base = now()
         for wait_for, delay, msg in script:
             if wait_for:
                 while time.time() < stop_at and not state["end"]:
@@ -461,9 +466,10 @@ def client_main(args):
                     if ok:
                         break
                     time.sleep(0.05)
-                base = time.time()
-            time.sleep(max(0.0, base + delay - time.time()))
-            base = time.time()
+                base = now()
+            while now() < base + delay and not state["end"] and time.time() < stop_at:
+                time.sleep(0.02)
+            base = now()
             if state["end"] or time.time() > stop_at:
                 return
             try:
@@ -478,6 +484,11 @@ def client_main(args):
             kind = msg["type"]
             counts[kind if kind != "rec" else f"rec:{msg['k']}"] = counts.get(
                 kind if kind != "rec" else f"rec:{msg['k']}", 0) + 1
+            t = msg.get("t")
+            if kind == "rec":
+                t = msg["v"]["t"] if isinstance(msg["v"], dict) else msg["v"][0] if msg["k"] != "chapters" else None
+            if isinstance(t, (int, float)) and t > state["t"]:
+                state["t"] = t
             if kind == "hello":
                 out(f"hello: {msg['source'].get('sha', '')[:12]} as {msg['role']}, recorder {msg['emulator']['recorder']}, "
                     f"icount {msg['emulator']['icount']}")

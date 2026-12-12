@@ -14,7 +14,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 QEMU_RELEASE = "esp_develop_9.2.2_20260417"
 GDB_RELEASE = "17.1_20260402"
-ICOUNT = "shift=3,align=off,sleep=off"   # 125 MIPS on an instruction-counted clock
+ICOUNT_SHIFT = 3                           # 2^3 ns of firmware time per instruction: 125 MIPS
+
+
+def icount_option(shift=ICOUNT_SHIFT):
+    """QEMU's -icount value: an instruction-counted clock that does not wait for the wall clock."""
+    return f"shift={int(shift)},align=off,sleep=off"
+
+
+ICOUNT = icount_option()
 
 
 class EmulatorError(RuntimeError):
@@ -134,7 +142,7 @@ class Session:
                 "-nic", "user,model=open_eth", "-serial", f"file:{self.out}/serial.log", "-monitor", "none",
                 "-gdb", f"tcp:127.0.0.1:{self.port}", "-S"]
         if self.icount:
-            args += ["-icount", ICOUNT]
+            args += ["-icount", icount_option(ICOUNT_SHIFT if self.icount is True else self.icount)]
         if self.seed is not None:
             args += ["-seed", str(self.seed)]
         return args

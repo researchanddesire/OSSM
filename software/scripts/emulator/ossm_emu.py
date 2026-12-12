@@ -18,6 +18,7 @@ See README.md in this folder.
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 
@@ -68,7 +69,7 @@ def emulator_info(tools, args, recorder, result, facts):
     speeds = [s[2] for s in facts.get("speeds", [])]
     info.update({
         "tools": emulator.tooling_revision(),
-        "icount": None if args.no_icount else emulator.ICOUNT,
+        "icount": icount_text(args),
         "seed": args.seed, "recorder": recorder,
         "wall_s": result.get("wall_s"),
         "speed": round(sum(speeds) / len(speeds)) if speeds else None,   # firmware ms per wall second
@@ -117,7 +118,8 @@ def print_summary(run):
     peaks = s.get("stack_peaks") or {}
     print(f"verdict {s['verdict']}: {run['scenario']['name']} on {run['source'].get('sha', '')[:7]}, "
           f"{s['duration_ms'] / 1000:.1f} s firmware in {run['emulator'].get('wall_s') or 0:.0f} s")
-    print(f"  free RAM low {runfile._fmt(s['ram_free_min'])} B, largest block low {runfile._fmt(s['ram_largest_min'])} B, "
+    print(f"  free RAM low {runfile._fmt(s['ram_free_min'])} B ({runfile._fmt(s.get('ram_free_min_after_homing'))} B "
+          f"after homing), largest block low {runfile._fmt(s['ram_largest_min'])} B, "
           f"firmware ram_min {runfile._fmt(s['ram_min_since_boot'])} B")
     print(f"  homing {s['homing']}, end-stop contacts {s['endstop_contacts']}, failed allocations "
           f"{runfile._fmt(s['failed_allocs'])}, restarts {s['restarts']}, fullest stack {runfile.worst_stack(s)}"
@@ -127,6 +129,15 @@ def print_summary(run):
 
 
 # ----------------------------------------------------------------- commands ----
+def icount_of(args):
+    """None without -icount, else the shift."""
+    return None if args.no_icount else getattr(args, "icount_shift", emulator.ICOUNT_SHIFT)
+
+
+def icount_text(args):
+    return emulator.icount_option(icount_of(args)) if icount_of(args) else None
+
+
 def cmd_doctor(args):
     tools = emulator.find_tools()
     versions = emulator.tool_versions(tools)
@@ -177,7 +188,7 @@ def cmd_run(args):
     session = emulator.Session(tools, flash, info["elf"], raw, scenario=scenario,
                                end_tick=int(args.firmware_ms or limits.get("firmware_ms", 120000)),
                                wall_s=float(args.wall_s or limits.get("wall_s", 5400)),
-                               stacks=stacks, heap=args.tasks, icount=not args.no_icount, seed=args.seed,
+                               stacks=stacks, heap=args.tasks, icount=icount_of(args), seed=args.seed,
                                gdb_port=args.gdb_port)
     try:
         result = session.start().wait()
@@ -202,7 +213,7 @@ def cmd_pack(args):
     result = json.load(open(result_path)) if os.path.exists(result_path) else {"finished": args.finished}
     d, _ = pack.pack_run(args.raw, info.get("elf"), addr2line())
     recorder = ["world"] + (["stacks"] if d["tasks"] else []) + (["heap"] if any(t["allocs"] for t in d["tasks"]) else [])
-    args.no_icount, args.seed = False, 1
+    args.no_icount, args.icount_shift, args.seed = False, emulator.ICOUNT_SHIFT, 1
     run = finish_run(args.raw, info, emulator.find_tools(), args, scenario, text, recorder, result, args.mode)
     size = runfile.write_run(run, args.out)
     print_summary(run)
@@ -358,6 +369,10 @@ def cmd_client(args):
     return serve.client_main(args)
 
 
+def _terminate(*_):
+    raise KeyboardInterrupt
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -373,7 +388,11 @@ def main(argv=None):
                         help="also record every allocation by owning task (about twice as slow)")
         sp.add_argument("--no-stacks", action="store_true", help="world only: no task list, stacks or heap walk")
         sp.add_argument("--no-icount", action="store_true",
-                        help="run on QEMU's wall clock instead of the instruction-counted clock (faster, not repeatable)")
+                        help="run on QEMU's wall clock instead of the instruction-counted clock: the firmware's "
+                             "clock then outruns its processor (see the README's Speed section)")
+        sp.add_argument("--icount-shift", type=int, default=emulator.ICOUNT_SHIFT, choices=range(1, 11), metavar="N",
+                        help="2^N ns of firmware time per instruction (default 3 = 125 MIPS); each step up doubles "
+                             "the speed and halves the firmware's processor")
         sp.add_argument("--seed", type=int, default=1, help="seed of the emulated random number generator")
         sp.add_argument("--gdb-port", type=int, help="GDB port between QEMU and the driver (default: a free one)")
         sp.add_argument("--first-start", action="store_true", help="boot the unprimed image: the first start of a new image")
@@ -474,7 +493,14 @@ def main(argv=None):
     sp.set_defaults(fn=cmd_client)
 
     args = p.parse_args(argv)
-    return args.fn(args) or 0
+    # A container or a CI runner stops a process with SIGTERM: end like Ctrl-C, so that a run
+    # in progress stops its QEMU and GDB instead of leaving them behind.
+    signal.signal(signal.SIGTERM, _terminate)
+    try:
+        return args.fn(args) or 0
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

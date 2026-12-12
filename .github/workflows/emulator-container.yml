@@ -1,0 +1,33 @@
+name: Emulator container
+# Builds software/scripts/emulator/Dockerfile and checks that its tools start. It runs only when
+# the container's own inputs change; emulator-runs.yml records the runs and does not use it.
+on:
+  pull_request:
+    branches: [staging, main]
+    paths:
+      - software/scripts/emulator/Dockerfile
+      - software/scripts/emulator/setup.sh
+      - software/scripts/emulator/requirements.txt
+      - .github/workflows/emulator-container.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: emulator-container-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  container:
+    name: Build the container and start its tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --tag ossm-emulator --file software/scripts/emulator/Dockerfile software/scripts/emulator
+      - name: Start QEMU, the Xtensa GDB and PlatformIO inside it
+        run: |
+          docker run --rm --volume "$PWD:/repo" ossm-emulator doctor
+          docker run --rm --volume "$PWD:/repo" --entrypoint python ossm-emulator \
+            -m unittest discover -s /repo/software/scripts/emulator -p 'test_*.py'

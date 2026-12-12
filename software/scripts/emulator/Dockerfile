@@ -7,7 +7,9 @@
 #       ossm-emulator serve --ref staging --host 0.0.0.0
 #
 # The repository is mounted, not copied: the image holds no firmware source, build or credentials.
-FROM python:3.12-slim-bookworm
+# BASE_IMAGE lets a network that needs its own CA certificate build from a base that trusts it.
+ARG BASE_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM ${BASE_IMAGE}
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git xz-utils libslirp0 libsdl2-2.0-0 \

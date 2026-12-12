@@ -131,6 +131,7 @@ def pack_run(run_dir, elf=None, addr2line=None):
     # ------------------------------------------------------------- world ----
     seen, hticks = {}, []
     enc_rec, btn_rec, chapters, speeds = [], [], [], []
+    ram_low = None
     for e in read_jsonl(os.path.join(run_dir, "world.jsonl")):
         k, t = e.pop("k", None), e.pop("t", 0)
         if k == "m":
@@ -145,6 +146,8 @@ def pack_run(run_dir, elf=None, addr2line=None):
             d["settings"].append([t, e["speed"], e["stroke"], e["sensation"], e["depth"]])
         elif k == "r":
             d["ram"].append([t, e["free"]])
+            if "low" in e:
+                ram_low = e["low"] if ram_low is None else min(ram_low, e["low"])
         elif k == "h":
             hticks.append(t)
         elif k == "n":
@@ -407,7 +410,7 @@ def pack_run(run_dir, elf=None, addr2line=None):
     d["end"] = max([ev.get("end of run", 0)] + d["motion"]["t"][-1:] + grid[-1:])
     d["meta"] = {}
 
-    facts = {"boots": boots, "health_last": health[-1] if health else None, "speeds": speeds,
+    facts = {"boots": boots, "health_last": health[-1] if health else None, "speeds": speeds, "ram_low": ram_low,
              "tasks_recorded": bool(recs), "heap_recorded": heap_recorded, "open_blocks": len(owner),
              "sites": len(sites), "cpu_rows": len(cpu_rows)}
     return d, facts
