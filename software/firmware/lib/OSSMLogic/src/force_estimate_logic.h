@@ -73,21 +73,29 @@ struct Constants {
     // the middle of that until R is fitted against a stop.
     float keVoltsPerRpm = 0.015f;
     // Effective winding resistance, ohms: duty x volts / ohms is the current.
-    float ohms = 2.0f;
+    // Stall test on the R+D bench OSSM (2026-12-11, 23.2 V): duty^2 x V / 0x0F
+    // gave 1.79, 1.50 and 1.41 ohms at caps 20, 30 and 40.
+    float ohms = 1.5f;
     // Push at the belt per amp of winding current: Kt over the pulley's
     // radius (40 mm per revolution: 6.37 mm), 0.218 / 0.00637.
     float newtonsPerAmp = 34.0f;
     // Push per millimetre of following error at the drive's own gains.
     float feNewtonsPerMm = 20.0f;
     // Free travel, taken off the winding current's push.
-    float frictionNewtons = 4.0f;
-    float dragNewtonsPerMS = 2.0f;  // per m/s of carriage speed
-    float massKg = 1.0f;            // carriage plus rotor inertia at the belt
+    // Fitted on the R+D bench OSSM (2026-12-11, rod free, 977 readings at
+    // duty >= 15 %, Kt = newtonsPerAmp assumed): friction -2.6 N (so 0),
+    // drag 20.1 N per m/s, mass 0.47 kg (poorly pinned).
+    float frictionNewtons = 0.0f;
+    float dragNewtonsPerMS = 20.0f;  // per m/s of carriage speed
+    float massKg = 0.5f;             // carriage plus rotor inertia at the belt
     // The following error's weight by carriage speed.
     float feFullBelowMmS = 20.0f;
     float feNoneAboveMmS = 80.0f;
-    // A following error older than this does not count.
-    uint32_t feMaxAgeMs = 150;
+    // A following error older than this does not count. The telemetry poll
+    // is 20 ms; on the R+D bench OSSM (2026-12-11) a 9 mm error read 116 ms
+    // earlier at speed was still counted after the carriage slowed down
+    // (182 N, rod free).
+    uint32_t feMaxAgeMs = 60;
     // A carriage gaining speed towards its target faster than this is
     // catching up (a turn-round, or a motor at the end of its supply), not
     // held: its following error does not count, for feCatchUpHoldMs after
@@ -100,8 +108,39 @@ struct Constants {
     uint32_t feCatchUpHoldMs = 60;
     // A free carriage trails by this much travel at the drive's own gains.
     float stockLagSeconds = 0.017f;
+    // ...and, while it gains speed towards its target, this much more per
+    // mm/s^2 (mm per mm/s^2, i.e. s^2). Bench OSSM (2026-12-11), rod free:
+    // 0.54 to 0.83 mm past the speed lag at 1000 to 3400 mm/s^2 leaving a
+    // turn-round, below the catch-up threshold.
+    float accelLagSeconds2 = 0.00025f;
     // Readings outside this are not believed (clipped).
     float maxWindingAmps = 12.0f;
+    // The power-balance signal (balanceAmps) is worked out only above this
+    // duty: below it the division by the duty runs away.
+    float balanceMinDutyPercent = 5.0f;
+    // At or above this duty the power-balance winding current (0x0F over the
+    // duty share) is the winding current the estimate uses; below it the
+    // R/Ke model. Stall test (bench, 2026-12-11): 0x0F is the supply current
+    // (x5.0 from cap 20 to 40) and 0x0F / duty is linear in the cap (2.5,
+    // 4.5, 6.3 A), with the power balancing against duty^2 V / R. At cap 10
+    // (duty 9.8 %) it read 0.41 A, inside the drive's dead band.
+    float balanceTrustDutyPercent = 15.0f;
+    // At or above this motor speed the power balance is used at any duty
+    // (dividing by at least balanceMinDutyPercent): the R/Ke model's error
+    // grows with speed (Ke fits fell from 0.018 to 0.012 between speeds 20
+    // and 100) and gave the whole free-travel p95 on the bench rerun (110 N
+    // below 15 % duty against 9.7 N from the balance). Near standstill the
+    // model stays: there it has no Ke term, and the balance under-reads in
+    // the dead band.
+    float balanceMovingRpm = 60.0f;
+    // 0x0F's floor: it reads 0.004 A with the motor doing nothing. At or
+    // under supplyQuietAmps the winding current is near zero whatever the
+    // model says (bench rerun on 4a60e5f: slow rows at 6-52 rpm, duty 2.9 to
+    // 7.4 %, 0x0F at its floor, where the model read 0.8-1.3 A because the
+    // rest duty offset does not hold for a positive duty). The balance, with
+    // the floor taken off 0x0F, is used there too.
+    float supplyFloorAmps = 0.004f;
+    float supplyQuietAmps = 0.010f;
     // The supply voltage the Force Limit's scale was measured at
     // (drive_cap::Model::referenceVolts).
     float referenceVolts = 19.2f;
@@ -116,12 +155,17 @@ struct Input {
     float dutyPercent = NAN;
     float volts = NAN;        // 0x11
     float speedRpm = NAN;     // 0x10, signed
+    float supplyAmps = NAN;   // 0x0F, for the power-balance signal only
     float accelMmS2 = 0;      // the carriage's, from successive speeds (AccelFilter)
     // CatchUp::excused(): the following error is lag being made up.
     bool catchingUp = false;
     bool haveFollowingError = false;
     int32_t followingErrorCounts = 0;  // 0x0C/0x0D
     uint32_t followingErrorAgeMs = UINT32_MAX;
+    // The carriage speed read with the following error (unsigned, mm/s). An
+    // error read at or above feNoneAboveMmS is lag at speed, not push, and
+    // does not count once the carriage has slowed. NAN = not known.
+    float followingErrorSpeedMmS = NAN;
     // The gains in the drive now, as shares of its own (Stiffness).
     float positionShare = 1;  // 0x07
     float speedShare = 1;     // 0x05
@@ -130,6 +174,7 @@ struct Input {
 struct Estimate {
     bool valid = false;        // duty, supply and speed were all usable
     bool clipped = false;      // the winding current was out of range
+    bool fromBalance = false;  // windingAmps is the power balance, not the model
     float speedMmS = 0;        // carriage speed, unsigned
     float windingAmps = 0;     // signed
     float currentNewtons = 0;  // from the winding current, before free travel
@@ -139,7 +184,25 @@ struct Estimate {
     float feWeight = 0;
     float pushNewtons = 0;     // the reading
     float heldAmps = 0;        // ...on the Force Limit's supply-current scale
+    // The winding current from measured values alone (0x0F over the duty
+    // share): windingAmps at or above balanceTrustDutyPercent. NAN below
+    // balanceMinDutyPercent or without a supply reading.
+    float balanceAmps = NAN;
+    float balanceNewtons = NAN;
 };
+
+// Winding current from the power balance: the supply delivers supply volts
+// x supply amps, the winding takes duty x supply volts x winding amps, so
+// with small losses the winding current is supply amps / duty. Measured
+// values only (no R, no Ke), but 0x0F trails the motor by about 40 ms and is
+// filtered by the drive, and the division runs away near zero duty: NAN
+// below `minDutyPercent`. Signed like the duty.
+inline float balanceAmps(float dutyPercent, float supplyAmps, float minDutyPercent) {
+    if (!std::isfinite(dutyPercent) || !std::isfinite(supplyAmps) || std::fabs(dutyPercent) < minDutyPercent ||
+        !(minDutyPercent > 0))
+        return NAN;
+    return std::fabs(supplyAmps) / (dutyPercent / 100.0f);
+}
 
 inline bool usableVolts(float volts) { return std::isfinite(volts) && volts >= 12.0f && volts <= 60.0f; }
 
@@ -187,9 +250,22 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     out.valid = true;
     out.speedMmS = std::fabs(in.speedRpm) / 60.0f * c.mmPerRevolution;
     out.windingAmps = winding;
-    if (std::fabs(winding) > c.maxWindingAmps) {
+    out.balanceAmps = balanceAmps(in.dutyPercent, in.supplyAmps, c.balanceMinDutyPercent);
+    if (std::isfinite(out.balanceAmps)) out.balanceNewtons = std::fabs(out.balanceAmps) * c.newtonsPerAmp;
+    const bool haveSupply = std::isfinite(in.supplyAmps) && c.balanceMinDutyPercent > 0;
+    const bool moving = haveSupply && std::fabs(in.speedRpm) >= c.balanceMovingRpm;
+    const bool quiet = haveSupply && std::fabs(in.supplyAmps) <= c.supplyQuietAmps;
+    if (moving || quiet ||
+        (std::isfinite(out.balanceAmps) && std::fabs(in.dutyPercent) >= c.balanceTrustDutyPercent)) {
+        // Measured, not modelled: signed like the duty.
+        const float share = std::fmax(std::fabs(in.dutyPercent), c.balanceMinDutyPercent) / 100.0f;
+        const float amps = std::fmax(0.0f, std::fabs(in.supplyAmps) - c.supplyFloorAmps) / share;
+        out.windingAmps = in.dutyPercent < 0 ? -amps : amps;
+        out.fromBalance = true;
+    }
+    if (std::fabs(out.windingAmps) > c.maxWindingAmps) {
         out.clipped = true;
-        out.windingAmps = winding > 0 ? c.maxWindingAmps : -c.maxWindingAmps;
+        out.windingAmps = out.windingAmps > 0 ? c.maxWindingAmps : -c.maxWindingAmps;
     }
     out.currentNewtons = std::fabs(out.windingAmps) * c.newtonsPerAmp;
     const float accel = std::isfinite(in.accelMmS2) ? std::fabs(in.accelMmS2) : 0.0f;
@@ -199,12 +275,20 @@ inline Estimate estimate(const Constants &c, const Input &in) {
     if (push < 0) push = 0;
 
     out.feWeight = in.catchingUp ? 0.0f : feWeight(c, out.speedMmS);
-    if (in.haveFollowingError && in.followingErrorAgeMs <= c.feMaxAgeMs && out.feWeight > 0 &&
+    const bool readSlow = !std::isfinite(in.followingErrorSpeedMmS) ||
+                          std::fabs(in.followingErrorSpeedMmS) < c.feNoneAboveMmS;
+    if (in.haveFollowingError && in.followingErrorAgeMs <= c.feMaxAgeMs && readSlow && out.feWeight > 0 &&
         c.countsPerMm > 0) {
         const float position = clampShare(in.positionShare);
         const float speed = clampShare(in.speedShare);
         // A softer position gain makes a free carriage trail further.
-        const float freeLagMm = out.speedMmS * c.stockLagSeconds / position;
+        // Gaining speed towards the target (acceleration along the error)
+        // adds lag too; slowing against it (a body in the way) adds none.
+        float gaining = 0;
+        if (std::isfinite(in.accelMmS2) && in.followingErrorCounts != 0)
+            gaining = in.followingErrorCounts > 0 ? in.accelMmS2 : -in.accelMmS2;
+        if (gaining < 0) gaining = 0;
+        const float freeLagMm = (out.speedMmS * c.stockLagSeconds + gaining * c.accelLagSeconds2) / position;
         float mm = std::fabs(static_cast<float>(in.followingErrorCounts)) / c.countsPerMm - freeLagMm;
         if (mm < 0) mm = 0;
         out.feMm = mm;
