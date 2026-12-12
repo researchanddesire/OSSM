@@ -137,11 +137,13 @@ void test_a_carriage_that_gives_way_is_followed_a_few_mm_behind_the_command() {
     b.run(3000);
     TEST_ASSERT_TRUE(b.governor.governing());
     TEST_ASSERT_FLOAT_WITHIN(1.0f, 30.0f, b.speed);
-    // Allowed: 4 mm past the free lead learned at 100 mm/s (1.7 mm), which
-    // is more than the trail model gives at 30 mm/s (0.9 mm).
+    // Allowed: 4 mm past the free lead learned at 100 mm/s (1.7 mm) and its
+    // 30 % margin, which is more than the trail model gives at 30 mm/s.
+    const float margin = 1 + Tuning{}.marginShare;
     TEST_ASSERT_FLOAT_WITHIN(0.6f, 1.5f, b.governor.freeLeadMm());
-    TEST_ASSERT_FLOAT_WITHIN(0.6f, 4.0f + b.governor.freeLeadMm() + 0.3f, b.lead());
-    TEST_ASSERT_TRUE(b.peakLead < 9.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.6f, 4.0f + margin * b.governor.freeLeadMm(), b.lead());
+    // The command eases off over the fall rate, so it overshoots a little.
+    TEST_ASSERT_TRUE(b.peakLead < 10.0f);
 }
 
 void test_it_settles_without_hunting() {
@@ -163,7 +165,7 @@ void test_it_settles_without_hunting() {
         }
         TEST_ASSERT_FLOAT_WITHIN(1.0f, c[0], low);
         TEST_ASSERT_FLOAT_WITHIN(1.0f, c[0], high);
-        TEST_ASSERT_TRUE(b.lead() < 4.0f + 0.03f * c[0] + 1.0f);
+        TEST_ASSERT_TRUE(b.lead() < 4.0f + (1 + Tuning{}.marginShare) * 0.03f * c[0] + 1.0f);
     }
 }
 
@@ -195,7 +197,7 @@ void test_the_pattern_speed_comes_back_when_the_body_moves_away() {
     TEST_ASSERT_EQUAL_FLOAT(100, b.speed);
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 1.7f, b.lead());
     // What the carriage made up was at most the held lead.
-    TEST_ASSERT_TRUE(held < 5.5f);
+    TEST_ASSERT_TRUE(held < 6.5f);
 }
 
 void test_free_ramps_are_never_governed() {
@@ -291,7 +293,112 @@ void test_a_free_carriage_that_trails_far_is_learned_not_governed() {
     b.give = 5;
     b.run(3000);
     TEST_ASSERT_TRUE(b.governor.governing());
-    TEST_ASSERT_TRUE(b.lead() < 13.25f + 4.0f + 1.0f);
+    TEST_ASSERT_TRUE(b.lead() < (1 + Tuning{}.marginShare) * 13.25f + 4.0f + 1.0f);
+}
+
+// Warm Up on the bench (2026-12-12, speed 376 mm/s): the capped carriage
+// tops out far below the pattern's speed and trails 20 to 47 mm with nothing
+// in the way. Strokes between 25 and 153 mm, the carriage's speed capped at
+// `topMmS`, a move ending at each end and the next one starting the other way.
+struct WarmUpRun {
+    int stops = 0;         // governed limit dropping under 20 mm/s
+    float lowestLimit = 1e9f;
+    float fastestRise = 0;  // mm/s per second, governed limit
+    float carriageTop = 0;
+};
+WarmUpRun warmUp(float topMmS, float giveFromS = -1, float give = 0) {
+    Tuning t;  // with the session's grace
+    Governor g(t);
+    const float lo = 25, hi = 153, wanted = 376, accel = 3000, carriageAccel = 4000;
+    float cmd = lo, car = lo, carV = 0, speed = 0, lastLimit = 0;
+    int dir = 1;
+    bool moving = true, stopped = false;
+    uint32_t gapUntil = 0;
+    struct P {
+        float lag, pos;
+        uint32_t at;
+    } past[64] = {};
+    WarmUpRun r;
+    uint32_t ticks = 0;
+    for (uint32_t now = 0; now < 40000; now += 5, ++ticks) {
+        const float s = now / 1000.0f;
+        float want = (moving ? speed * dir : 0) + (cmd - car) / 0.04f;
+        if (giveFromS >= 0 && s >= giveFromS && s < giveFromS + 1.5f && want > give) want = give;
+        float ch = want - carV;
+        const float most = carriageAccel * 0.005f;
+        if (ch > most) ch = most;
+        if (ch < -most) ch = -most;
+        carV += ch;
+        if (carV > topMmS) carV = topMmS;
+        if (carV < -topMmS) carV = -topMmS;
+        car += carV * 0.005f;
+        past[ticks % 64] = {cmd - car, car, now};
+        const uint32_t seen = ticks > 6 ? ticks - 6 : 0, rd = seen / 4 * 4;
+        const P &p = past[rd % 64];
+        Input in;
+        in.nowMs = now;
+        in.enabled = moving;
+        in.sampleValid = true;
+        in.sequence = rd / 4 + 1;
+        in.lagMm = p.lag;
+        in.measuredMm = p.pos;
+        in.measuredAtMs = p.at;
+        in.commandedMmS = speed * dir;
+        in.wantedMmS = wanted;
+        const Output o = g.tick(in);
+        if (moving) {
+            float limit = o.governing ? o.speedLimitMmS : wanted;
+            if (o.governing && now > 3000) {
+                if (limit < r.lowestLimit) r.lowestLimit = limit;
+                if (stopped || lastLimit > 0) {
+                    const float rise = (limit - lastLimit) / 0.005f;
+                    if (lastLimit > 0 && rise > r.fastestRise) r.fastestRise = rise;
+                }
+                lastLimit = limit;
+            } else {
+                lastLimit = 0;
+            }
+            const float target = dir > 0 ? hi : lo, rem = (target - cmd) * dir;
+            const float vmax = std::sqrt(std::fmax(0.0f, 2 * accel * rem));
+            if (limit > vmax) limit = vmax;
+            const float st = accel * 0.005f;
+            speed = speed > limit ? (speed - st < limit ? limit : speed - st) : (speed + st > limit ? limit : speed + st);
+            if (speed < 0.1f) speed = rem > 0.01f ? 0.1f : 0;
+            cmd += speed * dir * 0.005f;
+            if ((cmd - target) * dir >= 0 || rem <= 0.01f) {
+                cmd = target;
+                moving = false;
+                speed = 0;
+                gapUntil = now + 15;
+            }
+            const bool st0 = o.governing && o.speedLimitMmS < 20 && now > 3000;
+            if (st0 && !stopped) ++r.stops;
+            stopped = st0;
+        } else if (now >= gapUntil) {
+            moving = true;
+            dir = -dir;
+        }
+        if (now > 3000 && std::fabs(carV) > r.carriageTop) r.carriageTop = std::fabs(carV);
+    }
+    return r;
+}
+
+void test_a_capped_warm_up_carriage_is_not_stopped_and_started() {
+    // The old law stopped the command dead about once a stroke here (697
+    // times in 11 minutes on the bench).
+    for (float top : {120.0f, 160.0f, 250.0f}) {
+        const WarmUpRun r = warmUp(top);
+        TEST_ASSERT_TRUE(r.stops <= 1);
+        // Released at no more than the rise rate (plus one tick of rounding).
+        TEST_ASSERT_TRUE(r.fastestRise <= Tuning{}.riseMmS2 * 1.05f);
+    }
+}
+
+void test_a_body_in_warm_up_is_still_governed() {
+    // Held at 20 mm/s for 1.5 s mid-session: the command comes down to the
+    // carriage rather than running on at the pattern's speed.
+    const WarmUpRun r = warmUp(400, 20.3f, 20);
+    TEST_ASSERT_TRUE(r.lowestLimit < 60);
 }
 
 int main() {
@@ -309,5 +416,7 @@ int main() {
     RUN_TEST(test_disabled_never_governs);
     RUN_TEST(test_tuning_keeps_the_lead_above_the_hold);
     RUN_TEST(test_a_free_carriage_that_trails_far_is_learned_not_governed);
+    RUN_TEST(test_a_capped_warm_up_carriage_is_not_stopped_and_started);
+    RUN_TEST(test_a_body_in_warm_up_is_still_governed);
     return UNITY_END();
 }

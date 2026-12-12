@@ -195,6 +195,11 @@ void announce() {
     printNumber("freeShare", s.tuning.freeShare);
     printNumber("learnSeconds", s.tuning.learnSeconds);
     printNumber("smoothSeconds", s.tuning.speedSmoothingSeconds);
+    printNumber("marginShare", s.tuning.marginShare);
+    printNumber("floorShare", s.tuning.floorShare);
+    printNumber("fallMmS2", s.tuning.fallMmS2);
+    printNumber("riseMmS2", s.tuning.riseMmS2);
+    Serial.printf("\"turnExcuseMs\":%lu,", static_cast<unsigned long>(s.tuning.turnExcuseMs));
     Serial.printf("\"graceMs\":%lu},", static_cast<unsigned long>(s.tuning.graceMs));
 #if defined(VERSIONDEV)
     Serial.printf("\"sim\":{\"capPercent\":%.1f,", simCapRegister.load() / 10.0f);
@@ -217,6 +222,11 @@ bool setTuning(const char *name, float value) {
     else if (strcmp(name, "free") == 0) t.freeShare = value;
     else if (strcmp(name, "learn") == 0) t.learnSeconds = value;
     else if (strcmp(name, "smooth") == 0) t.speedSmoothingSeconds = value;
+    else if (strcmp(name, "margin") == 0) t.marginShare = value;
+    else if (strcmp(name, "floor") == 0) t.floorShare = value;
+    else if (strcmp(name, "fall") == 0) t.fallMmS2 = value;
+    else if (strcmp(name, "rise") == 0) t.riseMmS2 = value;
+    else if (strcmp(name, "turn") == 0 && value >= 0) t.turnExcuseMs = static_cast<uint32_t>(value);
     else if (strcmp(name, "grace") == 0 && value >= 0) t.graceMs = static_cast<uint32_t>(value);
     else return false;
     t = lead_limit::sanitized(t);

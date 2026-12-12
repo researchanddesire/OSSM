@@ -24,7 +24,11 @@
 //     carriage speed + gain x (allowed lead - lead)
 //
 // once the lead has come within `engageRoomMm` of the limit, and until that
-// is at or above what the pattern asked for. The carriage speed is measured
+// is at or above what the pattern asked for. It is eased there, not set: it
+// falls and rises at most `fallMmS2`/`riseMmS2` and never goes under
+// `floorShare` of the carriage's speed (bench, 2026-12-12: set outright, it
+// stopped a capped Warm Up carriage about once a stroke and the carriage
+// lunged after the command when it was let go; docs/warm-up-lead-limit.md). The carriage speed is measured
 // from successive readings. A free carriage trails by 17 ms of travel and
 // never comes near the limit, even on a steep ramp where the late readings
 // (20 to 40 ms) make it look slower than the pulses: it is never governed.
@@ -61,9 +65,28 @@ struct Tuning {
     // A free carriage trails its command by this much time of travel, times
     // the Stiffness lag scale (PressTuning::lagSecondsOfSpeed).
     float trailSecondsOfSpeed = 0.03f;
-    // The slowest pulse speed (the pulse engine cannot be set to 0): two
-    // steps a second.
-    float creepMmS = 0.1f;
+    // The slowest governed pulse speed. Never near 0: the pulse engine
+    // queues whole steps, and at 0.1 mm/s (2 steps a second) a raised limit
+    // waited up to 0.5 s for the next step while the carriage ran into the
+    // stopped command (bench, 2026-12-12).
+    float creepMmS = 1.0f;
+    // Nor below this share of the carriage's own speed: the command eases
+    // off a moving carriage instead of stopping dead in front of it.
+    float floorShare = 0.5f;
+    // The allowance is `leadMm` past the free lead plus this share of it, so
+    // the margin grows with the speed's own trail (bench, Warm Up 376 mm/s:
+    // a free carriage trailed 18 to 21 mm against an allowance of 22 and
+    // was governed 81 % of the time).
+    float marginShare = 0.3f;
+    // How fast the limit may fall and rise (mm/s per second). Rising slowly
+    // is what keeps a released command from lunging back to full speed.
+    float fallMmS2 = 4000.0f;
+    float riseMmS2 = 1500.0f;
+    // After the command turns round, a capped carriage is still going the
+    // old way for a while (on the bench the lead reached 32 to 47 mm there
+    // with nothing in the way). Governing does not start while it is, for at
+    // most `turnExcuseMs` after the turn.
+    uint32_t turnExcuseMs = 600;
     // The carriage's measured speed is smoothed over about this long. In the
     // model, reading timestamps that jitter by 3 to 6 ms make the governed
     // pulse speed ripple about 20 % at 0.01 s (0.06 s: 10 %), but 0.03 s or
@@ -92,7 +115,7 @@ struct Tuning {
 };
 
 // Keeps a tuning usable: lead in [minLeadMm, maxLeadMm], gain in
-// [minGain, maxGain], creep > 0.
+// [minGain, maxGain], creep > 0, rates >= 100 mm/s².
 inline Tuning sanitized(Tuning t) {
     const Tuning d;
     if (!std::isfinite(t.leadMm)) t.leadMm = d.leadMm;
@@ -106,6 +129,13 @@ inline Tuning sanitized(Tuning t) {
     if (!std::isfinite(t.trailSecondsOfSpeed) || t.trailSecondsOfSpeed < 0) t.trailSecondsOfSpeed = 0;
     if (t.trailSecondsOfSpeed > 0.5f) t.trailSecondsOfSpeed = 0.5f;
     if (!std::isfinite(t.creepMmS) || t.creepMmS <= 0) t.creepMmS = d.creepMmS;
+    if (!std::isfinite(t.floorShare) || t.floorShare < 0) t.floorShare = 0;
+    if (t.floorShare > 0.95f) t.floorShare = 0.95f;
+    if (!std::isfinite(t.marginShare) || t.marginShare < 0) t.marginShare = 0;
+    if (t.marginShare > 2) t.marginShare = 2;
+    if (!std::isfinite(t.fallMmS2) || t.fallMmS2 < 100) t.fallMmS2 = 100;
+    if (!std::isfinite(t.riseMmS2) || t.riseMmS2 < 100) t.riseMmS2 = 100;
+    if (t.turnExcuseMs > 3000) t.turnExcuseMs = 3000;
     if (!std::isfinite(t.speedSmoothingSeconds) || t.speedSmoothingSeconds < 0) t.speedSmoothingSeconds = 0;
     if (t.speedSmoothingSeconds > 0.3f) t.speedSmoothingSeconds = 0.3f;
     if (!std::isfinite(t.freeShare) || t.freeShare < 0.5f) t.freeShare = 0.5f;
@@ -173,6 +203,9 @@ class Governor {
         haveMeasured_ = false;
         carriage_ = NAN;
         direction_ = 0;
+        limit_ = 0;
+        moveDirection_ = 0;
+        turning_ = false;
         last_ = Output{};
     }
 
@@ -220,6 +253,14 @@ class Governor {
         else if (in.commandedMmS < -movingMmS) direction_ = -1;
         else if (!governing_) direction_ = 0;
         if (direction_ == 0) return release(out);
+        // A turn-round: the command now goes the other way from the last move.
+        if (direction_ != moveDirection_) {
+            if (moveDirection_ != 0) {
+                turning_ = true;
+                turnAtMs_ = in.nowMs;
+            }
+            moveDirection_ = direction_;
+        }
 
         const float dir = static_cast<float>(direction_);
         const float scale = std::isfinite(in.lagScale) && in.lagScale > 1 ? in.lagScale : 1.0f;
@@ -234,6 +275,10 @@ class Governor {
             movingSinceMs_ = in.nowMs;
         }
         const bool grace = in.nowMs - movingSinceMs_ < tuning_.graceMs;
+        const float dtTick = governing_ && in.nowMs > lastTickMs_
+                                 ? static_cast<float>(in.nowMs - lastTickMs_) / 1000.0f
+                                 : 0.005f;
+        lastTickMs_ = in.nowMs;
         // Learn the free lead from readings where the carriage keeps up.
         if (freshReading_ && !governing_ && pulse > 2.0f && carriage >= tuning_.freeShare * pulse &&
             out.leadMm > 0) {
@@ -251,18 +296,43 @@ class Governor {
         // the easing.
         float trail = tuning_.trailSecondsOfSpeed * scale * carriage;
         if (freeLead_ > trail) trail = freeLead_;
-        out.allowedMm = tuning_.leadMm + trail;
+        out.allowedMm = tuning_.leadMm + trail * (1 + tuning_.marginShare);
         const float room = out.allowedMm - out.leadMm;
-        const float limit = carriage + tuning_.gainPerSecond * room;
-        if (grace || limit >= in.wantedMmS || (!governing_ && room > tuning_.engageRoomMm)) {
+        float law = carriage + tuning_.gainPerSecond * room;
+        // Ease off: never below a share of the carriage's own speed, nor the
+        // creep speed.
+        float floor = tuning_.floorShare * carriage;
+        if (floor < tuning_.creepMmS) floor = tuning_.creepMmS;
+        if (law < floor) law = floor;
+        if (turning_ && (in.nowMs - turnAtMs_ > tuning_.turnExcuseMs || carriage_ * dir > -5.0f)) turning_ = false;
+        if (!governing_) {
+            if (grace || law >= in.wantedMmS || room > tuning_.engageRoomMm || turning_) {
+                out.governing = false;
+                out.speedLimitMmS = 0;
+                if (out.leadMm > peakLeadMm_) peakLeadMm_ = out.leadMm;
+                last_ = out;
+                return out;
+            }
+            ++engagements_;
+            governing_ = true;
+            // Start from the pulses' own speed and slow from there.
+            limit_ = pulse;
+        }
+        // Rate-limited both ways.
+        const float down = limit_ - tuning_.fallMmS2 * dtTick;
+        const float up = limit_ + tuning_.riseMmS2 * dtTick;
+        float limit = law;
+        if (limit < down) limit = down;
+        if (limit > up) limit = up;
+        if (limit < tuning_.creepMmS) limit = tuning_.creepMmS;
+        limit_ = limit;
+        if (grace || limit >= in.wantedMmS) {
             governing_ = false;
             out.governing = false;
             out.speedLimitMmS = 0;
         } else {
-            if (!governing_) ++engagements_;
-            governing_ = true;
             out.governing = true;
-            out.speedLimitMmS = limit < tuning_.creepMmS ? tuning_.creepMmS : limit;
+            out.speedLimitMmS = limit;
         }
         if (out.leadMm > peakLeadMm_) peakLeadMm_ = out.leadMm;
         last_ = out;
@@ -310,6 +380,11 @@ class Governor {
     uint32_t measuredAtMs_ = 0;
     float carriage_ = NAN;
     bool freshReading_ = false;
+    float limit_ = 0;
+    uint32_t lastTickMs_ = 0;
+    int moveDirection_ = 0;
+    bool turning_ = false;
+    uint32_t turnAtMs_ = 0;
     bool movingSeen_ = false;
     uint32_t movingSinceMs_ = 0;
     bool haveLearned_ = false;
