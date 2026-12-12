@@ -225,13 +225,16 @@ struct OSSMStateMachine {
             // Stiffness: a setting page (turn to set, press to go back). It
             // writes nothing to the drive; play applies it.
             "menu.idle"_s + buttonPress[isOption(Menu::Stiffness) && hasForceLimit] = "stiffness"_s,
+            // The page holds the carriage so each setting can be felt: home first.
+            "stiffness"_s [isNotHomed] = "homing"_s,
             "stiffness"_s / drawStiffness = "stiffness.idle"_s,
-            "stiffness.idle"_s + buttonPress = "menu"_s,
-            "stiffness.idle"_s + doublePress = "menu"_s,
-            "stiffness.idle"_s + longPress = "menu"_s,
-            "stiffness.idle"_s + returnToMenu = "menu"_s,
+            "stiffness.idle"_s + buttonPress / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + doublePress / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + longPress / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + returnToMenu / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
             "stiffness.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
-            "stiffness.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "stiffness.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
 
             "help"_s / drawHelp = "help.idle"_s,
             "help.idle"_s + buttonPress = "menu"_s,

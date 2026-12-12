@@ -30,6 +30,10 @@ constexpr uint32_t taskStack = 3584;
 std::atomic<int> wanted{defaultPercent};
 std::atomic<int> stored{-1};
 std::atomic<bool> playing{false};
+std::atomic<bool> previewing{false};
+
+// Play runs, or the Stiffness page holds the carriage for a feel test.
+bool active() { return playing.load() || previewing.load(); }
 std::atomic<bool> taskRunning{false};
 
 portMUX_TYPE statusMux = portMUX_INITIALIZER_UNLOCKED;
@@ -89,7 +93,7 @@ void runPlay() {
     uint32_t retryAt = 0;
     int failedPercent = -1;
 
-    while (playing.load()) {
+    while (active()) {
         const uint32_t now = millis();
         const int target = wanted.load();
         if (!session) {
@@ -143,7 +147,7 @@ void runPlay() {
         uint16_t order[3];
         const size_t count = writeOrder(applied, want, order);
         bool ok = true;
-        for (size_t i = 0; i < count && ok && playing.load(); ++i) {
+        for (size_t i = 0; i < count && ok && active(); ++i) {
             uint16_t sent = 0;
             const auto result = driveTuning::set(order[i], valueOf(want, order[i]), &sent, writeTimeoutMs);
             if (result == driveTuning::Result::Applied) {
@@ -168,7 +172,7 @@ void runPlay() {
         } else {
             // Rejected or unanswered: not asked again until the setting
             // changes, and the bus gets a rest either way.
-            if (playing.load()) failedPercent = target;
+            if (active()) failedPercent = target;
             retryAt = millis() + retryMs;
             update([&](Status &s) { s.applied = applied; s.failed = true; s.lagScale = scale; ++s.failures; });
         }
@@ -200,7 +204,7 @@ void task(void *) {
                       static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
         taskRunning = false;
         // play() or setPercent() may have come in while this one was ending.
-        if (!playing.load() || wanted.load() == defaultPercent || taskRunning.exchange(true)) break;
+        if (!active() || wanted.load() == defaultPercent || taskRunning.exchange(true)) break;
     }
     vTaskDelete(nullptr);
 }
@@ -208,7 +212,7 @@ void task(void *) {
 void ensureTask() {
     // The ALT board's HAT is read-only: nothing to write, no task.
     if (!OSSM_HAT_SERIAL_BACKEND) return;
-    if (!playing.load() || wanted.load() == defaultPercent) return;
+    if (!active() || wanted.load() == defaultPercent) return;
     if (taskRunning.exchange(true)) return;
     if (xTaskCreate(task, "stiffness", taskStack, nullptr, 1, nullptr) != pdPASS) {
         taskRunning = false;
@@ -240,7 +244,7 @@ void setPercent(int value, bool storeNow) {
     // Kept across a restart without waiting for the menu to open again.
     // During play the task stores it once it is applied; with no task
     // (back to 100 before anything was written) it is stored here.
-    if (storeNow && (!playing.load() || !taskRunning.load())) store();
+    if (storeNow && (!active() || !taskRunning.load())) store();
 }
 
 void store() {
@@ -258,7 +262,17 @@ void play() {
 
 void rest() {
     playing = false;
-    update([](Status &s) { s.playing = false; });
+    previewing = false;
+    update([](Status &s) {
+        s.playing = false;
+        s.previewing = false;
+    });
+}
+
+void preview(bool on) {
+    previewing = on;
+    update([on](Status &s) { s.previewing = on; });
+    ensureTask();
 }
 
 bool available() { return driveTuning::available(); }

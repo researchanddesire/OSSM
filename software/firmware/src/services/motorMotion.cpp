@@ -414,7 +414,10 @@ private:
         // An emergency abort must flush right now; re-home before using its
         // estimate for another pattern. Normal stops drain to an exact count.
         const bool unstarted = pulseQueue_.filling();
-        if (!unstarted && pulse_->isRunning()) calibration.isHomed = false;
+        if (!unstarted && pulse_->isRunning() && calibration.isHomed) {
+            calibration.isHomed = false;
+            logHomeDropped("pulses aborted mid-move (counter may have missed a step)");
+        }
         pulse_->forceStopAndNewPosition(unstarted ? pulseQueue_.initialPosition() :
                                                     pulse_->getCurrentPosition());
         needsPulseRamp_ = true;

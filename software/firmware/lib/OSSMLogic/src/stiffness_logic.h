@@ -54,22 +54,29 @@ struct Point {
     float speedShare;     // 0x05
     uint16_t integralMs;  // 0x06, at least this; 0 = the drive's own
 };
+//
+// Softest row widened 2026-12-12 at Alex's request after a hands-on test on
+// the bench OSSM (own 0x07=3000, 0x05=3000, 0x06=10): 35 % / 50 % at 0 was
+// not soft enough to feel. 0 now goes to 8 % / 15 % of the own gains
+// (0x07 3000 -> 240, 0x05 3000 -> 450), still inside the layer's ranges
+// (0x07 >= 60, 0x05 >= 100).
 constexpr Point table[] = {
-    {0, 0.35f, 0.50f, 2000},
-    {25, 0.50f, 0.62f, 1000},
-    {50, 0.65f, 0.75f, 400},
-    {75, 0.82f, 0.88f, 150},
+    {0, 0.08f, 0.15f, 2000},
+    {25, 0.25f, 0.35f, 1000},
+    {50, 0.50f, 0.60f, 400},
+    {75, 0.75f, 0.82f, 150},
     {100, 1.00f, 1.00f, 0},
 };
 constexpr size_t tableSize = sizeof(table) / sizeof(table[0]);
 
-// Never below this share of the drive's own position gain, whatever the
-// table says: below it the free carriage trails its command by more than
-// three times the stock lag, and the Force Limit's hold detection (whose lag
-// allowance is scaled by lagScale below) gets close to its brake bound at
-// fast patterns. Unmeasured; see the bench checklist.
-constexpr float minimumPositionShare = 0.35f;
-constexpr float minimumSpeedShare = 0.40f;
+// Never below this share of the drive's own gains, whatever the table says.
+// At 8 % of the own position gain a free carriage trails its command by
+// about 12 times the stock lag (0.2 s of travel): play at speed loses most
+// of its stroke, and a Stop lets the carriage catch up with the stopped
+// command at the firm gains once they are back. Both are on the bench
+// checklist; the layer's own ranges (0x07 >= 60, 0x05 >= 100) still apply.
+constexpr float minimumPositionShare = 0.08f;
+constexpr float minimumSpeedShare = 0.15f;
 
 // The free carriage trails its command by this much travel at the drive's
 // own gains (drive_cap_logic.h, PressTuning: 1 mm at 65 mm/s, 2 mm at 115,
