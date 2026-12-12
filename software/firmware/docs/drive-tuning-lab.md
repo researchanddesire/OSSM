@@ -175,6 +175,45 @@ Any one register at any value in its range, to feel and measure.
 
 Log: `DRIVELAB,manual,...` (same columns as the sweep).
 
+### Test 9: Live tune (moving)
+
+The three loop gains changed while the carriage strokes, to feel them in
+motion. Its first run is also the live-write safety check (test 4 in
+`stiffness.md`): until it passes, Stiffness writes only at rest.
+
+1. Choose **Live tune (moving)** (or send `livetune start` from the menu or
+   the lab's list). The carriage strokes between the test position and up to
+   60 mm further out at 80 mm/s, 1000 mm/s².
+2. The lines: `07`, `05`, `06` (held now, `>` the value asked for, `/` the
+   drive's own), the stroke speed, and the following error and the worst jump
+   so far. Press to move to the next line, turn to change it: 0x07 and 0x05
+   in percent of the drive's own value (1 to 400 %), 0x06 in ms (2 to 2000),
+   speed 10 to 250 mm/s. Double press to go back to the lab's list; the drive
+   gets its own values back there.
+3. A change is written 150 ms after the knob stops, one register at a time, at
+   most 1.5 times up or down per write (300 ms apart), clamped to the layer's
+   ranges with 0x05/0x07's parity kept. A big change takes several writes.
+4. Around every write the following error is watched for 200 ms: its biggest
+   change between readings after the write, less the same before it, is the
+   write's jump. Over 2 mm stops the stroke and puts the drive's own values
+   back; so do a lag over 20 mm, a current over 3.5 A or a drive alarm. Press
+   to stroke again (at the drive's own values).
+
+Serial (development builds): `livetune` (status), `livetune 07 <value>`,
+`livetune 05 <value>`, `livetune 06 <ms>` (values in the register's own units),
+`livetune speed <mm/s>`, `livetune own`, `livetune stop`, `livetune start`.
+
+Log: `DRIVELAB,live,start|write|failed|abort|stopped,...` and once a second
+`DRIVELAB,livestat,...` (held and wanted values, speed, following error,
+current, writes, worst jump, writes over 1 mm).
+
+Safety check (automatable): `livetune start`; at speed 40, 120 and 200 send
+`livetune 07 <35 % of own>` then `livetune own`, then the same for 05 and for
+06 (`livetune 06 2000`), 10 s apart, for 60 s at each speed. Pass: no
+`abort` or `stopped` line, no drive alarm, every `write` line's `jump` under
+1.0 mm (`overPass=0` in the last `livestat`). Then `liveWritesKnownSafe` in
+`lib/OSSMLogic/src/stiffness_logic.h` can be set true.
+
 ### After the tests
 
 1. Choose **Put drive back**: it should say "The drive has its own values back".
