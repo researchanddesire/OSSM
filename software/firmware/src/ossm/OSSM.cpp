@@ -112,6 +112,14 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
 // dropped: homing ends in the menu and the remote asks again.
 static void requestModeFromBle(Menu option, const String &stateName) {
     if (stateMachine == nullptr) return;
+    // Too hot to play (docs/drive-guard.md): the cool-down page stays up
+    // instead of a mode that the guard would stop again at once.
+    if (driveGuard::hot()) {
+        ESP_LOGW("OSSM", "BLE mode request %d refused: motor cooling down",
+                 (int)option);
+        Serial.printf("RAD_DRIVE_GUARD_REFUSED mode=%d\n", (int)option);
+        return;
+    }
     const auto request = remote_request::modeRequest(stateName.c_str());
     // Info pages (help, pairing, Wi-Fi, an offered update) go back to the menu.
     if (request == remote_request::ModeRequest::LeaveThenPress)
