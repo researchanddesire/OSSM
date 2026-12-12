@@ -364,7 +364,8 @@ static void drawPlayControlsTask(void *pvParameters) {
 };
 
 void drawPlayControls() {
-    int stackSize = 3 * configMINIMAL_STACK_SIZE;
+    // 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
+    int stackSize = 4 * configMINIMAL_STACK_SIZE;
     // Claimed here, in the state machine's own thread, so a page drawn after
     // this one always holds a later claim than this task.
     const uintptr_t screen = claimScreen();

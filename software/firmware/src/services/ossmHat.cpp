@@ -1038,7 +1038,9 @@ void initOssmHat() {
         }
     }
     initialized = true;
-    if (xTaskCreatePinnedToCore(reader, "ossmHat", 4096, nullptr,
+    // 4,864 B: the reader used 3,332 of 4,096 B with a HAT answering (Test
+    // Rig, 2026-12-12) and 3,604 B while searching for one (emulator).
+    if (xTaskCreatePinnedToCore(reader, "ossmHat", 4864, nullptr,
                               Tasks::hatReaderPriority, nullptr, Tasks::stepperCore) != pdPASS) {
         ESP_LOGE(tag, "Cannot create HAT reader task");
         portENTER_CRITICAL(&stateMux);

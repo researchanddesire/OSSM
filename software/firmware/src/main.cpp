@@ -58,7 +58,17 @@ extern "C" bool verifyRollbackLater() { return true; }
 // the backward homing pass unable to start. Bring MQTT and the pairing check
 // up once the boot homing run is over (capped so comms still come up if
 // something else stalls). Later re-homes pause and resume MQTT themselves.
-static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
+// It used 2,112 of 4,608 B (Test Rig, 2026-12-12) and logs what was left.
+static constexpr uint32_t bootWaitStackBytes = 3328;
+
+// Stack of the task that starts Bluetooth and Wi-Fi. It was 24 KB, which only
+// fits the largest heap region: the permanent Bluetooth and Wi-Fi blocks were
+// placed above it, and when the task ended it left a 24 KB hole under them
+// that later stacks and MQTT buffers cut up. 8 KB fits a smaller region, so
+// those blocks start at the bottom of the large one. The task's deepest use
+// was about 2 KB on the Test Rig (2026-12-11) and 3.4 KB in the emulator
+// (first start of a new image, hashing included); it logs what was left.
+static constexpr uint32_t commsStartStackBytes = 8192;
 
 static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
@@ -197,11 +207,12 @@ void __attribute__((weak)) setup() {
             initNimble();
             initWM();
             // The wait for the boot homing run goes to a small task, so this
-            // one's 24 KB stack is free while the machine homes. Held through
-            // the wait, it left 23 KB of internal RAM during homing (17 KB
-            // with an OSSM HAT), and a remote connecting in that window took
-            // it down to 1.0 to 5.8 KB (Test Rigs, 2026-12-09): the window in
-            // which the second homing pass could not create its task.
+            // one's stack is free while the machine homes. Held through the
+            // wait (it was 24 KB then), it left 23 KB of internal RAM during
+            // homing (17 KB with an OSSM HAT), and a remote connecting in
+            // that window took it down to 1.0 to 5.8 KB (Test Rigs,
+            // 2026-12-09): the window in which the second homing pass could
+            // not create its task.
             if (xTaskCreatePinnedToCore(
                     [](void *) {
                         startPairingAfterBootHoming();
@@ -214,9 +225,12 @@ void __attribute__((weak)) setup() {
                 ESP_LOGW("MAIN", "Boot wait task did not start; waiting here");
                 startPairingAfterBootHoming();
             }
+            ESP_LOGW("MAIN", "Communication start task: stack left=%u of %u",
+                     (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                     (unsigned)commsStartStackBytes);
             vTaskDelete(nullptr);
         },
-        "initNimbleTask", 32 * configMINIMAL_STACK_SIZE, nullptr,
+        "initNimbleTask", commsStartStackBytes, nullptr,
         configMAX_PRIORITIES - 1, nullptr, 0);
 };
 

@@ -242,7 +242,8 @@ static void startStatePublisherWhenUseful() {
 void startStrokeEngine() {
     // Keep the current low-stack allocation and retry policy. The captured
     // revision stays fixed while task creation retries, so stop cannot be undone.
-    const uint32_t stackSize = 4 * configMINIMAL_STACK_SIZE;
+    // 2,048 B: the task used 884 of 3,072 B (Test Rig, 2026-12-12).
+    const uint32_t stackSize = 2048;
     auto *revision = new (std::nothrow) uint64_t(getMotorSafetyStatus().controlRevision);
     if (!revision) return;
     if (!Tasks::startOperation(startStrokeEngineTask, "startStrokeEngineTask",

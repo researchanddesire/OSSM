@@ -296,7 +296,62 @@ void printSnapshot(const Snapshot &s) {
     say("RAD_HSNAP %s end\n", s.tag);
 }
 
+// --- Stacks of tasks that have ended ------------------------------------------
+// uxTaskGetSystemState() lists only tasks that still exist, and the tasks with
+// the largest stacks (start-up, pairing, MQTT start, homing) end within
+// seconds. FreeRTOS calls vPortCleanUpTCB() (FREERTOS_ENABLE_STATIC_TASK_CLEAN_UP
+// in sdkconfig.heapdiag.defaults) just before it frees a task's stack; the
+// deepest use of each task name is kept here and printed by `heaptasks`.
+struct EndedTask {
+    char name[configMAX_TASK_NAME_LEN];
+    uint32_t stackBytes;
+    uint32_t leastLeft;
+    uint32_t ended;
+};
+constexpr size_t kEndedTasks = 40;
+DRAM_ATTR EndedTask endedTasks[kEndedTasks];
+portMUX_TYPE endedMux = portMUX_INITIALIZER_UNLOCKED;
+
+// 0 for a stack that is not a heap block (a static stack).
+uint32_t stackBlockBytes(const uint8_t *base) {
+    const ossm_heap_t *heap;
+    SLIST_FOREACH(heap, &registered_heaps, next) {
+        if (heap->heap && intptr_t(base) >= heap->start && intptr_t(base) < heap->end)
+            return heap_caps_get_allocated_size(const_cast<uint8_t *>(base));
+    }
+    return 0;
+}
+
+void noteEndedTask(TaskHandle_t task) {
+    const char *name = pcTaskGetName(task);
+    uint8_t *base = pxTaskGetStackStart(task);
+    if (!name || !base) return;
+    const uint32_t left = uxTaskGetStackHighWaterMark(task);
+    const uint32_t bytes = stackBlockBytes(base);
+    portENTER_CRITICAL(&endedMux);
+    for (EndedTask &e : endedTasks) {
+        if (e.name[0] && strncmp(e.name, name, sizeof(e.name)) != 0) continue;
+        if (!e.name[0]) {
+            strlcpy(e.name, name, sizeof(e.name));
+            e.leastLeft = UINT32_MAX;
+        }
+        e.stackBytes = bytes;
+        if (left < e.leastLeft) e.leastLeft = left;
+        e.ended++;
+        break;
+    }
+    portEXIT_CRITICAL(&endedMux);
+}
+
 void printTasks() {
+    for (size_t i = 0; i < kEndedTasks; i++) {
+        portENTER_CRITICAL(&endedMux);
+        const EndedTask e = endedTasks[i];
+        portEXIT_CRITICAL(&endedMux);
+        if (!e.name[0]) break;
+        say("RAD_HSTACK ended %s %u %u %u\n", e.name, unsigned(e.stackBytes), unsigned(e.leastLeft),
+            unsigned(e.ended));
+    }
     const UBaseType_t count = uxTaskGetNumberOfTasks() + 4;
     auto *tasks = static_cast<TaskStatus_t *>(malloc(count * sizeof(TaskStatus_t)));
     if (!tasks) {
@@ -314,6 +369,8 @@ void printTasks() {
         say("RAD_HTASK %s %u %d %u %08x %u %08x\n", t.pcTaskName, unsigned(t.uxCurrentPriority),
             core, unsigned(t.eCurrentState), unsigned(uintptr_t(t.pxStackBase)),
             unsigned(t.usStackHighWaterMark), unsigned(uintptr_t(t.xHandle)));
+        say("RAD_HSTACK live %s %u %u 0\n", t.pcTaskName,
+            unsigned(stackBlockBytes(t.pxStackBase)), unsigned(t.usStackHighWaterMark));
     }
     free(tasks);
     say("RAD_HTASK end %u\n", unsigned(found));
@@ -455,6 +512,8 @@ bool unsignedAfter(const char *command, const char *name, uint32_t &value, const
 // Capabilities that some registered heap has (0 until heapDiagStart()).
 DRAM_ATTR uint32_t heldCaps = 0;
 }  // namespace
+
+extern "C" void vPortCleanUpTCB(void *tcb) { noteEndedTask(static_cast<TaskHandle_t>(tcb)); }
 
 // --- Allocations the IDF trace would miss -------------------------------------
 // ESP-IDF 4.4 traces only what goes through malloc, realloc, free and
