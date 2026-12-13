@@ -180,13 +180,16 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
 4. It backs off to 8 mm short, prints one line per step, and shows the
    result: "Slipped at ~x A" (the peak before the drop, the force the belt
    held) or "Held full torque". The HAT's own skip (its position jumping
-   0.4 mm or more ahead of the command between two steps) is printed beside
+   more than 0.5 mm ahead of the command between two steps, or its lag
+   turning negative from 0.3 mm or more) is printed beside
    it as `hatSkipAtMm`, for validation only. Dial the screw turns you
    made and press to run again; hold to leave (the home is dropped).
 
 Without a decision the press would last about 2.5 s; the drive halves its
-output after 3 s of stall. The thresholds come from one held run: no slip
-has been recorded yet, so the slip rule is untested on a machine.
+output after 3 s of stall. Bench (2026-12-13, runs in test/test_belt_scan):
+held runs decided 1.8 mm after contact; the first real skip (run 4, looser
+belt) held 5.3 to 5.9 A, then the board current fell to 3.9 A and to idle
+over two steps, called a slip at -0.2 mm, the same step the HAT saw.
 
 ```
 BELT_SCAN turns run=2 turnsBefore=0.250 totalTurns=0.250

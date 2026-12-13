@@ -933,7 +933,8 @@ class Scan {
             const StepRecord &rec = records[i];
             if (i > 0 && !std::isfinite(summary.hatSkipAtMm) && std::isfinite(rec.hatMm) &&
                 std::isfinite(records[i - 1].hatMm) &&
-                belt_scan::hatSkipped(records[i - 1].cmdMm, records[i - 1].hatMm, rec.cmdMm, rec.hatMm))
+                belt_scan::hatSkipped(records[i - 1].cmdMm, records[i - 1].hatMm, rec.cmdMm, rec.hatMm,
+                                     records[i - 1].lagMm, rec.lagMm))
                 summary.hatSkipAtMm = rec.cmdMm;
             Serial.printf("BELT_SCAN step run=%d i=%d cmdMm=%.2f rise=%.2f estA~=%.2f analog=%.2f analogMax=%.2f "
                           "hatMm=%.3f lagMm=%.3f hatA=%.3f ms=%lu\n",

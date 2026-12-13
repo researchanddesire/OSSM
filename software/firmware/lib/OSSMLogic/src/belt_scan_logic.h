@@ -14,6 +14,8 @@
 // load at once: the current falls well below the peak it had reached while
 // the command keeps going ("slip"). The peak before that is the force the
 // belt held, the number to map to tension.
+#include <cmath>
+
 namespace belt_scan {
 
 struct Tuning {
@@ -86,14 +88,18 @@ class Detector {
     float slipAtMm_ = 0;
 };
 
-// Validation only (never steers the test): a HAT position that jumped
-// forward by at least `jumpMm` more than the command did between two steps
-// is a skipped tooth. The first slip on the bench (run 4, 2026-12-13) moved
-// the HAT 0.75 mm in one 0.1 mm step (lag +0.47 to -0.18), not a whole
-// 2 mm tooth, so the threshold is 0.4 mm; free travel and held steps stay
-// within 0.1 mm of the command.
-inline bool hatSkipped(float prevCmdMm, float prevHatMm, float cmdMm, float hatMm, float jumpMm = 0.4f) {
-    return (hatMm - prevHatMm) - (cmdMm - prevCmdMm) >= jumpMm;
+// Validation only (never steers the test): the HAT's view of a skipped
+// tooth between two steps. Either the carriage (motor side) jumped forward
+// by more than `jumpMm` beyond what the command did, or the lag turned
+// negative from a loaded press (at least `loadedLagMm`). The first slip on
+// the bench (run 4, 2026-12-13) moved the HAT 0.75 mm in one 0.1 mm step
+// (lag +0.47 to -0.18), not a whole 2 mm tooth. Free travel and held steps
+// stay within 0.1 mm of the command. Pass NAN lags to use the jump alone.
+inline bool hatSkipped(float prevCmdMm, float prevHatMm, float cmdMm, float hatMm,
+                       float prevLagMm = NAN, float lagMm = NAN, float jumpMm = 0.5f,
+                       float loadedLagMm = 0.3f) {
+    if ((hatMm - prevHatMm) - (cmdMm - prevCmdMm) > jumpMm) return true;
+    return std::isfinite(prevLagMm) && std::isfinite(lagMm) && prevLagMm >= loadedLagMm && lagMm < 0;
 }
 
 }  // namespace belt_scan

@@ -84,6 +84,57 @@ static const float bench[][2] = {
     {4.00f, 33.14f}
 };
 
+// Bench run 4 (2026-12-13, looser belt, the belt skipped): commanded mm,
+// board current over idle, HAT position and lag (validation columns).
+static const float slipRun[][4] = {
+    {-3.00f, 0.05f, -3.053f, 0.053f},
+    {-2.90f, 0.25f, -2.926f, 0.026f},
+    {-2.80f, 0.24f, -2.864f, 0.064f},
+    {-2.70f, 0.18f, -2.749f, 0.049f},
+    {-2.60f, 0.52f, -2.677f, 0.077f},
+    {-2.50f, 0.83f, -2.579f, 0.079f},
+    {-2.40f, 1.73f, -2.498f, 0.098f},
+    {-2.30f, 2.70f, -2.396f, 0.096f},
+    {-2.20f, 4.02f, -2.245f, 0.045f},
+    {-2.10f, 5.60f, -2.202f, 0.102f},
+    {-2.00f, 6.84f, -2.106f, 0.106f},
+    {-1.90f, 8.47f, -1.953f, 0.053f},
+    {-1.80f, 9.96f, -1.882f, 0.082f},
+    {-1.70f, 13.30f, -1.749f, 0.049f},
+    {-1.60f, 14.91f, -1.669f, 0.069f},
+    {-1.50f, 17.40f, -1.573f, 0.073f},
+    {-1.40f, 20.33f, -1.465f, 0.065f},
+    {-1.30f, 22.67f, -1.395f, 0.095f},
+    {-1.20f, 26.97f, -1.261f, 0.061f},
+    {-1.10f, 30.53f, -1.183f, 0.083f},
+    {-1.00f, 34.53f, -1.089f, 0.089f},
+    {-0.90f, 34.28f, -1.016f, 0.116f},
+    {-0.80f, 34.51f, -0.989f, 0.189f},
+    {-0.70f, 34.10f, -0.969f, 0.269f},
+    {-0.60f, 33.87f, -0.950f, 0.350f},
+    {-0.50f, 33.28f, -0.930f, 0.430f},
+    {-0.40f, 32.70f, -0.891f, 0.491f},
+    {-0.30f, 25.61f, -0.769f, 0.469f},
+    {-0.20f, 2.14f, -0.018f, -0.182f}
+};
+
+void test_bench_slip_is_found_by_board_current_and_hat() {
+    Detector detector;
+    Outcome outcome = Outcome::Running;
+    float hatSkipAt = 1000;
+    for (unsigned i = 0; i < sizeof(slipRun) / sizeof(slipRun[0]); ++i) {
+        const float *row = slipRun[i];
+        if (outcome == Outcome::Running) outcome = detector.update(row[0], row[1]);
+        if (i > 0 && hatSkipAt > 999 &&
+            belt_scan::hatSkipped(slipRun[i - 1][0], slipRun[i - 1][2], row[0], row[2], slipRun[i - 1][3], row[3]))
+            hatSkipAt = row[0];
+    }
+    TEST_ASSERT_TRUE(outcome == Outcome::Slip);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -0.2f, detector.slipAtMm());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -0.2f, hatSkipAt);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 34.5f, detector.peak());
+}
+
 void test_bench_scan_is_held_not_slip() {
     Detector detector;
     Outcome outcome = Outcome::Running;
@@ -136,12 +187,16 @@ void test_hat_skip_is_a_forward_jump_beyond_the_command() {
     // Bench run 4: HAT moved 0.75 mm in a 0.1 mm step at the slip.
     TEST_ASSERT_TRUE(belt_scan::hatSkipped(-0.3f, -0.77f, -0.2f, -0.02f));
     TEST_ASSERT_FALSE(belt_scan::hatSkipped(-0.3f, -0.77f, -0.2f, -0.55f));
+    // Or the lag turning negative from a loaded press.
+    TEST_ASSERT_TRUE(belt_scan::hatSkipped(-0.3f, -0.77f, -0.2f, -0.55f, 0.47f, -0.05f));
+    TEST_ASSERT_FALSE(belt_scan::hatSkipped(-2.9f, -3.0f, -2.8f, -2.9f, 0.1f, -0.05f));
     TEST_ASSERT_FALSE(belt_scan::hatSkipped(-3.0f, -3.1f, -2.9f, -3.0f));
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_bench_scan_is_held_not_slip);
+    RUN_TEST(test_bench_slip_is_found_by_board_current_and_hat);
     RUN_TEST(test_sawtooth_is_a_slip_at_the_drop);
     RUN_TEST(test_noise_at_full_output_is_not_a_slip);
     RUN_TEST(test_small_wobble_before_contact_is_ignored);
