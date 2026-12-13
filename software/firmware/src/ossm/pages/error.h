@@ -9,6 +9,12 @@ namespace pages {
  */
 void drawError();
 
+/**
+ * Belt slip alert after a homing run that stopped on a skipping belt.
+ * A press opens Tension Test Simple (machine.h).
+ */
+void drawBeltSlipAlert();
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_ERROR_H

@@ -22,6 +22,9 @@ void ossmArmWarmUp();
 bool ossmHasForceLimit();
 void ossmStartBeltTension();
 void ossmSelectBeltTension(bool simpleTest);
+bool ossmBeltSlipSeen();
+void ossmClearBeltSlip();
+void ossmDrawBeltSlipAlert();
 void ossmBeltTensionPress();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
@@ -75,6 +78,10 @@ namespace actions {
     constexpr auto beltTensionPress = []() { ossmBeltTensionPress(); };
     constexpr auto selectBeltTension = []() { ossmSelectBeltTension(false); };
     constexpr auto selectTensionTestSimple = []() { ossmSelectBeltTension(true); };
+    // Homing stopped on a skipping belt (homing::beltSlipSeen).
+    constexpr auto beltSlipSeen = [](const HomingPassDone &) { return ossmBeltSlipSeen(); };
+    constexpr auto clearBeltSlip = []() { ossmClearBeltSlip(); };
+    constexpr auto drawBeltSlipAlert = []() { ossmDrawBeltSlipAlert(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

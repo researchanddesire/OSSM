@@ -20,4 +20,16 @@ void drawError() {
     }
 }
 
+void drawBeltSlipAlert() {
+    showHeaderIcons = true;
+    if (beginPage()) {
+        ui::TextPage page;
+        page.title = ui::strings::beltSlipTitle;
+        page.body = ui::strings::beltSlipBody;
+        page.bottomText = ui::strings::beltSlipPress;
+        ui::drawTextPage(display.getU8g2(), page);
+        endPage();
+    }
+}
+
 }  // namespace pages

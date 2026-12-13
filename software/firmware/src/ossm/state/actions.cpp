@@ -114,6 +114,12 @@ void ossmStartBeltTension() { belt_tension_test::start(); }
 
 void ossmSelectBeltTension(bool simpleTest) { belt_tension_test::select(simpleTest); }
 
+bool ossmBeltSlipSeen() { return homing::beltSlipSeen(); }
+
+void ossmClearBeltSlip() { homing::clearBeltSlip(); }
+
+void ossmDrawBeltSlipAlert() { pages::drawBeltSlipAlert(); }
+
 void ossmBeltTensionPress() { belt_tension_test::press(); }
 
 void ossmResetSettingsSimplePen() {

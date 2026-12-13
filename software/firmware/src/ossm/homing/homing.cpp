@@ -1,6 +1,7 @@
 #include "homing.h"
 
 #include "Strings.h"
+#include "belt_scan_logic.h"
 #include "home_reference_logic.h"
 #include "homing_logic.h"
 #include "motor_feedback_logic.h"
@@ -35,6 +36,9 @@ using namespace sml;
 namespace homing {
 
 namespace {
+
+// Set when a homing pass stopped on a skipping belt; read when homing ends.
+std::atomic<bool> beltSlipped{false};
 
 struct HomingTaskContext {
     MotorHomingTicket ticket;
@@ -360,8 +364,15 @@ void runHomingPass(const HomingTaskContext &context) {
     };
     float peakCurrentRise = 0;
     motor_feedback_logic::HatContactDetector hatContact;
+    // A belt that skips before the current reaches the homing limit would
+    // otherwise go on skipping for the whole pass (belt_scan_logic.h).
+    const float slipLimit = !context.useHat ? motor::getHomingCurrentLimit()
+        : context.serialMotion ? Config::Hat::sensorlessCurrentLimitAmps
+                               : Config::Hat::homingCurrentAmps;
+    belt_scan::HomingSlipWatch slipWatch(slipLimit);
     while (motorHomingTicketCurrent(context.ticket)) {
         bool overLimit;
+        float slipReading = NAN;
         if (context.useHat) {
             if (timedOut()) {
                 failHoming(context, ui::strings::homingTookTooLong);
@@ -373,6 +384,7 @@ void runHomingPass(const HomingTaskContext &context) {
                 return;
             }
             const float current = sample.currentAmps;
+            slipReading = current;
             // On STEP/DIR the pulses already sent keep pressing the stop
             // until they are taken back. React to the first loaded sample
             // and retreat quickly, as boards without a HAT do, so the contact
@@ -385,6 +397,7 @@ void runHomingPass(const HomingTaskContext &context) {
         } else {
             const float current = motor::getCurrent();
             const float limit = motor::getHomingCurrentLimit();
+            slipReading = current;
             peakCurrentRise = std::max(peakCurrentRise, current);
             using homing_logic::SeekResult;
             const auto result = homing_logic::evaluateSensorlessSeek(
@@ -400,12 +413,28 @@ void runHomingPass(const HomingTaskContext &context) {
             overLimit = result == SeekResult::Contact;
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
-        if (!overLimit) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+        bool slipped = false;
+        if (!overLimit && std::isfinite(slipReading)) {
+            const float mm = static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM;
+            slipped = slipWatch.update(mm, slipReading);
+            if (slipped) {
+                beltSlipped.store(true);
+                Serial.printf("HOMING_SLIP pass=%u why=%s contactMm=%.2f atMm=%.2f peak=%.3f limit=%.3f hat=%d\n",
+                              context.pass, slipWatch.why(), slipWatch.contactMm(), mm, slipWatch.peak(),
+                              slipLimit, context.useHat ? 1 : 0);
+            }
+        }
+        if (!overLimit && !slipped) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
             stepper->stopMove();
             stepper->setSpeedInHz(context.serialMotion ? 25_mm : 250_mm);
-            retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
+            // A slipping belt homes on where the current first climbed: the
+            // stop, before the teeth started to jump.
+            const int32_t from = slipped
+                ? static_cast<int32_t>(lroundf(slipWatch.contactMm() * Config::Driver::stepsPerMM))
+                : stepper->getCurrentPosition();
+            retreat = from - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
         if (!moveAndWait(context, retreat, true)) {
@@ -488,6 +517,7 @@ void startHoming() {
     // a later ticket after a stop, even if task creation or setup takes seconds.
     const auto ticket = beginMotorHomingSession();
     taskCreationFailed.store(false);
+    beltSlipped.store(false);
     if (mqttMutex == nullptr) mqttMutex = xSemaphoreCreateMutex();
     createHomingTask(ticket, 1);
 }
@@ -499,6 +529,10 @@ void startSecondHoming(homing_session::Ticket ticket) {
 }
 
 bool hasTaskCreationFailed() { return taskCreationFailed.load(); }
+
+bool beltSlipSeen() { return beltSlipped.load(); }
+
+void clearBeltSlip() { beltSlipped.store(false); }
 
 bool dropHomeIfReferenceLost(bool patternRunning) {
     if (!calibration.isHomed) return false;

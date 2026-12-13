@@ -14,6 +14,15 @@ bool hasTaskCreationFailed();
 void startSecondHoming(homing_session::Ticket ticket);
 
 /**
+ * True when a pass of the last homing run stopped on a skipping belt
+ * (belt_scan::HomingSlipWatch) and homed on where the current first
+ * climbed. The state machine then shows the belt slip alert instead of the
+ * menu, and its press opens Tension Test Simple.
+ */
+bool beltSlipSeen();
+void clearBeltSlip();
+
+/**
  * Check if the measured stroke is too short
  * @return true if stroke is below minimum threshold
  */

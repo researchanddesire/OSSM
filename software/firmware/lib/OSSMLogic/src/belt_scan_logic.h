@@ -102,6 +102,114 @@ inline bool hatSkipped(float prevCmdMm, float prevHatMm, float cmdMm, float hatM
     return std::isfinite(prevLagMm) && std::isfinite(lagMm) && prevLagMm >= loadedLagMm && lagMm < 0;
 }
 
+
+// ---------------------------------------------------------------- tension
+
+// Rough amps from the board's current over idle (firmware units), fitted
+// against HAT supply current on one bench board (2026-12-13):
+// rise ~ 5.12 x A + 5.53. Approximate; not a calibration.
+inline float estimatedAmps(float rise) { return (rise - 5.53f) / 5.12f; }
+
+// Board current over idle when the belt holds the servo's full output: the
+// plateau of four held runs on the bench (2026-12-13: 35.2 to 35.7).
+constexpr float defaultFullRise = 35.4f;
+
+// Tension as a share of what holds the servo's full output, from the peak
+// board current before a slip. The board reads supply current, which grows
+// with the square of the motor's force at a stall (HAT stall test,
+// 2026-12-11: caps 20/30/40 % drew 0.49/1.32/2.47 A), so force, and the
+// belt's grip, goes with its square root. Rests on ONE slip so far (run 4,
+// 5.7 A against a 5.8 A plateau, which reads 98 %): a shape, not a
+// calibration. Returns 0..99 for a slip (100 is kept for a belt that held).
+inline int tensionPercent(float slipPeakRise, float fullRise = defaultFullRise) {
+    const float full = estimatedAmps(fullRise);
+    const float slip = estimatedAmps(slipPeakRise);
+    if (!(full > 0)) return 0;
+    if (!(slip > 0)) return 0;
+    const int percent = static_cast<int>(std::lround(100.0 * std::sqrt(slip / full)));
+    return percent < 0 ? 0 : (percent > 99 ? 99 : percent);
+}
+
+// ---------------------------------------------------------------- homing
+
+// A belt that skips during a homing pass never lets the current reach the
+// homing limit: the stop holds the carriage, the motor turns on and the belt
+// jumps teeth until the pass runs out of travel. Fed with each homing
+// reading (any units, the same as `limit`) and the commanded position in mm,
+// this calls that a slip when the reading, after climbing to at least
+// `armFraction` of the limit:
+//   - fell below `dropFraction` of its peak and climbed back twice (teeth
+//     going one after another), or
+//   - stayed at or above `armFraction` of the limit for `sustainMm` of
+//     command without reaching the limit (readings that average over a
+//     skipping belt).
+// `contactMm` is where the reading first climbed: the stop, to home on.
+// Thresholds are not measured on a slipping homing run yet.
+struct HomingSlipTuning {
+    float armFraction = 0.6f;
+    float dropFraction = 0.6f;
+    int drops = 2;
+    float sustainMm = 4.0f;
+    // Rises further apart than this start a new count.
+    float windowMm = 10.0f;
+};
+
+class HomingSlipWatch {
+  public:
+    explicit HomingSlipWatch(float limit, const HomingSlipTuning &tuning = HomingSlipTuning())
+        : limit_(limit), tuning_(tuning) {}
+
+    // True once a slip is decided (stays true).
+    bool update(float mm, float reading) {
+        if (slipped_ || !(limit_ > 0)) return slipped_;
+        const float arm = limit_ * tuning_.armFraction;
+        if (!armed_) {
+            if (reading >= arm) {
+                armed_ = true;
+                if (!counting_ || std::fabs(mm - contactMm_) > tuning_.windowMm) {
+                    counting_ = true;
+                    contactMm_ = mm;
+                    drops_ = 0;
+                }
+                armedAtMm_ = mm;
+                peak_ = reading;
+            }
+            return false;
+        }
+        if (reading > peak_) peak_ = reading;
+        if (reading < peak_ * tuning_.dropFraction) {
+            armed_ = false;
+            if (++drops_ >= tuning_.drops) {
+                slipped_ = true;
+                why_ = "drops";
+            }
+        } else if (reading >= arm && std::fabs(mm - armedAtMm_) >= tuning_.sustainMm) {
+            slipped_ = true;
+            why_ = "sustained";
+        } else if (reading < arm) {
+            // Below the arming level but not a drop: wait for it to climb.
+        }
+        return slipped_;
+    }
+
+    bool slipped() const { return slipped_; }
+    float contactMm() const { return contactMm_; }
+    float peak() const { return peak_; }
+    const char *why() const { return why_; }
+
+  private:
+    float limit_;
+    HomingSlipTuning tuning_;
+    bool armed_ = false;
+    bool counting_ = false;
+    bool slipped_ = false;
+    int drops_ = 0;
+    float contactMm_ = 0;
+    float armedAtMm_ = 0;
+    float peak_ = 0;
+    const char *why_ = "";
+};
+
 }  // namespace belt_scan
 
 #endif  // OSSM_LOGIC_BELT_SCAN_LOGIC_H

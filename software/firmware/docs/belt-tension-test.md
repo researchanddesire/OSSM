@@ -212,3 +212,34 @@ steps; compare that against the board current around it.
 
 A run after a skip starts from the home's stop, which the skip moved by a
 tooth: leave and re-enter (it homes again) for a clean reference.
+
+### Tension estimate
+
+When Tension Test Simple calls a slip, it shows "Current Tension ~N%": the
+force the belt held before it skipped, as a share of the force at which this
+machine's belt last held the servo's full output (`belt_scan::tensionPercent`).
+The board reads supply current, which grows with the square of the motor's
+force at a stall, so N = 100 x sqrt(slip amps / full amps), amps from the
+one-board fit above. 100 % is the plateau of a held run, stored in NVS
+(`beltTension`/`fullRise100`, default rise 35.4 from four held bench runs)
+and replaced by every held run. `BELT_SCAN result` logs it with the turns.
+
+This rests on one slip (bench run 4, 2026-12-13: 5.7 A against a 5.8 A
+plateau, read as 98 %) and on the square-law shape. Treat N as an ordering
+of looser and tighter, not a calibrated figure, until slips at several
+screw settings are logged.
+
+## Belt slip during homing
+
+A belt loose enough to skip before the current reaches the homing limit
+would skip for the whole pass. Each homing pass now watches its own current
+readings (the HAT's on STEP/DIR with a HAT, limit 1.2 A; the board's
+without, limit 6.0) against the commanded position
+(`belt_scan::HomingSlipWatch`): after a reading of at least 60 % of the
+limit, two falls below 60 % of the peak, or 4 mm of command at 60 % or more
+without reaching the limit, is a slip. The pass then stops and homes on
+where the current first climbed (the stop), prints
+`HOMING_SLIP pass= why= contactMm= atMm= peak= limit= hat=`, and the run
+ends on a "Belt Slipping" page instead of the menu. A press opens Tension
+Test Simple; a long press goes to the menu. Not yet run on a slipping belt:
+a skip below 60 % of the limit is still not caught.

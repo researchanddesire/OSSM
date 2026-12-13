@@ -193,6 +193,52 @@ void test_hat_skip_is_a_forward_jump_beyond_the_command() {
     TEST_ASSERT_FALSE(belt_scan::hatSkipped(-3.0f, -3.1f, -2.9f, -3.0f));
 }
 
+void test_tension_from_slip_peak() {
+    // Run 4: slipped at rise 34.5 against the 35.4 plateau.
+    TEST_ASSERT_EQUAL(98, belt_scan::tensionPercent(34.5f));
+    // Half the full supply current is about 71 % of the force.
+    const float halfRise = 5.53f + 5.12f * belt_scan::estimatedAmps(belt_scan::defaultFullRise) / 2;
+    TEST_ASSERT_INT_WITHIN(1, 71, belt_scan::tensionPercent(halfRise));
+    TEST_ASSERT_EQUAL(0, belt_scan::tensionPercent(2.0f));
+    TEST_ASSERT_EQUAL(99, belt_scan::tensionPercent(40.0f));
+}
+
+void test_homing_contact_that_reaches_the_limit_is_not_a_slip() {
+    belt_scan::HomingSlipWatch watch(6.0f);
+    const float readings[] = {0.5f, 0.6f, 1.0f, 4.0f, 7.0f};
+    for (int i = 0; i < 5; ++i) TEST_ASSERT_FALSE(watch.update(100.0f + 0.5f * i, readings[i]));
+}
+
+void test_homing_slip_by_repeated_drops() {
+    belt_scan::HomingSlipWatch watch(6.0f);
+    // Rises to 4.5 (under the 6.0 limit), drops, twice.
+    const float readings[] = {0.5f, 3.0f, 4.0f, 4.5f, 1.0f, 3.8f, 4.5f, 1.2f};
+    bool slipped = false;
+    int i = 0;
+    for (; i < 8 && !slipped; ++i) slipped = watch.update(100.0f + 0.5f * i, readings[i]);
+    TEST_ASSERT_TRUE(slipped);
+    TEST_ASSERT_EQUAL(8, i);
+    TEST_ASSERT_EQUAL_STRING("drops", watch.why());
+    // Homes on the first reading at 0.6 x the limit (4.0 at 101.0 mm).
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 101.0f, watch.contactMm());
+}
+
+void test_homing_slip_by_sustained_load_under_the_limit() {
+    belt_scan::HomingSlipWatch watch(6.0f);
+    bool slipped = false;
+    float mm = 100;
+    for (int i = 0; i < 20 && !slipped; ++i, mm += 0.5f) slipped = watch.update(mm, i == 0 ? 0.5f : 4.2f);
+    TEST_ASSERT_TRUE(slipped);
+    TEST_ASSERT_EQUAL_STRING("sustained", watch.why());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 100.5f, watch.contactMm());
+}
+
+void test_one_start_spike_is_not_a_homing_slip() {
+    belt_scan::HomingSlipWatch watch(6.0f);
+    const float readings[] = {4.0f, 0.5f, 0.6f, 0.5f, 0.5f, 0.6f};
+    for (int i = 0; i < 6; ++i) TEST_ASSERT_FALSE(watch.update(1.0f * i, readings[i]));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_bench_scan_is_held_not_slip);
@@ -201,5 +247,10 @@ int main() {
     RUN_TEST(test_noise_at_full_output_is_not_a_slip);
     RUN_TEST(test_small_wobble_before_contact_is_ignored);
     RUN_TEST(test_hat_skip_is_a_forward_jump_beyond_the_command);
+    RUN_TEST(test_tension_from_slip_peak);
+    RUN_TEST(test_homing_contact_that_reaches_the_limit_is_not_a_slip);
+    RUN_TEST(test_homing_slip_by_repeated_drops);
+    RUN_TEST(test_homing_slip_by_sustained_load_under_the_limit);
+    RUN_TEST(test_one_start_spike_is_not_a_homing_slip);
     return UNITY_END();
 }

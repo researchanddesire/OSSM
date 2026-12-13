@@ -740,13 +740,29 @@ constexpr float parkGapMm = 8.0f;      // where it waits between runs
 constexpr uint32_t settleMs = 15;
 constexpr uint32_t sampleMs = 10;
 
-// Rough amps from the board's reading over idle (the firmware's current
-// units, percent of the 12-bit range, as motor::getCurrent() reports
-// without a HAT). Fitted against HAT supply current on one bench board
-// (2026-12-13): rise ~ 5.12 x A + 5.53. Approximate; not a calibration.
-constexpr float estSlopePerAmp = 5.12f;
-constexpr float estOffset = 5.53f;
-inline float estimatedAmps(float rise) { return (rise - estOffset) / estSlopePerAmp; }
+using belt_scan::estimatedAmps;
+
+// The board current over idle at which this machine's belt last held the
+// servo's full output (x100 in NVS), the 100 % of the tension estimate.
+constexpr const char *nvsFullRiseKey = "fullRise100";
+
+float loadFullRise() {
+    nvs_handle_t handle;
+    if (nvs_open(nvsNamespace, NVS_READONLY, &handle) != ESP_OK) return belt_scan::defaultFullRise;
+    int32_t value = 0;
+    const bool found = nvs_get_i32(handle, nvsFullRiseKey, &value) == ESP_OK;
+    nvs_close(handle);
+    return found && value > 0 ? value / 100.0f : belt_scan::defaultFullRise;
+}
+
+void storeFullRise(float rise) {
+    if (!std::isfinite(rise) || rise <= 0) return;
+    nvs_handle_t handle;
+    if (nvs_open(nvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return;
+    nvs_set_i32(handle, nvsFullRiseKey, static_cast<int32_t>(lroundf(rise * 100.0f)));
+    nvs_commit(handle);
+    nvs_close(handle);
+}
 
 struct Analog {
     float mean = 0;  // percent of the 12-bit range
@@ -1093,6 +1109,7 @@ void task(void *parameter) {
     int runNumber = 0;
     int turnsEighths = 0;
     float totalTurns = 0;
+    float fullRise = loadFullRise();
     while (problem == nullptr && scan.current()) {
         ++runNumber;
         totalTurns += turnsEighths / 8.0f;
@@ -1105,14 +1122,26 @@ void task(void *parameter) {
         }
         char a[32], b[32];
         const double amps = std::max(0.0f, estimatedAmps(summary.peakRise));
+        int tension = -1;
+        if (summary.outcome == belt_scan::Outcome::Slip)
+            tension = belt_scan::tensionPercent(summary.peakRise, fullRise);
+        else if (summary.outcome == belt_scan::Outcome::Held)
+            tension = 100;
+        Serial.printf("BELT_SCAN result run=%d outcome=%s tension=%d peakRise=%.2f peakEstA~=%.2f fullRise=%.2f "
+                      "turnsBefore=%.3f totalTurns=%.3f\n",
+                      runNumber, belt_scan::outcomeName(summary.outcome), tension, summary.peakRise,
+                      estimatedAmps(summary.peakRise), fullRise, turnsEighths / 8.0f, totalTurns);
         switch (summary.outcome) {
             case belt_scan::Outcome::Slip:
-                snprintf(a, sizeof(a), "Slipped at ~%.2fA", amps);
-                snprintf(b, sizeof(b), "at %+.1fmm", static_cast<double>(summary.slipAtMm));
+                snprintf(a, sizeof(a), "Current Tension ~%d%%", tension);
+                snprintf(b, sizeof(b), "Slipped at ~%.1fA", amps);
                 break;
             case belt_scan::Outcome::Held:
-                snprintf(a, sizeof(a), "Held full torque");
-                snprintf(b, sizeof(b), "~%.2fA, no slip", amps);
+                // The plateau this machine reaches is its 100 %.
+                fullRise = summary.peakRise;
+                storeFullRise(fullRise);
+                snprintf(a, sizeof(a), "Current Tension 100%%");
+                snprintf(b, sizeof(b), "Held full torque");
                 break;
             default:
                 snprintf(a, sizeof(a), summary.steps > 0 && std::isfinite(summary.contactMm) ? "No decision" : "Stop not reached");
