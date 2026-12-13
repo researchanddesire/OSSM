@@ -78,8 +78,8 @@ struct OSSMStateMachine {
             // Completion returns to a menu (or the belt slip alert below). A
             // subsequent mode needs an explicit request; stale completion
             // cannot trigger automatic Home.
-            // A pass stopped on a skipping belt: homed on where the current
-            // first climbed; tell the user and take them to the tension test.
+            // A pass stopped on a skipping belt: homed on the furthest the
+            // command went; tell the user and take them to the tension test.
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltSlipSeen] / (setHomed, drawBeltSlipAlert) = "beltSlipAlert"_s,
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone] / setHomed = "menu"_s,
             "beltSlipAlert"_s + event<MotorSafetyFault>[currentSafetyFault] / (clearBeltSlip, setNotHomed) = "error"_s,

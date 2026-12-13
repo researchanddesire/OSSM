@@ -429,14 +429,23 @@ void runHomingPass(const HomingTaskContext &context) {
         if (!runMotorHomingCommand(context.ticket, [&] {
             stepper->stopMove();
             stepper->setSpeedInHz(context.serialMotion ? 25_mm : 250_mm);
-            // A slipping belt homes on where the current first climbed: the
-            // stop, before the teeth started to jump.
-            const int32_t from = slipped
-                ? static_cast<int32_t>(lroundf(slipWatch.contactMm() * Config::Driver::stepsPerMM))
-                : stepper->getCurrentPosition();
-            retreat = from - sign * Config::Driver::homingOffsetMn;
+            retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
+        if (slipped) {
+            // A slipping belt homes on the furthest the command went once it
+            // has come to a stop (Alex, 2026-12-13).
+            const uint32_t stoppingAt = millis();
+            while (stepper->isRunning()) {
+                if (!motorHomingTicketCurrent(context.ticket)) return;
+                if (millis() - stoppingAt >= 1000) break;
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+            const int32_t furthest = stepper->getCurrentPosition();
+            retreat = furthest - sign * Config::Driver::homingOffsetMn;
+            Serial.printf("HOMING_SLIP home pass=%u furthestMm=%.2f\n", context.pass,
+                          static_cast<float>(furthest) / Config::Driver::stepsPerMM);
+        }
         if (!moveAndWait(context, retreat, true)) {
             failHoming(context, motorSafetyReason());
             return;

@@ -143,7 +143,8 @@ inline int tensionPercent(float slipPeakRise, float fullRise = defaultFullRise) 
 //   - stayed at or above `armFraction` of the limit for `sustainMm` of
 //     command without reaching the limit (readings that average over a
 //     skipping belt).
-// `contactMm` is where the reading first climbed: the stop, to home on.
+// `contactMm` is where the reading first climbed (logged; homing homes on
+// the furthest the command went once stopped, homing.cpp).
 // Thresholds are not measured on a slipping homing run yet.
 struct HomingSlipTuning {
     float armFraction = 0.6f;

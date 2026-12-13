@@ -237,9 +237,10 @@ readings (the HAT's on STEP/DIR with a HAT, limit 1.2 A; the board's
 without, limit 6.0) against the commanded position
 (`belt_scan::HomingSlipWatch`): after a reading of at least 60 % of the
 limit, two falls below 60 % of the peak, or 4 mm of command at 60 % or more
-without reaching the limit, is a slip. The pass then stops and homes on
-where the current first climbed (the stop), prints
-`HOMING_SLIP pass= why= contactMm= atMm= peak= limit= hat=`, and the run
+without reaching the limit, is a slip. The pass then stops and, once the
+motor has come to rest, homes on the furthest position the command reached,
+prints `HOMING_SLIP pass= why= contactMm= atMm= peak= limit= hat=` and
+`HOMING_SLIP home pass= furthestMm=`, and the run
 ends on a "Belt Slipping" page instead of the menu. A press opens Tension
 Test Simple; a long press goes to the menu. Not yet run on a slipping belt:
 a skip below 60 % of the limit is still not caught.
