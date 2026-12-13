@@ -269,7 +269,18 @@ without a HAT had one reading per ~50 ms (`motor::getCurrent` averages 50
 reads with a 1 ms delay each) and a HAT machine one HAT reading per 35 to
 55 ms, which at 25 mm/s is the 1.0 to 1.4 mm overrun. On STEP/DIR with a
 HAT the board trip runs beside the HAT's 1.2 A trip; whichever fires first
-stops the pass. `HOMING_CONTACT pass= board= boardRise= cmdMm= slip=`
-says which. The stop itself still ramps down at 1000 mm/s^2 (about 0.3 mm
-from 25 mm/s).
+stops the pass. `HOMING_CONTACT pass= board= boardRise= cmdMm= stopMm= slip=`
+says which, with the command at the trip (`cmdMm`) and where it stopped
+(`stopMm`); it is printed after the stop.
+
+With the trip that fast, the bench still overran 0.85 to 1.55 mm: the
+command kept going 35 to 60 ms after the trip, because `stopMove()` ramps
+down and lets FastAccelStepper finish its queued commands. On STEP/DIR the
+trip (first contact and re-touch) now stops hard instead:
+`forceStopAndNewPosition(getCurrentPosition())` drops the queued pulses at
+once and keeps the count of those already sent. Serial (Modbus) motion keeps
+its guarded stop. What is left is the servo's own following error (around
+1 mm at 25 mm/s): the pulses it has already received still get run, so
+`stopMm - cmdMm` shows the command's overrun and the re-touch shift shows the
+carriage's.
 

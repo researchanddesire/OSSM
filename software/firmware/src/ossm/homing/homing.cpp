@@ -51,6 +51,20 @@ float fastBoardPercent(int reads = 16) {
     return 100.0f * static_cast<float>(sum) / static_cast<float>(reads) / 4096.0f;
 }
 
+// Stop on contact with no decel ramp. stopMove() ramps down at the homing
+// acceleration and lets FastAccelStepper finish its queued commands, so the
+// command kept going 35 to 60 ms after the trip (0.85 to 1.55 mm overrun on
+// the bench, 2026-12-13). On STEP/DIR this drops the queued pulses at once and
+// keeps the count of pulses already sent. Serial (Modbus) motion keeps its own
+// guarded stop.
+void hardStopOnContact(bool serialMotion) {
+    if (serialMotion) {
+        stepper->stopMove();
+        return;
+    }
+    stepper->forceStopAndNewPosition(stepper->getCurrentPosition());
+}
+
 // Idle board reading for this pass, taken at rest before the seek.
 float boardIdle = 0;
 
@@ -349,8 +363,8 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
                       homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
         }
         if (tripped) {
-            if (!runMotorHomingCommand(context.ticket, [] {
-                stepper->stopMove();
+            if (!runMotorHomingCommand(context.ticket, [&] {
+                hardStopOnContact(context.serialMotion);
                 return true;
             })) return RetouchResult::Aborted;
             break;
@@ -524,13 +538,10 @@ void runHomingPass(const HomingTaskContext &context) {
             }
         }
         if (!overLimit && !slipped) { vTaskDelay(1); continue; }
-        Serial.printf("HOMING_CONTACT pass=%u board=%d boardRise=%.2f cmdMm=%.2f slip=%d\n", context.pass,
-                      boardTrip ? 1 : 0, boardRise,
-                      static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM,
-                      slipped ? 1 : 0);
+        const float contactCmdMm = static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM;
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
-            stepper->stopMove();
+            hardStopOnContact(context.serialMotion);
             stepper->setSpeedInHz(context.serialMotion ? 25_mm : 250_mm);
             retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
@@ -544,6 +555,10 @@ void runHomingPass(const HomingTaskContext &context) {
             }
         }
         const int32_t firstStop = stepper->getCurrentPosition();
+        // Printed after the stop so the serial write cannot delay it.
+        Serial.printf("HOMING_CONTACT pass=%u board=%d boardRise=%.2f cmdMm=%.2f stopMm=%.2f slip=%d\n", context.pass,
+                      boardTrip ? 1 : 0, boardRise, contactCmdMm,
+                      static_cast<float>(firstStop) / Config::Driver::stepsPerMM, slipped ? 1 : 0);
         if (slipped) {
             // A slipping belt homes on the furthest the command went once it
             // has come to a stop (Alex, 2026-12-13).
