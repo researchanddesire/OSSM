@@ -283,6 +283,36 @@ inline Gains presetGains(Preset preset, Gains own) {
     return out;
 }
 
+// ── Live tuning while stroking ─────────────────────────────────────────────
+
+// The encoder's range for a register on the live screen and where it starts
+// for the value the drive holds now. Gains (0x05 speed P, 0x07 position KP)
+// and the integral time (0x06) move in 1 % steps of the drive's own value,
+// 25 % to 400 %; the output cap (0x18) in whole percent of output, 5 to 60 %.
+struct LiveDial {
+    int32_t minimum;
+    int32_t maximum;
+    int32_t at;
+};
+inline LiveDial liveDial(uint16_t reg, uint16_t own, uint16_t now) {
+    if (reg == outputCapRegister) {
+        int32_t at = now / 10;
+        if (at < 5) at = 5;
+        if (at > 60) at = 60;
+        return {5, 60, at};
+    }
+    if (own == 0) return {100, 100, 100};
+    int32_t at = static_cast<int32_t>(std::lround(100.0f * now / own));
+    if (at < 25) at = 25;
+    if (at > 400) at = 400;
+    return {25, 400, at};
+}
+// The register value for a dial position, shaped like any other setting.
+inline uint16_t liveValue(uint16_t reg, int32_t dial, uint16_t own) {
+    if (reg == outputCapRegister) return shape(reg, dial * 10, own);
+    return shape(reg, static_cast<int32_t>(std::lround(own * dial / 100.0f)), own);
+}
+
 // ── Measurements ───────────────────────────────────────────────────────────
 
 // A move from one standstill to another and the time after it: how far the

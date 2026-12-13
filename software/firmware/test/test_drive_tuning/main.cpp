@@ -216,6 +216,22 @@ void test_abort_limits_stop_a_runaway_step() {
     TEST_ASSERT_TRUE(shouldAbort(limits, 1.0f, 3.5f, 0));
 }
 
+void test_live_dials_step_gains_by_percent_and_the_cap_by_whole_percent() {
+    LiveDial dial = liveDial(positionGainRegister, 1235, 1235);
+    TEST_ASSERT_EQUAL_INT32(25, dial.minimum);
+    TEST_ASSERT_EQUAL_INT32(400, dial.maximum);
+    TEST_ASSERT_EQUAL_INT32(100, dial.at);
+    TEST_ASSERT_EQUAL_UINT16(1235, liveValue(positionGainRegister, 100, 1235));
+    TEST_ASSERT_EQUAL_UINT16(1359, liveValue(positionGainRegister, 110, 1235));  // odd kept
+    TEST_ASSERT_EQUAL_INT32(50, liveDial(speedIntegralRegister, 800, 400).at);
+    dial = liveDial(outputCapRegister, 560, 560);
+    TEST_ASSERT_EQUAL_INT32(5, dial.minimum);
+    TEST_ASSERT_EQUAL_INT32(60, dial.maximum);
+    TEST_ASSERT_EQUAL_INT32(56, dial.at);
+    TEST_ASSERT_EQUAL_UINT16(300, liveValue(outputCapRegister, 30, 560));
+    TEST_ASSERT_EQUAL_UINT16(50, liveValue(outputCapRegister, 5, 560));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_tuning_registers_are_ever_writable);
@@ -230,5 +246,6 @@ int main(int, char **) {
     RUN_TEST(test_a_step_inwards_measures_along_its_own_direction);
     RUN_TEST(test_a_push_reports_how_far_the_carriage_gave);
     RUN_TEST(test_abort_limits_stop_a_runaway_step);
+    RUN_TEST(test_live_dials_step_gains_by_percent_and_the_cap_by_whole_percent);
     return UNITY_END();
 }
