@@ -177,13 +177,17 @@ belt.
 ```
 BELT_SCAN turns run=2 turnsBefore=0.250 totalTurns=0.250
 BELT_SCAN start run=2 baseline=3.10 baselineMax=3.30 hat=1 polarity=1 regCap=560 startMm=-3.00 endMm=4.00 stepMm=0.10 settleMs=15 sampleMs=10
-BELT_SCAN step run=2 i=0 cmdMm=-3.00 analog=3.12 analogMax=3.40 rise=0.02 hatMm=-3.002 lagMm=0.002 hatA=0.010 ms=31
+BELT_SCAN step run=2 i=0 cmdMm=-3.00 rise=0.02 estA~=-1.08 analog=3.12 analogMax=3.40 hatMm=-3.002 lagMm=0.002 hatA=0.010 ms=31
 ...
-BELT_SCAN end run=2 steps=71 peakRise=6.40 peakAtMm=2.30 ms=2650
+BELT_SCAN end run=2 steps=71 peakRise=6.40 peakEstA~=0.17 peakAtMm=2.30 ms=2650
 ```
 
-`analog`/`analogMax`/`rise` are percent of the 12-bit ADC range (the units
-sensorless homing uses). `hatMm`, `lagMm` and `hatA` are the HAT's encoder
+`rise` is the board current over the idle baseline in the firmware's units
+(percent of the 12-bit ADC range, what sensorless homing compares with its
+6.0 limit); `estA~` is a rough amps figure from a one-board fit against the
+HAT's supply current (rise ~ 5.12 x A + 5.53), not a calibration. `analog`/
+`analogMax` are the raw percent readings. `cmdMm` is relative to homing's
+recorded stop, which is the commanded position at its current trip. `hatMm`, `lagMm` and `hatA` are the HAT's encoder
 position (mm in the same frame as `cmdMm`), the servo's lag and its supply
 current, logged for validation only; they are `nan` without a HAT. A skipped
 tooth shows on the HAT as `lagMm` dropping by about 2 mm (one tooth) between

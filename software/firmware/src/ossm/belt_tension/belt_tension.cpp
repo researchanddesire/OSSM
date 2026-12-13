@@ -738,6 +738,14 @@ constexpr float parkGapMm = 8.0f;      // where it waits between runs
 constexpr uint32_t settleMs = 15;
 constexpr uint32_t sampleMs = 10;
 
+// Rough amps from the board's reading over idle (the firmware's current
+// units, percent of the 12-bit range, as motor::getCurrent() reports
+// without a HAT). Fitted against HAT supply current on one bench board
+// (2026-12-13): rise ~ 5.12 x A + 5.53. Approximate; not a calibration.
+constexpr float estSlopePerAmp = 5.12f;
+constexpr float estOffset = 5.53f;
+inline float estimatedAmps(float rise) { return (rise - estOffset) / estSlopePerAmp; }
+
 struct Analog {
     float mean = 0;  // percent of the 12-bit range
     float max = 0;   // highest 8-read average in the window
@@ -905,14 +913,15 @@ class Scan {
         const bool parked = moveTo(stopSteps_ - mmToSteps(parkGapMm), approachMmS);
         for (int i = 0; i < recorded; ++i) {
             const StepRecord &rec = records[i];
-            Serial.printf("BELT_SCAN step run=%d i=%d cmdMm=%.2f analog=%.2f analogMax=%.2f rise=%.2f "
+            Serial.printf("BELT_SCAN step run=%d i=%d cmdMm=%.2f rise=%.2f estA~=%.2f analog=%.2f analogMax=%.2f "
                           "hatMm=%.3f lagMm=%.3f hatA=%.3f ms=%lu\n",
-                          run_, i, rec.cmdMm, rec.analog, rec.analogMax, rec.analog - baseline_, rec.hatMm,
+                          run_, i, rec.cmdMm, rec.analog - baseline_, estimatedAmps(rec.analog - baseline_),
+                          rec.analog, rec.analogMax, rec.hatMm,
                           rec.lagMm, rec.hatA, static_cast<unsigned long>(rec.ms));
         }
         delete[] records;
-        Serial.printf("BELT_SCAN end run=%d steps=%d peakRise=%.2f peakAtMm=%.2f ms=%lu\n", run_,
-                      summary.steps, summary.peakRise, summary.peakAtMm,
+        Serial.printf("BELT_SCAN end run=%d steps=%d peakRise=%.2f peakEstA~=%.2f peakAtMm=%.2f ms=%lu\n", run_,
+                      summary.steps, summary.peakRise, estimatedAmps(summary.peakRise), summary.peakAtMm,
                       static_cast<unsigned long>(pressedMs));
         if (!parked) return fail(summary);
         return summary;
@@ -986,8 +995,8 @@ class Scan {
         if (measured || step_ > 0) {
             snprintf(screen.lines[1], sizeof(screen.lines[1]), "Step %d/%d %+.1fmm", step_, total_,
                      static_cast<double>(stepMm_));
-            snprintf(screen.lines[2], sizeof(screen.lines[2]), "Board +%.2f%%",
-                     static_cast<double>(rise_));
+            snprintf(screen.lines[2], sizeof(screen.lines[2]), "Board +%.1f%% ~%.2fA",
+                     static_cast<double>(rise_), static_cast<double>(estimatedAmps(rise_)));
             if (std::isfinite(hatA_))
                 snprintf(screen.lines[3], sizeof(screen.lines[3]), "HAT %.2fA lag %.2f",
                          static_cast<double>(hatA_), static_cast<double>(lag_));
@@ -1070,7 +1079,7 @@ void task(void *parameter) {
         }
         char a[32], b[32];
         snprintf(a, sizeof(a), "Run %d: %d steps", runNumber, summary.steps);
-        snprintf(b, sizeof(b), "Peak +%.2f%% at %+.1fmm", static_cast<double>(summary.peakRise),
+        snprintf(b, sizeof(b), "Peak ~%.2fA at %+.1fmm", static_cast<double>(estimatedAmps(summary.peakRise)),
                  static_cast<double>(summary.peakAtMm));
         int eighths = 0;
         if (!askTurns(scan, screenOf("", a, b, "Dial turns you made", "", "Hold: exit", "Press: retry"), eighths))
