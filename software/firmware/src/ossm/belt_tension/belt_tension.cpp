@@ -201,9 +201,10 @@ class Run {
         if (!forceLimit::available()) return "No OSSM HAT";
         if (getOssmHatBusMode() != OssmHatBusMode::StepDir) return "HAT not bus master";
         if (getMotorSafetyStatus().required) return "Serial guard active";
-        if (!forceLimit::beginFixedCap()) return "Cap not readable";
+        if (!forceLimit::beginFixedCap()) return "Force not readable";
         own_ = belt_tension::ownPercent(forceLimit::ownCapRegister());
-        if (own_ <= tuning.contactPercent + tuning.stepPercent) return "Servo cap too low";
+        if (belt_tension::forceCapPercent(tuning.startPercent, own_, tuning) <= tuning.contactPercent + 1)
+            return "Servo force too low";
         if (!motorSafetyBeginNormalOperation(revision_)) return motorSafetyReason();
         stepperTranslateFrame(StepperFrame::Native);
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);
@@ -220,13 +221,14 @@ class Run {
         const char *error = nullptr;
         bool slipped = false;
         Slip slip = Slip::None;
+        int firstPercent = 0;  // the force level this attempt started at
         int slipPercent = 0;
-        int heldPercent = 0;
+        int heldPercent = 0;   // 0: held none of this attempt's levels
         float heldAmps = 0;
         float volts = 0;
     };
 
-    // One attempt: find the stop, then press it at rising caps from
+    // One attempt: find the stop, then press it at rising force from
     // `resumePercent` (0 = from the start) until the belt skips or the
     // servo's own cap held.
     Result attempt(int attemptNumber, int resumePercent) {
@@ -237,8 +239,8 @@ class Run {
         levelIndex_ = 0;
         levelCount_ = 0;
         lastDepth_ = NAN;
-        phase("Setting cap");
-        if (!setCap(tuning.contactPercent)) return fail(result, "Cap write failed");
+        phase("Setting force");
+        if (!setCap(tuning.contactPercent)) return fail(result, "Force write failed");
         phase("Moving to stop");
         // Free, short of the stop.
         if (!moveTo(stopSteps_ - mmToSteps(tuning.approachGapMm), travelMmS)) return fail(result, lastError_);
@@ -252,15 +254,17 @@ class Run {
         Serial.printf("BELT_TENSION contact attempt=%d contactMm=%.2f stopSteps=%ld ownCap=%d polarity=%d\n",
                       attempt_, contactMm, static_cast<long>(stopSteps_), own_, polarity_);
         float previousDepth = NAN;
-        int level = belt_tension::firstLevel(resumePercent, own_, tuning);
-        for (int l = level; l != 0; l = belt_tension::nextLevel(l, own_, tuning)) ++levelCount_;
-        result.heldPercent = resumePercent > 0 ? belt_tension::heldBelow(resumePercent, tuning) : 0;
+        int level = belt_tension::firstLevel(resumePercent, tuning);
+        result.firstPercent = level;
+        for (int l = level; l != 0; l = belt_tension::nextLevel(l, tuning)) ++levelCount_;
+        result.heldPercent = 0;
         while (level != 0) {
             level_ = level;
             ++levelIndex_;
             lastDepth_ = previousDepth;
-            phase("Setting cap");
-            if (!setCap(level)) return fail(result, "Cap write failed");
+            phase("Setting force");
+            const int levelCap = belt_tension::forceCapPercent(level, own_, tuning);
+            if (!setCap(levelCap)) return fail(result, "Force write failed");
             phase("Pressing");
             float depth = NAN, peakAmps = 0, volts = 0;
             const bool runaway = !press(contactMm, depth, peakAmps, volts);
@@ -270,20 +274,21 @@ class Run {
             phase("Backing off");
             if (!moveTo(stopSteps_ - mmToSteps(tuning.approachGapMm), pushMmS) || !waitFree(1500))
                 return fail(result, lastError_ ? lastError_ : "Carriage stuck");
-            if (!setCap(tuning.contactPercent)) return fail(result, "Cap write failed");
+            if (!setCap(tuning.contactPercent)) return fail(result, "Force write failed");
             float again = NAN;
             phase("Checking for slip");
             if (!touch(tuning.approachGapMm + tuning.runawayMm, again)) return fail(result, lastError_);
             const float shift = again - contactMm;
             const Slip slip = belt_tension::judge(depth, previousDepth, shift, tuning);
-            Serial.printf("BELT_TENSION level attempt=%d cap=%d depthMm=%.2f shiftMm=%.2f peakA=%.2f "
-                          "volts=%.1f slip=%s\n",
-                          attempt_, level, depth, shift, peakAmps, volts, belt_tension::slipName(slip));
+            Serial.printf("BELT_TENSION level attempt=%d force=%d regCap=%d depthMm=%.2f shiftMm=%.2f "
+                          "peakA=%.2f volts=%.1f slip=%s\n",
+                          attempt_, level, levelCap, depth, shift, peakAmps, volts,
+                          belt_tension::slipName(slip));
             if (slip != Slip::None) {
                 result.slipped = true;
                 result.slip = slip;
                 result.slipPercent = level;
-                result.heldPercent = belt_tension::heldBelow(level, tuning);
+                result.heldPercent = belt_tension::heldBelow(level, result.firstPercent, tuning);
                 result.volts = volts;
                 // The stop, in step counts, is where it was touched last.
                 return result;
@@ -294,7 +299,7 @@ class Run {
             result.heldPercent = level;
             result.heldAmps = peakAmps;
             result.volts = volts;
-            level = belt_tension::nextLevel(level, own_, tuning);
+            level = belt_tension::nextLevel(level, tuning);
         }
         return result;
     }
@@ -568,10 +573,10 @@ class Run {
         Screen screen;
         snprintf(screen.title, sizeof(screen.title), "Belt tension %d", attempt_);
         if (level_ > 0)
-            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Step %d/%d cap %d%%", levelIndex_,
+            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Step %d/%d force %d%%", levelIndex_,
                      levelCount_, level_);
         else
-            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Servo cap %d%%", own_);
+            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Servo max %d%%", own_);
         snprintf(screen.lines[1], sizeof(screen.lines[1]), "%.20s", phase_);
         snprintf(screen.lines[2], sizeof(screen.lines[2]), "%.2fA  peak %.2fA",
                  static_cast<double>(sample.amps), static_cast<double>(peakAmps_));
@@ -649,7 +654,11 @@ void testTask(void *parameter) {
             else forceLimit::endFixedCap();
             break;
         }
-        const int tension = belt_tension::tensionPercent(result.heldPercent, run.own());
+        // Tension is the highest force level held. A belt that slipped at the
+        // attempt's first level is "below" it; the advice counts that as one
+        // step under it.
+        const bool below = result.slipped && result.heldPercent == 0;
+        const int tension = below ? result.firstPercent - tuning.stepPercent : result.heldPercent;
         advisor.record(turnsEighths / 8.0f, tension);
         const float sessionSlope = advisor.sessionSlope();
         if (std::isfinite(sessionSlope)) {
@@ -657,34 +666,35 @@ void testTask(void *parameter) {
             storeSlope(storedSlope);
         }
         const float advice = advisor.recommend(tension, targetTension, storedSlope);
-        Serial.printf("BELT_TENSION result attempt=%d turnsBefore=%.3f totalTurns=%.3f startCap=%d "
-                      "heldCap=%d slipCap=%d slip=%s ownCap=%d tension=%d heldA=%.2f volts=%.1f "
+        Serial.printf("BELT_TENSION result attempt=%d turnsBefore=%.3f totalTurns=%.3f startForce=%d "
+                      "heldForce=%d slipForce=%d slip=%s below=%d ownCap=%d tension=%d heldA=%.2f volts=%.1f "
                       "sessionSlope=%.1f storedSlope=%.1f adviceTurns=%.3f skippedBusy=%u skippedNotOwner=%u\n",
-                      attemptNumber, turnsEighths / 8.0f, advisor.totalTurns(), resume,
+                      attemptNumber, turnsEighths / 8.0f, advisor.totalTurns(), result.firstPercent,
                       result.heldPercent, result.slipPercent, belt_tension::slipName(result.slip),
-                      run.own(), tension, result.heldAmps, result.volts, sessionSlope, storedSlope,
+                      below ? 1 : 0, run.own(), tension, result.heldAmps, result.volts, sessionSlope, storedSlope,
                       advice, static_cast<unsigned>(skippedBusy.load()),
                       static_cast<unsigned>(skippedNotOwner.load()));
         char a[32], b[32], c[32];
         if (result.slipped) {
             slippedEver = true;
             resume = result.slipPercent;
-            snprintf(a, sizeof(a), "Tension %d%% slip@%d", tension, result.slipPercent);
+            if (below) snprintf(a, sizeof(a), "Tension <%d%%", result.firstPercent);
+            else snprintf(a, sizeof(a), "Tension %d%% slip@%d", tension, result.slipPercent);
             char turns[40];
             belt_tension::formatTurns(static_cast<int>(lroundf(advice * 8.0f)), turns, sizeof(turns));
             snprintf(b, sizeof(b), "Tighten %.12s turn", turns);
             snprintf(c, sizeof(c), "Dial turns you made");
         } else {
             resume = 0;
-            snprintf(a, sizeof(a), "Belt held %d%%: OK", result.heldPercent);
-            snprintf(b, sizeof(b), "Tension %d%%", tension);
+            snprintf(a, sizeof(a), "Belt held %d%% force", result.heldPercent);
+            snprintf(b, sizeof(b), "Tension %d%%: OK", tension);
             snprintf(c, sizeof(c), "Press to run again");
         }
         // Back off before handing over to the user's hands.
         run.finish();
-        // The next attempt asks for the cap again.
+        // The next attempt asks for the force again.
         if (!forceLimit::beginFixedCap()) {
-            showError(run, "Cap not readable");
+            showError(run, "Force not readable");
             break;
         }
         int eighths = result.slipped ? static_cast<int>(lroundf(advice * 8.0f)) : 0;

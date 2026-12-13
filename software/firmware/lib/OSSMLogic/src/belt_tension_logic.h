@@ -6,8 +6,9 @@
 
 // Belt tension test (OSSM HAT, drive on STEP/DIR, this board the bus master).
 //
-// The carriage is pressed against the machine's rear hard stop at a rising
-// output cap (drive register 0x18, RAM only, whole percents). The servo's
+// The carriage is pressed against the machine's rear hard stop at rising
+// force: a share of the servo's own output cap (drive register 0x18, RAM
+// only, whole percents), 100 % being all the motor can push with. The servo's
 // encoder sits on the motor, not on the carriage: while the belt holds, the
 // motor stops where the carriage meets the stop (plus a little belt stretch).
 // When the belt skips a tooth the motor turns on past that point while the
@@ -21,13 +22,16 @@
 namespace belt_tension {
 
 struct Tuning {
-    // Cap used to find the stop and to touch it again after each level: low
-    // enough that the belt can never slip, high enough to move a bare
-    // carriage slowly (Force Limit floor measurements, docs/ossm-hat.md).
+    // Register cap (percent of the drive's output, not a force level) used
+    // to find the stop and to touch it again after each level: low enough
+    // that the belt can never slip, high enough to move a bare carriage
+    // slowly (Force Limit floor measurements, docs/ossm-hat.md).
     int contactPercent = 18;
-    // First level of a fresh run, and the step between levels.
-    int startPercent = 20;
-    int stepPercent = 2;
+    // Force levels, in percent of the servo's own cap: the first of a fresh
+    // run and the step between levels (Alex, 2026-12-13: 50 % in 5 % steps;
+    // a belt that slips at 50 % is reported as below 50 %).
+    int startPercent = 50;
+    int stepPercent = 5;
     // Free gap the carriage backs off to before each push, in mm.
     float approachGapMm = 3.0f;
     // How far past the stop each push is commanded, in mm. Short of one and
@@ -63,20 +67,30 @@ inline uint16_t capRegister(int percent) {
 // alarm time, not output).
 inline int ownPercent(uint16_t ownRegister) { return static_cast<int>(ownRegister / 10); }
 
-// The first level of a run. `resumePercent` is the level that slipped last
-// time (0 for none): the run picks up there instead of starting over.
-inline int firstLevel(int resumePercent, int own, const Tuning &tuning = Tuning()) {
+// The register cap, in whole percent, for a force level (percent of the
+// servo's own cap `own`, itself in whole percent). Never at or below the
+// contact cap, which is what touching the stop already uses.
+inline int forceCapPercent(int force, int own, const Tuning &tuning = Tuning()) {
+    if (force > 100) force = 100;
+    int cap = static_cast<int>(std::lround(own * force / 100.0));
+    if (cap > own) cap = own;
+    return cap > tuning.contactPercent ? cap : tuning.contactPercent + 1;
+}
+
+// The first force level of a run. `resumePercent` is the level that slipped
+// last time (0 for none): the run picks up there instead of starting over.
+inline int firstLevel(int resumePercent, const Tuning &tuning = Tuning()) {
     int level = resumePercent > 0 ? resumePercent : tuning.startPercent;
-    if (level <= tuning.contactPercent) level = tuning.contactPercent + 1;
-    if (level > own) level = own;
+    if (level > 100) level = 100;
+    if (level < 1) level = 1;
     return level;
 }
 
-// The level after `level`, or 0 when `level` was the servo's own cap.
-inline int nextLevel(int level, int own, const Tuning &tuning = Tuning()) {
-    if (level >= own) return 0;
+// The level after `level`, or 0 when `level` was 100 % (the servo's own cap).
+inline int nextLevel(int level, const Tuning &tuning = Tuning()) {
+    if (level >= 100) return 0;
     const int next = level + (tuning.stepPercent > 0 ? tuning.stepPercent : 1);
-    return next > own ? own : next;
+    return next > 100 ? 100 : next;
 }
 
 enum class Slip : uint8_t { None, Jump, Shift, Runaway };
@@ -108,19 +122,12 @@ inline Slip judge(float depthMm, float previousDepthMm, float contactShiftMm,
     return Slip::None;
 }
 
-// The tension figure shown to the user: the highest cap the belt held, as a
-// share of the servo's own cap. 100 means the belt held everything the motor
-// can push with.
-inline int tensionPercent(int heldPercent, int own) {
-    if (own <= 0 || heldPercent <= 0) return 0;
-    const int value = static_cast<int>(std::lround(100.0 * heldPercent / own));
-    return value > 100 ? 100 : value;
-}
-
-// The level the belt held, given the one it slipped at.
-inline int heldBelow(int slipPercent, const Tuning &tuning = Tuning()) {
+// The tension figure: the highest force level the belt held. 0 when it held
+// none of this run's levels (shown as "below" the first one).
+inline int heldBelow(int slipPercent, int firstPercent, const Tuning &tuning = Tuning()) {
+    if (slipPercent <= firstPercent) return 0;
     const int held = slipPercent - (tuning.stepPercent > 0 ? tuning.stepPercent : 1);
-    return held > tuning.contactPercent ? held : tuning.contactPercent;
+    return held > 0 ? held : 0;
 }
 
 inline float roundToEighth(float turns) { return std::round(turns * 8.0f) / 8.0f; }

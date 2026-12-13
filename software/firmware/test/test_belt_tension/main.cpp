@@ -20,26 +20,31 @@ void test_cap_register_is_whole_percent_with_no_stall_alarm() {
     TEST_ASSERT_EQUAL(56, ownPercent(563));
 }
 
-void test_levels_start_fresh_or_resume_at_the_slip() {
-    const Tuning t;
-    TEST_ASSERT_EQUAL(t.startPercent, firstLevel(0, 56, t));
-    TEST_ASSERT_EQUAL(34, firstLevel(34, 56, t));
-    // Never at or below the contact cap, never above the servo's own.
-    TEST_ASSERT_EQUAL(t.contactPercent + 1, firstLevel(10, 56, t));
-    TEST_ASSERT_EQUAL(56, firstLevel(70, 56, t));
+void test_force_is_a_share_of_the_servos_own_cap() {
+    TEST_ASSERT_EQUAL(28, forceCapPercent(50, 56));
+    TEST_ASSERT_EQUAL(42, forceCapPercent(75, 56));
+    TEST_ASSERT_EQUAL(56, forceCapPercent(100, 56));
+    TEST_ASSERT_EQUAL(56, forceCapPercent(120, 56));
+    // Never at or below the cap that touches the stop.
+    TEST_ASSERT_EQUAL(Tuning().contactPercent + 1, forceCapPercent(5, 56));
 }
 
-void test_levels_climb_to_the_servos_own_cap_then_stop() {
-    const Tuning t;
-    TEST_ASSERT_EQUAL(22, nextLevel(20, 56, t));
-    TEST_ASSERT_EQUAL(56, nextLevel(55, 56, t));
-    TEST_ASSERT_EQUAL(0, nextLevel(56, 56, t));
-    int level = firstLevel(0, 56, t), count = 0;
+void test_levels_start_at_50_or_resume_at_the_slip() {
+    TEST_ASSERT_EQUAL(50, firstLevel(0));
+    TEST_ASSERT_EQUAL(65, firstLevel(65));
+    TEST_ASSERT_EQUAL(100, firstLevel(120));
+}
+
+void test_levels_climb_in_5s_to_100_then_stop() {
+    TEST_ASSERT_EQUAL(55, nextLevel(50));
+    TEST_ASSERT_EQUAL(100, nextLevel(97));
+    TEST_ASSERT_EQUAL(0, nextLevel(100));
+    int level = firstLevel(0), count = 0;
     while (level != 0 && count < 100) {
-        level = nextLevel(level, 56, t);
+        level = nextLevel(level);
         ++count;
     }
-    TEST_ASSERT_EQUAL(19, count);  // 20, 22, ... 56
+    TEST_ASSERT_EQUAL(11, count);  // 50, 55, ... 100
 }
 
 void test_belt_stretch_is_not_a_slip() {
@@ -66,14 +71,13 @@ void test_runaway_wins() {
     TEST_ASSERT_TRUE(judge(6.5f, 0.6f, 0.0f) == Slip::Runaway);
 }
 
-void test_tension_is_held_cap_over_own_cap() {
-    TEST_ASSERT_EQUAL(100, tensionPercent(56, 56));
-    TEST_ASSERT_EQUAL(57, tensionPercent(32, 56));
-    TEST_ASSERT_EQUAL(0, tensionPercent(0, 56));
-    TEST_ASSERT_EQUAL(0, tensionPercent(30, 0));
-    TEST_ASSERT_EQUAL(32, heldBelow(34));
-    // A slip at the first level above the contact cap held only that.
-    TEST_ASSERT_EQUAL(Tuning().contactPercent, heldBelow(19));
+void test_tension_is_the_highest_level_held() {
+    TEST_ASSERT_EQUAL(65, heldBelow(70, 50));
+    // Slipped at the run's first level: held none of them (below 50 %).
+    TEST_ASSERT_EQUAL(0, heldBelow(50, 50));
+    // A resumed run that slips at once is below where it resumed.
+    TEST_ASSERT_EQUAL(0, heldBelow(70, 70));
+    TEST_ASSERT_EQUAL(70, heldBelow(75, 70));
 }
 
 void test_advice_starts_with_a_quarter_turn() {
@@ -143,13 +147,14 @@ void test_turns_format_in_eighths() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_cap_register_is_whole_percent_with_no_stall_alarm);
-    RUN_TEST(test_levels_start_fresh_or_resume_at_the_slip);
-    RUN_TEST(test_levels_climb_to_the_servos_own_cap_then_stop);
+    RUN_TEST(test_force_is_a_share_of_the_servos_own_cap);
+    RUN_TEST(test_levels_start_at_50_or_resume_at_the_slip);
+    RUN_TEST(test_levels_climb_in_5s_to_100_then_stop);
     RUN_TEST(test_belt_stretch_is_not_a_slip);
     RUN_TEST(test_a_skipped_tooth_moves_the_stop);
     RUN_TEST(test_a_jump_in_depth_is_a_slip_even_if_the_belt_settled_back);
     RUN_TEST(test_runaway_wins);
-    RUN_TEST(test_tension_is_held_cap_over_own_cap);
+    RUN_TEST(test_tension_is_the_highest_level_held);
     RUN_TEST(test_advice_starts_with_a_quarter_turn);
     RUN_TEST(test_advice_uses_a_stored_slope_before_the_session_has_one);
     RUN_TEST(test_advice_learns_from_the_last_two_screw_positions);
