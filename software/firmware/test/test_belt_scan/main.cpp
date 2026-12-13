@@ -239,6 +239,14 @@ void test_one_start_spike_is_not_a_homing_slip() {
     for (int i = 0; i < 6; ++i) TEST_ASSERT_FALSE(watch.update(1.0f * i, readings[i]));
 }
 
+void test_homing_retouch_skip() {
+    // Intact belt: the slow touch lands short of the fast one's overrun.
+    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(-1.2f));
+    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(-0.8f));
+    // A tooth (2 mm) skipped on the fast touch.
+    TEST_ASSERT_TRUE(belt_scan::retouchShowsSkip(0.8f));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_bench_scan_is_held_not_slip);
@@ -252,5 +260,6 @@ int main() {
     RUN_TEST(test_homing_slip_by_repeated_drops);
     RUN_TEST(test_homing_slip_by_sustained_load_under_the_limit);
     RUN_TEST(test_one_start_spike_is_not_a_homing_slip);
+    RUN_TEST(test_homing_retouch_skip);
     return UNITY_END();
 }

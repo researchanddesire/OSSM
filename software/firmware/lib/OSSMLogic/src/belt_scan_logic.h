@@ -211,6 +211,17 @@ class HomingSlipWatch {
     const char *why_ = "";
 };
 
+// Homing's second, slow touch of the stop: how far it sits past the first,
+// fast one, along the pass. The fast touch trips a reading late and its
+// command overruns the stop 1.0 to 1.4 mm (bench, 2026-12-13) against about
+// 0.25 mm for the slow one, so with the belt intact the second touch lands
+// about a millimetre short of the first. A tooth skipped during the fast
+// touch moves the stop 2 mm further along, so the second touch lands about
+// a millimetre past it. The threshold sits between the two; not yet checked
+// against a homing run that skipped.
+constexpr float retouchSkipMm = 0.2f;
+inline bool retouchShowsSkip(float shiftMm, float threshold = retouchSkipMm) { return shiftMm > threshold; }
+
 }  // namespace belt_scan
 
 #endif  // OSSM_LOGIC_BELT_SCAN_LOGIC_H

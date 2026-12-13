@@ -244,3 +244,16 @@ prints `HOMING_SLIP pass= why= contactMm= atMm= peak= limit= hat=` and
 ends on a "Belt Slipping" page instead of the menu. A press opens Tension
 Test Simple; a long press goes to the menu. Not yet run on a slipping belt:
 a skip below 60 % of the limit is still not caught.
+
+The first contact of a pass comes at 25 mm/s and is seen a reading late: on
+the bench (2026-12-13) the command ran 1.0 to 1.4 mm into the stop at 4.9 to
+9.5 A, more than a loose belt holds (3.4 to 5 A), and a belt that skipped
+there still tripped the limit, so the watch above never saw it. So after
+the first contact (STEP/DIR, no serial guard) the pass backs off 3 mm and
+touches the stop again at 5 mm/s, and compares where the two touches
+stopped (`HOMING_RETOUCH pass= firstMm= secondMm= shiftMm= skip=`). The slow
+touch overruns about 0.25 mm, so with the belt intact it lands about 1 mm
+short of the first; a tooth skipped on the first moves the stop 2 mm, so it
+lands about 1 mm past. More than 0.2 mm past is a skip: home goes on the
+slow touch's furthest position and the run ends on the alert. Adds about
+1.5 s per pass. Threshold not yet checked on a run that skipped.

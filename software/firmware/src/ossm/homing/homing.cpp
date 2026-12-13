@@ -284,6 +284,62 @@ bool prepareHoming(const HomingTaskContext &context) {
     });
 }
 
+enum class RetouchResult { Touched, NoContact, Aborted };
+
+// Backs 3 mm off the stop just found and creeps back at 5 mm/s until the
+// homing limit trips again. `second` is where the command stood once it had
+// stopped. Aborted: the pass was cancelled or failed (already reported).
+RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int32_t &second) {
+    const int32_t first = stepper->getCurrentPosition();
+    if (!runMotorHomingCommand(context.ticket, [] {
+        stepper->setSpeedInHz(25_mm);
+        return true;
+    })) return RetouchResult::Aborted;
+    if (!moveAndWait(context, first - sign * static_cast<int32_t>(3_mm), true)) {
+        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason());
+        return RetouchResult::Aborted;
+    }
+    vTaskDelay(pdMS_TO_TICKS(150));
+    if (!runMotorHomingCommand(context.ticket, [] {
+        stepper->setSpeedInHz(5_mm);
+        return true;
+    })) return RetouchResult::Aborted;
+    if (!submitMove(context, first + sign * static_cast<int32_t>(6_mm), true)) {
+        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason());
+        return RetouchResult::Aborted;
+    }
+    bool tripped = false;
+    while (stepper->isRunning()) {
+        if (!motorHomingTicketCurrent(context.ticket)) return RetouchResult::Aborted;
+        if (context.useHat) {
+            OssmHatTelemetry sample;
+            if (!hatSampleReady(sample)) {
+                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+                return RetouchResult::Aborted;
+            }
+            tripped = homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
+        } else {
+            tripped = motor::getCurrent() > motor::getHomingCurrentLimit();
+        }
+        if (tripped) {
+            if (!runMotorHomingCommand(context.ticket, [] {
+                stepper->stopMove();
+                return true;
+            })) return RetouchResult::Aborted;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    const uint32_t stoppingAt = millis();
+    while (stepper->isRunning()) {
+        if (!motorHomingTicketCurrent(context.ticket)) return RetouchResult::Aborted;
+        if (millis() - stoppingAt >= 1000) break;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    second = stepper->getCurrentPosition();
+    return tripped ? RetouchResult::Touched : RetouchResult::NoContact;
+}
+
 void runHomingPass(const HomingTaskContext &context) {
     if (!motorHomingTicketCurrent(context.ticket)) return;
     if (!pauseMqttForHoming(context.ticket)) {
@@ -432,19 +488,55 @@ void runHomingPass(const HomingTaskContext &context) {
             retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
-        if (slipped) {
-            // A slipping belt homes on the furthest the command went once it
-            // has come to a stop (Alex, 2026-12-13).
+        {
             const uint32_t stoppingAt = millis();
             while (stepper->isRunning()) {
                 if (!motorHomingTicketCurrent(context.ticket)) return;
                 if (millis() - stoppingAt >= 1000) break;
                 vTaskDelay(pdMS_TO_TICKS(5));
             }
-            const int32_t furthest = stepper->getCurrentPosition();
+        }
+        const int32_t firstStop = stepper->getCurrentPosition();
+        if (slipped) {
+            // A slipping belt homes on the furthest the command went once it
+            // has come to a stop (Alex, 2026-12-13).
+            const int32_t furthest = firstStop;
             retreat = furthest - sign * Config::Driver::homingOffsetMn;
             Serial.printf("HOMING_SLIP home pass=%u furthestMm=%.2f\n", context.pass,
                           static_cast<float>(furthest) / Config::Driver::stepsPerMM);
+        }
+        // The first contact comes at 25 mm/s and the trip is seen a reading
+        // late: the command runs 1.0 to 1.4 mm into the stop at 4.9 to 9.5 A
+        // (bench, 2026-12-13), above what a loose belt holds (3.4 to 5 A).
+        // A belt that skipped there still tripped the limit, so touch the
+        // stop again slowly: a skip moved it by a tooth.
+        if (!slipped && !context.serialMotion && !getMotorSafetyStatus().required) {
+            int32_t second = 0;
+            const RetouchResult touch = retouchSlowly(context, sign, second);
+            if (touch == RetouchResult::Aborted) return;
+            if (touch == RetouchResult::Touched) {
+                const float firstMm = static_cast<float>(firstStop) / Config::Driver::stepsPerMM;
+                const float secondMm = static_cast<float>(second) / Config::Driver::stepsPerMM;
+                const float shiftMm = sign * (secondMm - firstMm);
+                const bool skipped = belt_scan::retouchShowsSkip(shiftMm);
+                Serial.printf("HOMING_RETOUCH pass=%u firstMm=%.2f secondMm=%.2f shiftMm=%.2f skip=%d\n",
+                              context.pass, firstMm, secondMm, shiftMm, skipped ? 1 : 0);
+                if (skipped) {
+                    slipped = true;
+                    beltSlipped.store(true);
+                    // Home on the furthest the slow touch went once stopped.
+                    retreat = second - sign * Config::Driver::homingOffsetMn;
+                    Serial.printf("HOMING_SLIP pass=%u why=retouch shiftMm=%.2f\n", context.pass, shiftMm);
+                    Serial.printf("HOMING_SLIP home pass=%u furthestMm=%.2f\n", context.pass, secondMm);
+                }
+            } else {
+                Serial.printf("HOMING_RETOUCH pass=%u no contact on the slow touch; first contact kept\n",
+                              context.pass);
+            }
+            if (!runMotorHomingCommand(context.ticket, [] {
+                stepper->setSpeedInHz(250_mm);
+                return true;
+            })) return;
         }
         if (!moveAndWait(context, retreat, true)) {
             failHoming(context, motorSafetyReason());
