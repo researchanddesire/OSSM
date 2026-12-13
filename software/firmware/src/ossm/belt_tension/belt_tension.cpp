@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <new>
 #include <nvs.h>
@@ -82,18 +83,51 @@ struct Screen {
     char footerRight[16] = "";
 };
 
+// Frames show() could not draw, by cause, for the result record.
+std::atomic<uint32_t> skippedBusy{0};      // display mutex not free within 20 ms
+std::atomic<uint32_t> skippedNotOwner{0};  // another page claimed the screen
+
+void drawUpper(u8g2_t *u8g2, int x, int y, const char *text) {
+    char upper[32];
+    int i = 0;
+    for (; text[i] != '\0' && i < static_cast<int>(sizeof(upper)) - 1; ++i)
+        upper[i] = static_cast<char>(toupper(static_cast<unsigned char>(text[i])));
+    upper[i] = '\0';
+    u8g2_DrawStr(u8g2, x, y, upper);
+}
+
+// The whole page in one pass: clear once, then draw. ui::setHeader and
+// ui::setFooter clear their strip with u8g2_ClearBuffer, which ignores the
+// clip window and wipes the whole picture, so a footer drawn last left the
+// page blank but for the footer (bench, 2026-12-13).
 void show(const Screen &screen) {
     const uint32_t claim = screenClaim.load();
-    if (displayMutex == nullptr || xSemaphoreTake(displayMutex, pdMS_TO_TICKS(20)) != pdTRUE) return;
+    if (displayMutex == nullptr || xSemaphoreTake(displayMutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+        skippedBusy.fetch_add(1);
+        return;
+    }
     if (ownsScreen(claim)) {
         u8g2_t *u8g2 = display.getU8g2();
-        ui::clearPage(u8g2, true, true);
-        ui::setHeader(u8g2, screen.title);
+        u8g2_SetMaxClipWindow(u8g2);
+        u8g2_ClearBuffer(u8g2);
+        u8g2_SetFont(u8g2, ui::Font::header);
+        drawUpper(u8g2, 0, ui::HEADER_HEIGHT, screen.title);
         u8g2_SetFont(u8g2, ui::Font::small);
         for (int line = 0; line < 4; ++line)
             u8g2_DrawStr(u8g2, 0, ui::PAGE_TOP + 11 + line * 10, screen.lines[line]);
-        ui::setFooter(u8g2, screen.footerLeft, screen.footerRight);
+        u8g2_SetFont(u8g2, ui::Font::header);
+        drawUpper(u8g2, 0, ui::SCREEN_HEIGHT, screen.footerLeft);
+        if (screen.footerRight[0] != '\0') {
+            char upper[16];
+            int i = 0;
+            for (; screen.footerRight[i] != '\0' && i < 15; ++i)
+                upper[i] = static_cast<char>(toupper(static_cast<unsigned char>(screen.footerRight[i])));
+            upper[i] = '\0';
+            u8g2_DrawStr(u8g2, ui::SCREEN_WIDTH - u8g2_GetStrWidth(u8g2, upper), ui::SCREEN_HEIGHT, upper);
+        }
         flushDisplay();
+    } else {
+        skippedNotOwner.fetch_add(1);
     }
     xSemaphoreGive(displayMutex);
 }
@@ -625,11 +659,12 @@ void testTask(void *parameter) {
         const float advice = advisor.recommend(tension, targetTension, storedSlope);
         Serial.printf("BELT_TENSION result attempt=%d turnsBefore=%.3f totalTurns=%.3f startCap=%d "
                       "heldCap=%d slipCap=%d slip=%s ownCap=%d tension=%d heldA=%.2f volts=%.1f "
-                      "sessionSlope=%.1f storedSlope=%.1f adviceTurns=%.3f\n",
+                      "sessionSlope=%.1f storedSlope=%.1f adviceTurns=%.3f skippedBusy=%u skippedNotOwner=%u\n",
                       attemptNumber, turnsEighths / 8.0f, advisor.totalTurns(), resume,
                       result.heldPercent, result.slipPercent, belt_tension::slipName(result.slip),
                       run.own(), tension, result.heldAmps, result.volts, sessionSlope, storedSlope,
-                      advice);
+                      advice, static_cast<unsigned>(skippedBusy.load()),
+                      static_cast<unsigned>(skippedNotOwner.load()));
         char a[32], b[32], c[32];
         if (result.slipped) {
             slippedEver = true;
@@ -672,6 +707,8 @@ void testTask(void *parameter) {
 void start() {
     screenClaim = claimScreen();
     presses = 0;
+    skippedBusy = 0;
+    skippedNotOwner = 0;
     auto *revision = new (std::nothrow) uint64_t(getMotorSafetyStatus().controlRevision);
     if (revision == nullptr) return;
     if (!Tasks::startOperation(testTask, "beltTension", 6 * configMINIMAL_STACK_SIZE, nullptr, revision)) {
