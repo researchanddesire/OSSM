@@ -159,10 +159,12 @@ nothing from the HAT steers it. It is a data run: the question is whether
 the board's analog current (CSENSE) shows where the belt skips a tooth.
 
 1. It homes if needed, parks 8 mm short of the rear stop (the stop as homing
-   found it), moves to 3 mm short and reads the board current for 300 ms at
+   found it), moves to 5 mm short and reads the board current for 300 ms at
    rest (`baseline`).
-2. It moves to 1 mm short of the stop, then steps the command in 0.1 mm
-   increments to 6 mm past it (71 steps). After each step it waits 15 ms and
+2. It moves to 3 mm short of the stop, then steps the command in 0.1 mm
+   increments to 4 mm past it (71 steps). Homing's stop is where its current
+   trip fired, past the real stop by the servo's lag then (1.9 mm on the
+   bench), so the scan starts free and meets the stop part way in. After each step it waits 15 ms and
    averages the board current over 10 ms.
 3. It backs off to 8 mm short, prints one line per step, and shows the
    biggest rise over the baseline and where it was. Dial the screw turns you
@@ -174,8 +176,8 @@ belt.
 
 ```
 BELT_SCAN turns run=2 turnsBefore=0.250 totalTurns=0.250
-BELT_SCAN start run=2 baseline=3.10 baselineMax=3.30 hat=1 polarity=1 regCap=560 startMm=-1.00 endMm=6.00 stepMm=0.10 settleMs=15 sampleMs=10
-BELT_SCAN step run=2 i=0 cmdMm=-1.00 analog=3.12 analogMax=3.40 rise=0.02 hatMm=-1.002 lagMm=0.002 hatA=0.010 ms=31
+BELT_SCAN start run=2 baseline=3.10 baselineMax=3.30 hat=1 polarity=1 regCap=560 startMm=-3.00 endMm=4.00 stepMm=0.10 settleMs=15 sampleMs=10
+BELT_SCAN step run=2 i=0 cmdMm=-3.00 analog=3.12 analogMax=3.40 rise=0.02 hatMm=-3.002 lagMm=0.002 hatA=0.010 ms=31
 ...
 BELT_SCAN end run=2 steps=71 peakRise=6.40 peakAtMm=2.30 ms=2650
 ```

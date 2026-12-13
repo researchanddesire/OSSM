@@ -721,13 +721,17 @@ void testTask(void *parameter) {
 // and current are logged beside each step for validation only.
 namespace simple {
 
-constexpr float startBeforeMm = 1.0f;  // first step, before the home's stop
-constexpr float endPastMm = 6.0f;      // last step, past it (three teeth)
+// The home's stop is the step count where homing's current trip fired, which
+// is past the real stop by the servo's lag at that moment: the bench (run 1,
+// 2026-12-13) met the stop 1.9 mm short of it. Start 3 mm short so the scan
+// begins free, and stop 4 mm past (the servo was saturated by then).
+constexpr float startBeforeMm = 3.0f;  // first step, before the home's stop
+constexpr float endPastMm = 4.0f;      // last step, past it
 constexpr float stepMm = 0.1f;
 constexpr float stepMmS = 10.0f;
 constexpr float stepAccelMmS2 = 2000.0f;  // a 0.1 mm step takes ~15 ms
 constexpr float approachMmS = 20.0f;
-constexpr float baselineGapMm = 3.0f;  // free spot for the baseline reading
+constexpr float baselineGapMm = 5.0f;  // free spot for the baseline reading
 constexpr float parkGapMm = 8.0f;      // where it waits between runs
 // After each step: let the servo settle, then sample. The whole scan stays
 // near the drive's 3 s stall limit (it halves output after that).
