@@ -1,6 +1,7 @@
 #include "belt_tension.h"
 
 #include <Arduino.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cctype>
@@ -996,7 +997,7 @@ class Scan {
             snprintf(screen.lines[1], sizeof(screen.lines[1]), "Step %d/%d %+.1fmm", step_, total_,
                      static_cast<double>(stepMm_));
             snprintf(screen.lines[2], sizeof(screen.lines[2]), "Board +%.1f%% ~%.2fA",
-                     static_cast<double>(rise_), static_cast<double>(estimatedAmps(rise_)));
+                     static_cast<double>(rise_), static_cast<double>(std::max(0.0f, estimatedAmps(rise_))));
             if (std::isfinite(hatA_))
                 snprintf(screen.lines[3], sizeof(screen.lines[3]), "HAT %.2fA lag %.2f",
                          static_cast<double>(hatA_), static_cast<double>(lag_));
@@ -1079,7 +1080,7 @@ void task(void *parameter) {
         }
         char a[32], b[32];
         snprintf(a, sizeof(a), "Run %d: %d steps", runNumber, summary.steps);
-        snprintf(b, sizeof(b), "Peak ~%.2fA at %+.1fmm", static_cast<double>(estimatedAmps(summary.peakRise)),
+        snprintf(b, sizeof(b), "Peak ~%.2fA at %+.1fmm", static_cast<double>(std::max(0.0f, estimatedAmps(summary.peakRise))),
                  static_cast<double>(summary.peakAtMm));
         int eighths = 0;
         if (!askTurns(scan, screenOf("", a, b, "Dial turns you made", "", "Hold: exit", "Press: retry"), eighths))
