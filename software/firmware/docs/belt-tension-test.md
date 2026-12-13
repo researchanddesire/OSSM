@@ -180,7 +180,7 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
 4. It backs off to 8 mm short, prints one line per step, and shows the
    result: "Slipped at ~x A" (the peak before the drop, the force the belt
    held) or "Held full torque". The HAT's own skip (its position jumping
-   1 mm or more ahead of the command between two steps) is printed beside
+   0.4 mm or more ahead of the command between two steps) is printed beside
    it as `hatSkipAtMm`, for validation only. Dial the screw turns you
    made and press to run again; hold to leave (the home is dropped).
 

@@ -88,8 +88,11 @@ class Detector {
 
 // Validation only (never steers the test): a HAT position that jumped
 // forward by at least `jumpMm` more than the command did between two steps
-// is a skipped tooth.
-inline bool hatSkipped(float prevCmdMm, float prevHatMm, float cmdMm, float hatMm, float jumpMm = 1.0f) {
+// is a skipped tooth. The first slip on the bench (run 4, 2026-12-13) moved
+// the HAT 0.75 mm in one 0.1 mm step (lag +0.47 to -0.18), not a whole
+// 2 mm tooth, so the threshold is 0.4 mm; free travel and held steps stay
+// within 0.1 mm of the command.
+inline bool hatSkipped(float prevCmdMm, float prevHatMm, float cmdMm, float hatMm, float jumpMm = 0.4f) {
     return (hatMm - prevHatMm) - (cmdMm - prevCmdMm) >= jumpMm;
 }
 

@@ -133,6 +133,9 @@ void test_small_wobble_before_contact_is_ignored() {
 void test_hat_skip_is_a_forward_jump_beyond_the_command() {
     TEST_ASSERT_TRUE(belt_scan::hatSkipped(1.0f, -1.9f, 1.1f, 0.1f));
     TEST_ASSERT_FALSE(belt_scan::hatSkipped(1.0f, -1.9f, 1.1f, -1.9f));
+    // Bench run 4: HAT moved 0.75 mm in a 0.1 mm step at the slip.
+    TEST_ASSERT_TRUE(belt_scan::hatSkipped(-0.3f, -0.77f, -0.2f, -0.02f));
+    TEST_ASSERT_FALSE(belt_scan::hatSkipped(-0.3f, -0.77f, -0.2f, -0.55f));
     TEST_ASSERT_FALSE(belt_scan::hatSkipped(-3.0f, -3.1f, -2.9f, -3.0f));
 }
 
