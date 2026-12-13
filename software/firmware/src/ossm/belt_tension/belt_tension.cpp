@@ -203,8 +203,7 @@ class Run {
         if (getMotorSafetyStatus().required) return "Serial guard active";
         if (!forceLimit::beginFixedCap()) return "Force not readable";
         own_ = belt_tension::ownPercent(forceLimit::ownCapRegister());
-        if (belt_tension::forceCapPercent(tuning.startPercent, own_, tuning) <= tuning.contactPercent + 1)
-            return "Servo force too low";
+        if (own_ <= tuning.contactPercent + 1) return "Servo force too low";
         if (!motorSafetyBeginNormalOperation(revision_)) return motorSafetyReason();
         stepperTranslateFrame(StepperFrame::Native);
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);

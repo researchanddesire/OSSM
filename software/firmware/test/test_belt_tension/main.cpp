@@ -25,26 +25,28 @@ void test_force_is_a_share_of_the_servos_own_cap() {
     TEST_ASSERT_EQUAL(42, forceCapPercent(75, 56));
     TEST_ASSERT_EQUAL(56, forceCapPercent(100, 56));
     TEST_ASSERT_EQUAL(56, forceCapPercent(120, 56));
-    // Never at or below the cap that touches the stop.
-    TEST_ASSERT_EQUAL(Tuning().contactPercent + 1, forceCapPercent(5, 56));
+    TEST_ASSERT_EQUAL(11, forceCapPercent(20, 56));
+    // Never below the register floor.
+    TEST_ASSERT_EQUAL(Tuning().minLevelCapPercent, forceCapPercent(5, 56));
 }
 
-void test_levels_start_at_50_or_resume_at_the_slip() {
-    TEST_ASSERT_EQUAL(50, firstLevel(0));
+void test_levels_start_at_20_or_resume_at_the_slip() {
+    TEST_ASSERT_EQUAL(20, firstLevel(0));
     TEST_ASSERT_EQUAL(65, firstLevel(65));
     TEST_ASSERT_EQUAL(100, firstLevel(120));
 }
 
-void test_levels_climb_in_5s_to_100_then_stop() {
-    TEST_ASSERT_EQUAL(55, nextLevel(50));
-    TEST_ASSERT_EQUAL(100, nextLevel(97));
+void test_levels_climb_in_2s_to_100_then_stop() {
+    TEST_ASSERT_EQUAL(22, nextLevel(20));
+    TEST_ASSERT_EQUAL(52, nextLevel(50));
+    TEST_ASSERT_EQUAL(100, nextLevel(99));
     TEST_ASSERT_EQUAL(0, nextLevel(100));
     int level = firstLevel(0), count = 0;
     while (level != 0 && count < 100) {
         level = nextLevel(level);
         ++count;
     }
-    TEST_ASSERT_EQUAL(11, count);  // 50, 55, ... 100
+    TEST_ASSERT_EQUAL(41, count);  // 20, 22, ... 100
 }
 
 void test_belt_stretch_is_not_a_slip() {
@@ -72,12 +74,12 @@ void test_runaway_wins() {
 }
 
 void test_tension_is_the_highest_level_held() {
-    TEST_ASSERT_EQUAL(65, heldBelow(70, 50));
+    TEST_ASSERT_EQUAL(68, heldBelow(70, 50));
     // Slipped at the run's first level: held none of them (below 50 %).
     TEST_ASSERT_EQUAL(0, heldBelow(50, 50));
     // A resumed run that slips at once is below where it resumed.
     TEST_ASSERT_EQUAL(0, heldBelow(70, 70));
-    TEST_ASSERT_EQUAL(70, heldBelow(75, 70));
+    TEST_ASSERT_EQUAL(70, heldBelow(72, 70));
 }
 
 void test_advice_starts_with_a_quarter_turn() {
@@ -148,8 +150,8 @@ int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_cap_register_is_whole_percent_with_no_stall_alarm);
     RUN_TEST(test_force_is_a_share_of_the_servos_own_cap);
-    RUN_TEST(test_levels_start_at_50_or_resume_at_the_slip);
-    RUN_TEST(test_levels_climb_in_5s_to_100_then_stop);
+    RUN_TEST(test_levels_start_at_20_or_resume_at_the_slip);
+    RUN_TEST(test_levels_climb_in_2s_to_100_then_stop);
     RUN_TEST(test_belt_stretch_is_not_a_slip);
     RUN_TEST(test_a_skipped_tooth_moves_the_stop);
     RUN_TEST(test_a_jump_in_depth_is_a_slip_even_if_the_belt_settled_back);

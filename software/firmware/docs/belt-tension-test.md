@@ -11,8 +11,8 @@ force it held. Force is a share of the servo's own output cap (register 0x18):
 100 % is everything the motor can push with. It then asks the
 user to tighten the tension screw, to dial in on the knob how far they turned
 it, and to press to try again. The next attempt picks up at the cap that
-slipped instead of starting over. Levels run from 50 % in 5 % steps; a belt
-that slips at 50 % reads "Current Tension <50%".
+slipped instead of starting over. Levels run from 20 % in 2 % steps; a belt
+that slips at 20 % reads "Current Tension <20%".
 
 ## How it works
 
@@ -36,17 +36,17 @@ that slips at 50 % reads "Current Tension <50%".
      against the step counter (the first attempt only), then the carriage
      creeps towards the rear stop at 5 mm/s until the motor lags the command
      by 0.8 mm. Where the motor settles is the contact point.
-  2. For each force level, from 50 % (or the level that slipped last time)
-     in 5 % steps up to 100 %: back off 3 mm, set the register cap to that
+  2. For each force level, from 20 % (or the level that slipped last time)
+     in 2 % steps up to 100 %: back off 3 mm, set the register cap to that
      share of the servo's own cap (`regCap` in the log), command
      3 mm past the contact at 10 mm/s, hold 300 ms, record how deep the motor
-     got (`depthMm`) and the peak current. Back off, drop to the contact cap,
+     got (`depthMm`) and the peak current. Back off clear, set the contact cap,
      touch the stop again (`shiftMm`: how far the stop seems to have moved).
   3. A slip is a stop that moved 1 mm or more (`shift`), a push 1.2 mm deeper
      than the level before (`jump`), or a push 6 mm past the stop (`runaway`,
      stopped at once).
 - Tension = the highest force level held. 100 % means the belt held
-  everything the motor can push with; "<50%" means it slipped at the first.
+  everything the motor can push with; "<20%" means it slipped at the first.
 - The turn advice is a quarter turn at first. Once two attempts at different
   screw positions exist, it uses the slope between the newest two (tension
   points per turn), between 1/8 and 1 turn, rounded to 1/8. The slope is kept
@@ -78,10 +78,10 @@ Every line starts with `BELT_TENSION` (USB, 115200 baud, every build):
 ```
 BELT_TENSION polarity steps=-400 counts=-16384 ratio=1.00
 BELT_TENSION contact attempt=1 contactMm=3.12 stopSteps=1250 ownRegCap=56 polarity=1
-BELT_TENSION level attempt=1 force=50 regCap=28 depthMm=0.21 shiftMm=0.02 peakA=1.10 volts=19.2 slip=none
+BELT_TENSION level attempt=1 force=20 regCap=11 depthMm=0.21 shiftMm=0.02 peakA=1.10 volts=19.2 slip=none
 ...
-BELT_TENSION level attempt=1 force=65 regCap=36 depthMm=0.47 shiftMm=2.03 peakA=2.31 volts=19.2 slip=shift
-BELT_TENSION result attempt=1 turnsBefore=0.000 totalTurns=0.000 startForce=50 heldForce=60 slipForce=65 slip=shift below=0 ownRegCap=56 tension=60 heldA=2.10 volts=19.2 sessionSlope=nan storedSlope=nan adviceTurns=0.250
+BELT_TENSION level attempt=1 force=66 regCap=37 depthMm=0.47 shiftMm=2.03 peakA=2.31 volts=19.2 slip=shift
+BELT_TENSION result attempt=1 turnsBefore=0.000 totalTurns=0.000 startForce=20 heldForce=64 slipForce=66 slip=shift below=0 ownRegCap=56 tension=64 heldA=2.10 volts=19.2 sessionSlope=nan storedSlope=nan adviceTurns=0.250
 BELT_TENSION error "Rear stop not found"
 ```
 
@@ -124,7 +124,7 @@ file. Keep a hand near the power switch for the first runs.
 6. **Resume.** On the result page, tighten by the advised amount (or your own
    choice), dial in what you actually turned (one knob click = 1/8 turn,
    tightening positive), and press. Expected: the attempt touches the stop
-   again and starts at the force that slipped, not at 50 %.
+   again and starts at the force that slipped, not at 20 %.
 7. **Learning the curve.** Repeat step 6 in small steps (1/8 or 1/4 turn)
    until the belt holds the servo's own cap. Keep every result line. With the
    `turnsBefore` and `tension` columns these give the tension curve for this

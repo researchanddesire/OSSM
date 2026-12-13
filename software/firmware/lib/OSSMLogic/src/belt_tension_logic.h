@@ -28,10 +28,13 @@ struct Tuning {
     // slowly (Force Limit floor measurements, docs/ossm-hat.md).
     int contactPercent = 18;
     // Force levels, in percent of the servo's own cap: the first of a fresh
-    // run and the step between levels (Alex, 2026-12-13: 50 % in 5 % steps;
-    // a belt that slips at 50 % is reported as below 50 %).
-    int startPercent = 50;
-    int stepPercent = 5;
+    // run and the step between levels (Alex, 2026-12-13: 20 % in 2 % steps
+    // to calibrate screw turns against tension; a belt that slips at 20 % is
+    // reported as below 20 %).
+    int startPercent = 20;
+    int stepPercent = 2;
+    // Lowest register cap a level may write (setFixedCap refuses below 5 %).
+    int minLevelCapPercent = 5;
     // Free gap the carriage backs off to before each push, in mm.
     float approachGapMm = 3.0f;
     // How far past the stop each push is commanded, in mm. Short of one and
@@ -69,12 +72,13 @@ inline int ownPercent(uint16_t ownRegister) { return static_cast<int>(ownRegiste
 
 // The register cap, in whole percent, for a force level (percent of the
 // servo's own cap `own`, itself in whole percent). Never at or below the
-// contact cap, which is what touching the stop already uses.
+// register floor. Low levels may sit below the contact cap: the carriage
+// is backed off and free before the cap is raised to touch again.
 inline int forceCapPercent(int force, int own, const Tuning &tuning = Tuning()) {
     if (force > 100) force = 100;
     int cap = static_cast<int>(std::lround(own * force / 100.0));
     if (cap > own) cap = own;
-    return cap > tuning.contactPercent ? cap : tuning.contactPercent + 1;
+    return cap > tuning.minLevelCapPercent ? cap : tuning.minLevelCapPercent;
 }
 
 // The first force level of a run. `resumePercent` is the level that slipped
