@@ -240,11 +240,12 @@ void test_one_start_spike_is_not_a_homing_slip() {
 }
 
 void test_homing_retouch_skip() {
-    // Intact belt: the slow touch lands short of the fast one's overrun.
-    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(-1.2f));
-    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(-0.8f));
-    // A tooth (2 mm) skipped on the fast touch.
-    TEST_ASSERT_TRUE(belt_scan::retouchShowsSkip(0.8f));
+    // Bench, 2026-12-13: intact passes -0.1 to -0.3 mm, skips +1.3 and +1.5.
+    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(-0.3f));
+    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(-0.1f));
+    TEST_ASSERT_FALSE(belt_scan::retouchShowsSkip(0.25f));  // too little for a tooth
+    TEST_ASSERT_TRUE(belt_scan::retouchShowsSkip(1.3f));
+    TEST_ASSERT_TRUE(belt_scan::retouchShowsSkip(1.5f));
 }
 
 int main() {
