@@ -166,20 +166,34 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
    trip fired, past the real stop by the servo's lag then (1.9 mm on the
    bench), so the scan starts free and meets the stop part way in. After each step it waits 15 ms and
    averages the board current over 10 ms.
-3. It backs off to 8 mm short, prints one line per step, and shows the
-   biggest rise over the baseline and where it was. Dial the screw turns you
+3. After each step it decides from the board current and the commanded
+   position only (`lib/OSSMLogic/src/belt_scan_logic.h`):
+   - contact: the first step at the homing limit (6.0 over idle);
+   - slip: the current falls below 60 % of the peak it reached (peak at
+     least 8.0), with the command still going in. A skipped tooth drops the
+     belt's load at once; full-output noise on the bench dipped 12 % at most;
+   - held: the peak (at least 15.0) has not grown by more than 3 % over the
+     last 1.0 mm of command. The servo is at full output and the belt holds
+     it. On the bench (scan 2) that was decided 1.8 mm after contact, at
+     -0.8 mm, so the press stays well inside the drive's 3 s stall limit.
+   It stops stepping at the first decision.
+4. It backs off to 8 mm short, prints one line per step, and shows the
+   result: "Slipped at ~x A" (the peak before the drop, the force the belt
+   held) or "Held full torque". The HAT's own skip (its position jumping
+   1 mm or more ahead of the command between two steps) is printed beside
+   it as `hatSkipAtMm`, for validation only. Dial the screw turns you
    made and press to run again; hold to leave (the home is dropped).
 
-The press against the stop lasts about 2.5 to 3 s. The drive halves its
-output after 3 s of stall, so the last steps can show that instead of the
-belt.
+Without a decision the press would last about 2.5 s; the drive halves its
+output after 3 s of stall. The thresholds come from one held run: no slip
+has been recorded yet, so the slip rule is untested on a machine.
 
 ```
 BELT_SCAN turns run=2 turnsBefore=0.250 totalTurns=0.250
 BELT_SCAN start run=2 baseline=3.10 baselineMax=3.30 hat=1 polarity=1 regCap=560 startMm=-3.00 endMm=4.00 stepMm=0.10 settleMs=15 sampleMs=10
 BELT_SCAN step run=2 i=0 cmdMm=-3.00 rise=0.02 estA~=-1.08 analog=3.12 analogMax=3.40 hatMm=-3.002 lagMm=0.002 hatA=0.010 ms=31
 ...
-BELT_SCAN end run=2 steps=71 peakRise=6.40 peakEstA~=0.17 peakAtMm=2.30 ms=2650
+BELT_SCAN end run=2 outcome=held contactMm=-2.60 slipAtMm=nan hatSkipAtMm=nan steps=19 peakRise=35.72 peakEstA~=5.90 peakAtMm=-1.30 ms=800
 ```
 
 `rise` is the board current over the idle baseline in the firmware's units

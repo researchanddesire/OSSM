@@ -9,6 +9,7 @@
 #include <new>
 #include <nvs.h>
 
+#include "belt_scan_logic.h"
 #include "belt_tension_logic.h"
 #include "components/HeaderBar.h"
 #include "constants/Config.h"
@@ -808,6 +809,10 @@ constexpr int maxSteps = 128;
 
 struct Summary {
     const char *error = nullptr;
+    belt_scan::Outcome outcome = belt_scan::Outcome::Running;
+    float contactMm = NAN;  // first step at the homing current limit
+    float slipAtMm = NAN;
+    float hatSkipAtMm = NAN;  // validation only
     int steps = 0;
     float peakRise = 0;     // highest board reading above the baseline, %
     float peakAtMm = NAN;   // commanded mm past the stop where it was
@@ -876,6 +881,7 @@ class Scan {
             return fail(summary);
         }
         int recorded = 0;
+        belt_scan::Detector detector;
         const uint32_t startedAt = millis();
         for (int i = 0; i <= total; ++i) {
             const float mm = -startBeforeMm + i * stepMm;
@@ -902,18 +908,33 @@ class Scan {
                 summary.peakRise = rise;
                 summary.peakAtMm = mm;
             }
+            // The decision: board current and commanded position only.
+            const belt_scan::Outcome outcome = detector.update(mm, rise);
             step_ = i;
             stepMm_ = mm;
             rise_ = rise;
             hatA_ = hat.amps;
             lag_ = lagMm;
             live(true);
+            if (outcome != belt_scan::Outcome::Running) break;
+        }
+        summary.outcome = detector.outcome();
+        if (detector.touching()) summary.contactMm = detector.contactMm();
+        if (summary.outcome == belt_scan::Outcome::Slip) summary.slipAtMm = detector.slipAtMm();
+        if (detector.touching()) {
+            // Report the force the belt held: the detector's peak.
+            summary.peakRise = detector.peak();
+            summary.peakAtMm = detector.peakAtMm();
         }
         const uint32_t pressedMs = millis() - startedAt;
         phase_ = "Backing off";
         const bool parked = moveTo(stopSteps_ - mmToSteps(parkGapMm), approachMmS);
         for (int i = 0; i < recorded; ++i) {
             const StepRecord &rec = records[i];
+            if (i > 0 && !std::isfinite(summary.hatSkipAtMm) && std::isfinite(rec.hatMm) &&
+                std::isfinite(records[i - 1].hatMm) &&
+                belt_scan::hatSkipped(records[i - 1].cmdMm, records[i - 1].hatMm, rec.cmdMm, rec.hatMm))
+                summary.hatSkipAtMm = rec.cmdMm;
             Serial.printf("BELT_SCAN step run=%d i=%d cmdMm=%.2f rise=%.2f estA~=%.2f analog=%.2f analogMax=%.2f "
                           "hatMm=%.3f lagMm=%.3f hatA=%.3f ms=%lu\n",
                           run_, i, rec.cmdMm, rec.analog - baseline_, estimatedAmps(rec.analog - baseline_),
@@ -921,8 +942,11 @@ class Scan {
                           rec.lagMm, rec.hatA, static_cast<unsigned long>(rec.ms));
         }
         delete[] records;
-        Serial.printf("BELT_SCAN end run=%d steps=%d peakRise=%.2f peakEstA~=%.2f peakAtMm=%.2f ms=%lu\n", run_,
-                      summary.steps, summary.peakRise, estimatedAmps(summary.peakRise), summary.peakAtMm,
+        Serial.printf("BELT_SCAN end run=%d outcome=%s contactMm=%.2f slipAtMm=%.2f hatSkipAtMm=%.2f steps=%d "
+                      "peakRise=%.2f peakEstA~=%.2f peakAtMm=%.2f ms=%lu\n", run_,
+                      belt_scan::outcomeName(summary.outcome), summary.contactMm, summary.slipAtMm,
+                      summary.hatSkipAtMm, summary.steps, summary.peakRise, estimatedAmps(summary.peakRise),
+                      summary.peakAtMm,
                       static_cast<unsigned long>(pressedMs));
         if (!parked) return fail(summary);
         return summary;
@@ -1079,9 +1103,21 @@ void task(void *parameter) {
             break;
         }
         char a[32], b[32];
-        snprintf(a, sizeof(a), "Run %d: %d steps", runNumber, summary.steps);
-        snprintf(b, sizeof(b), "Peak ~%.2fA at %+.1fmm", static_cast<double>(std::max(0.0f, estimatedAmps(summary.peakRise))),
-                 static_cast<double>(summary.peakAtMm));
+        const double amps = std::max(0.0f, estimatedAmps(summary.peakRise));
+        switch (summary.outcome) {
+            case belt_scan::Outcome::Slip:
+                snprintf(a, sizeof(a), "Slipped at ~%.2fA", amps);
+                snprintf(b, sizeof(b), "at %+.1fmm", static_cast<double>(summary.slipAtMm));
+                break;
+            case belt_scan::Outcome::Held:
+                snprintf(a, sizeof(a), "Held full torque");
+                snprintf(b, sizeof(b), "~%.2fA, no slip", amps);
+                break;
+            default:
+                snprintf(a, sizeof(a), summary.steps > 0 && std::isfinite(summary.contactMm) ? "No decision" : "Stop not reached");
+                snprintf(b, sizeof(b), "Peak ~%.2fA", amps);
+                break;
+        }
         int eighths = 0;
         if (!askTurns(scan, screenOf("", a, b, "Dial turns you made", "", "Hold: exit", "Press: retry"), eighths))
             break;
