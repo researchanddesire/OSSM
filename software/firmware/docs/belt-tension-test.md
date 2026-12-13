@@ -12,7 +12,7 @@ force it held. Force is a share of the servo's own output cap (register 0x18):
 user to tighten the tension screw, to dial in on the knob how far they turned
 it, and to press to try again. The next attempt picks up at the cap that
 slipped instead of starting over. Levels run from 50 % in 5 % steps; a belt
-that slips at 50 % reads "Tension <50%".
+that slips at 50 % reads "Current Tension <50%".
 
 ## How it works
 
@@ -59,10 +59,11 @@ that slips at 50 % reads "Tension <50%".
 
 ## Screen while it runs
 
-The screen updates up to ten times a second from the servo's readings:
+The screen has no header. It updates up to ten times a second from the
+servo's readings, and every force on it is a percent of the servo's full
+output (raw register values appear only in the log as `regCap`/`ownRegCap`):
 
 ```
-BELT TENSION 1           attempt
 Step 3/11 force 60%      level of this attempt
 Pressing                 setting force / moving to stop / learning direction /
                          finding stop / pressing / backing off / checking for slip
@@ -76,11 +77,11 @@ Every line starts with `BELT_TENSION` (USB, 115200 baud, every build):
 
 ```
 BELT_TENSION polarity steps=-400 counts=-16384 ratio=1.00
-BELT_TENSION contact attempt=1 contactMm=3.12 stopSteps=1250 ownCap=56 polarity=1
+BELT_TENSION contact attempt=1 contactMm=3.12 stopSteps=1250 ownRegCap=56 polarity=1
 BELT_TENSION level attempt=1 force=50 regCap=28 depthMm=0.21 shiftMm=0.02 peakA=1.10 volts=19.2 slip=none
 ...
 BELT_TENSION level attempt=1 force=65 regCap=36 depthMm=0.47 shiftMm=2.03 peakA=2.31 volts=19.2 slip=shift
-BELT_TENSION result attempt=1 turnsBefore=0.000 totalTurns=0.000 startForce=50 heldForce=60 slipForce=65 slip=shift below=0 ownCap=56 tension=60 heldA=2.10 volts=19.2 sessionSlope=nan storedSlope=nan adviceTurns=0.250
+BELT_TENSION result attempt=1 turnsBefore=0.000 totalTurns=0.000 startForce=50 heldForce=60 slipForce=65 slip=shift below=0 ownRegCap=56 tension=60 heldA=2.10 volts=19.2 sessionSlope=nan storedSlope=nan adviceTurns=0.250
 BELT_TENSION error "Rear stop not found"
 ```
 

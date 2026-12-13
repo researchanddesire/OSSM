@@ -251,7 +251,7 @@ class Run {
         phase("Finding stop");
         if (!touch(tuning.searchMm, contactMm)) return fail(result, lastError_);
         contactMm_ = contactMm;
-        Serial.printf("BELT_TENSION contact attempt=%d contactMm=%.2f stopSteps=%ld ownCap=%d polarity=%d\n",
+        Serial.printf("BELT_TENSION contact attempt=%d contactMm=%.2f stopSteps=%ld ownRegCap=%d polarity=%d\n",
                       attempt_, contactMm, static_cast<long>(stopSteps_), own_, polarity_);
         float previousDepth = NAN;
         int level = belt_tension::firstLevel(resumePercent, tuning);
@@ -571,12 +571,9 @@ class Run {
         if (drawnAt_ != 0 && now - drawnAt_ < 100) return;
         drawnAt_ = now ? now : 1;
         Screen screen;
-        snprintf(screen.title, sizeof(screen.title), "Belt tension %d", attempt_);
         if (level_ > 0)
             snprintf(screen.lines[0], sizeof(screen.lines[0]), "Step %d/%d force %d%%", levelIndex_,
                      levelCount_, level_);
-        else
-            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Servo max %d%%", own_);
         snprintf(screen.lines[1], sizeof(screen.lines[1]), "%.20s", phase_);
         snprintf(screen.lines[2], sizeof(screen.lines[2]), "%.2fA  peak %.2fA",
                  static_cast<double>(sample.amps), static_cast<double>(peakAmps_));
@@ -617,7 +614,7 @@ class Run {
 void showError(Run &run, const char *message) {
     ESP_LOGE(tag, "%s", message);
     Serial.printf("BELT_TENSION error \"%s\"\n", message);
-    show(screenOf("Belt tension", "Test stopped:", message, "", "", "Hold: exit", ""));
+    show(screenOf("", "Test stopped:", message, "", "", "Hold: exit", ""));
     run.finish();
 }
 
@@ -627,7 +624,7 @@ void testTask(void *parameter) {
     Run run(revision);
     showHeaderIcons = false;
 
-    show(screenOf("Belt tension", "Presses the carriage", "on the rear stop at", "rising force until",
+    show(screenOf("", "Presses the carriage", "on the rear stop at", "rising force until",
                   "the belt slips.", "Hold: exit", "Press: start"));
     if (!run.waitPress(presses.load())) {
         forceLimit::endFixedCap();
@@ -667,7 +664,7 @@ void testTask(void *parameter) {
         }
         const float advice = advisor.recommend(tension, targetTension, storedSlope);
         Serial.printf("BELT_TENSION result attempt=%d turnsBefore=%.3f totalTurns=%.3f startForce=%d "
-                      "heldForce=%d slipForce=%d slip=%s below=%d ownCap=%d tension=%d heldA=%.2f volts=%.1f "
+                      "heldForce=%d slipForce=%d slip=%s below=%d ownRegCap=%d tension=%d heldA=%.2f volts=%.1f "
                       "sessionSlope=%.1f storedSlope=%.1f adviceTurns=%.3f skippedBusy=%u skippedNotOwner=%u\n",
                       attemptNumber, turnsEighths / 8.0f, advisor.totalTurns(), result.firstPercent,
                       result.heldPercent, result.slipPercent, belt_tension::slipName(result.slip),
@@ -678,16 +675,16 @@ void testTask(void *parameter) {
         if (result.slipped) {
             slippedEver = true;
             resume = result.slipPercent;
-            if (below) snprintf(a, sizeof(a), "Tension <%d%%", result.firstPercent);
-            else snprintf(a, sizeof(a), "Tension %d%% slip@%d", tension, result.slipPercent);
+            if (below) snprintf(a, sizeof(a), "Current Tension <%d%%", result.firstPercent);
+            else snprintf(a, sizeof(a), "Current Tension %d%%", tension);
             char turns[40];
             belt_tension::formatTurns(static_cast<int>(lroundf(advice * 8.0f)), turns, sizeof(turns));
             snprintf(b, sizeof(b), "Tighten %.12s turn", turns);
             snprintf(c, sizeof(c), "Dial turns you made");
         } else {
             resume = 0;
-            snprintf(a, sizeof(a), "Belt held %d%% force", result.heldPercent);
-            snprintf(b, sizeof(b), "Tension %d%%: OK", tension);
+            snprintf(a, sizeof(a), "Current Tension %d%%", tension);
+            snprintf(b, sizeof(b), "Belt held full force");
             snprintf(c, sizeof(c), "Press to run again");
         }
         // Back off before handing over to the user's hands.
@@ -698,7 +695,7 @@ void testTask(void *parameter) {
             break;
         }
         int eighths = result.slipped ? static_cast<int>(lroundf(advice * 8.0f)) : 0;
-        if (!run.askTurns(screenOf("Belt tension", a, b, c, "", "Hold: exit", "Press: retry"), eighths))
+        if (!run.askTurns(screenOf("", a, b, c, "", "Hold: exit", "Press: retry"), eighths))
             break;
         turnsEighths = eighths;
     }
