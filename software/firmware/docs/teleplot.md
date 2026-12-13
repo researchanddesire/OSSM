@@ -13,7 +13,7 @@ Engine and Simple Penetration, the belt tension test and the Drive Tuning Lab.
 3. Open Teleplot (its icon in the status bar, or the command palette: "Teleplot: Start").
 4. Pick the OSSM's port, **115200** baud, and press **Open**.
 5. In Teleplot's send box type `plot` and press Enter. The board answers
-   `TELEPLOT on 50` and the charts appear, one per value.
+   `TELEPLOT on every 50 ms` (20 samples a second) and the charts appear, one per value.
 6. `plot 100` slows it to every 100 ms (30 to 1000 ms), `plot off` stops it.
    It is off again after every restart.
 

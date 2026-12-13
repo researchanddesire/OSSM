@@ -21,7 +21,7 @@ namespace {
 // Only the serial console task touches these.
 bool on = false;
 uint32_t intervalMs = teleplot::defaultIntervalMs;
-uint32_t lastSampleMs = 0;
+uint32_t nextSampleMs = 0;
 uint32_t lastConfigMs = 0;
 
 // Encoder revolutions to carriage millimetres: one pulley turn.
@@ -120,18 +120,23 @@ bool command(const char *line) {
     if (!teleplot::parseCommand(line, parsed)) return false;
     on = parsed.on;
     if (on) intervalMs = parsed.intervalMs;
+    nextSampleMs = millis();
     lastConfigMs = 0;
-    Serial.printf("TELEPLOT %s %lu\n", on ? "on" : "off",
-                  static_cast<unsigned long>(on ? intervalMs : 0));
+    if (on) Serial.printf("TELEPLOT on every %lu ms\n", static_cast<unsigned long>(intervalMs));
+    else Serial.print("TELEPLOT off\n");
     return true;
 }
 
 void poll() {
     if (!on) return;
     const uint32_t now = millis();
-    // The console loop sleeps 20 ms: allow for its jitter.
-    if (now - lastSampleMs + 5 < intervalMs) return;
-    lastSampleMs = now;
+    // The console loop wakes every 20 ms or a little more, so a 50 ms
+    // interval is met as 40 and 60 ms steps that average 50: the next
+    // sample is due one interval after the last one was due, not after it
+    // was printed. Far behind (the port blocked), start again from now.
+    if (static_cast<int32_t>(now - nextSampleMs) < 0) return;
+    nextSampleMs += intervalMs;
+    if (static_cast<int32_t>(now - nextSampleMs) >= 0) nextSampleMs = now + intervalMs;
     sample(now);
 }
 
