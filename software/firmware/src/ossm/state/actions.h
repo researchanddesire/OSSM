@@ -21,6 +21,7 @@ void ossmResetSettingsSimplePen();
 void ossmArmWarmUp();
 bool ossmHasForceLimit();
 void ossmStartBeltTension();
+void ossmSelectBeltTension(bool simpleTest);
 void ossmBeltTensionPress();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
@@ -72,6 +73,8 @@ namespace actions {
     // Belt tension test (src/ossm/belt_tension).
     constexpr auto startBeltTension = []() { ossmStartBeltTension(); };
     constexpr auto beltTensionPress = []() { ossmBeltTensionPress(); };
+    constexpr auto selectBeltTension = []() { ossmSelectBeltTension(false); };
+    constexpr auto selectTensionTestSimple = []() { ossmSelectBeltTension(true); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

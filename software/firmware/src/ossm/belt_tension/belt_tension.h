@@ -14,7 +14,17 @@
 // cap that slipped. Every level and every attempt is printed on the USB
 // console as a `BELT_TENSION` line, so the screw-turn to tension relationship
 // can be learned from the logs. Procedure: docs/belt-tension-test.md.
+//
+// Tension Test Simple ("Tension Test Simple" in the menu, any board): full
+// torque, no drive writes. Steps the command past the rear stop in 0.1 mm
+// increments and logs the board's analog current at each step as a
+// `BELT_SCAN step` line; a HAT's position and current are logged beside it
+// for validation only.
 namespace belt_tension_test {
+
+// Picks the test the next start() runs (menu action): false = force levels,
+// true = Tension Test Simple.
+void select(bool simpleTest);
 
 // State machine action on entering "beltTension": claims the screen and
 // starts the test's task.

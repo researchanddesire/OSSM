@@ -49,6 +49,9 @@ constexpr int targetTension = 100;
 
 std::atomic<uint32_t> presses{0};
 std::atomic<uint32_t> screenClaim{0};
+// Which test the next start() runs: false = force levels (HAT), true =
+// Tension Test Simple (full torque, board current only).
+std::atomic<bool> simpleMode{false};
 
 // ---------------------------------------------------------------- storage
 
@@ -708,7 +711,383 @@ void testTask(void *parameter) {
     vTaskDelete(nullptr);
 }
 
+// ---------------------------------------------------------------- Tension Test Simple
+//
+// Full torque, no writes to the drive, nothing from the HAT in the
+// algorithm. From just short of the rear stop the command steps past it in
+// 0.1 mm increments; at each step the board's analog current (CSENSE) is
+// logged against the commanded position, to see whether the board current
+// shows where a tooth skips. When a HAT answers, its encoder position, lag
+// and current are logged beside each step for validation only.
+namespace simple {
+
+constexpr float startBeforeMm = 1.0f;  // first step, before the home's stop
+constexpr float endPastMm = 6.0f;      // last step, past it (three teeth)
+constexpr float stepMm = 0.1f;
+constexpr float stepMmS = 10.0f;
+constexpr float stepAccelMmS2 = 2000.0f;  // a 0.1 mm step takes ~15 ms
+constexpr float approachMmS = 20.0f;
+constexpr float baselineGapMm = 3.0f;  // free spot for the baseline reading
+constexpr float parkGapMm = 8.0f;      // where it waits between runs
+// After each step: let the servo settle, then sample. The whole scan stays
+// near the drive's 3 s stall limit (it halves output after that).
+constexpr uint32_t settleMs = 15;
+constexpr uint32_t sampleMs = 10;
+
+struct Analog {
+    float mean = 0;  // percent of the 12-bit range
+    float max = 0;   // highest 8-read average in the window
+};
+
+// Board CSENSE over `ms`, in bursts of eight reads.
+Analog readAnalog(uint32_t ms) {
+    Analog out;
+    uint32_t sum = 0, count = 0;
+    float peak = 0;
+    const uint32_t start = millis();
+    do {
+        uint32_t burst = 0;
+        for (int i = 0; i < 8; ++i) burst += analogRead(Pins::Driver::currentSensorPin);
+        sum += burst;
+        count += 8;
+        const float burstPercent = 100.0f * burst / 8.0f / 4096.0f;
+        if (burstPercent > peak) peak = burstPercent;
+        vTaskDelay(1);
+    } while (millis() - start < ms);
+    out.mean = count ? 100.0f * sum / static_cast<float>(count) / 4096.0f : 0;
+    out.max = peak;
+    return out;
+}
+
+struct Hat {
+    bool valid = false;
+    int32_t counts = 0;
+    float amps = NAN;
+};
+
+// Validation only: never steers the test.
+Hat readHat() {
+    Hat out;
+#if OSSM_HAT_SERIAL_BACKEND
+    OssmHatTelemetry telemetry;
+    if (readOssmHatTelemetry(telemetry) &&
+        static_cast<uint32_t>(millis() - telemetry.updatedAtMs) <= 100) {
+        out.valid = true;
+        out.counts = telemetry.positionCounts;
+        out.amps = telemetry.currentAmps;
+    }
+#endif
+    return out;
+}
+
+// One step's record, printed after the scan so serial output does not
+// stretch the time spent pressing the stop.
+struct StepRecord {
+    float cmdMm;
+    float analog;
+    float analogMax;
+    float hatMm;
+    float lagMm;
+    float hatA;
+    uint32_t ms;
+};
+constexpr int maxSteps = 128;
+
+struct Summary {
+    const char *error = nullptr;
+    int steps = 0;
+    float peakRise = 0;     // highest board reading above the baseline, %
+    float peakAtMm = NAN;   // commanded mm past the stop where it was
+};
+
+class Scan {
+  public:
+    explicit Scan(uint64_t revision) : revision_(revision) {}
+
+    bool current() const {
+        return motorSafetyEventCurrent(revision_) && stateMachine->is("beltTension.idle"_s);
+    }
+
+    const char *prepare() {
+        if (stepper == nullptr) return "No motor";
+#if OSSM_HAT_SERIAL_BACKEND
+        if (getMotorSafetyStatus().required) return "Serial guard active";
+        if (!motorSafetyBeginNormalOperation(revision_)) return motorSafetyReason();
+        stepperTranslateFrame(StepperFrame::Native);
+        stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);
+        if (!enableMotorOutputs()) return motorSafetyReason();
+        // Homing left the rear stop homingOffset past native 0.
+        stopSteps_ = static_cast<int32_t>(Config::Driver::homingOffsetMn);
+        return nullptr;
+#else
+        return "Needs classic ESP32";
+#endif
+    }
+
+    Summary run(int runNumber) {
+        Summary summary;
+        run_ = runNumber;
+        phase_ = "Moving to stop";
+        // Park, then a free 5 mm move to the baseline spot: the HAT's
+        // counts over it give the encoder's direction for the log.
+        if (!moveTo(stopSteps_ - mmToSteps(parkGapMm), approachMmS)) return fail(summary);
+        if (!pause(150)) return fail(summary);
+        const Hat before = readHat();
+        if (!moveTo(stopSteps_ - mmToSteps(baselineGapMm), approachMmS)) return fail(summary);
+        if (!pause(250)) return fail(summary);
+        const Hat after = readHat();
+        polarity_ = 1;
+        if (before.valid && after.valid && after.counts < before.counts) polarity_ = -1;
+        phase_ = "Baseline";
+        const Analog baseline = readAnalog(300);
+        baseline_ = baseline.mean;
+        refValid_ = after.valid;
+        refCounts_ = after.counts;
+        refMm_ = -baselineGapMm;
+        unsigned regCap = 0;
+#if OSSM_HAT_SERIAL_BACKEND
+        if (after.valid) regCap = forceLimit::knownCapRegister();  // log only: full torque is the drive's own
+#endif
+        Serial.printf("BELT_SCAN start run=%d baseline=%.2f baselineMax=%.2f hat=%d polarity=%d regCap=%u "
+                      "startMm=%.2f endMm=%.2f stepMm=%.2f settleMs=%u sampleMs=%u\n",
+                      run_, baseline.mean, baseline.max, after.valid ? 1 : 0, polarity_, regCap,
+                      -startBeforeMm, endPastMm, stepMm, static_cast<unsigned>(settleMs),
+                      static_cast<unsigned>(sampleMs));
+        if (!moveTo(stopSteps_ - mmToSteps(startBeforeMm), approachMmS)) return fail(summary);
+        phase_ = "Stepping";
+        const int total = static_cast<int>(lroundf((startBeforeMm + endPastMm) / stepMm));
+        total_ = total;
+        StepRecord *records = new (std::nothrow) StepRecord[maxSteps];
+        if (records == nullptr) {
+            lastError_ = "Out of memory";
+            return fail(summary);
+        }
+        int recorded = 0;
+        const uint32_t startedAt = millis();
+        for (int i = 0; i <= total; ++i) {
+            const float mm = -startBeforeMm + i * stepMm;
+            if (i > 0 && !moveTo(stopSteps_ + mmToSteps(mm), stepMmS, stepAccelMmS2)) {
+                delete[] records;
+                return fail(summary);
+            }
+            if (!pause(settleMs)) {
+                delete[] records;
+                return fail(summary);
+            }
+            const Analog analog = readAnalog(sampleMs);
+            const Hat hat = readHat();
+            const float rise = analog.mean - baseline_;
+            float hatMm = NAN, lagMm = NAN;
+            if (hat.valid && refValid_) {
+                hatMm = refMm_ + static_cast<float>(polarity_ * (hat.counts - refCounts_) / countsPerMm);
+                lagMm = mm - hatMm;
+            }
+            if (recorded < maxSteps)
+                records[recorded++] = {mm, analog.mean, analog.max, hatMm, lagMm, hat.amps, millis() - startedAt};
+            ++summary.steps;
+            if (rise > summary.peakRise) {
+                summary.peakRise = rise;
+                summary.peakAtMm = mm;
+            }
+            step_ = i;
+            stepMm_ = mm;
+            rise_ = rise;
+            hatA_ = hat.amps;
+            lag_ = lagMm;
+            live(true);
+        }
+        const uint32_t pressedMs = millis() - startedAt;
+        phase_ = "Backing off";
+        const bool parked = moveTo(stopSteps_ - mmToSteps(parkGapMm), approachMmS);
+        for (int i = 0; i < recorded; ++i) {
+            const StepRecord &rec = records[i];
+            Serial.printf("BELT_SCAN step run=%d i=%d cmdMm=%.2f analog=%.2f analogMax=%.2f rise=%.2f "
+                          "hatMm=%.3f lagMm=%.3f hatA=%.3f ms=%lu\n",
+                          run_, i, rec.cmdMm, rec.analog, rec.analogMax, rec.analog - baseline_, rec.hatMm,
+                          rec.lagMm, rec.hatA, static_cast<unsigned long>(rec.ms));
+        }
+        delete[] records;
+        Serial.printf("BELT_SCAN end run=%d steps=%d peakRise=%.2f peakAtMm=%.2f ms=%lu\n", run_,
+                      summary.steps, summary.peakRise, summary.peakAtMm,
+                      static_cast<unsigned long>(pressedMs));
+        if (!parked) return fail(summary);
+        return summary;
+    }
+
+    // Leave the carriage off the stop.
+    void park() {
+        if (current() && stepper != nullptr) moveTo(stopSteps_ - mmToSteps(parkGapMm), approachMmS);
+    }
+
+    const char *lastError() const { return lastError_; }
+
+  private:
+    static int32_t mmToSteps(float mm) { return static_cast<int32_t>(lroundf(mm * Config::Driver::stepsPerMM)); }
+
+    Summary &fail(Summary &summary) {
+        summary.error = lastError_ ? lastError_ : "Stopped";
+        if (stepper != nullptr) stepper->stopMoveForOwner(revision_, motorSafetyEventCurrent);
+        return summary;
+    }
+
+    bool usable() {
+        if (!current()) {
+            lastError_ = "Stopped";
+            return false;
+        }
+        if (!motorSafetyCanEnableOutputs()) {
+            lastError_ = motorSafetyReason();
+            return false;
+        }
+        return true;
+    }
+
+    bool moveTo(int32_t target, float speedMmS, float accel = accelMmS2) {
+        lastError_ = nullptr;
+        if (!usable()) return false;
+        stepper->setAcceleration(static_cast<int32_t>(accel * Config::Driver::stepsPerMM));
+        stepper->setSpeedInHz(static_cast<uint32_t>(speedMmS * Config::Driver::stepsPerMM));
+        if (stepper->moveToForOwner(target, revision_, motorSafetyEventCurrent, false) != 0) {
+            lastError_ = "Move refused";
+            return false;
+        }
+        while (stepper->isRunning()) {
+            if (!usable()) {
+                stepper->stopMoveForOwner(revision_, motorSafetyEventCurrent);
+                return false;
+            }
+            live(false);
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        return usable();
+    }
+
+    bool pause(uint32_t ms) {
+        const uint32_t start = millis();
+        while (millis() - start < ms) {
+            if (!usable()) return false;
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        return true;
+    }
+
+    // At most ten frames a second; `measured` adds the last step's numbers.
+    void live(bool measured) {
+        const uint32_t now = millis();
+        // Fewer frames while stepping: a frame takes the bus for a while.
+        if (drawnAt_ != 0 && now - drawnAt_ < (measured ? 300u : 100u)) return;
+        drawnAt_ = now ? now : 1;
+        Screen screen;
+        snprintf(screen.lines[0], sizeof(screen.lines[0]), "Run %d  %.20s", run_, phase_);
+        if (measured || step_ > 0) {
+            snprintf(screen.lines[1], sizeof(screen.lines[1]), "Step %d/%d %+.1fmm", step_, total_,
+                     static_cast<double>(stepMm_));
+            snprintf(screen.lines[2], sizeof(screen.lines[2]), "Board +%.2f%%",
+                     static_cast<double>(rise_));
+            if (std::isfinite(hatA_))
+                snprintf(screen.lines[3], sizeof(screen.lines[3]), "HAT %.2fA lag %.2f",
+                         static_cast<double>(hatA_), static_cast<double>(lag_));
+        }
+        snprintf(screen.footerLeft, sizeof(screen.footerLeft), "Hold: stop");
+        show(screen);
+    }
+
+    uint64_t revision_;
+    int run_ = 0;
+    int32_t stopSteps_ = 0;
+    int polarity_ = 1;
+    bool refValid_ = false;
+    int32_t refCounts_ = 0;
+    float refMm_ = 0;
+    float baseline_ = 0;
+    const char *lastError_ = nullptr;
+    const char *phase_ = "";
+    int step_ = 0;
+    int total_ = 0;
+    float stepMm_ = 0;
+    float rise_ = 0;
+    float hatA_ = NAN;
+    float lag_ = NAN;
+    uint32_t drawnAt_ = 0;
+};
+
+// Asks for screw turns like the force-level test: one knob click is an
+// eighth of a turn. False when the test was left.
+bool askTurns(Scan &scan, Screen screen, int &eighths) {
+    encoder.setBoundaries(-16, 16, false);
+    encoder.setAcceleration(0);
+    encoder.setEncoderValue(eighths);
+    const uint32_t since = presses.load();
+    int shown = INT32_MIN;
+    ScreenPacer pacer;
+    while (scan.current()) {
+        const int now = static_cast<int>(encoder.readEncoder());
+        if (now != shown) {
+            shown = now;
+            char turns[40];
+            belt_tension::formatTurns(now, turns, sizeof(turns));
+            snprintf(screen.lines[3], sizeof(screen.lines[3]), "Turned: %.20s", turns);
+            show(screen);
+        }
+        if (presses.load() != since) {
+            eighths = shown;
+            return true;
+        }
+        pacer.wait();
+    }
+    return false;
+}
+
+void task(void *parameter) {
+    const uint64_t revision = *static_cast<uint64_t *>(parameter);
+    delete static_cast<uint64_t *>(parameter);
+    Scan scan(revision);
+    showHeaderIcons = false;
+    show(screenOf("", "Steps the carriage", "past the rear stop", "at full torque, 0.1mm",
+                  "at a time.", "Hold: exit", "Press: start"));
+    {
+        const uint32_t since = presses.load();
+        ScreenPacer pacer;
+        while (scan.current() && presses.load() == since) pacer.wait();
+    }
+    const char *problem = scan.current() ? scan.prepare() : "Stopped";
+    int runNumber = 0;
+    int turnsEighths = 0;
+    float totalTurns = 0;
+    while (problem == nullptr && scan.current()) {
+        ++runNumber;
+        totalTurns += turnsEighths / 8.0f;
+        Serial.printf("BELT_SCAN turns run=%d turnsBefore=%.3f totalTurns=%.3f\n", runNumber,
+                      turnsEighths / 8.0f, totalTurns);
+        const Summary summary = scan.run(runNumber);
+        if (summary.error != nullptr) {
+            problem = summary.error;
+            break;
+        }
+        char a[32], b[32];
+        snprintf(a, sizeof(a), "Run %d: %d steps", runNumber, summary.steps);
+        snprintf(b, sizeof(b), "Peak +%.2f%% at %+.1fmm", static_cast<double>(summary.peakRise),
+                 static_cast<double>(summary.peakAtMm));
+        int eighths = 0;
+        if (!askTurns(scan, screenOf("", a, b, "Dial turns you made", "", "Hold: exit", "Press: retry"), eighths))
+            break;
+        turnsEighths = eighths;
+    }
+    if (problem != nullptr && scan.current()) {
+        ESP_LOGE(tag, "%s", problem);
+        Serial.printf("BELT_SCAN error \"%s\"\n", problem);
+        show(screenOf("", "Test stopped:", problem, "", "", "Hold: exit", ""));
+        scan.park();
+    }
+    while (scan.current()) vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelete(nullptr);
+}
+
+}  // namespace simple
+
 }  // namespace
+
+void select(bool simpleTest) { simpleMode = simpleTest; }
 
 void start() {
     screenClaim = claimScreen();
@@ -717,7 +1096,8 @@ void start() {
     skippedNotOwner = 0;
     auto *revision = new (std::nothrow) uint64_t(getMotorSafetyStatus().controlRevision);
     if (revision == nullptr) return;
-    if (!Tasks::startOperation(testTask, "beltTension", 6 * configMINIMAL_STACK_SIZE, nullptr, revision)) {
+    TaskFunction_t entry = simpleMode.load() ? simple::task : testTask;
+    if (!Tasks::startOperation(entry, "beltTension", 6 * configMINIMAL_STACK_SIZE, nullptr, revision)) {
         delete revision;
     }
 }

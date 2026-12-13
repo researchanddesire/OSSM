@@ -654,9 +654,13 @@ void test_warm_up_mode_is_listed_only_with_a_hat() {
     for (int row = 0; row < without; ++row) {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
         TEST_ASSERT_TRUE(rows[row] != Menu::BeltTension);
-        // Without a HAT the menu is exactly what it was before.
-        TEST_ASSERT_EQUAL(row, rows[row]);
     }
+    // Without a HAT the menu is what it was before, plus Tension Test Simple
+    // under Get Help.
+    const int helpRow = menuRowOf(Menu::Help, rows, without);
+    for (int row = 0; row <= helpRow; ++row) TEST_ASSERT_EQUAL(row, rows[row]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[helpRow + 1]);
+    for (int row = helpRow + 2; row < without; ++row) TEST_ASSERT_EQUAL(row - 1, rows[row]);
     const int with = visibleMenuOptions(true, rows);
     TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 2, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
@@ -675,8 +679,10 @@ void test_belt_tension_is_listed_under_help_only_with_a_hat() {
     const int with = visibleMenuOptions(true, rows);
     const int help = menuRowOf(Menu::Help, rows, with);
     TEST_ASSERT_EQUAL(Menu::BeltTension, rows[help + 1]);
-    TEST_ASSERT_EQUAL(Menu::Restart, rows[help + 2]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[help + 2]);
+    TEST_ASSERT_EQUAL(Menu::Restart, rows[help + 3]);
     TEST_ASSERT_EQUAL_STRING("Belt Tension", menuStrings[Menu::BeltTension]);
+    TEST_ASSERT_EQUAL_STRING("Tension Test Simple", menuStrings[Menu::TensionTestSimple]);
 }
 
 void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
@@ -710,6 +716,7 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(10, Menu::BluetoothPairing);
     TEST_ASSERT_EQUAL(12, Menu::BeltTension);
     TEST_ASSERT_EQUAL(11, Menu::ForgetBluetooth);
+    TEST_ASSERT_EQUAL(13, Menu::TensionTestSimple);
 }
 
 int main() {

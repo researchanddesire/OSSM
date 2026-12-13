@@ -23,6 +23,9 @@ enum Menu {
     // Offered with Warm Up Mode (an OSSM HAT answers), under Get Help: the
     // belt tension test (src/ossm/belt_tension).
     BeltTension,
+    // Every board, under Get Help (after Belt Tension when that is shown):
+    // full-torque step scan past the rear stop (src/ossm/belt_tension).
+    TensionTestSimple,
     NUM_OPTIONS
 };
 
@@ -33,23 +36,26 @@ static const char* menuStrings[Menu::NUM_OPTIONS] = {
     ui::strings::helpTitle,         ui::strings::restart,
     ui::strings::savedPatterns,     ui::strings::warmUp,
     ui::strings::bluetoothPairing,  ui::strings::forgetBluetooth,
-    ui::strings::beltTension,
+    ui::strings::beltTension,       ui::strings::tensionTestSimple,
 };
 
 // The main menu's rows, top to bottom. Warm Up Mode sits under Stroke Engine
 // and only on a machine that can limit force; the Bluetooth rows sit under
 // Wi-Fi Setup and only on builds that pair. The belt tension test sits under
-// Get Help, on the same machines as Warm Up Mode. Returns the row count.
+// Get Help, on the same machines as Warm Up Mode, followed on every board
+// by Tension Test Simple. Returns the row count.
 inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
                               bool bluetooth = false) {
     int count = 0;
     for (int option = 0; option < Menu::NUM_OPTIONS; ++option) {
         if (option == Menu::WarmUp || option == Menu::BluetoothPairing ||
-            option == Menu::ForgetBluetooth || option == Menu::BeltTension)
+            option == Menu::ForgetBluetooth || option == Menu::BeltTension ||
+            option == Menu::TensionTestSimple)
             continue;
         out[count++] = static_cast<Menu>(option);
         if (option == Menu::StrokeEngine && warmUp) out[count++] = Menu::WarmUp;
         if (option == Menu::Help && warmUp) out[count++] = Menu::BeltTension;
+        if (option == Menu::Help) out[count++] = Menu::TensionTestSimple;
         if (option == Menu::WiFiSetup && bluetooth) {
             out[count++] = Menu::BluetoothPairing;
             out[count++] = Menu::ForgetBluetooth;

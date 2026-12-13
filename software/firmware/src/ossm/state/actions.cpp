@@ -112,6 +112,8 @@ bool ossmHasForceLimit() { return forceLimit::available(); }
 
 void ossmStartBeltTension() { belt_tension_test::start(); }
 
+void ossmSelectBeltTension(bool simpleTest) { belt_tension_test::select(simpleTest); }
+
 void ossmBeltTensionPress() { belt_tension_test::press(); }
 
 void ossmResetSettingsSimplePen() {

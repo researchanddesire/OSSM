@@ -150,3 +150,42 @@ Values to tune from these runs: `contactPercent`, `startPercent`,
   target.
 - The servo halves its output after 3 s on a stall; each press holds 0.3 s
   after the command arrives, about 0.6 s in all.
+
+## Tension Test Simple (any board, full torque)
+
+"Tension Test Simple" sits under Get Help on every board, HAT or not. It
+writes nothing to the drive, so the servo runs at its own full torque, and
+nothing from the HAT steers it. It is a data run: the question is whether
+the board's analog current (CSENSE) shows where the belt skips a tooth.
+
+1. It homes if needed, parks 8 mm short of the rear stop (the stop as homing
+   found it), moves to 3 mm short and reads the board current for 300 ms at
+   rest (`baseline`).
+2. It moves to 1 mm short of the stop, then steps the command in 0.1 mm
+   increments to 6 mm past it (71 steps). After each step it waits 15 ms and
+   averages the board current over 10 ms.
+3. It backs off to 8 mm short, prints one line per step, and shows the
+   biggest rise over the baseline and where it was. Dial the screw turns you
+   made and press to run again; hold to leave (the home is dropped).
+
+The press against the stop lasts about 2.5 to 3 s. The drive halves its
+output after 3 s of stall, so the last steps can show that instead of the
+belt.
+
+```
+BELT_SCAN turns run=2 turnsBefore=0.250 totalTurns=0.250
+BELT_SCAN start run=2 baseline=3.10 baselineMax=3.30 hat=1 polarity=1 regCap=560 startMm=-1.00 endMm=6.00 stepMm=0.10 settleMs=15 sampleMs=10
+BELT_SCAN step run=2 i=0 cmdMm=-1.00 analog=3.12 analogMax=3.40 rise=0.02 hatMm=-1.002 lagMm=0.002 hatA=0.010 ms=31
+...
+BELT_SCAN end run=2 steps=71 peakRise=6.40 peakAtMm=2.30 ms=2650
+```
+
+`analog`/`analogMax`/`rise` are percent of the 12-bit ADC range (the units
+sensorless homing uses). `hatMm`, `lagMm` and `hatA` are the HAT's encoder
+position (mm in the same frame as `cmdMm`), the servo's lag and its supply
+current, logged for validation only; they are `nan` without a HAT. A skipped
+tooth shows on the HAT as `lagMm` dropping by about 2 mm (one tooth) between
+steps; compare that against the board current around it.
+
+A run after a skip starts from the home's stop, which the skip moved by a
+tooth: leave and re-enter (it homes again) for a clean reference.
