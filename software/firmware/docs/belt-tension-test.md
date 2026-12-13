@@ -54,6 +54,19 @@ slipped instead of starting over.
   drops the home, because a skipped tooth moves the carriage against the
   motor's frame. The next mode homes first.
 
+## Screen while it runs
+
+The screen updates up to ten times a second from the servo's readings:
+
+```
+BELT TENSION 1           attempt
+Step 8/19 cap 34%        level of this attempt, and its cap
+Pressing                 setting cap / moving to stop / learning direction /
+                         finding stop / pressing / backing off / checking for slip
+2.31A  peak 2.40A        supply current now, and the peak in this phase
++0.42mm last 0.38        motor position past the stop, last level's depth
+```
+
 ## Console records
 
 Every line starts with `BELT_TENSION` (USB, 115200 baud, every build):

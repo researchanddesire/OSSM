@@ -84,7 +84,7 @@ struct Screen {
 
 void show(const Screen &screen) {
     const uint32_t claim = screenClaim.load();
-    if (displayMutex == nullptr || xSemaphoreTake(displayMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (displayMutex == nullptr || xSemaphoreTake(displayMutex, pdMS_TO_TICKS(20)) != pdTRUE) return;
     if (ownsScreen(claim)) {
         u8g2_t *u8g2 = display.getU8g2();
         ui::clearPage(u8g2, true, true);
@@ -198,30 +198,47 @@ class Run {
     Result attempt(int attemptNumber, int resumePercent) {
         Result result;
         attempt_ = attemptNumber;
+        contactMm_ = NAN;
+        level_ = 0;
+        levelIndex_ = 0;
+        levelCount_ = 0;
+        lastDepth_ = NAN;
+        phase("Setting cap");
         if (!setCap(tuning.contactPercent)) return fail(result, "Cap write failed");
+        phase("Moving to stop");
         // Free, short of the stop.
         if (!moveTo(stopSteps_ - mmToSteps(tuning.approachGapMm), travelMmS)) return fail(result, lastError_);
         if (!settle(150)) return fail(result, lastError_);
+        phase("Learning direction");
         if (!learnPolarity()) return fail(result, lastError_);
         float contactMm = NAN;
+        phase("Finding stop");
         if (!touch(tuning.searchMm, contactMm)) return fail(result, lastError_);
+        contactMm_ = contactMm;
         Serial.printf("BELT_TENSION contact attempt=%d contactMm=%.2f stopSteps=%ld ownCap=%d polarity=%d\n",
                       attempt_, contactMm, static_cast<long>(stopSteps_), own_, polarity_);
         float previousDepth = NAN;
         int level = belt_tension::firstLevel(resumePercent, own_, tuning);
+        for (int l = level; l != 0; l = belt_tension::nextLevel(l, own_, tuning)) ++levelCount_;
         result.heldPercent = resumePercent > 0 ? belt_tension::heldBelow(resumePercent, tuning) : 0;
         while (level != 0) {
-            showProgress(level, previousDepth);
+            level_ = level;
+            ++levelIndex_;
+            lastDepth_ = previousDepth;
+            phase("Setting cap");
             if (!setCap(level)) return fail(result, "Cap write failed");
+            phase("Pressing");
             float depth = NAN, peakAmps = 0, volts = 0;
             const bool runaway = !press(contactMm, depth, peakAmps, volts);
             if (!current()) return fail(result, "Stopped");
             if (lastError_ != nullptr && !runaway) return fail(result, lastError_);
             // Back off, drop to the contact cap, and touch the stop again.
+            phase("Backing off");
             if (!moveTo(stopSteps_ - mmToSteps(tuning.approachGapMm), pushMmS) || !waitFree(1500))
                 return fail(result, lastError_ ? lastError_ : "Carriage stuck");
             if (!setCap(tuning.contactPercent)) return fail(result, "Cap write failed");
             float again = NAN;
+            phase("Checking for slip");
             if (!touch(tuning.approachGapMm + tuning.runawayMm, again)) return fail(result, lastError_);
             const float shift = again - contactMm;
             const Slip slip = belt_tension::judge(depth, previousDepth, shift, tuning);
@@ -238,6 +255,7 @@ class Run {
                 return result;
             }
             contactMm = again;
+            contactMm_ = again;
             previousDepth = depth;
             result.heldPercent = level;
             result.heldAmps = peakAmps;
@@ -284,6 +302,7 @@ class Run {
         out.amps = telemetry.currentAmps;
         out.volts = telemetry.voltageVolts;
         out.sequence = telemetry.sequence;
+        live(out);
         return true;
     }
 
@@ -337,6 +356,11 @@ class Run {
         const uint32_t start = millis();
         while (millis() - start < ms) {
             if (!usable()) return false;
+            // Keeps the live screen going; a missed reading is not an error here.
+            const char *error = lastError_;
+            Sample sample;
+            read(sample);
+            lastError_ = error;
             vTaskDelay(pdMS_TO_TICKS(10));
         }
         return true;
@@ -488,13 +512,46 @@ class Run {
         return false;
     }
 
-    void showProgress(int level, float previousDepth) {
-        char a[32], b[32], c[32];
-        snprintf(a, sizeof(a), "Attempt %d", attempt_);
-        snprintf(b, sizeof(b), "Cap %d%% of %d%%", level, own_);
-        if (std::isfinite(previousDepth)) snprintf(c, sizeof(c), "Last depth %.2fmm", previousDepth);
-        else snprintf(c, sizeof(c), "Touching the stop");
-        show(screenOf("Belt tension", a, b, c, "", "Hold: stop", ""));
+    // What the test is doing now, for the live screen.
+    void phase(const char *name) {
+        phase_ = name;
+        peakAmps_ = 0;
+        drawnAt_ = 0;  // redraw at the next reading
+        const char *error = lastError_;
+        Sample sample;
+        if (stepper != nullptr) read(sample);
+        lastError_ = error;
+    }
+
+    // The live screen, from each encoder reading, at most ten times a second:
+    // attempt, step, cap, phase, current (now and peak in this phase), and
+    // how far past the stop the motor is.
+    void live(const Sample &sample) {
+        if (sample.amps > peakAmps_) peakAmps_ = sample.amps;
+        const uint32_t now = millis();
+        if (drawnAt_ != 0 && now - drawnAt_ < 100) return;
+        drawnAt_ = now ? now : 1;
+        Screen screen;
+        snprintf(screen.title, sizeof(screen.title), "Belt tension %d", attempt_);
+        if (level_ > 0)
+            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Step %d/%d cap %d%%", levelIndex_,
+                     levelCount_, level_);
+        else
+            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Servo cap %d%%", own_);
+        snprintf(screen.lines[1], sizeof(screen.lines[1]), "%.20s", phase_);
+        snprintf(screen.lines[2], sizeof(screen.lines[2]), "%.2fA  peak %.2fA",
+                 static_cast<double>(sample.amps), static_cast<double>(peakAmps_));
+        if (std::isfinite(contactMm_) && polarityKnown_) {
+            const float depth = measuredMm(sample) - contactMm_;
+            if (std::isfinite(lastDepth_))
+                snprintf(screen.lines[3], sizeof(screen.lines[3]), "%+.2fmm last %.2f",
+                         static_cast<double>(depth), static_cast<double>(lastDepth_));
+            else
+                snprintf(screen.lines[3], sizeof(screen.lines[3]), "%+.2fmm past stop",
+                         static_cast<double>(depth));
+        }
+        snprintf(screen.footerLeft, sizeof(screen.footerLeft), "Hold: stop");
+        show(screen);
     }
 
     uint64_t revision_;
@@ -506,6 +563,15 @@ class Run {
     int32_t refSteps_ = 0;
     int32_t refCounts_ = 0;
     const char *lastError_ = nullptr;
+    // Live screen.
+    const char *phase_ = "";
+    int level_ = 0;
+    int levelIndex_ = 0;
+    int levelCount_ = 0;
+    float contactMm_ = NAN;
+    float lastDepth_ = NAN;
+    float peakAmps_ = 0;
+    uint32_t drawnAt_ = 0;
 };
 
 
