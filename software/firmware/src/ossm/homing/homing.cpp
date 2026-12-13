@@ -40,6 +40,20 @@ namespace {
 // Set when a homing pass stopped on a skipping belt; read when homing ends.
 std::atomic<bool> beltSlipped{false};
 
+// Board current sensor (CSENSE) read fast for the seek: `reads` ADC reads
+// back to back, no task delay, as percent of the 12-bit range (the units of
+// motor::getCurrent). motor::getCurrent averages 50 reads with a 1 ms delay
+// each, so it gave one reading per ~50 ms; at 25 mm/s the command ran
+// 1.0 to 1.4 mm into the stop before the trip was seen (bench, 2026-12-13).
+float fastBoardPercent(int reads = 16) {
+    uint32_t sum = 0;
+    for (int i = 0; i < reads; ++i) sum += analogRead(Pins::Driver::currentSensorPin);
+    return 100.0f * static_cast<float>(sum) / static_cast<float>(reads) / 4096.0f;
+}
+
+// Idle board reading for this pass, taken at rest before the seek.
+float boardIdle = 0;
+
 struct HomingTaskContext {
     MotorHomingTicket ticket;
     uint8_t pass;
@@ -272,8 +286,18 @@ bool prepareHoming(const HomingTaskContext &context) {
         return true;
     })) return false;
     float offset = 0;
-    if (!context.useHat)
+    if (!context.useHat) {
         offset = getAnalogAveragePercent(SampleOnPin{Pins::Driver::currentSensorPin, 1000});
+        boardIdle = offset;
+    } else {
+        // The fast board trip runs beside the HAT's on STEP/DIR too.
+        float sum = 0;
+        for (int i = 0; i < 32; ++i) {
+            sum += fastBoardPercent(16);
+            vTaskDelay(1);
+        }
+        boardIdle = sum / 32.0f;
+    }
     return commitMotorHomingState(context.ticket, [&] {
         setHomingActive(true, false);
         calibration.isHomed = false;
@@ -309,17 +333,20 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
         return RetouchResult::Aborted;
     }
     bool tripped = false;
+    float previousBoardRise = 0;
     while (stepper->isRunning()) {
         if (!motorHomingTicketCurrent(context.ticket)) return RetouchResult::Aborted;
+        const float boardRise = fastBoardPercent() - boardIdle;
+        tripped = std::min(boardRise, previousBoardRise) > Config::Driver::sensorlessCurrentLimit;
+        previousBoardRise = boardRise;
         if (context.useHat) {
             OssmHatTelemetry sample;
             if (!hatSampleReady(sample)) {
                 failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
                 return RetouchResult::Aborted;
             }
-            tripped = homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
-        } else {
-            tripped = motor::getCurrent() > motor::getHomingCurrentLimit();
+            tripped = tripped ||
+                      homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
         }
         if (tripped) {
             if (!runMotorHomingCommand(context.ticket, [] {
@@ -328,7 +355,7 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
             })) return RetouchResult::Aborted;
             break;
         }
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(1);
     }
     const uint32_t stoppingAt = millis();
     while (stepper->isRunning()) {
@@ -426,9 +453,23 @@ void runHomingPass(const HomingTaskContext &context) {
         : context.serialMotion ? Config::Hat::sensorlessCurrentLimitAmps
                                : Config::Hat::homingCurrentAmps;
     belt_scan::HomingSlipWatch slipWatch(slipLimit);
+    // Fast board trip (STEP/DIR): two readings in a row over the board's
+    // homing limit, polled every millisecond.
+    const bool fastBoard = !context.serialMotion;
+    const float boardLimit = Config::Driver::sensorlessCurrentLimit;
+    float previousBoardRise = 0;
     while (motorHomingTicketCurrent(context.ticket)) {
         bool overLimit;
         float slipReading = NAN;
+        float boardRise = NAN;
+        float boardPair = NAN;  // the lower of this reading and the last
+        bool boardTrip = false;
+        if (fastBoard) {
+            boardRise = fastBoardPercent() - boardIdle;
+            boardPair = std::min(boardRise, previousBoardRise);
+            previousBoardRise = boardRise;
+            boardTrip = boardPair > boardLimit && stepper->isRunning();
+        }
         if (context.useHat) {
             if (timedOut()) {
                 failHoming(context, ui::strings::homingTookTooLong);
@@ -449,9 +490,11 @@ void runHomingPass(const HomingTaskContext &context) {
                 ? hatContact.update(sample.sequence, sample.updatedAtMs,
                       sample.positionCounts, current, Config::Hat::sensorlessCurrentLimitAmps,
                       32768.0 / (Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm))
-                : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps);
+                : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps) || boardTrip;
         } else {
-            const float current = motor::getCurrent();
+            // Two fast readings in a row (the lower of them), not the 50 ms
+            // average of motor::getCurrent().
+            const float current = boardPair;
             const float limit = motor::getHomingCurrentLimit();
             slipReading = current;
             peakCurrentRise = std::max(peakCurrentRise, current);
@@ -480,7 +523,11 @@ void runHomingPass(const HomingTaskContext &context) {
                               slipLimit, context.useHat ? 1 : 0);
             }
         }
-        if (!overLimit && !slipped) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+        if (!overLimit && !slipped) { vTaskDelay(1); continue; }
+        Serial.printf("HOMING_CONTACT pass=%u board=%d boardRise=%.2f cmdMm=%.2f slip=%d\n", context.pass,
+                      boardTrip ? 1 : 0, boardRise,
+                      static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM,
+                      slipped ? 1 : 0);
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
             stepper->stopMove();

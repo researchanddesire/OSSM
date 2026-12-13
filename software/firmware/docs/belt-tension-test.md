@@ -259,3 +259,17 @@ the stop 2 mm, and those passes read +1.3 and +1.5 mm. More than 0.8 mm past
 position and the run ends on the alert. One pass read +0.25 mm, too little
 for a tooth, and is not a skip. Adds about
 1.5 s per pass.
+
+### Faster contact trip
+
+The seek also reads the board's current sensor fast: 16 ADC reads back to
+back every millisecond, against the board's homing limit (6.0 over the idle
+reading taken before the pass), two readings in a row. Before, a board
+without a HAT had one reading per ~50 ms (`motor::getCurrent` averages 50
+reads with a 1 ms delay each) and a HAT machine one HAT reading per 35 to
+55 ms, which at 25 mm/s is the 1.0 to 1.4 mm overrun. On STEP/DIR with a
+HAT the board trip runs beside the HAT's 1.2 A trip; whichever fires first
+stops the pass. `HOMING_CONTACT pass= board= boardRise= cmdMm= slip=`
+says which. The stop itself still ramps down at 1000 mm/s^2 (about 0.3 mm
+from 25 mm/s).
+
