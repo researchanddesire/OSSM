@@ -468,7 +468,7 @@ void StrokeEngine::setMaxSpeed(float maxSpeed) {
     if (xSemaphoreTake(_patternMutex, portMAX_DELAY) == pdTRUE) {
         // Convert speed into steps
         _maxStepPerSecond =
-            int(0.5 + _motor->maxSpeed * _motor->stepsPerMillimeter);
+            int(0.5 + maxSpeed * _motor->stepsPerMillimeter);
         pattern->setSpeedLimit(_maxStepPerSecond, _maxStepAcceleration,
                               _motor->stepsPerMillimeter);
 
@@ -487,7 +487,7 @@ void StrokeEngine::setMaxAcceleration(float maxAcceleration) {
     if (xSemaphoreTake(_patternMutex, portMAX_DELAY) == pdTRUE) {
         // Convert acceleration into steps
         _maxStepAcceleration =
-            int(0.5 + _motor->maxAcceleration * _motor->stepsPerMillimeter);
+            int(0.5 + maxAcceleration * _motor->stepsPerMillimeter);
         pattern->setSpeedLimit(_maxStepPerSecond, _maxStepAcceleration,
                               _motor->stepsPerMillimeter);
         xSemaphoreGive(_patternMutex);
