@@ -33,6 +33,12 @@ void start();
 // A short press of the wired remote's button while the test runs.
 void press();
 
+// Entering a test homes first when the machine is not homed. These mark
+// that, so homing goes straight on into the selected test instead of the
+// menu (Alex, 2026-12-14). The menu clears the mark.
+void setResumeAfterHoming(bool resume);
+bool resumeAfterHoming();
+
 }  // namespace belt_tension_test
 
 #endif  // OSSM_BELT_TENSION_BELT_TENSION_H

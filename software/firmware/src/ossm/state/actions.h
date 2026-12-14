@@ -26,6 +26,8 @@ bool ossmBeltSlipSeen();
 void ossmClearBeltSlip();
 void ossmDrawBeltSlipAlert();
 void ossmBeltTensionPress();
+void ossmSetBeltTensionAfterHoming(bool resume);
+bool ossmBeltTensionAfterHoming();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -82,6 +84,10 @@ namespace actions {
     constexpr auto beltSlipSeen = [](const HomingPassDone &) { return ossmBeltSlipSeen(); };
     constexpr auto clearBeltSlip = []() { ossmClearBeltSlip(); };
     constexpr auto drawBeltSlipAlert = []() { ossmDrawBeltSlipAlert(); };
+    // A tension test that had to home first goes on into the test.
+    constexpr auto markBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(true); };
+    constexpr auto clearBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(false); };
+    constexpr auto beltTensionAfterHoming = [](const HomingPassDone &) { return ossmBeltTensionAfterHoming(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

@@ -122,6 +122,10 @@ void ossmDrawBeltSlipAlert() { pages::drawBeltSlipAlert(); }
 
 void ossmBeltTensionPress() { belt_tension_test::press(); }
 
+void ossmSetBeltTensionAfterHoming(bool resume) { belt_tension_test::setResumeAfterHoming(resume); }
+
+bool ossmBeltTensionAfterHoming() { return belt_tension_test::resumeAfterHoming(); }
+
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
 

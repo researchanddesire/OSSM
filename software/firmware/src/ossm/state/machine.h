@@ -81,6 +81,8 @@ struct OSSMStateMachine {
             // A pass stopped on a skipping belt: homed on the furthest the
             // command went; tell the user and take them to the tension test.
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltSlipSeen] / (setHomed, drawBeltSlipAlert) = "beltSlipAlert"_s,
+            // Homing that a tension test asked for goes on into that test.
+            "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltTensionAfterHoming] / (setHomed, clearBeltTensionAfterHoming) = "beltTension"_s,
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone] / setHomed = "menu"_s,
             "beltSlipAlert"_s + event<MotorSafetyFault>[currentSafetyFault] / (clearBeltSlip, setNotHomed) = "error"_s,
             "beltSlipAlert"_s + buttonPress / (clearBeltSlip, selectTensionTestSimple) = "beltTension"_s,
@@ -88,7 +90,7 @@ struct OSSMStateMachine {
             "beltSlipAlert"_s + event<ReturnToMenu> / clearBeltSlip = "menu"_s,
             "beltSlipAlert"_s + emergencyStopEvent / (emergencyStop, clearBeltSlip) = "menu"_s,
 
-            "menu"_s / (drawMenu, clearRemoteMenuAction) = "menu.idle"_s,
+            "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },
             "menu.idle"_s + buttonPress[isOption(Menu::SavedPatterns)] / [] { menu::drawSavedPatterns(); } = "savedPatterns.idle"_s,
@@ -169,7 +171,7 @@ struct OSSMStateMachine {
 
             // Every way out drops the home: a belt that skipped a tooth moved
             // the carriage against the motor's frame.
-            "beltTension"_s [isNotHomed] = "homing"_s,
+            "beltTension"_s [isNotHomed] / markBeltTensionAfterHoming = "homing"_s,
             "beltTension"_s / startBeltTension = "beltTension.idle"_s,
             "beltTension.idle"_s + buttonPress / beltTensionPress,
             "beltTension.idle"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,

@@ -31,8 +31,8 @@ struct Tuning {
     // run and the step between levels (Alex, 2026-12-13: 20 % in 2 % steps
     // to calibrate screw turns against tension; a belt that slips at 20 % is
     // reported as below 20 %).
-    int startPercent = 20;
-    int stepPercent = 2;
+    int startPercent = 50;  // Alex, 2026-12-14: 50 % in 5 % steps
+    int stepPercent = 5;
     // Lowest register cap a level may write (setFixedCap refuses below 5 %).
     int minLevelCapPercent = 5;
     // Free gap the carriage backs off to before each push, in mm.
@@ -132,6 +132,15 @@ inline int heldBelow(int slipPercent, int firstPercent, const Tuning &tuning = T
     if (slipPercent <= firstPercent) return 0;
     const int held = slipPercent - (tuning.stepPercent > 0 ? tuning.stepPercent : 1);
     return held > 0 ? held : 0;
+}
+
+// Screw advice (Alex, 2026-12-14): a quarter turn per 10 % short of 100 %,
+// to the nearest quarter, at most three quarters. 0: nothing to tighten.
+inline int tightenQuarters(int tensionPercent) {
+    const int deficit = 100 - tensionPercent;
+    if (deficit <= 0) return 0;
+    const int quarters = static_cast<int>(std::lround(deficit / 10.0));
+    return quarters < 1 ? 1 : quarters > 3 ? 3 : quarters;
 }
 
 inline float roundToEighth(float turns) { return std::round(turns * 8.0f) / 8.0f; }

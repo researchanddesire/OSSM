@@ -89,6 +89,8 @@ struct Screen {
     // Fewer, larger lines (Tension Test Simple's prompts and result): the
     // bigger font where every line fits the width, spread over the page.
     bool large = false;
+    // 0..100: a progress bar in place of line 1 (small font only); -1: none.
+    int progress = -1;
 };
 
 // Frames show() could not draw, by cause, for the result record.
@@ -135,8 +137,17 @@ void show(const Screen &screen) {
                 u8g2_DrawStr(u8g2, 0, ui::PAGE_TOP + 14 + line * pitch, screen.lines[line]);
         } else {
             u8g2_SetFont(u8g2, ui::Font::small);
-            for (int line = 0; line < 4; ++line)
-                u8g2_DrawStr(u8g2, 0, ui::PAGE_TOP + 11 + line * 10, screen.lines[line]);
+            for (int line = 0; line < 4; ++line) {
+                const int baseline = ui::PAGE_TOP + 11 + line * 10;
+                if (line == 1 && screen.progress >= 0) {
+                    const int width = ui::SCREEN_WIDTH - 1;
+                    const int filled = width * (screen.progress > 100 ? 100 : screen.progress) / 100;
+                    u8g2_DrawFrame(u8g2, 0, baseline - 7, width, 7);
+                    if (filled > 0) u8g2_DrawBox(u8g2, 0, baseline - 7, filled, 7);
+                    continue;
+                }
+                u8g2_DrawStr(u8g2, 0, baseline, screen.lines[line]);
+            }
         }
         u8g2_SetFont(u8g2, ui::Font::header);
         drawUpper(u8g2, 0, ui::SCREEN_HEIGHT, screen.footerLeft);
@@ -170,6 +181,8 @@ Screen screenOf(const char *title, const char *a, const char *b = "", const char
 
 // ---------------------------------------------------------------- the run
 
+constexpr const char *hatTitle = "Tension check";  // drawn upper case
+
 class Run {
   public:
     explicit Run(uint64_t revision) : revision_(revision) {}
@@ -183,34 +196,6 @@ class Run {
         ScreenPacer pacer;
         while (current()) {
             if (presses.load() != since) return true;
-            pacer.wait();
-        }
-        return false;
-    }
-
-    // Shows `screen` and waits for a press while the knob sets a number of
-    // eighths of a turn (shown on line 3). False when the test was left.
-    bool askTurns(Screen screen, int &eighths) {
-        // One knob click per eighth of a turn, up to two turns either way.
-        encoder.setBoundaries(-16, 16, false);
-        encoder.setAcceleration(0);
-        encoder.setEncoderValue(eighths);
-        const uint32_t since = presses.load();
-        int shown = INT32_MIN;
-        ScreenPacer pacer;
-        while (current()) {
-            const int now = static_cast<int>(encoder.readEncoder());
-            if (now != shown) {
-                shown = now;
-                char turns[40];
-                belt_tension::formatTurns(now, turns, sizeof(turns));
-                snprintf(screen.lines[3], sizeof(screen.lines[3]), "Turned: %.20s", turns);
-                show(screen);
-            }
-            if (presses.load() != since) {
-                eighths = shown;
-                return true;
-            }
             pacer.wait();
         }
         return false;
@@ -592,22 +577,17 @@ class Run {
         const uint32_t now = millis();
         if (drawnAt_ != 0 && now - drawnAt_ < 100) return;
         drawnAt_ = now ? now : 1;
+        // Force being tested and a progress bar over this attempt's levels;
+        // no phase or position lines (Alex, 2026-12-14).
         Screen screen;
+        snprintf(screen.title, sizeof(screen.title), "%s", hatTitle);
         if (level_ > 0)
-            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Step %d/%d force %d%%", levelIndex_,
-                     levelCount_, level_);
-        snprintf(screen.lines[1], sizeof(screen.lines[1]), "%.20s", phase_);
+            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Testing force %d%%", level_);
+        else
+            snprintf(screen.lines[0], sizeof(screen.lines[0]), "Testing force --");
+        screen.progress = levelCount_ > 0 ? 100 * (levelIndex_ > 0 ? levelIndex_ - 1 : 0) / levelCount_ : 0;
         snprintf(screen.lines[2], sizeof(screen.lines[2]), "%.2fA  peak %.2fA",
                  static_cast<double>(sample.amps), static_cast<double>(peakAmps_));
-        if (std::isfinite(contactMm_) && polarityKnown_) {
-            const float depth = measuredMm(sample) - contactMm_;
-            if (std::isfinite(lastDepth_))
-                snprintf(screen.lines[3], sizeof(screen.lines[3]), "%+.2fmm last %.2f",
-                         static_cast<double>(depth), static_cast<double>(lastDepth_));
-            else
-                snprintf(screen.lines[3], sizeof(screen.lines[3]), "%+.2fmm past stop",
-                         static_cast<double>(depth));
-        }
         snprintf(screen.footerLeft, sizeof(screen.footerLeft), "Hold: stop");
         show(screen);
     }
@@ -636,7 +616,7 @@ class Run {
 void showError(Run &run, const char *message) {
     ESP_LOGE(tag, "%s", message);
     Serial.printf("BELT_TENSION error \"%s\"\n", message);
-    show(screenOf("", "Test stopped:", message, "", "", "Hold: exit", ""));
+    show(screenOf(hatTitle, "Test stopped:", message, "", "", "Hold: exit", ""));
     run.finish();
 }
 
@@ -646,8 +626,10 @@ void testTask(void *parameter) {
     Run run(revision);
     showHeaderIcons = false;
 
-    show(screenOf("", "Presses the carriage", "on the rear stop at", "rising force until",
-                  "the belt slips.", "Hold: exit", "Press: start"));
+    Screen intro = screenOf(hatTitle, "Rail will retract", "to test belt", "tension using", "RS485",
+                            "Hold: exit", "Press: start");
+    intro.large = true;
+    show(intro);
     if (!run.waitPress(presses.load())) {
         forceLimit::endFixedCap();
         vTaskDelete(nullptr);
@@ -693,21 +675,23 @@ void testTask(void *parameter) {
                       below ? 1 : 0, run.own(), tension, result.heldAmps, result.volts, sessionSlope, storedSlope,
                       advice, static_cast<unsigned>(skippedBusy.load()),
                       static_cast<unsigned>(skippedNotOwner.load()));
-        char a[32], b[32], c[32];
+        // The result only says what to do with the screw (Alex, 2026-12-14):
+        // a quarter turn per 10 % short, at most three quarters.
+        const int quarters = result.slipped ? belt_tension::tightenQuarters(tension) : 0;
+        Serial.printf("BELT_TENSION advice attempt=%d tension=%d quarters=%d\n", attemptNumber, tension, quarters);
+        char a[32], b[32];
         if (result.slipped) {
             slippedEver = true;
             resume = result.slipPercent;
-            if (below) snprintf(a, sizeof(a), "Current Tension <%d%%", result.firstPercent);
-            else snprintf(a, sizeof(a), "Current Tension %d%%", tension);
-            char turns[40];
-            belt_tension::formatTurns(static_cast<int>(lroundf(advice * 8.0f)), turns, sizeof(turns));
-            snprintf(b, sizeof(b), "Tighten %.12s turn", turns);
-            snprintf(c, sizeof(c), "Dial turns you made");
         } else {
             resume = 0;
-            snprintf(a, sizeof(a), "Current Tension %d%%", tension);
+        }
+        if (quarters > 0) {
+            snprintf(a, sizeof(a), "Tighten tension screw");
+            snprintf(b, sizeof(b), "%d/4 turn", quarters);
+        } else {
+            snprintf(a, sizeof(a), "Tension OK");
             snprintf(b, sizeof(b), "Belt held full force");
-            snprintf(c, sizeof(c), "Press to run again");
         }
         // Back off before handing over to the user's hands.
         run.finish();
@@ -716,10 +700,13 @@ void testTask(void *parameter) {
             showError(run, "Force not readable");
             break;
         }
-        int eighths = result.slipped ? static_cast<int>(lroundf(advice * 8.0f)) : 0;
-        if (!run.askTurns(screenOf("", a, b, c, "", "Hold: exit", "Press: retry"), eighths))
-            break;
-        turnsEighths = eighths;
+        Screen done = screenOf(hatTitle, a, b, "", "", "Hold: exit", "Press: retry");
+        done.large = true;
+        show(done);
+        if (!run.waitPress(presses.load())) break;
+        // No dial any more: the next attempt assumes the advice was followed
+        // (logged as turnsBefore).
+        turnsEighths = quarters * 2;
     }
     // A slipped belt moved the carriage against the motor, so the home no
     // longer describes it; every way out of the test (machine.h) drops the
@@ -1207,5 +1194,13 @@ void start() {
 }
 
 void press() { presses.fetch_add(1); }
+
+namespace {
+std::atomic<bool> resumeAfterHomingFlag{false};
+}
+
+void setResumeAfterHoming(bool resume) { resumeAfterHomingFlag.store(resume); }
+
+bool resumeAfterHoming() { return resumeAfterHomingFlag.load(); }
 
 }  // namespace belt_tension_test

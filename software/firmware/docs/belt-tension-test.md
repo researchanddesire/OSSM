@@ -8,11 +8,22 @@ The menu entry **Belt Tension** (under Get Help, shown when an OSSM HAT
 answers) presses the carriage against the machine's rear hard stop at rising force
 until the belt skips a tooth, and reports the belt's tension as the highest
 force it held. Force is a share of the servo's own output cap (register 0x18):
-100 % is everything the motor can push with. It then asks the
-user to tighten the tension screw, to dial in on the knob how far they turned
-it, and to press to try again. The next attempt picks up at the cap that
-slipped instead of starting over. Levels run from 20 % in 2 % steps; a belt
-that slips at 20 % reads "Current Tension <20%".
+100 % is everything the motor can push with. It then tells the user to
+tighten the tension screw by 1/4, 1/2 or 3/4 turn (a quarter turn per 10 %
+short of 100 %, at most 3/4; `tightenQuarters` in
+`lib/OSSMLogic/src/belt_tension_logic.h`), or "Tension OK" when the belt held
+everything, and the user presses to try again. The next attempt picks up at
+the cap that slipped instead of starting over, and assumes the advised turn
+was made (logged as `turnsBefore`). Levels run from 50 % in 5 % steps
+(Alex, 2026-12-14).
+
+The page is headed "TENSION CHECK" and opens on "Rail will retract to test
+belt tension using RS485". While it runs it shows the force being tested, a
+progress bar over the attempt's levels, and the HAT current; no phase or
+position lines.
+
+When the machine is not homed, opening either tension test homes first and
+then goes straight on into the test (not back to the menu).
 
 ## How it works
 
@@ -36,8 +47,8 @@ that slips at 20 % reads "Current Tension <20%".
      against the step counter (the first attempt only), then the carriage
      creeps towards the rear stop at 5 mm/s until the motor lags the command
      by 0.8 mm. Where the motor settles is the contact point.
-  2. For each force level, from 20 % (or the level that slipped last time)
-     in 2 % steps up to 100 %: back off 3 mm, set the register cap to that
+  2. For each force level, from 50 % (or the level that slipped last time)
+     in 5 % steps up to 100 %: back off 3 mm, set the register cap to that
      share of the servo's own cap (`regCap` in the log), command
      3 mm past the contact at 10 mm/s, hold 300 ms, record how deep the motor
      got (`depthMm`) and the peak current. Back off clear, set the contact cap,
@@ -46,8 +57,11 @@ that slips at 20 % reads "Current Tension <20%".
      than the level before (`jump`), or a push 6 mm past the stop (`runaway`,
      stopped at once).
 - Tension = the highest force level held. 100 % means the belt held
-  everything the motor can push with; "<20%" means it slipped at the first.
-- The turn advice is a quarter turn at first. Once two attempts at different
+  everything the motor can push with; a slip at the first level counts as
+  one step under it.
+- The adaptive turn advice below is still computed and logged
+  (`adviceTurns`), but the screen shows the fixed quarter-turn rule above.
+  It is a quarter turn at first. Once two attempts at different
   screw positions exist, it uses the slope between the newest two (tension
   points per turn), between 1/8 and 1 turn, rounded to 1/8. The slope is kept
   in NVS (`beltTension`/`slope100`) and blended with each new session's, so
