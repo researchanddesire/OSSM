@@ -54,6 +54,11 @@ live while it moves.
    | `int` | `0x06` speed loop integral time (ms) | 1 | 2 to 2000 |
    | `cur` | `0x18` output (PWM) cap | 10 = 1 % (units digit 0) | 0 to 600 |
 
+   `int` at 2000 turns the speed loop's integral action off (the manual,
+   section on disk loads: "Speed KI is set to 2000 to cancel the integral
+   action"); the row then reads `off`. Smaller values mean a stronger
+   integral.
+
    A quick spin of the encoder moves the gains in big steps. Gain rows show
    the register value and the percent of the drive's own value; `cur` shows
    the register value, its percent and the drive's own percent. A `*` means

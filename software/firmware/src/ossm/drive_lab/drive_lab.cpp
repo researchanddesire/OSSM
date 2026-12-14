@@ -221,6 +221,9 @@ class Lab {
         if (settings[i].reg == drive_tuning::outputCapRegister) {
             snprintf(out, size, "%s %4u %2u%%%c own%2u%%", settings[i].name, static_cast<unsigned>(asked_[i]),
                      static_cast<unsigned>(asked_[i] / 10), pending, static_cast<unsigned>(own_[i] / 10));
+        } else if (settings[i].reg == drive_tuning::speedIntegralRegister && asked_[i] >= 2000) {
+            // The manual: "Speed KI is set to 2000 to cancel the integral action."
+            snprintf(out, size, "%s %5u off%c", settings[i].name, static_cast<unsigned>(asked_[i]), pending);
         } else {
             const unsigned percent = own_[i] ? static_cast<unsigned>(std::lround(100.0f * asked_[i] / own_[i])) : 0;
             snprintf(out, size, "%s %5u %3u%%%c", settings[i].name, static_cast<unsigned>(asked_[i]), percent,
