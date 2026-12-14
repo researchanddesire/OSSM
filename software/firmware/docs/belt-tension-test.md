@@ -191,8 +191,10 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
    held) or "Held full torque". The HAT's own skip (its position jumping
    more than 0.5 mm ahead of the command between two steps, or its lag
    turning negative from 0.3 mm or more) is printed beside
-   it as `hatSkipAtMm`, for validation only. Dial the screw turns you
-   made and press to run again; hold to leave (the home is dropped).
+   it as `hatSkipAtMm`, for validation only. Press to run again; hold to
+   leave (the home is dropped). There is no screw-turn prompt for now
+   (Alex, 2026-12-14); `turnsBefore`/`totalTurns` log 0. The page is headed
+   "TENSION CHECK"; its prompt and result use a larger font.
 5. A skipped tooth moves where the stop is to the motor, so after a slip
    the place the motor stopped at (the slip step's command) becomes the
    stop estimate for the next run, which again starts 3 mm short of it.

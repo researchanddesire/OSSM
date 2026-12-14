@@ -86,6 +86,9 @@ struct Screen {
     char lines[4][32] = {};
     char footerLeft[16] = "";
     char footerRight[16] = "";
+    // Fewer, larger lines (Tension Test Simple's prompts and result): the
+    // bigger font where every line fits the width, spread over the page.
+    bool large = false;
 };
 
 // Frames show() could not draw, by cause, for the result record.
@@ -117,9 +120,24 @@ void show(const Screen &screen) {
         u8g2_ClearBuffer(u8g2);
         u8g2_SetFont(u8g2, ui::Font::header);
         drawUpper(u8g2, 0, ui::HEADER_HEIGHT, screen.title);
-        u8g2_SetFont(u8g2, ui::Font::small);
-        for (int line = 0; line < 4; ++line)
-            u8g2_DrawStr(u8g2, 0, ui::PAGE_TOP + 11 + line * 10, screen.lines[line]);
+        if (screen.large) {
+            int count = 0;
+            bool fits = true;
+            u8g2_SetFont(u8g2, ui::Font::medium);
+            for (int line = 0; line < 4; ++line) {
+                if (screen.lines[line][0] == '\0') continue;
+                count = line + 1;
+                fits = fits && u8g2_GetStrWidth(u8g2, screen.lines[line]) <= ui::SCREEN_WIDTH;
+            }
+            if (!fits) u8g2_SetFont(u8g2, ui::Font::small);
+            const int pitch = count > 3 ? 11 : 13;
+            for (int line = 0; line < count; ++line)
+                u8g2_DrawStr(u8g2, 0, ui::PAGE_TOP + 14 + line * pitch, screen.lines[line]);
+        } else {
+            u8g2_SetFont(u8g2, ui::Font::small);
+            for (int line = 0; line < 4; ++line)
+                u8g2_DrawStr(u8g2, 0, ui::PAGE_TOP + 11 + line * 10, screen.lines[line]);
+        }
         u8g2_SetFont(u8g2, ui::Font::header);
         drawUpper(u8g2, 0, ui::SCREEN_HEIGHT, screen.footerLeft);
         if (screen.footerRight[0] != '\0') {
@@ -741,6 +759,7 @@ constexpr float parkGapMm = 8.0f;      // where it waits between runs
 // near the drive's 3 s stall limit (it halves output after that).
 constexpr uint32_t settleMs = 15;
 constexpr uint32_t sampleMs = 10;
+constexpr const char *title = "Tension check";  // drawn upper case
 
 using belt_scan::estimatedAmps;
 
@@ -1054,6 +1073,7 @@ class Scan {
         if (drawnAt_ != 0 && now - drawnAt_ < (measured ? 300u : 100u)) return;
         drawnAt_ = now ? now : 1;
         Screen screen;
+        snprintf(screen.title, sizeof(screen.title), "%s", title);
         snprintf(screen.lines[0], sizeof(screen.lines[0]), "Run %d  %.20s", run_, phase_);
         if (measured || step_ > 0) {
             snprintf(screen.lines[1], sizeof(screen.lines[1]), "Step %d/%d %+.1fmm", step_, total_,
@@ -1088,28 +1108,14 @@ class Scan {
     uint32_t drawnAt_ = 0;
 };
 
-// Asks for screw turns like the force-level test: one knob click is an
-// eighth of a turn. False when the test was left.
-bool askTurns(Scan &scan, Screen screen, int &eighths) {
-    encoder.setBoundaries(-16, 16, false);
-    encoder.setAcceleration(0);
-    encoder.setEncoderValue(eighths);
+// Shows `screen` (large) and waits for a press. False when the test was left.
+bool waitPress(Scan &scan, Screen screen) {
+    screen.large = true;
+    show(screen);
     const uint32_t since = presses.load();
-    int shown = INT32_MIN;
     ScreenPacer pacer;
     while (scan.current()) {
-        const int now = static_cast<int>(encoder.readEncoder());
-        if (now != shown) {
-            shown = now;
-            char turns[40];
-            belt_tension::formatTurns(now, turns, sizeof(turns));
-            snprintf(screen.lines[3], sizeof(screen.lines[3]), "Turned: %.20s", turns);
-            show(screen);
-        }
-        if (presses.load() != since) {
-            eighths = shown;
-            return true;
-        }
+        if (presses.load() != since) return true;
         pacer.wait();
     }
     return false;
@@ -1120,16 +1126,11 @@ void task(void *parameter) {
     delete static_cast<uint64_t *>(parameter);
     Scan scan(revision);
     showHeaderIcons = false;
-    show(screenOf("", "Steps the carriage", "past the rear stop", "at full torque, 0.1mm",
-                  "at a time.", "Hold: exit", "Press: start"));
-    {
-        const uint32_t since = presses.load();
-        ScreenPacer pacer;
-        while (scan.current() && presses.load() == since) pacer.wait();
-    }
-    const char *problem = scan.current() ? scan.prepare() : "Stopped";
+    const bool started = waitPress(scan, screenOf(title, "Rail will retract", "to test belt", "tension", "",
+                                                   "Hold: exit", "Press: start"));
+    const char *problem = started && scan.current() ? scan.prepare() : "Stopped";
     int runNumber = 0;
-    int turnsEighths = 0;
+    const int turnsEighths = 0;  // no turns prompt for now
     float totalTurns = 0;
     float fullRise = loadFullRise();
     while (problem == nullptr && scan.current()) {
@@ -1142,7 +1143,7 @@ void task(void *parameter) {
             problem = summary.error;
             break;
         }
-        char a[32], b[32];
+        char a[32], b[32], c[32];
         const double amps = std::max(0.0f, estimatedAmps(summary.peakRise));
         int tension = -1;
         if (summary.outcome == belt_scan::Outcome::Slip)
@@ -1155,30 +1156,31 @@ void task(void *parameter) {
                       estimatedAmps(summary.peakRise), fullRise, turnsEighths / 8.0f, totalTurns);
         switch (summary.outcome) {
             case belt_scan::Outcome::Slip:
-                snprintf(a, sizeof(a), "Current Tension ~%d%%", tension);
-                snprintf(b, sizeof(b), "Slipped at ~%.1fA", amps);
+                snprintf(a, sizeof(a), "Current Tension");
+                snprintf(b, sizeof(b), "~%d%%", tension);
+                snprintf(c, sizeof(c), "Slipped at ~%.1fA", amps);
                 break;
             case belt_scan::Outcome::Held:
                 // The plateau this machine reaches is its 100 %.
                 fullRise = summary.peakRise;
                 storeFullRise(fullRise);
-                snprintf(a, sizeof(a), "Current Tension 100%%");
-                snprintf(b, sizeof(b), "Held full torque");
+                snprintf(a, sizeof(a), "Current Tension");
+                snprintf(b, sizeof(b), "100%%");
+                snprintf(c, sizeof(c), "Held full torque");
                 break;
             default:
                 snprintf(a, sizeof(a), summary.steps > 0 && std::isfinite(summary.contactMm) ? "No decision" : "No stop in 20mm");
                 snprintf(b, sizeof(b), "Peak ~%.2fA", amps);
+                c[0] = '\0';
                 break;
         }
-        int eighths = 0;
-        if (!askTurns(scan, screenOf("", a, b, "Dial turns you made", "", "Hold: exit", "Press: retry"), eighths))
-            break;
-        turnsEighths = eighths;
+        // No screw-turn prompt for now (Alex, 2026-12-14); turns log as 0.
+        if (!waitPress(scan, screenOf(title, a, b, c, "", "Hold: exit", "Press: retry"))) break;
     }
     if (problem != nullptr && scan.current()) {
         ESP_LOGE(tag, "%s", problem);
         Serial.printf("BELT_SCAN error \"%s\"\n", problem);
-        show(screenOf("", "Test stopped:", problem, "", "", "Hold: exit", ""));
+        show(screenOf(title, "Test stopped:", problem, "", "", "Hold: exit", ""));
         scan.park();
     }
     while (scan.current()) vTaskDelay(pdMS_TO_TICKS(50));
