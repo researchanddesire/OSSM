@@ -726,9 +726,11 @@ namespace simple {
 // The home's stop is the step count where homing's current trip fired, which
 // is past the real stop by the servo's lag at that moment: the bench (run 1,
 // 2026-12-13) met the stop 1.9 mm short of it. Start 3 mm short so the scan
-// begins free, and stop 4 mm past (the servo was saturated by then).
-constexpr float startBeforeMm = 3.0f;  // first step, before the home's stop
-constexpr float endPastMm = 4.0f;      // last step, past it
+// begins free even if the stop estimate is off. Then step on until the
+// board shows either a held stop or a skipping belt, at most 20 mm past the
+// estimate (safety limit, Alex 2026-12-14).
+constexpr float startBeforeMm = 3.0f;  // first step, before the stop estimate
+constexpr float maxPastMm = 20.0f;     // last possible step, past it
 constexpr float stepMm = 0.1f;
 constexpr float stepMmS = 10.0f;
 constexpr float stepAccelMmS2 = 2000.0f;  // a 0.1 mm step takes ~15 ms
@@ -821,7 +823,7 @@ struct StepRecord {
     float hatA;
     uint32_t ms;
 };
-constexpr int maxSteps = 128;
+constexpr int maxSteps = 240;  // 3 mm before to 20 mm past at 0.1 mm
 
 struct Summary {
     const char *error = nullptr;
@@ -851,7 +853,8 @@ class Scan {
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);
         if (!enableMotorOutputs()) return motorSafetyReason();
         // Homing left the rear stop homingOffset past native 0.
-        stopSteps_ = static_cast<int32_t>(Config::Driver::homingOffsetMn);
+        homeStopSteps_ = static_cast<int32_t>(Config::Driver::homingOffsetMn);
+        stopSteps_ = homeStopSteps_;
         return nullptr;
 #else
         return "Needs classic ESP32";
@@ -883,13 +886,13 @@ class Scan {
         if (after.valid) regCap = forceLimit::knownCapRegister();  // log only: full torque is the drive's own
 #endif
         Serial.printf("BELT_SCAN start run=%d baseline=%.2f baselineMax=%.2f hat=%d polarity=%d regCap=%u "
-                      "startMm=%.2f endMm=%.2f stepMm=%.2f settleMs=%u sampleMs=%u\n",
+                      "startMm=%.2f endMm=%.2f stepMm=%.2f settleMs=%u sampleMs=%u stopShiftMm=%.2f\n",
                       run_, baseline.mean, baseline.max, after.valid ? 1 : 0, polarity_, regCap,
-                      -startBeforeMm, endPastMm, stepMm, static_cast<unsigned>(settleMs),
-                      static_cast<unsigned>(sampleMs));
+                      -startBeforeMm, maxPastMm, stepMm, static_cast<unsigned>(settleMs),
+                      static_cast<unsigned>(sampleMs), stopShiftMm());
         if (!moveTo(stopSteps_ - mmToSteps(startBeforeMm), approachMmS)) return fail(summary);
         phase_ = "Stepping";
-        const int total = static_cast<int>(lroundf((startBeforeMm + endPastMm) / stepMm));
+        const int total = std::min(maxSteps - 1, static_cast<int>(lroundf((startBeforeMm + maxPastMm) / stepMm)));
         total_ = total;
         StepRecord *records = new (std::nothrow) StepRecord[maxSteps];
         if (records == nullptr) {
@@ -966,7 +969,13 @@ class Scan {
                       summary.peakAtMm,
                       static_cast<unsigned long>(pressedMs));
         if (!parked) return fail(summary);
+        if (summary.outcome == belt_scan::Outcome::Slip && !moveStopAfterSlip(summary.slipAtMm)) return fail(summary);
         return summary;
+    }
+
+    // mm the stop estimate has moved past where homing found it.
+    float stopShiftMm() const {
+        return static_cast<float>(stopSteps_ - homeStopSteps_) / Config::Driver::stepsPerMM;
     }
 
     // Leave the carriage off the stop.
@@ -977,6 +986,23 @@ class Scan {
     const char *lastError() const { return lastError_; }
 
   private:
+    // A skipped tooth moves where the stop is to the motor. The next run
+    // takes the place the motor stopped at after the skip as the stop (Alex,
+    // 2026-12-14); it still starts 3 mm short of it. Refuses to move the
+    // estimate more than the 20 mm limit past where homing found the stop.
+    bool moveStopAfterSlip(float slipAtMm) {
+        const int32_t moved = stopSteps_ + mmToSteps(slipAtMm);
+        const float shiftMm = static_cast<float>(moved - homeStopSteps_) / Config::Driver::stepsPerMM;
+        Serial.printf("BELT_SCAN stop run=%d why=slip slipAtMm=%.2f oldShiftMm=%.2f newShiftMm=%.2f\n", run_,
+                      slipAtMm, stopShiftMm(), shiftMm);
+        if (shiftMm > maxPastMm) {
+            lastError_ = "Stop moved >20mm";
+            return false;
+        }
+        stopSteps_ = moved;
+        return true;
+    }
+
     static int32_t mmToSteps(float mm) { return static_cast<int32_t>(lroundf(mm * Config::Driver::stepsPerMM)); }
 
     Summary &fail(Summary &summary) {
@@ -1049,7 +1075,8 @@ class Scan {
 
     uint64_t revision_;
     int run_ = 0;
-    int32_t stopSteps_ = 0;
+    int32_t homeStopSteps_ = 0;  // where homing found the stop
+    int32_t stopSteps_ = 0;      // current estimate, moved by skips
     int polarity_ = 1;
     bool refValid_ = false;
     int32_t refCounts_ = 0;
@@ -1144,7 +1171,7 @@ void task(void *parameter) {
                 snprintf(b, sizeof(b), "Held full torque");
                 break;
             default:
-                snprintf(a, sizeof(a), summary.steps > 0 && std::isfinite(summary.contactMm) ? "No decision" : "Stop not reached");
+                snprintf(a, sizeof(a), summary.steps > 0 && std::isfinite(summary.contactMm) ? "No decision" : "No stop in 20mm");
                 snprintf(b, sizeof(b), "Peak ~%.2fA", amps);
                 break;
         }

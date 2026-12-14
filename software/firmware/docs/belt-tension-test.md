@@ -161,10 +161,12 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
 1. It homes if needed, parks 8 mm short of the rear stop (the stop as homing
    found it), moves to 5 mm short and reads the board current for 300 ms at
    rest (`baseline`).
-2. It moves to 3 mm short of the stop, then steps the command in 0.1 mm
-   increments to 4 mm past it (71 steps). Homing's stop is where its current
-   trip fired, past the real stop by the servo's lag then (1.9 mm on the
-   bench), so the scan starts free and meets the stop part way in. After each step it waits 15 ms and
+2. It moves to 3 mm short of the stop estimate, then steps the command in
+   0.1 mm increments until it decides (step 3), at most 20 mm past the
+   estimate (safety limit; "No stop in 20mm" if nothing was found).
+   Starting 3 mm short keeps the start free even if the estimate is off
+   (homing's stop is where its current trip fired, so it can sit past the
+   real stop by the servo's lag). After each step it waits 15 ms and
    averages the board current over 10 ms.
 3. After each step it decides from the board current and the commanded
    position only (`lib/OSSMLogic/src/belt_scan_logic.h`):
@@ -184,8 +186,15 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
    turning negative from 0.3 mm or more) is printed beside
    it as `hatSkipAtMm`, for validation only. Dial the screw turns you
    made and press to run again; hold to leave (the home is dropped).
+5. A skipped tooth moves where the stop is to the motor, so after a slip
+   the place the motor stopped at (the slip step's command) becomes the
+   stop estimate for the next run, which again starts 3 mm short of it.
+   `BELT_SCAN stop run= why=slip slipAtMm= oldShiftMm= newShiftMm=` logs
+   the move, and `stopShiftMm=` on each start line says how far the
+   estimate is past where homing found the stop. An estimate more than
+   20 mm past homing's stop ends the test ("Stop moved >20mm"): re-home.
 
-Without a decision the press would last about 2.5 s; the drive halves its
+Without a decision the press can now run much longer (up to 20 mm); the drive halves its
 output after 3 s of stall. Bench (2026-12-13, runs in test/test_belt_scan):
 held runs decided 1.8 mm after contact; the first real skip (run 4, looser
 belt) held 5.3 to 5.9 A, then the board current fell to 3.9 A and to idle
