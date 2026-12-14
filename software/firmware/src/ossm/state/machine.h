@@ -174,8 +174,12 @@ struct OSSMStateMachine {
             "beltTension"_s [isNotHomed] / markBeltTensionAfterHoming = "homing"_s,
             "beltTension"_s / startBeltTension = "beltTension.idle"_s,
             "beltTension.idle"_s + buttonPress / beltTensionPress,
-            "beltTension.idle"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
-            "beltTension.idle"_s + event<ReturnToMenu> / (emergencyStop, setNotHomed) = "menu"_s,
+            // Leaving keeps the home unless the belt slipped in this session;
+            // then it re-homes at once with a note on screen (Alex, 2026-12-14).
+            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            "beltTension.idle"_s + longPress / emergencyStop = "menu"_s,
+            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            "beltTension.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
             "beltTension.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "beltTension.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 

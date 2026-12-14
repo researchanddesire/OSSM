@@ -37,6 +37,8 @@ namespace ui {
         static const char beltSlipBody[] PROGMEM =
             "The belt skipped teeth while homing. Check its tension.";
         static const char beltSlipPress[] PROGMEM = "Press: tension test";
+        static const char beltRehomeTitle[] PROGMEM = "Belt Slipped";
+        static const char beltRehomeBody[] PROGMEM = "Re-homing: the belt skipped during the tension test.";
         static const char streaming[] PROGMEM = "Streaming (beta)";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";

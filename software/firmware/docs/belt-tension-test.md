@@ -11,7 +11,7 @@ force it held. Force is a share of the servo's own output cap (register 0x18):
 100 % is everything the motor can push with. It then tells the user to
 tighten the tension screw by 1/4, 1/2 or 3/4 turn (a quarter turn per 10 %
 short of 100 %, at most 3/4; `tightenQuarters` in
-`lib/OSSMLogic/src/belt_tension_logic.h`), or "Tension OK" when the belt held
+`lib/OSSMLogic/src/belt_tension_logic.h`), or "Belt held full force" when it held
 everything, and the user presses to try again. The next attempt picks up at
 the cap that slipped instead of starting over, and assumes the advised turn
 was made (logged as `turnsBefore`). Levels run from 50 % in 5 % steps
@@ -67,9 +67,11 @@ then goes straight on into the test (not back to the menu).
   in NVS (`beltTension`/`slope100`) and blended with each new session's, so
   the next session on this machine starts from it. The relationship is not
   linear; the newest pair steers, so it adapts as the screw gets tighter.
-- Every way out (long press, an emergency stop, a remote's menu request)
-  drops the home, because a skipped tooth moves the carriage against the
-  motor's frame. The next mode homes first.
+- Leaving (long press, a remote's menu request) keeps the home unless the
+  belt slipped in that session. After a slip it re-homes at once, showing
+  "Belt Slipped / Re-homing" (a skipped tooth moves the carriage against the
+  motor's frame), then returns to the menu. An emergency stop still drops
+  the home (Alex, 2026-12-14). Both tension tests work this way.
 
 ## Screen while it runs
 
@@ -206,9 +208,12 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
    more than 0.5 mm ahead of the command between two steps, or its lag
    turning negative from 0.3 mm or more) is printed beside
    it as `hatSkipAtMm`, for validation only. Press to run again; hold to
-   leave (the home is dropped). There is no screw-turn prompt for now
-   (Alex, 2026-12-14); `turnsBefore`/`totalTurns` log 0. The page is headed
-   "TENSION CHECK"; its prompt and result use a larger font.
+   leave (re-homes if the belt slipped in the session). There is no
+   screw-turn dial for now (Alex, 2026-12-14); `turnsBefore`/`totalTurns`
+   log 0. The page is headed "TENSION CHECK", in the normal small font.
+   Both tests' result screens share one layout: "Tension: N%", then
+   "Tighten tension screw" and "1/4", "1/2" or "3/4 turn", or "Belt held
+   full force".
 5. A skipped tooth moves where the stop is to the motor, so after a slip
    the place the motor stopped at (the slip step's command) becomes the
    stop estimate for the next run, which again starts 3 mm short of it.

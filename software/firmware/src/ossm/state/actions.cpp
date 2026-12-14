@@ -35,6 +35,10 @@ void ossmDrawHello() {
 }
 
 void ossmDrawHoming() {
+    if (belt_tension_test::takeRehomeNotice()) {
+        pages::drawBeltRehoming();
+        return;
+    }
     pages::drawHoming();
 }
 
@@ -125,6 +129,10 @@ void ossmBeltTensionPress() { belt_tension_test::press(); }
 void ossmSetBeltTensionAfterHoming(bool resume) { belt_tension_test::setResumeAfterHoming(resume); }
 
 bool ossmBeltTensionAfterHoming() { return belt_tension_test::resumeAfterHoming(); }
+
+bool ossmBeltTensionSlipped() { return belt_tension_test::beltSlippedThisSession(); }
+
+void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();

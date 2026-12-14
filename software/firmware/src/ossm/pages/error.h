@@ -14,6 +14,8 @@ void drawError();
  * A press opens Tension Test Simple (machine.h).
  */
 void drawBeltSlipAlert();
+// Homing after leaving a tension test in which the belt slipped.
+void drawBeltRehoming();
 
 }  // namespace pages
 
