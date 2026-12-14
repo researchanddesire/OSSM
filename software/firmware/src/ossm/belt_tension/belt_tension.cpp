@@ -969,7 +969,7 @@ class Scan {
                       summary.peakAtMm,
                       static_cast<unsigned long>(pressedMs));
         if (!parked) return fail(summary);
-        if (summary.outcome == belt_scan::Outcome::Slip && !moveStopAfterSlip(summary.slipAtMm)) return fail(summary);
+        if (summary.outcome == belt_scan::Outcome::Slip) moveStopAfterSlip(summary.slipAtMm);
         return summary;
     }
 
@@ -988,19 +988,14 @@ class Scan {
   private:
     // A skipped tooth moves where the stop is to the motor. The next run
     // takes the place the motor stopped at after the skip as the stop (Alex,
-    // 2026-12-14); it still starts 3 mm short of it. Refuses to move the
-    // estimate more than the 20 mm limit past where homing found the stop.
-    bool moveStopAfterSlip(float slipAtMm) {
+    // 2026-12-14); it still starts 3 mm short of it. No cap on the total
+    // shift: the 20 mm limit is per run only (Alex, 2026-12-14).
+    void moveStopAfterSlip(float slipAtMm) {
         const int32_t moved = stopSteps_ + mmToSteps(slipAtMm);
         const float shiftMm = static_cast<float>(moved - homeStopSteps_) / Config::Driver::stepsPerMM;
         Serial.printf("BELT_SCAN stop run=%d why=slip slipAtMm=%.2f oldShiftMm=%.2f newShiftMm=%.2f\n", run_,
                       slipAtMm, stopShiftMm(), shiftMm);
-        if (shiftMm > maxPastMm) {
-            lastError_ = "Stop moved >20mm";
-            return false;
-        }
         stopSteps_ = moved;
-        return true;
     }
 
     static int32_t mmToSteps(float mm) { return static_cast<int32_t>(lroundf(mm * Config::Driver::stepsPerMM)); }

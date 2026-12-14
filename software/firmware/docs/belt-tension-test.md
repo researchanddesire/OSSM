@@ -198,8 +198,8 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
    stop estimate for the next run, which again starts 3 mm short of it.
    `BELT_SCAN stop run= why=slip slipAtMm= oldShiftMm= newShiftMm=` logs
    the move, and `stopShiftMm=` on each start line says how far the
-   estimate is past where homing found the stop. An estimate more than
-   20 mm past homing's stop ends the test ("Stop moved >20mm"): re-home.
+   estimate is past where homing found the stop. The 20 mm limit is per
+   run only; the total shift over a session is not capped.
 
 Without a decision the press can now run much longer (up to 20 mm); the drive halves its
 output after 3 s of stall. Bench (2026-12-13, runs in test/test_belt_scan):
