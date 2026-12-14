@@ -37,6 +37,10 @@ struct Tuning {
     int minLevelCapPercent = 5;
     // Free gap the carriage backs off to before each push, in mm.
     float approachGapMm = 3.0f;
+    // Back-off between levels and after each touch (Alex, 2026-12-14: 1 mm
+    // instead of the 3 mm approach gap, to speed the test up). The cap is
+    // still raised only once the motor follows the command again (free).
+    float backOffMm = 1.0f;
     // How far past the stop each push is commanded, in mm. Short of one and
     // a half belt teeth, so one skipped tooth leaves the servo little error
     // to keep pressing with.

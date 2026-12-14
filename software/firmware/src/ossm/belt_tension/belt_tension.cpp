@@ -280,7 +280,7 @@ class Run {
             if (lastError_ != nullptr && !runaway) return fail(result, lastError_);
             // Back off, drop to the contact cap, and touch the stop again.
             phase("Backing off");
-            if (!moveTo(stopSteps_ - mmToSteps(tuning.approachGapMm), pushMmS) || !waitFree(1500))
+            if (!moveTo(stopSteps_ - mmToSteps(tuning.backOffMm), pushMmS) || !waitFree(1500))
                 return fail(result, lastError_ ? lastError_ : "Carriage stuck");
             if (!setCap(tuning.contactPercent)) return fail(result, "Force write failed");
             float again = NAN;
@@ -503,7 +503,7 @@ class Run {
         if (!read(sample)) return false;
         contactMm = measuredMm(sample);
         stopSteps_ = refSteps_ + mmToSteps(contactMm);
-        return moveTo(stopSteps_ - mmToSteps(tuning.approachGapMm), pushMmS) && waitFree(1500);
+        return moveTo(stopSteps_ - mmToSteps(tuning.backOffMm), pushMmS) && waitFree(1500);
     }
 
     // Press the stop at the cap that is set: command pushMm past the

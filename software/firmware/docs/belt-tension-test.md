@@ -54,7 +54,7 @@ so "Belt" was dropped.
      creeps towards the rear stop at 5 mm/s until the motor lags the command
      by 0.8 mm. Where the motor settles is the contact point.
   2. For each force level, from 50 % (or the level that slipped last time)
-     in 5 % steps up to 100 %: back off 3 mm, set the register cap to that
+     in 5 % steps up to 100 %: back off 1 mm (Alex, 2026-12-14; was 3 mm), set the register cap to that
      share of the servo's own cap (`regCap` in the log), command
      3 mm past the contact at 10 mm/s, hold 300 ms, record how deep the motor
      got (`depthMm`) and the peak current. Back off clear, set the contact cap,
