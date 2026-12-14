@@ -18,19 +18,23 @@
 
 namespace belt_scan {
 
+// Everything but `contactRise` is relative to what this machine's own
+// current does, so a different board gain or motor changes the levels but
+// not the decision (Alex, 2026-12-14). `contactRise` is the one absolute
+// gate: a press only counts as the stop once it reaches the homing limit.
 struct Tuning {
     // Firmware current over idle that counts as touching the stop (the
-    // sensorless homing limit).
+    // sensorless homing limit, Config::Driver::sensorlessCurrentLimit).
     float contactRise = 6.0f;
-    // A slip is a fall below this share of the peak...
+    // A slip is a fall below this share of the peak reached since contact.
     float slipFraction = 0.6f;
-    // ...once the peak has reached at least this much.
-    float slipMinPeak = 8.0f;
-    // Held: the peak grew by no more than this share over the last
-    // `plateauMm` of command, with the peak at least `heldMinPeak`.
+    // Held (the belt holds whatever the motor gives, tension 100 %): the
+    // current has stopped rising and holds steady. The peak grew by no more
+    // than `plateauGrowth` over the last `plateauMm` of command, and every
+    // reading in that stretch stayed within `steadyFraction` of the peak.
     float plateauGrowth = 0.03f;
     float plateauMm = 1.0f;
-    float heldMinPeak = 15.0f;
+    float steadyFraction = 0.8f;
 };
 
 enum class Outcome { Running, Slip, Held };
@@ -57,14 +61,19 @@ class Detector {
         }
         if (rise > peak_) {
             // Plateau window restarts only on real growth.
-            if (peak_ <= 0 || rise > peak_ * (1.0f + tuning_.plateauGrowth)) grewAtMm_ = cmdMm;
+            if (peak_ <= 0 || rise > peak_ * (1.0f + tuning_.plateauGrowth)) {
+                grewAtMm_ = cmdMm;
+                windowMin_ = rise;
+            }
             peak_ = rise;
             peakAtMm_ = cmdMm;
         }
-        if (peak_ >= tuning_.slipMinPeak && rise < peak_ * tuning_.slipFraction) {
+        windowMin_ = std::fmin(windowMin_, rise);
+        if (rise < peak_ * tuning_.slipFraction) {
             outcome_ = Outcome::Slip;
             slipAtMm_ = cmdMm;
-        } else if (peak_ >= tuning_.heldMinPeak && cmdMm - grewAtMm_ >= tuning_.plateauMm - 1e-4f) {
+        } else if (cmdMm - grewAtMm_ >= tuning_.plateauMm - 1e-4f &&
+                   windowMin_ >= peak_ * tuning_.steadyFraction) {
             outcome_ = Outcome::Held;
         }
         return outcome_;
@@ -85,6 +94,7 @@ class Detector {
     float peak_ = 0;
     float peakAtMm_ = 0;
     float grewAtMm_ = 0;
+    float windowMin_ = 0;  // lowest reading since the peak last grew
     float slipAtMm_ = 0;
 };
 

@@ -171,12 +171,19 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
 3. After each step it decides from the board current and the commanded
    position only (`lib/OSSMLogic/src/belt_scan_logic.h`):
    - contact: the first step at the homing limit (6.0 over idle);
-   - slip: the current falls below 60 % of the peak it reached (peak at
-     least 8.0), with the command still going in. A skipped tooth drops the
+   - slip: the current falls below 60 % of the peak it reached since
+     contact, with the command still going in. A skipped tooth drops the
      belt's load at once; full-output noise on the bench dipped 12 % at most;
-   - held: the peak (at least 15.0) has not grown by more than 3 % over the
-     last 1.0 mm of command. The servo is at full output and the belt holds
-     it. On the bench (scan 2) that was decided 1.8 mm after contact, at
+   - held (tension 100 %): the current has stopped rising and holds steady.
+     The peak has not grown by more than 3 % over the last 1.0 mm of
+     command, and no reading in that stretch fell below 80 % of it. The
+     servo is at whatever full output it has and the belt holds it.
+   The homing limit is the only absolute level; slip and held are shares of
+   this machine's own current, so another board gain or motor changes the
+   numbers but not the decision (Alex, 2026-12-14). The amps shown (`estA~`,
+   "Slipped at ~x A") come from a one-board fit and are labels only; the
+   tension estimate's 100 % is the plateau of this machine's last held run
+   (NVS), the bench's 35.4 until a run has held. On the bench (scan 2) that was decided 1.8 mm after contact, at
      -0.8 mm, so the press stays well inside the drive's 3 s stall limit.
    It stops stepping at the first decision.
 4. It backs off to 8 mm short, prints one line per step, and shows the

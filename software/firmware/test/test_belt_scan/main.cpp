@@ -174,6 +174,50 @@ void test_noise_at_full_output_is_not_a_slip() {
     for (int i = 0; i < 7; ++i) TEST_ASSERT_TRUE(detector.update(0.1f * i, rise[i]) != Outcome::Slip);
 }
 
+// A different board gain or motor scales the current: the decisions must
+// not move (Alex, 2026-12-14). Only contact (the homing limit) is absolute.
+void test_scaled_current_gives_the_same_decisions() {
+    const float scales[] = {0.5f, 2.0f};
+    for (float scale : scales) {
+        Detector held;
+        Outcome outcome = Outcome::Running;
+        for (const auto &row : bench) {
+            outcome = held.update(row[0], row[1] * scale);
+            if (outcome != Outcome::Running) break;
+        }
+        TEST_ASSERT_TRUE(outcome == Outcome::Held);
+        Detector slip;
+        outcome = Outcome::Running;
+        for (unsigned i = 0; i < sizeof(slipRun) / sizeof(slipRun[0]) && outcome == Outcome::Running; ++i)
+            outcome = slip.update(slipRun[i][0], slipRun[i][1] * scale);
+        TEST_ASSERT_TRUE(outcome == Outcome::Slip);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, -0.2f, slip.slipAtMm());
+    }
+}
+
+// A weak motor that plateaus just over the homing limit is still held.
+void test_low_plateau_over_the_limit_is_held() {
+    Detector detector;
+    Outcome outcome = Outcome::Running;
+    const float rise[] = {1, 4, 7, 9, 10, 10.1f, 9.9f, 10, 10.2f, 9.8f, 10, 10.1f, 10, 9.9f, 10, 10};
+    for (int i = 0; i < 16 && outcome == Outcome::Running; ++i) outcome = detector.update(0.1f * i, rise[i]);
+    TEST_ASSERT_TRUE(outcome == Outcome::Held);
+}
+
+// Still climbing: never held, however long.
+void test_steady_climb_is_not_held() {
+    Detector detector;
+    for (int i = 0; i < 40; ++i) TEST_ASSERT_TRUE(detector.update(0.1f * i, 6.0f + 2.0f * i) == Outcome::Running);
+}
+
+// A plateau that sags (more than 20 % below its peak, not yet a slip) is
+// not steady, so not held.
+void test_sagging_plateau_is_not_held() {
+    Detector detector;
+    const float rise[] = {10, 20, 30, 30, 24, 22, 23, 22, 23, 22, 23, 22, 23};
+    for (int i = 0; i < 13; ++i) TEST_ASSERT_TRUE(detector.update(0.1f * i, rise[i]) == Outcome::Running);
+}
+
 void test_small_wobble_before_contact_is_ignored() {
     Detector detector;
     const float rise[] = {0.5f, 3, 1, 5, 2};
@@ -254,6 +298,10 @@ int main() {
     RUN_TEST(test_bench_slip_is_found_by_board_current_and_hat);
     RUN_TEST(test_sawtooth_is_a_slip_at_the_drop);
     RUN_TEST(test_noise_at_full_output_is_not_a_slip);
+    RUN_TEST(test_scaled_current_gives_the_same_decisions);
+    RUN_TEST(test_low_plateau_over_the_limit_is_held);
+    RUN_TEST(test_steady_climb_is_not_held);
+    RUN_TEST(test_sagging_plateau_is_not_held);
     RUN_TEST(test_small_wobble_before_contact_is_ignored);
     RUN_TEST(test_hat_skip_is_a_forward_jump_beyond_the_command);
     RUN_TEST(test_tension_from_slip_peak);
