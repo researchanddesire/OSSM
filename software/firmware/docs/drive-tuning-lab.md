@@ -47,18 +47,24 @@ live while it moves.
    of the stroke at the knob's speed. Ramps take about a quarter of the stroke.
 5. The screen shows all four settings at once, the selected one inverted:
 
-   | Row | Register | Encoder step | Range |
+   | Row | Register | Encoder step | Range (the manual's) |
    | --- | --- | --- | --- |
-   | `spd` | `0x05` speed loop proportional | 1 % of the drive's own value | 25 to 400 % |
-   | `pos` | `0x07` position loop KP | 1 % of own | 25 to 400 % |
-   | `int` | `0x06` speed loop integral time | 1 % of own | 25 to 400 % |
-   | `cur` | `0x18` output (PWM) cap | 1 % of output | 5 to 60 % |
+   | `spd` | `0x05` speed loop proportional | 2 (parity kept) | 0 to 10000 |
+   | `pos` | `0x07` position loop KP | 2 (parity kept) | 60 to 30000 |
+   | `int` | `0x06` speed loop integral time (ms) | 1 | 2 to 2000 |
+   | `cur` | `0x18` output (PWM) cap | 10 = 1 % (units digit 0) | 0 to 600 |
 
-   Gain rows show the register value and the percent of the drive's own value;
-   `cur` shows the register value, its percent and the drive's own percent. A
-   `*` means the value was asked for and the drive has not read back with it
-   yet. The fifth row is the last stroke: peak lag (mm), peak current (A) and
-   peak speed (mm/s).
+   A quick spin of the encoder moves the gains in big steps. Gain rows show
+   the register value and the percent of the drive's own value; `cur` shows
+   the register value, its percent and the drive's own percent. A `*` means
+   the value was asked for and the drive has not read back with it yet.
+   The title shows the speed and the last stroke's peak lag and current.
+   The fifth row is live, moving or standing: `L` is the lag in mm (the
+   command where it was when the drive sampled its encoder, minus the
+   encoder; positive when the carriage is nearer home than its command), `F`
+   is the drive's own following error from `0x0C`/`0x0D` in mm (read five
+   times a second), and the current in A. Pushing on a standing carriage
+   shows in both.
 6. **Press**: select the next setting (spd → pos → int → cur → spd).
    **Turn**: change the selected setting; it is written at once (RAM only,
    shaped as above). **Double press**: put the selected setting back to the

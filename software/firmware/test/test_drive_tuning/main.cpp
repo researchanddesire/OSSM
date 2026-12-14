@@ -54,7 +54,7 @@ void test_the_output_cap_never_gets_a_stall_alarm() {
     // Units digit = stall alarm seconds: always 0 (project decision).
     TEST_ASSERT_EQUAL_UINT16(310, shape(outputCapRegister, 315, 560));
     TEST_ASSERT_EQUAL_UINT16(600, shape(outputCapRegister, 609, 560));
-    TEST_ASSERT_EQUAL_UINT16(50, shape(outputCapRegister, 10, 560));
+    TEST_ASSERT_EQUAL_UINT16(10, shape(outputCapRegister, 10, 560));
     TEST_ASSERT_TRUE(writable(outputCapRegister, 300, 560));
     TEST_ASSERT_FALSE(writable(outputCapRegister, 305, 560));
     // The drive's own value goes back exactly as read, digit and all.
@@ -65,6 +65,8 @@ void test_values_are_clamped_to_the_safe_ranges() {
     TEST_ASSERT_EQUAL_UINT16(100, shape(accelerationRegister, 0, 20000));
     TEST_ASSERT_EQUAL_UINT16(60098, shape(accelerationRegister, 70000, 20000));
     TEST_ASSERT_EQUAL_UINT16(2, shape(speedIntegralRegister, -5, 100));
+    TEST_ASSERT_EQUAL_UINT16(0, shape(speedGainRegister, -5, 3000));
+    TEST_ASSERT_EQUAL_UINT16(0, shape(outputCapRegister, 5, 560));
     TEST_ASSERT_EQUAL_UINT16(2000, shape(speedIntegralRegister, 9000, 100));
     TEST_ASSERT_FALSE(writable(speedIntegralRegister, 1, 100));
     TEST_ASSERT_FALSE(writable(speedGainRegister, 1000, 2001));  // parity changed
@@ -216,20 +218,41 @@ void test_abort_limits_stop_a_runaway_step() {
     TEST_ASSERT_TRUE(shouldAbort(limits, 1.0f, 3.5f, 0));
 }
 
-void test_live_dials_step_gains_by_percent_and_the_cap_by_whole_percent() {
+void test_live_dials_cover_the_whole_register_range() {
+    // 0x07 own odd: odd values from 61 to 29999 in steps of 2.
     LiveDial dial = liveDial(positionGainRegister, 1235, 1235);
-    TEST_ASSERT_EQUAL_INT32(25, dial.minimum);
-    TEST_ASSERT_EQUAL_INT32(400, dial.maximum);
-    TEST_ASSERT_EQUAL_INT32(100, dial.at);
-    TEST_ASSERT_EQUAL_UINT16(1235, liveValue(positionGainRegister, 100, 1235));
-    TEST_ASSERT_EQUAL_UINT16(1359, liveValue(positionGainRegister, 110, 1235));  // odd kept
-    TEST_ASSERT_EQUAL_INT32(50, liveDial(speedIntegralRegister, 800, 400).at);
+    TEST_ASSERT_EQUAL_UINT16(61, liveValue(positionGainRegister, dial.minimum, 1235));
+    TEST_ASSERT_EQUAL_UINT16(29999, liveValue(positionGainRegister, dial.maximum, 1235));
+    TEST_ASSERT_EQUAL_UINT16(1235, liveValue(positionGainRegister, dial.at, 1235));
+    TEST_ASSERT_EQUAL_UINT16(1237, liveValue(positionGainRegister, dial.at + 1, 1235));
+    // 0x05 own even: 0 to 10000.
+    dial = liveDial(speedGainRegister, 3000, 3000);
+    TEST_ASSERT_EQUAL_UINT16(0, liveValue(speedGainRegister, dial.minimum, 3000));
+    TEST_ASSERT_EQUAL_UINT16(10000, liveValue(speedGainRegister, dial.maximum, 3000));
+    // 0x06: 2 to 2000 in 1 ms steps.
+    dial = liveDial(speedIntegralRegister, 10, 10);
+    TEST_ASSERT_EQUAL_UINT16(2, liveValue(speedIntegralRegister, dial.minimum, 10));
+    TEST_ASSERT_EQUAL_UINT16(2000, liveValue(speedIntegralRegister, dial.maximum, 10));
+    TEST_ASSERT_EQUAL_UINT16(11, liveValue(speedIntegralRegister, dial.at + 1, 10));
+    // 0x18: 0 to 600 in whole percent, units digit always 0.
     dial = liveDial(outputCapRegister, 560, 560);
-    TEST_ASSERT_EQUAL_INT32(5, dial.minimum);
-    TEST_ASSERT_EQUAL_INT32(60, dial.maximum);
-    TEST_ASSERT_EQUAL_INT32(56, dial.at);
-    TEST_ASSERT_EQUAL_UINT16(300, liveValue(outputCapRegister, 30, 560));
-    TEST_ASSERT_EQUAL_UINT16(50, liveValue(outputCapRegister, 5, 560));
+    TEST_ASSERT_EQUAL_UINT16(0, liveValue(outputCapRegister, dial.minimum, 560));
+    TEST_ASSERT_EQUAL_UINT16(600, liveValue(outputCapRegister, dial.maximum, 560));
+    TEST_ASSERT_EQUAL_UINT16(570, liveValue(outputCapRegister, dial.at + 1, 560));
+}
+
+void test_command_history_lines_a_reading_up_with_its_command() {
+    CommandHistory history;
+    float depth = 0;
+    TEST_ASSERT_FALSE(history.at(100, depth));
+    history.add(100, 10.0f);
+    history.add(110, 13.0f);
+    history.add(120, 16.0f);
+    TEST_ASSERT_TRUE(history.at(115, depth));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 14.5f, depth);
+    TEST_ASSERT_TRUE(history.at(130, depth));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 16.0f, depth);
+    TEST_ASSERT_FALSE(history.at(90, depth));
 }
 
 int main(int, char **) {
@@ -246,6 +269,7 @@ int main(int, char **) {
     RUN_TEST(test_a_step_inwards_measures_along_its_own_direction);
     RUN_TEST(test_a_push_reports_how_far_the_carriage_gave);
     RUN_TEST(test_abort_limits_stop_a_runaway_step);
-    RUN_TEST(test_live_dials_step_gains_by_percent_and_the_cap_by_whole_percent);
+    RUN_TEST(test_live_dials_cover_the_whole_register_range);
+    RUN_TEST(test_command_history_lines_a_reading_up_with_its_command);
     return UNITY_END();
 }

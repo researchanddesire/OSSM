@@ -89,6 +89,7 @@ class Lab {
     uint16_t own_[settingCount] = {};
     uint16_t asked_[settingCount] = {};
     int32_t dial_[settingCount] = {};
+    drive_tuning::CommandHistory history_;
 
     // ── Lab state and input ────────────────────────────────────────────
     bool inLab() const {
@@ -164,11 +165,12 @@ class Lab {
     static float commandedDepth() {
         return -static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM;
     }
-    static bool measured(float &depthMm, uint32_t &sequence) {
+    static bool measured(float &depthMm, uint32_t &sequence, uint32_t *atMs = nullptr) {
         MotorPositionSample sample;
         if (!readMotorPositionSample(sample)) return false;
         depthMm = -sample.positionMm;
         sequence = sample.sequence;
+        if (atMs) *atMs = sample.sampledAtMs;
         return true;
     }
     void command(float depthMm, float speedMmS, float accelMmS2) {
@@ -197,7 +199,8 @@ class Lab {
         const auto dial = drive_tuning::liveDial(settings[i].reg, own_[i], asked_[i]);
         dial_[i] = dial.at;
         encoder.setBoundaries(dial.minimum, dial.maximum, false);
-        encoder.setAcceleration(settings[i].reg == drive_tuning::outputCapRegister ? 0 : 50);
+        // The gains span thousands of steps: a quick spin moves fast.
+        encoder.setAcceleration(settings[i].reg == drive_tuning::outputCapRegister ? 0 : 250);
         encoder.setEncoderValue(dial.at);
     }
     void ask(int i, uint16_t value) {
@@ -301,7 +304,12 @@ void Lab::live() {
     bool held = false;         // stopped by a fault: knob back to zero first
     float legSpeed = 0;
     float legLag = 0, legAmps = 0, legPeak = 0;
-    float lastLag = 0, lastAmps = 0, lastPeak = 0;
+    float lastLag = 0, lastAmps = 0;
+    // Live: the command where it was when the drive sampled the encoder,
+    // minus the encoder (positive: the carriage is nearer home than its
+    // command), and the drive's own following error from 0x0C/0x0D.
+    float liveLag = 0, liveFe = NAN, liveAmps = 0;
+    uint32_t feAskedAt = 0, feFrameAt = 0;
     uint32_t legs = 0;
     uint32_t lastSequence = 0;
     uint32_t drawnAt = 0;
@@ -353,7 +361,6 @@ void Lab::live() {
                               asked_[0], asked_[1], asked_[2], asked_[3], legLag, legAmps, legPeak);
                 lastLag = legLag;
                 lastAmps = legAmps;
-                lastPeak = legPeak;
                 outward = !outward;
             }
             legLag = legAmps = legPeak = 0;
@@ -367,14 +374,32 @@ void Lab::live() {
         }
 
         // ── Measurements and the fault stop ──
+        // Always, moving or not: a push on a standing carriage shows too.
+        history_.add(millis(), commandedDepth());
+        if (millis() - feAskedAt > 200) {
+            feAskedAt = millis();
+            requestOssmHatDriveConfigRead();
+        }
+        {
+            int32_t counts = 0;
+            uint32_t frameAt = 0;
+            if (driveTuning::followingErrorCounts(counts, frameAt) && frameAt != feFrameAt) {
+                feFrameAt = frameAt;
+                liveFe = counts / drive_tuning::countsPerMm;
+            }
+        }
         float depth = 0;
-        uint32_t sequence = 0;
-        if (measured(depth, sequence) && sequence != lastSequence) {
+        uint32_t sequence = 0, sampledAt = 0;
+        if (measured(depth, sequence, &sampledAt) && sequence != lastSequence) {
             lastSequence = sequence;
             OssmHatTelemetry telemetry;
             const bool haveTelemetry = readOssmHatTelemetry(telemetry);
-            const float lag = std::fabs(commandedDepth() - depth);
+            float commandThen = 0;
+            if (!history_.at(sampledAt, commandThen)) commandThen = commandedDepth();
+            liveLag = commandThen - depth;
+            const float lag = std::fabs(liveLag);
             const float amps = haveTelemetry ? telemetry.currentAmps : 0.0f;
+            liveAmps = amps;
             if (moving) {
                 legLag = std::fmax(legLag, lag);
                 legAmps = std::fmax(legAmps, amps);
@@ -405,7 +430,8 @@ void Lab::live() {
             drawnAt = millis();
             if (drawnAt == 0) drawnAt = 1;
             char title[24];
-            snprintf(title, sizeof(title), "Live tune  speed %2.0f%%", held ? 0.0f : knob);
+            // Title: speed, and the last stroke's peak lag and current.
+            snprintf(title, sizeof(title), "v%2.0f%% pk%4.1fmm %3.1fA", held ? 0.0f : knob, lastLag, lastAmps);
             char lines[5][24];
             const char *rows[5];
             for (int i = 0; i < settingCount; ++i) {
@@ -413,7 +439,7 @@ void Lab::live() {
                 rows[i] = lines[i];
             }
             if (fault[0]) snprintf(lines[4], sizeof(lines[4]), "%s", fault);
-            else snprintf(lines[4], sizeof(lines[4]), "lag%4.1f %3.1fA %3.0f", lastLag, lastAmps, lastPeak);
+            else snprintf(lines[4], sizeof(lines[4]), "L%+5.1f F%+5.1f %4.2fA", liveLag, liveFe, liveAmps);
             rows[4] = lines[4];
             draw(title, rows, 5, selected);
         }
