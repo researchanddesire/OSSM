@@ -681,8 +681,8 @@ void test_belt_tension_is_listed_under_help_only_with_a_hat() {
     TEST_ASSERT_EQUAL(Menu::BeltTension, rows[help + 1]);
     TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[help + 2]);
     TEST_ASSERT_EQUAL(Menu::Restart, rows[help + 3]);
-    TEST_ASSERT_EQUAL_STRING("Belt Tension", menuStrings[Menu::BeltTension]);
-    TEST_ASSERT_EQUAL_STRING("Tension Test Simple", menuStrings[Menu::TensionTestSimple]);
+    TEST_ASSERT_EQUAL_STRING("Tension Check RS485", menuStrings[Menu::BeltTension]);
+    TEST_ASSERT_EQUAL_STRING("Tension Check analog", menuStrings[Menu::TensionTestSimple]);
 }
 
 void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {

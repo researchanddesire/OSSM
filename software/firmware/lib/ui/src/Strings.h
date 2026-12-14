@@ -31,8 +31,8 @@ namespace ui {
             "Simple Penetration";
         static const char strokeEngine[] PROGMEM = "Stroke Engine";
         static const char warmUp[] PROGMEM = "Warm Up Mode";
-        static const char beltTension[] PROGMEM = "Belt Tension";
-        static const char tensionTestSimple[] PROGMEM = "Tension Test Simple";
+        static const char beltTension[] PROGMEM = "Tension Check RS485";
+        static const char tensionTestSimple[] PROGMEM = "Tension Check analog";
         static const char beltSlipTitle[] PROGMEM = "Belt Slipping";
         static const char beltSlipBody[] PROGMEM =
             "The belt skipped teeth while homing. Check its tension.";

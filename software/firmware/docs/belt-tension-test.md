@@ -25,6 +25,12 @@ position lines.
 When the machine is not homed, opening either tension test homes first and
 then goes straight on into the test (not back to the menu).
 
+
+Menu names (Alex, 2026-12-14): the HAT test is "Tension Check RS485" and
+Tension Test Simple is "Tension Check analog" in the menu. "Belt Tension
+Check RS485" is 132 px in the menu's bold font and the row clips at 114 px,
+so "Belt" was dropped.
+
 ## How it works
 
 - Needs a homed machine with an OSSM HAT, this board the bus's one master and
