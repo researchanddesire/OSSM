@@ -44,8 +44,10 @@ void readNow() {
 
 void begin() { readNow(); }
 
-void poll() {
-    if (static_cast<uint32_t>(millis() - readAtMs) >= pollMs) readNow();
+bool poll() {
+    if (static_cast<uint32_t>(millis() - readAtMs) < pollMs) return false;
+    readNow();
+    return Pins::Driver::supplySensePin >= 0;
 }
 
 float volts() { return lastVolts.load(); }

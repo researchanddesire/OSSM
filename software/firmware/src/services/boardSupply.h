@@ -12,8 +12,9 @@ constexpr float lowVolts = 10.0f;
 
 // Reads now. Called once from initBoard().
 void begin();
-// Reads again when the last reading is pollMs old. Cheap otherwise.
-void poll();
+// Reads again when the last reading is pollMs (5 s) old; true when it read.
+// The header task calls it every 100 ms in every state.
+bool poll();
 // The last reading in volts, or NAN on a board without the divider.
 float volts();
 // The last reading was under lowVolts.

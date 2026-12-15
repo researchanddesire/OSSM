@@ -7,6 +7,7 @@
 
 #include "constants/LogTags.h"
 #include "services/communication/nimble.h"
+#include "ossm/pages/error.h"
 #include "services/boardSupply.h"
 #include "services/displayStats.h"
 #include "services/led.h"
@@ -112,7 +113,7 @@ BleStatus getBleStatus() {
         lastShowState = show;
 
         updateLEDForMachineStatus();
-        boardSupply::poll();
+        pages::tickSupplyPages(boardSupply::poll());
 
         // A page that hides the icons redraws the corner itself.
         const bool redraw = show && (statusChanged || shownChanged);
