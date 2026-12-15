@@ -1,6 +1,7 @@
 #include "services/serialIdentity.h"
 #include "board.h"
 
+#include "services/boardSupply.h"
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
@@ -63,6 +64,7 @@ void initBoard(bool waitForDisableHold) {
 
     analogReadResolution(12);
     analogSetAttenuation(ADC_11db);  // allows us to read almost full 3.3V range
+    boardSupply::begin();
     initStepper();
     motor::begin();
     initMotorSafety();

@@ -16,6 +16,9 @@ void drawError();
 void drawBeltSlipAlert();
 // Homing after leaving a tension test in which the belt slipped.
 void drawBeltRehoming();
+// Non-blocking: shown in place of the homing page while the board reads
+// its motor supply under boardSupply::lowVolts.
+void drawLowSupply();
 
 }  // namespace pages
 

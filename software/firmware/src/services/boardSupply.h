@@ -1,0 +1,24 @@
+#ifndef OSSM_SOFTWARE_BOARD_SUPPLY_H
+#define OSSM_SOFTWARE_BOARD_SUPPLY_H
+
+// The motor supply as the controller board measures it (rev 2.3: a 1:40
+// divider to IO39), read at boot and every few seconds after. Under lowVolts
+// the DC supply is most likely unplugged, or a USB-C adapter has not agreed a
+// USB-C PD voltage. It only warns (serial and the homing page); nothing is
+// refused on it. Boards without the divider always read NAN.
+namespace boardSupply {
+
+constexpr float lowVolts = 10.0f;
+
+// Reads now. Called once from initBoard().
+void begin();
+// Reads again when the last reading is pollMs old. Cheap otherwise.
+void poll();
+// The last reading in volts, or NAN on a board without the divider.
+float volts();
+// The last reading was under lowVolts.
+bool low();
+
+}  // namespace boardSupply
+
+#endif  // OSSM_SOFTWARE_BOARD_SUPPLY_H

@@ -13,6 +13,7 @@
 #include "ossm/state/calibration.h"
 #include "ossm/state/error.h"
 #include "ossm/state/state.h"
+#include "services/boardSupply.h"
 #include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/led.h"
@@ -104,16 +105,26 @@ void failHoming(const HomingTaskContext &context, const char *message) {
 }
 
 // Why the last HAT sample could not be used. hatSampleReady() records it, and
-// failHatSample() turns it into the homing error, so a sagging supply or a
-// drive alarm is not reported as lost feedback. Only the homing task writes it.
+// failHatSample() turns it into the homing error, so a drive alarm is not
+// reported as lost feedback. Only the homing task writes it.
 struct HatSampleProblem {
-    enum class Kind : uint8_t { None, NoReading, Stale, LowSupply, DriveAlarm } kind = Kind::None;
+    enum class Kind : uint8_t { None, NoReading, Stale, DriveAlarm } kind = Kind::None;
     uint32_t ageMs = 0;
-    float volts = 0;
     uint16_t alarm = 0;
 };
 HatSampleProblem lastHatProblem;
 
+// A bad reading fails homing only once readings have stayed bad this long
+// (several HAT polls), so one lost reply or a one-poll alarm word on an end
+// stop hit does not stop the run (Alex, 2026-12-15).
+constexpr uint32_t hatRetryMs = 300;
+bool hatBad = false;
+uint32_t hatBadSinceMs = 0;
+
+// The HAT's own supply reading is not checked: an end stop hit sags a 19 V
+// supply to 15-16 V for a moment (bench, 2026-12-15), and the drive raises
+// its own alarm if its supply really fails. The board's own measurement warns
+// about a missing supply (services/boardSupply.h).
 bool hatSampleReady(OssmHatTelemetry &sample) {
     using Kind = HatSampleProblem::Kind;
     HatSampleProblem problem;
@@ -122,9 +133,6 @@ bool hatSampleReady(OssmHatTelemetry &sample) {
     } else if (static_cast<uint32_t>(millis() - sample.updatedAtMs) > 100) {
         problem.kind = Kind::Stale;
         problem.ageMs = static_cast<uint32_t>(millis() - sample.updatedAtMs);
-    } else if (sample.voltageVolts < motor_supply::minimumVolts) {
-        problem.kind = Kind::LowSupply;
-        problem.volts = sample.voltageVolts;
     } else if (sample.alarm != 0 && sample.alarm != 0x10) {
         problem.kind = Kind::DriveAlarm;
         problem.alarm = sample.alarm;
@@ -133,33 +141,65 @@ bool hatSampleReady(OssmHatTelemetry &sample) {
     return problem.kind == Kind::None;
 }
 
+enum class HatCheck : uint8_t { Ready, Retry, Failed };
+
+// hatSampleReady() with the retry window: Retry while readings have been bad
+// for less than hatRetryMs (the caller goes on without this reading), Failed
+// after.
+HatCheck checkHatSample(OssmHatTelemetry &sample) {
+    if (hatSampleReady(sample)) {
+        hatBad = false;
+        return HatCheck::Ready;
+    }
+    const uint32_t now = millis();
+    if (!hatBad) {
+        hatBad = true;
+        hatBadSinceMs = now;
+    }
+    return static_cast<uint32_t>(now - hatBadSinceMs) < hatRetryMs ? HatCheck::Retry
+                                                                   : HatCheck::Failed;
+}
+
 // Fails the run with the reason the last hatSampleReady() call gave (the
-// error page copies the text).
+// error page copies the text). A board that reads its supply low says so
+// too: the drive is most likely unpowered.
 void failHatSample(const HomingTaskContext &context) {
     using Kind = HatSampleProblem::Kind;
-    static char text[112];
+    static char text[160];
     const HatSampleProblem problem = lastHatProblem;
+    int used = 0;
     switch (problem.kind) {
-        case Kind::LowSupply:
-            snprintf(text, sizeof(text),
-                     "Motor supply dropped to %.1f V (needs %.0f V). Check the power supply.",
-                     problem.volts, motor_supply::minimumVolts);
-            break;
         case Kind::DriveAlarm:
-            snprintf(text, sizeof(text),
-                     "Motor drive alarm 0x%02X. Turn the motor power off and on.",
-                     static_cast<unsigned>(problem.alarm));
+            used = snprintf(text, sizeof(text), "Motor drive alarm 0x%02X. Turn the motor power off and on.",
+                            static_cast<unsigned>(problem.alarm));
             break;
         case Kind::Stale:
-            snprintf(text, sizeof(text),
-                     "OSSM HAT feedback lost (no reading for %u ms). Check motor power and RS485.",
-                     static_cast<unsigned>(problem.ageMs));
+            used = snprintf(text, sizeof(text),
+                            "OSSM HAT feedback lost (no reading for %u ms). Check motor power and RS485.",
+                            static_cast<unsigned>(problem.ageMs));
             break;
         default:
-            snprintf(text, sizeof(text), "OSSM HAT feedback lost. Check motor power and RS485.");
+            used = snprintf(text, sizeof(text), "OSSM HAT feedback lost. Check motor power and RS485.");
             break;
     }
+    if (boardSupply::low() && used > 0 && used < static_cast<int>(sizeof(text)))
+        snprintf(text + used, sizeof(text) - used, " Board reads %.1f V: is the DC supply plugged in?",
+                 boardSupply::volts());
     failHoming(context, text);
+}
+
+// At rest: waits out the retry window for a usable reading.
+bool waitHatSample(const HomingTaskContext &context, OssmHatTelemetry &sample) {
+    for (;;) {
+        const HatCheck check = checkHatSample(sample);
+        if (check == HatCheck::Ready) return true;
+        if (check == HatCheck::Failed) {
+            failHatSample(context);
+            return false;
+        }
+        if (!motorHomingTicketCurrent(context.ticket)) return false;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 bool submitMove(const HomingTaskContext &context, int32_t target, bool markMotion) {
@@ -171,15 +211,23 @@ bool submitMove(const HomingTaskContext &context, int32_t target, bool markMotio
 
 bool moveAndWait(const HomingTaskContext &context, int32_t target, bool markMotion = false) {
     if (!submitMove(context, target, markMotion)) return false;
+    bool safetyBad = false;
+    uint32_t safetyBadSinceMs = 0;
     while (stepper->isRunning()) {
         if (!motorHomingTicketCurrent(context.ticket)) return false;
         if (context.useHat) {
             OssmHatTelemetry sample;
-            if (!hatSampleReady(sample)) {
+            if (checkHatSample(sample) == HatCheck::Failed) {
                 failHatSample(context);
                 return false;
             }
-            if (!motorSafetyCanEnableOutputs()) {
+            // The guard's refusal gets the same retry window.
+            if (motorSafetyCanEnableOutputs()) {
+                safetyBad = false;
+            } else if (!safetyBad) {
+                safetyBad = true;
+                safetyBadSinceMs = millis();
+            } else if (static_cast<uint32_t>(millis() - safetyBadSinceMs) >= hatRetryMs) {
                 failHoming(context, motorSafetyReason());
                 return false;
             }
@@ -256,10 +304,7 @@ bool settledFollowingError(const HomingTaskContext &, uint32_t, float &) { retur
 // longer current.
 bool unloadRestingPress(const HomingTaskContext &context) {
     OssmHatTelemetry sample;
-    if (!hatSampleReady(sample)) {
-        failHatSample(context);
-        return false;
-    }
+    if (!waitHatSample(context, sample)) return false;
     homing_logic::RestUnload unload(Config::Hat::homingCurrentAmps);
     if (!unload.loaded(sample.currentAmps)) return motorHomingTicketCurrent(context.ticket);
     using Action = homing_logic::RestUnload::Action;
@@ -411,12 +456,15 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
         previousBoardRise = boardRise;
         if (context.useHat) {
             OssmHatTelemetry sample;
-            if (!hatSampleReady(sample)) {
+            const HatCheck check = checkHatSample(sample);
+            if (check == HatCheck::Failed) {
                 failHatSample(context);
                 return RetouchResult::Aborted;
             }
-            tripped = tripped ||
-                      homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
+            // Without a reading this time the board's trip alone decides.
+            if (check == HatCheck::Ready)
+                tripped = tripped ||
+                          homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
         }
         if (tripped) {
             if (!runMotorHomingCommand(context.ticket, [&] {
@@ -481,10 +529,7 @@ void runHomingPass(const HomingTaskContext &context) {
         // A pass that unloads first takes its start reading further down,
         // once the carriage stands free.
         OssmHatTelemetry sample;
-        if (!hatSampleReady(sample)) {
-            failHatSample(context);
-            return;
-        }
+        if (!waitHatSample(context, sample)) return;
         if (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket)) {
             failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
             return;
@@ -549,21 +594,29 @@ void runHomingPass(const HomingTaskContext &context) {
                 return;
             }
             OssmHatTelemetry sample;
-            if (!hatSampleReady(sample)) {
+            const HatCheck check = checkHatSample(sample);
+            // Serial motion has no board trip to fall back on: it stops at
+            // the first bad reading, as before.
+            if (check == HatCheck::Failed || (check == HatCheck::Retry && context.serialMotion)) {
                 failHatSample(context);
                 return;
             }
-            const float current = sample.currentAmps;
-            slipReading = current;
-            // On STEP/DIR the pulses already sent keep pressing the stop
-            // until they are taken back. React to the first loaded sample
-            // and retreat quickly, as boards without a HAT do, so the contact
-            // ends well inside an external guard's 200 ms limit.
-            overLimit = context.serialMotion
-                ? hatContact.update(sample.sequence, sample.updatedAtMs,
-                      sample.positionCounts, current, Config::Hat::sensorlessCurrentLimitAmps,
-                      32768.0 / (Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm))
-                : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps) || boardTrip;
+            if (check == HatCheck::Retry) {
+                // STEP/DIR: the board's fast trip still watches this poll.
+                overLimit = boardTrip;
+            } else {
+                const float current = sample.currentAmps;
+                slipReading = current;
+                // On STEP/DIR the pulses already sent keep pressing the stop
+                // until they are taken back. React to the first loaded sample
+                // and retreat quickly, as boards without a HAT do, so the contact
+                // ends well inside an external guard's 200 ms limit.
+                overLimit = context.serialMotion
+                    ? hatContact.update(sample.sequence, sample.updatedAtMs,
+                          sample.positionCounts, current, Config::Hat::sensorlessCurrentLimitAmps,
+                          32768.0 / (Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm))
+                    : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps) || boardTrip;
+            }
         } else {
             // Two fast readings in a row (the lower of them), not the 50 ms
             // average of motor::getCurrent().

@@ -9,6 +9,7 @@
 #include "ossm/pages/help.h"
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
+#include "services/boardSupply.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/network.h"
 #include "ossm/pages/wifi.h"
@@ -37,6 +38,10 @@ void ossmDrawHello() {
 void ossmDrawHoming() {
     if (belt_tension_test::takeRehomeNotice()) {
         pages::drawBeltRehoming();
+        return;
+    }
+    if (boardSupply::low()) {
+        pages::drawLowSupply();
         return;
     }
     pages::drawHoming();
