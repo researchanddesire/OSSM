@@ -51,6 +51,7 @@ struct OSSMStateMachine {
             "help.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "blePairing.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (closeBluetoothPairing, setNotHomed) = "error"_s,
             "bleForget.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "beltTension.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "error.idle"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
             "error.help"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
 #ifdef AJ_DEVELOPMENT_HARDWARE
@@ -74,11 +75,22 @@ struct OSSMStateMachine {
             "homing.backward"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
             "homing.backward"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && (isStrokeTooShort)] / emergencyStop = "error"_s,
-            // Completion always returns to a menu. A subsequent mode needs an
-            // explicit request; stale completion cannot trigger automatic Home.
+            // Completion returns to a menu (or the belt slip alert below). A
+            // subsequent mode needs an explicit request; stale completion
+            // cannot trigger automatic Home.
+            // A pass stopped on a skipping belt: homed on the furthest the
+            // command went; tell the user and take them to the tension test.
+            "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltSlipSeen] / (setHomed, drawBeltSlipAlert) = "beltSlipAlert"_s,
+            // Homing that a tension test asked for goes on into that test.
+            "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltTensionAfterHoming] / (setHomed, clearBeltTensionAfterHoming) = "beltTension"_s,
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone] / setHomed = "menu"_s,
+            "beltSlipAlert"_s + event<MotorSafetyFault>[currentSafetyFault] / (clearBeltSlip, setNotHomed) = "error"_s,
+            "beltSlipAlert"_s + buttonPress / (clearBeltSlip, selectTensionTestSimple) = "beltTension"_s,
+            "beltSlipAlert"_s + longPress / clearBeltSlip = "menu"_s,
+            "beltSlipAlert"_s + event<ReturnToMenu> / clearBeltSlip = "menu"_s,
+            "beltSlipAlert"_s + emergencyStopEvent / (emergencyStop, clearBeltSlip) = "menu"_s,
 
-            "menu"_s / (drawMenu, clearRemoteMenuAction) = "menu.idle"_s,
+            "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },
             "menu.idle"_s + buttonPress[isOption(Menu::SavedPatterns)] / [] { menu::drawSavedPatterns(); } = "savedPatterns.idle"_s,
@@ -93,6 +105,9 @@ struct OSSMStateMachine {
             // Warm Up Mode is Stroke Engine with a force ceiling: same states.
             "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
+            // Belt tension test: wired remote only (no Bluetooth target).
+            "menu.idle"_s + buttonPress[(isOption(Menu::BeltTension)) && hasForceLimit] / selectBeltTension = "beltTension"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::TensionTestSimple))] / selectTensionTestSimple = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
@@ -153,6 +168,20 @@ struct OSSMStateMachine {
             "streaming.preflight"_s + home / setNotHomed = "homing"_s,
             "streaming.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "streaming.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+
+            // Every way out drops the home: a belt that skipped a tooth moved
+            // the carriage against the motor's frame.
+            "beltTension"_s [isNotHomed] / markBeltTensionAfterHoming = "homing"_s,
+            "beltTension"_s / startBeltTension = "beltTension.idle"_s,
+            "beltTension.idle"_s + buttonPress / beltTensionPress,
+            // Leaving keeps the home unless the belt slipped in this session;
+            // then it re-homes at once with a note on screen (Alex, 2026-12-14).
+            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            "beltTension.idle"_s + longPress / emergencyStop = "menu"_s,
+            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            "beltTension.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
+            "beltTension.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 
             "pairing"_s / checkPairing = "pairing.idle"_s,
             "pairing.idle"_s + done = "pairing.success"_s,

@@ -160,6 +160,13 @@ build: released 1.0.76 lost one before homing began in 2 of 16 boots; a build
 whose boot timing differed lost one during the homing move in 6 of 17. With the
 shorter wait that same build homed in 15 of 15 boots (2026-12-08).
 
+Homing now names why it could not use a HAT reading. "OSSM HAT feedback lost
+(no reading for N ms)" means no fresh reading; a supply below 18 V reads
+"Motor supply dropped to X V"; a drive alarm other than 0x10 reads "Motor
+drive alarm 0xNN"; and a motor safety guard refusal during a homing move shows
+that guard's own reason. Before 2026-12-15 all four read "OSSM HAT feedback
+lost".
+
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
 (`lib/OSSMLogic/src/uart_drain.h`). Do not go back to one byte per call. When

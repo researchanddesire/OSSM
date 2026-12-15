@@ -73,6 +73,10 @@ void test_mode_request_leaves_info_pages_first() {
         TEST_ASSERT_TRUE_MESSAGE(modeRequest(state) == ModeRequest::LeaveThenPress, state);
 }
 
+void test_mode_request_does_not_end_the_belt_tension_test() {
+    TEST_ASSERT_TRUE(modeRequest("beltTension.idle") == ModeRequest::Ignore);
+}
+
 void test_mode_request_ignored_while_restarting() {
     TEST_ASSERT_TRUE(modeRequest("restart") == ModeRequest::Ignore);
 }
@@ -129,6 +133,7 @@ int main(int, char **) {
     RUN_TEST(test_mode_request_presses_only_in_the_menu);
     RUN_TEST(test_mode_request_never_presses_on_the_error_page);
     RUN_TEST(test_mode_request_waits_out_homing);
+    RUN_TEST(test_mode_request_does_not_end_the_belt_tension_test);
     RUN_TEST(test_mode_request_is_not_a_press_in_a_play_mode);
     RUN_TEST(test_mode_request_leaves_info_pages_first);
     RUN_TEST(test_mode_request_ignored_while_restarting);

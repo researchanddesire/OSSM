@@ -650,12 +650,17 @@ void test_force_joins_the_stroke_engine_click_cycle_only_when_offered() {
 void test_warm_up_mode_is_listed_only_with_a_hat() {
     Menu rows[Menu::NUM_OPTIONS];
     const int without = visibleMenuOptions(false, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 3, without);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 4, without);
     for (int row = 0; row < without; ++row) {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
-        // Without a HAT the menu is exactly what it was before.
-        TEST_ASSERT_EQUAL(row, rows[row]);
+        TEST_ASSERT_TRUE(rows[row] != Menu::BeltTension);
     }
+    // Without a HAT the menu is what it was before, plus Tension Test Simple
+    // under Get Help.
+    const int helpRow = menuRowOf(Menu::Help, rows, without);
+    for (int row = 0; row <= helpRow; ++row) TEST_ASSERT_EQUAL(row, rows[row]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[helpRow + 1]);
+    for (int row = helpRow + 2; row < without; ++row) TEST_ASSERT_EQUAL(row - 1, rows[row]);
     const int with = visibleMenuOptions(true, rows);
     TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 2, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
@@ -669,6 +674,17 @@ void test_warm_up_mode_is_listed_only_with_a_hat() {
     TEST_ASSERT_EQUAL(0, menuRowOf(Menu::WarmUp, rows, gone));
 }
 
+void test_belt_tension_is_listed_under_help_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int with = visibleMenuOptions(true, rows);
+    const int help = menuRowOf(Menu::Help, rows, with);
+    TEST_ASSERT_EQUAL(Menu::BeltTension, rows[help + 1]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[help + 2]);
+    TEST_ASSERT_EQUAL(Menu::Restart, rows[help + 3]);
+    TEST_ASSERT_EQUAL_STRING("Tension Check RS485", menuStrings[Menu::BeltTension]);
+    TEST_ASSERT_EQUAL_STRING("Tension Check analog", menuStrings[Menu::TensionTestSimple]);
+}
+
 void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
     Menu rows[Menu::NUM_OPTIONS];
     // Builds without pairing (development, OSSM ALT) list neither row.
@@ -678,7 +694,7 @@ void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
         TEST_ASSERT_TRUE(rows[row] != Menu::ForgetBluetooth);
     }
     const int paired = visibleMenuOptions(false, rows, true);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, paired);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 2, paired);
     const int wifi = menuRowOf(Menu::WiFiSetup, rows, paired);
     TEST_ASSERT_EQUAL(Menu::BluetoothPairing, rows[wifi + 1]);
     TEST_ASSERT_EQUAL(Menu::ForgetBluetooth, rows[wifi + 2]);
@@ -698,7 +714,9 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(8, Menu::SavedPatterns);
     TEST_ASSERT_EQUAL(9, Menu::WarmUp);
     TEST_ASSERT_EQUAL(10, Menu::BluetoothPairing);
+    TEST_ASSERT_EQUAL(12, Menu::BeltTension);
     TEST_ASSERT_EQUAL(11, Menu::ForgetBluetooth);
+    TEST_ASSERT_EQUAL(13, Menu::TensionTestSimple);
 }
 
 int main() {
@@ -739,6 +757,7 @@ int main() {
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
     RUN_TEST(test_warm_up_mode_is_listed_only_with_a_hat);
+    RUN_TEST(test_belt_tension_is_listed_under_help_only_with_a_hat);
     RUN_TEST(test_bluetooth_rows_follow_wifi_setup_only_when_pairing);
     RUN_TEST(test_existing_menu_values_did_not_move);
     return UNITY_END();

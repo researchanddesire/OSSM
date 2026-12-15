@@ -80,6 +80,10 @@ std::atomic<bool> capResting{false};
 // What NVS holds: the servo's own cap as last recorded, 0 for none.
 std::atomic<uint16_t> capStored{0};
 std::atomic<bool> capBootChecked{false};
+// The belt tension test's cap (register value), 0 when the test is not
+// running. Takes the controller's place while the cap is armed and not
+// resting.
+std::atomic<uint16_t> capFixed{0};
 
 constexpr const char *capNamespace = "ossmHat";
 constexpr const char *capKey = "outputCap";
@@ -297,6 +301,7 @@ void watch(void *) {
         if (capRelease.load() && original != 0) requestOssmHatOutputCap(original, true);
         else if (!armed) requestOssmHatOutputCap(0, false);
         else if (homing) requestOssmHatOutputCap(original, false);
+        else if (capFixed.load() != 0 && !in.resting) requestOssmHatOutputCap(capFixed.load(), true);
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
@@ -485,8 +490,59 @@ void rest() {
 #endif
 }
 
+bool beginFixedCap() {
+#if OSSM_HAT_SERIAL_BACKEND
+    if (!available() || getOssmHatBusMode() != OssmHatBusMode::StepDir) return false;
+    capFixed = 0;
+    // A play mode's rest may still be handing the cap back: arm afresh.
+    capResting = false;
+    capArmed = false;
+    armCap();
+    return capArmed.load() && capOriginal.load() != 0;
+#else
+    return false;
+#endif
+}
+
+void setFixedCap(uint16_t registerValue) {
+#if OSSM_HAT_SERIAL_BACKEND
+    const uint16_t original = capOriginal.load();
+    if (registerValue < drive_cap::minimumRegister) registerValue = drive_cap::minimumRegister;
+    if (original != 0 && registerValue > original) registerValue = original;
+    // Units digit is the stall alarm time: always 0.
+    registerValue -= registerValue % 10;
+    capFixed = registerValue;
+#else
+    (void)registerValue;
+#endif
+}
+
+void endFixedCap() {
+#if OSSM_HAT_SERIAL_BACKEND
+    capFixed = 0;
+    if (capArmed.load()) capResting = true;
+#endif
+}
+
+uint16_t ownCapRegister() {
+#if OSSM_HAT_SERIAL_BACKEND
+    return capOriginal.load();
+#else
+    return 0;
+#endif
+}
+
+uint16_t knownCapRegister() {
+#if OSSM_HAT_SERIAL_BACKEND
+    return getOssmHatOutputCap().known;
+#else
+    return 0;
+#endif
+}
+
 void restart() {
 #if OSSM_HAT_SERIAL_BACKEND
+    capFixed = 0;
     armCap();
 #endif
     restartPending = true;

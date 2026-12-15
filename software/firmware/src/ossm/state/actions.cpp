@@ -1,5 +1,6 @@
 #include "actions.h"
 
+#include "ossm/belt_tension/belt_tension.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -34,6 +35,10 @@ void ossmDrawHello() {
 }
 
 void ossmDrawHoming() {
+    if (belt_tension_test::takeRehomeNotice()) {
+        pages::drawBeltRehoming();
+        return;
+    }
     pages::drawHoming();
 }
 
@@ -108,6 +113,26 @@ void ossmResetSettingsStrokeEngine() {
 void ossmArmWarmUp() { session.warmUp = true; }
 
 bool ossmHasForceLimit() { return forceLimit::available(); }
+
+void ossmStartBeltTension() { belt_tension_test::start(); }
+
+void ossmSelectBeltTension(bool simpleTest) { belt_tension_test::select(simpleTest); }
+
+bool ossmBeltSlipSeen() { return homing::beltSlipSeen(); }
+
+void ossmClearBeltSlip() { homing::clearBeltSlip(); }
+
+void ossmDrawBeltSlipAlert() { pages::drawBeltSlipAlert(); }
+
+void ossmBeltTensionPress() { belt_tension_test::press(); }
+
+void ossmSetBeltTensionAfterHoming(bool resume) { belt_tension_test::setResumeAfterHoming(resume); }
+
+bool ossmBeltTensionAfterHoming() { return belt_tension_test::resumeAfterHoming(); }
+
+bool ossmBeltTensionSlipped() { return belt_tension_test::beltSlippedThisSession(); }
+
+void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();

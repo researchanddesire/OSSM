@@ -1,6 +1,7 @@
 #include "homing.h"
 
 #include "Strings.h"
+#include "belt_scan_logic.h"
 #include "home_reference_logic.h"
 #include "homing_logic.h"
 #include "motor_feedback_logic.h"
@@ -35,6 +36,37 @@ using namespace sml;
 namespace homing {
 
 namespace {
+
+// Set when a homing pass stopped on a skipping belt; read when homing ends.
+std::atomic<bool> beltSlipped{false};
+
+// Board current sensor (CSENSE) read fast for the seek: `reads` ADC reads
+// back to back, no task delay, as percent of the 12-bit range (the units of
+// motor::getCurrent). motor::getCurrent averages 50 reads with a 1 ms delay
+// each, so it gave one reading per ~50 ms; at 25 mm/s the command ran
+// 1.0 to 1.4 mm into the stop before the trip was seen (bench, 2026-12-13).
+float fastBoardPercent(int reads = 16) {
+    uint32_t sum = 0;
+    for (int i = 0; i < reads; ++i) sum += analogRead(Pins::Driver::currentSensorPin);
+    return 100.0f * static_cast<float>(sum) / static_cast<float>(reads) / 4096.0f;
+}
+
+// Stop on contact with no decel ramp. stopMove() ramps down at the homing
+// acceleration and lets FastAccelStepper finish its queued commands, so the
+// command kept going 35 to 60 ms after the trip (0.85 to 1.55 mm overrun on
+// the bench, 2026-12-13). On STEP/DIR this drops the queued pulses at once and
+// keeps the count of pulses already sent. Serial (Modbus) motion keeps its own
+// guarded stop.
+void hardStopOnContact(bool serialMotion) {
+    if (serialMotion) {
+        stepper->stopMove();
+        return;
+    }
+    stepper->forceStopAndNewPosition(stepper->getCurrentPosition());
+}
+
+// Idle board reading for this pass, taken at rest before the seek.
+float boardIdle = 0;
 
 struct HomingTaskContext {
     MotorHomingTicket ticket;
@@ -71,11 +103,63 @@ void failHoming(const HomingTaskContext &context, const char *message) {
     stateMachine->process_event(HomingFailed{context.ticket, message});
 }
 
+// Why the last HAT sample could not be used. hatSampleReady() records it, and
+// failHatSample() turns it into the homing error, so a sagging supply or a
+// drive alarm is not reported as lost feedback. Only the homing task writes it.
+struct HatSampleProblem {
+    enum class Kind : uint8_t { None, NoReading, Stale, LowSupply, DriveAlarm } kind = Kind::None;
+    uint32_t ageMs = 0;
+    float volts = 0;
+    uint16_t alarm = 0;
+};
+HatSampleProblem lastHatProblem;
+
 bool hatSampleReady(OssmHatTelemetry &sample) {
-    return readOssmHatTelemetry(sample) &&
-           static_cast<uint32_t>(millis() - sample.updatedAtMs) <= 100 &&
-           sample.voltageVolts >= motor_supply::minimumVolts &&
-           (sample.alarm == 0 || sample.alarm == 0x10);
+    using Kind = HatSampleProblem::Kind;
+    HatSampleProblem problem;
+    if (!readOssmHatTelemetry(sample)) {
+        problem.kind = Kind::NoReading;
+    } else if (static_cast<uint32_t>(millis() - sample.updatedAtMs) > 100) {
+        problem.kind = Kind::Stale;
+        problem.ageMs = static_cast<uint32_t>(millis() - sample.updatedAtMs);
+    } else if (sample.voltageVolts < motor_supply::minimumVolts) {
+        problem.kind = Kind::LowSupply;
+        problem.volts = sample.voltageVolts;
+    } else if (sample.alarm != 0 && sample.alarm != 0x10) {
+        problem.kind = Kind::DriveAlarm;
+        problem.alarm = sample.alarm;
+    }
+    lastHatProblem = problem;
+    return problem.kind == Kind::None;
+}
+
+// Fails the run with the reason the last hatSampleReady() call gave (the
+// error page copies the text).
+void failHatSample(const HomingTaskContext &context) {
+    using Kind = HatSampleProblem::Kind;
+    static char text[112];
+    const HatSampleProblem problem = lastHatProblem;
+    switch (problem.kind) {
+        case Kind::LowSupply:
+            snprintf(text, sizeof(text),
+                     "Motor supply dropped to %.1f V (needs %.0f V). Check the power supply.",
+                     problem.volts, motor_supply::minimumVolts);
+            break;
+        case Kind::DriveAlarm:
+            snprintf(text, sizeof(text),
+                     "Motor drive alarm 0x%02X. Turn the motor power off and on.",
+                     static_cast<unsigned>(problem.alarm));
+            break;
+        case Kind::Stale:
+            snprintf(text, sizeof(text),
+                     "OSSM HAT feedback lost (no reading for %u ms). Check motor power and RS485.",
+                     static_cast<unsigned>(problem.ageMs));
+            break;
+        default:
+            snprintf(text, sizeof(text), "OSSM HAT feedback lost. Check motor power and RS485.");
+            break;
+    }
+    failHoming(context, text);
 }
 
 bool submitMove(const HomingTaskContext &context, int32_t target, bool markMotion) {
@@ -91,8 +175,12 @@ bool moveAndWait(const HomingTaskContext &context, int32_t target, bool markMoti
         if (!motorHomingTicketCurrent(context.ticket)) return false;
         if (context.useHat) {
             OssmHatTelemetry sample;
-            if (!hatSampleReady(sample) || !motorSafetyCanEnableOutputs()) {
-                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+            if (!hatSampleReady(sample)) {
+                failHatSample(context);
+                return false;
+            }
+            if (!motorSafetyCanEnableOutputs()) {
+                failHoming(context, motorSafetyReason());
                 return false;
             }
         }
@@ -169,7 +257,7 @@ bool settledFollowingError(const HomingTaskContext &, uint32_t, float &) { retur
 bool unloadRestingPress(const HomingTaskContext &context) {
     OssmHatTelemetry sample;
     if (!hatSampleReady(sample)) {
-        failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+        failHatSample(context);
         return false;
     }
     homing_logic::RestUnload unload(Config::Hat::homingCurrentAmps);
@@ -216,7 +304,7 @@ bool unloadRestingPress(const HomingTaskContext &context) {
         }
         since = millis();
         if (!settledHatSample(context, since, sample)) {
-            failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+            failHatSample(context);
             return false;
         }
     }
@@ -268,8 +356,18 @@ bool prepareHoming(const HomingTaskContext &context) {
         return true;
     })) return false;
     float offset = 0;
-    if (!context.useHat)
+    if (!context.useHat) {
         offset = getAnalogAveragePercent(SampleOnPin{Pins::Driver::currentSensorPin, 1000});
+        boardIdle = offset;
+    } else {
+        // The fast board trip runs beside the HAT's on STEP/DIR too.
+        float sum = 0;
+        for (int i = 0; i < 32; ++i) {
+            sum += fastBoardPercent(16);
+            vTaskDelay(1);
+        }
+        boardIdle = sum / 32.0f;
+    }
     return commitMotorHomingState(context.ticket, [&] {
         setHomingActive(true, false);
         calibration.isHomed = false;
@@ -278,6 +376,65 @@ bool prepareHoming(const HomingTaskContext &context) {
         if (!context.useHat) calibration.currentSensorOffset = offset;
         return true;
     });
+}
+
+enum class RetouchResult { Touched, NoContact, Aborted };
+
+// Backs 3 mm off the stop just found and creeps back at 5 mm/s until the
+// homing limit trips again. `second` is where the command stood once it had
+// stopped. Aborted: the pass was cancelled or failed (already reported).
+RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int32_t &second) {
+    const int32_t first = stepper->getCurrentPosition();
+    if (!runMotorHomingCommand(context.ticket, [] {
+        stepper->setSpeedInHz(25_mm);
+        return true;
+    })) return RetouchResult::Aborted;
+    if (!moveAndWait(context, first - sign * static_cast<int32_t>(3_mm), true)) {
+        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason());
+        return RetouchResult::Aborted;
+    }
+    vTaskDelay(pdMS_TO_TICKS(150));
+    if (!runMotorHomingCommand(context.ticket, [] {
+        stepper->setSpeedInHz(5_mm);
+        return true;
+    })) return RetouchResult::Aborted;
+    if (!submitMove(context, first + sign * static_cast<int32_t>(6_mm), true)) {
+        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason());
+        return RetouchResult::Aborted;
+    }
+    bool tripped = false;
+    float previousBoardRise = 0;
+    while (stepper->isRunning()) {
+        if (!motorHomingTicketCurrent(context.ticket)) return RetouchResult::Aborted;
+        const float boardRise = fastBoardPercent() - boardIdle;
+        tripped = std::min(boardRise, previousBoardRise) > Config::Driver::sensorlessCurrentLimit;
+        previousBoardRise = boardRise;
+        if (context.useHat) {
+            OssmHatTelemetry sample;
+            if (!hatSampleReady(sample)) {
+                failHatSample(context);
+                return RetouchResult::Aborted;
+            }
+            tripped = tripped ||
+                      homing_logic::isCurrentOverLimit(sample.currentAmps, 0, Config::Hat::homingCurrentAmps);
+        }
+        if (tripped) {
+            if (!runMotorHomingCommand(context.ticket, [&] {
+                hardStopOnContact(context.serialMotion);
+                return true;
+            })) return RetouchResult::Aborted;
+            break;
+        }
+        vTaskDelay(1);
+    }
+    const uint32_t stoppingAt = millis();
+    while (stepper->isRunning()) {
+        if (!motorHomingTicketCurrent(context.ticket)) return RetouchResult::Aborted;
+        if (millis() - stoppingAt >= 1000) break;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    second = stepper->getCurrentPosition();
+    return tripped ? RetouchResult::Touched : RetouchResult::NoContact;
 }
 
 void runHomingPass(const HomingTaskContext &context) {
@@ -324,8 +481,11 @@ void runHomingPass(const HomingTaskContext &context) {
         // A pass that unloads first takes its start reading further down,
         // once the carriage stands free.
         OssmHatTelemetry sample;
-        if (!hatSampleReady(sample) ||
-            (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket))) {
+        if (!hatSampleReady(sample)) {
+            failHatSample(context);
+            return;
+        }
+        if (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket)) {
             failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
             return;
         }
@@ -360,8 +520,29 @@ void runHomingPass(const HomingTaskContext &context) {
     };
     float peakCurrentRise = 0;
     motor_feedback_logic::HatContactDetector hatContact;
+    // A belt that skips before the current reaches the homing limit would
+    // otherwise go on skipping for the whole pass (belt_scan_logic.h).
+    const float slipLimit = !context.useHat ? motor::getHomingCurrentLimit()
+        : context.serialMotion ? Config::Hat::sensorlessCurrentLimitAmps
+                               : Config::Hat::homingCurrentAmps;
+    belt_scan::HomingSlipWatch slipWatch(slipLimit);
+    // Fast board trip (STEP/DIR): two readings in a row over the board's
+    // homing limit, polled every millisecond.
+    const bool fastBoard = !context.serialMotion;
+    const float boardLimit = Config::Driver::sensorlessCurrentLimit;
+    float previousBoardRise = 0;
     while (motorHomingTicketCurrent(context.ticket)) {
         bool overLimit;
+        float slipReading = NAN;
+        float boardRise = NAN;
+        float boardPair = NAN;  // the lower of this reading and the last
+        bool boardTrip = false;
+        if (fastBoard) {
+            boardRise = fastBoardPercent() - boardIdle;
+            boardPair = std::min(boardRise, previousBoardRise);
+            previousBoardRise = boardRise;
+            boardTrip = boardPair > boardLimit && stepper->isRunning();
+        }
         if (context.useHat) {
             if (timedOut()) {
                 failHoming(context, ui::strings::homingTookTooLong);
@@ -369,10 +550,11 @@ void runHomingPass(const HomingTaskContext &context) {
             }
             OssmHatTelemetry sample;
             if (!hatSampleReady(sample)) {
-                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+                failHatSample(context);
                 return;
             }
             const float current = sample.currentAmps;
+            slipReading = current;
             // On STEP/DIR the pulses already sent keep pressing the stop
             // until they are taken back. React to the first loaded sample
             // and retreat quickly, as boards without a HAT do, so the contact
@@ -381,10 +563,13 @@ void runHomingPass(const HomingTaskContext &context) {
                 ? hatContact.update(sample.sequence, sample.updatedAtMs,
                       sample.positionCounts, current, Config::Hat::sensorlessCurrentLimitAmps,
                       32768.0 / (Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm))
-                : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps);
+                : homing_logic::isCurrentOverLimit(current, 0, Config::Hat::homingCurrentAmps) || boardTrip;
         } else {
-            const float current = motor::getCurrent();
+            // Two fast readings in a row (the lower of them), not the 50 ms
+            // average of motor::getCurrent().
+            const float current = boardPair;
             const float limit = motor::getHomingCurrentLimit();
+            slipReading = current;
             peakCurrentRise = std::max(peakCurrentRise, current);
             using homing_logic::SeekResult;
             const auto result = homing_logic::evaluateSensorlessSeek(
@@ -400,14 +585,80 @@ void runHomingPass(const HomingTaskContext &context) {
             overLimit = result == SeekResult::Contact;
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
-        if (!overLimit) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+        bool slipped = false;
+        if (!overLimit && std::isfinite(slipReading)) {
+            const float mm = static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM;
+            slipped = slipWatch.update(mm, slipReading);
+            if (slipped) {
+                beltSlipped.store(true);
+                Serial.printf("HOMING_SLIP pass=%u why=%s contactMm=%.2f atMm=%.2f peak=%.3f limit=%.3f hat=%d\n",
+                              context.pass, slipWatch.why(), slipWatch.contactMm(), mm, slipWatch.peak(),
+                              slipLimit, context.useHat ? 1 : 0);
+            }
+        }
+        if (!overLimit && !slipped) { vTaskDelay(1); continue; }
+        const float contactCmdMm = static_cast<float>(stepper->getCurrentPosition()) / Config::Driver::stepsPerMM;
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
-            stepper->stopMove();
+            hardStopOnContact(context.serialMotion);
             stepper->setSpeedInHz(context.serialMotion ? 25_mm : 250_mm);
             retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
+        {
+            const uint32_t stoppingAt = millis();
+            while (stepper->isRunning()) {
+                if (!motorHomingTicketCurrent(context.ticket)) return;
+                if (millis() - stoppingAt >= 1000) break;
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+        }
+        const int32_t firstStop = stepper->getCurrentPosition();
+        // Printed after the stop so the serial write cannot delay it.
+        Serial.printf("HOMING_CONTACT pass=%u board=%d boardRise=%.2f cmdMm=%.2f stopMm=%.2f slip=%d\n", context.pass,
+                      boardTrip ? 1 : 0, boardRise, contactCmdMm,
+                      static_cast<float>(firstStop) / Config::Driver::stepsPerMM, slipped ? 1 : 0);
+        if (slipped) {
+            // A slipping belt homes on the furthest the command went once it
+            // has come to a stop (Alex, 2026-12-13).
+            const int32_t furthest = firstStop;
+            retreat = furthest - sign * Config::Driver::homingOffsetMn;
+            Serial.printf("HOMING_SLIP home pass=%u furthestMm=%.2f\n", context.pass,
+                          static_cast<float>(furthest) / Config::Driver::stepsPerMM);
+        }
+        // The first contact comes at 25 mm/s and the trip is seen a reading
+        // late: the command runs 1.0 to 1.4 mm into the stop at 4.9 to 9.5 A
+        // (bench, 2026-12-13), above what a loose belt holds (3.4 to 5 A).
+        // A belt that skipped there still tripped the limit, so touch the
+        // stop again slowly: a skip moved it by a tooth.
+        if (!slipped && !context.serialMotion && !getMotorSafetyStatus().required) {
+            int32_t second = 0;
+            const RetouchResult touch = retouchSlowly(context, sign, second);
+            if (touch == RetouchResult::Aborted) return;
+            if (touch == RetouchResult::Touched) {
+                const float firstMm = static_cast<float>(firstStop) / Config::Driver::stepsPerMM;
+                const float secondMm = static_cast<float>(second) / Config::Driver::stepsPerMM;
+                const float shiftMm = sign * (secondMm - firstMm);
+                const bool skipped = belt_scan::retouchShowsSkip(shiftMm);
+                Serial.printf("HOMING_RETOUCH pass=%u firstMm=%.2f secondMm=%.2f shiftMm=%.2f skip=%d\n",
+                              context.pass, firstMm, secondMm, shiftMm, skipped ? 1 : 0);
+                if (skipped) {
+                    slipped = true;
+                    beltSlipped.store(true);
+                    // Home on the furthest the slow touch went once stopped.
+                    retreat = second - sign * Config::Driver::homingOffsetMn;
+                    Serial.printf("HOMING_SLIP pass=%u why=retouch shiftMm=%.2f\n", context.pass, shiftMm);
+                    Serial.printf("HOMING_SLIP home pass=%u furthestMm=%.2f\n", context.pass, secondMm);
+                }
+            } else {
+                Serial.printf("HOMING_RETOUCH pass=%u no contact on the slow touch; first contact kept\n",
+                              context.pass);
+            }
+            if (!runMotorHomingCommand(context.ticket, [] {
+                stepper->setSpeedInHz(250_mm);
+                return true;
+            })) return;
+        }
         if (!moveAndWait(context, retreat, true)) {
             failHoming(context, motorSafetyReason());
             return;
@@ -488,6 +739,7 @@ void startHoming() {
     // a later ticket after a stop, even if task creation or setup takes seconds.
     const auto ticket = beginMotorHomingSession();
     taskCreationFailed.store(false);
+    beltSlipped.store(false);
     if (mqttMutex == nullptr) mqttMutex = xSemaphoreCreateMutex();
     createHomingTask(ticket, 1);
 }
@@ -499,6 +751,10 @@ void startSecondHoming(homing_session::Ticket ticket) {
 }
 
 bool hasTaskCreationFailed() { return taskCreationFailed.load(); }
+
+bool beltSlipSeen() { return beltSlipped.load(); }
+
+void clearBeltSlip() { beltSlipped.store(false); }
 
 bool dropHomeIfReferenceLost(bool patternRunning) {
     if (!calibration.isHomed) return false;

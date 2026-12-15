@@ -20,6 +20,16 @@ void ossmResetSettingsStrokeEngine();
 void ossmResetSettingsSimplePen();
 void ossmArmWarmUp();
 bool ossmHasForceLimit();
+void ossmStartBeltTension();
+void ossmSelectBeltTension(bool simpleTest);
+bool ossmBeltSlipSeen();
+void ossmClearBeltSlip();
+void ossmDrawBeltSlipAlert();
+void ossmBeltTensionPress();
+void ossmSetBeltTensionAfterHoming(bool resume);
+bool ossmBeltTensionAfterHoming();
+bool ossmBeltTensionSlipped();
+void ossmNoteRehomeAfterSlip();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -66,6 +76,23 @@ namespace actions {
     // Warm Up Mode: Stroke Engine entered with a force ceiling (OSSM HAT).
     constexpr auto armWarmUp = []() { ossmArmWarmUp(); };
     constexpr auto hasForceLimit = []() { return ossmHasForceLimit(); };
+
+    // Belt tension test (src/ossm/belt_tension).
+    constexpr auto startBeltTension = []() { ossmStartBeltTension(); };
+    constexpr auto beltTensionPress = []() { ossmBeltTensionPress(); };
+    constexpr auto selectBeltTension = []() { ossmSelectBeltTension(false); };
+    constexpr auto selectTensionTestSimple = []() { ossmSelectBeltTension(true); };
+    // Homing stopped on a skipping belt (homing::beltSlipSeen).
+    constexpr auto beltSlipSeen = [](const HomingPassDone &) { return ossmBeltSlipSeen(); };
+    constexpr auto clearBeltSlip = []() { ossmClearBeltSlip(); };
+    constexpr auto drawBeltSlipAlert = []() { ossmDrawBeltSlipAlert(); };
+    // A tension test that had to home first goes on into the test.
+    constexpr auto markBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(true); };
+    constexpr auto clearBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(false); };
+    constexpr auto beltTensionAfterHoming = [](const HomingPassDone &) { return ossmBeltTensionAfterHoming(); };
+    // Leaving a tension session: re-home only when the belt slipped in it.
+    constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
+    constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 
