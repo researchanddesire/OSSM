@@ -7,6 +7,7 @@
 #include "ossm/pages/hello.h"
 #include "services/boardSupply.h"
 #include "services/display.h"
+#include "services/ossmHatMode.h"
 #include "services/stepper.h"
 #include "ui.h"
 
@@ -25,9 +26,14 @@ void drawError() {
         ui::TextPage page = ui::pages::errorPage;
         if (powerLost) page.title = ui::strings::lowSupplyTitle;
         page.body = powerLost ? boardSupply::powerLostText() : errorState.message.c_str();
+        if (!powerLost && rs485FallbackOffered()) page.bottomText = ui::strings::rs485FallbackPress;
         ui::drawTextPage(display.getU8g2(), page);
         endPage();
     }
+}
+
+bool rs485FallbackOffered() {
+    return errorState.rs485 && !ossmHatOff() && !boardSupply::low();
 }
 
 void drawBeltSlipAlert() {

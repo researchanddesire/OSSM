@@ -40,6 +40,7 @@ namespace ui {
         static const char beltRehomeTitle[] PROGMEM = "Belt Slipped";
         static const char beltRehomeBody[] PROGMEM = "Re-homing: the belt skipped during the tension test.";
         static const char lowSupplyTitle[] PROGMEM = "Low Power";
+        static const char rs485FallbackPress[] PROGMEM = "Press: run w/o RS485";
         static const char lowSupplyDismiss[] PROGMEM = "Press: dismiss";
         static const char lowSupplyAdvice[] PROGMEM = "Plug in the DC supply or use a USB-C PD adapter.";
         static const char powerGoodTitle[] PROGMEM = "Power Good";

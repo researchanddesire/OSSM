@@ -186,6 +186,14 @@ error (the original goes to serial as `BOARD_SUPPLY ... was="..."`). A supply
 that cuts out under load silences the HAT and drops the motor current, which
 otherwise reads as lost feedback or a slipping belt (bench, 2026-12-15).
 
+An error page or tension-test stop caused by RS485 (HAT feedback, drive
+alarm, the serial guard) offers "Press: run w/o RS485". The press restarts
+the board once as `hat off` (`requestOssmHatOffForNextBoot`, an RTC-memory
+flag, never NVS), which boots, homes on the analog sensor and opens the
+menu; the restart after that, or any power cycle, uses the HAT again. It is
+not a stored setting: `hat off` / `hat auto` stay serial-only. Not offered
+when the board reads its supply low.
+
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
 (`lib/OSSMLogic/src/uart_drain.h`). Do not go back to one byte per call. When

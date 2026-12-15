@@ -17,6 +17,7 @@
 #include "constants/Pins.h"
 #include "ossm/state/state.h"
 #include "services/boardSupply.h"
+#include "services/ossmHatMode.h"
 #include "services/display.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
@@ -176,7 +177,17 @@ const char *shortProblem(const char *problem) {
 
 // "Test stopped:" and the reason, word-wrapped over the three lines below
 // it (small font: 21 characters a line); a longer reason ends in "...".
-Screen stoppedScreen(const char *title, const char *problem) {
+// Set while a stop screen offers a restart without RS485; reset by start().
+std::atomic<bool> rs485FallbackShown{false};
+
+// A reason that comes from the RS485 link or its guard.
+bool rs485Problem(const char *problem) {
+    return problem != nullptr &&
+           (strncmp(problem, "Waiting for fresh", 17) == 0 || strstr(problem, "HAT") != nullptr ||
+            strstr(problem, "RS485") != nullptr || strstr(problem, "Serial") != nullptr);
+}
+
+Screen stoppedScreen(const char *title, const char *problem, bool rs485 = false) {
     constexpr size_t columns = 21;
     Screen screen = screenOf(title, "Test stopped:", "", "", "", "Hold: exit", "");
     const char *text = shortProblem(problem);
@@ -187,8 +198,16 @@ Screen stoppedScreen(const char *title, const char *problem) {
                       problem ? problem : "");
         snprintf(lost, sizeof(lost), "Motor power lost: board reads %.1f V", boardSupply::volts());
         text = lost;
+    } else {
+        rs485 = rs485 || rs485Problem(problem);
     }
-    for (int line = 1; line < 4 && *text != '\0'; ++line) {
+    // An RS485 fault can be acknowledged: a press restarts once without the
+    // HAT (Alex, 2026-12-15). The offer takes the last line.
+    const bool offer = rs485 && text != lost && !ossmHatOff();
+    rs485FallbackShown.store(offer);
+    const int lastLine = offer ? 2 : 3;
+    if (offer) snprintf(screen.lines[3], sizeof(screen.lines[3]), "Press: run w/o RS485");
+    for (int line = 1; line <= lastLine && *text != '\0'; ++line) {
         while (*text == ' ') ++text;
         size_t length = strlen(text);
         size_t take = length;
@@ -197,8 +216,7 @@ Screen stoppedScreen(const char *title, const char *problem) {
             while (take > 0 && text[take] != ' ') --take;
             if (take == 0) take = columns;
         }
-        const bool last = line == 3 && take < length;
-        if (last) {
+        if (line == lastLine && take < length) {
             take = std::min(take, columns - 3);
             snprintf(screen.lines[line], sizeof(screen.lines[line]), "%.*s...", static_cast<int>(take), text);
         } else {
@@ -207,6 +225,18 @@ Screen stoppedScreen(const char *title, const char *problem) {
         text += take;
     }
     return screen;
+}
+
+// Keeps a stop screen up until the test is left. A press on one that offers
+// it restarts without RS485.
+template <typename Current>
+void holdStopScreen(Current current) {
+    const uint32_t since = presses.load();
+    while (current()) {
+        if (rs485FallbackShown.load() && presses.load() != since)
+            restartWithoutOssmHat("tension test RS485 stop");
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 }
 
 // Both tests' result screen, one layout (Alex, 2026-12-14): the tension,
@@ -663,7 +693,8 @@ class Run {
 void showError(Run &run, const char *message) {
     ESP_LOGE(tag, "%s", message);
     Serial.printf("BELT_TENSION error \"%s\"\n", message);
-    show(stoppedScreen(hatTitle, message));
+    // Everything this test reports comes over RS485.
+    show(stoppedScreen(hatTitle, message, true));
     run.finish();
 }
 
@@ -682,6 +713,7 @@ void testTask(void *parameter) {
     }
     if (const char *problem = run.prepare()) {
         showError(run, problem);
+        holdStopScreen([&] { return run.current(); });
         vTaskDelete(nullptr);
         return;
     }
@@ -753,7 +785,7 @@ void testTask(void *parameter) {
     if (slippedEver) Serial.printf("BELT_TENSION note belt slipped this session\n");
     run.finish();
     // Wait here until the long press leaves the state (an error page stays up).
-    while (run.current()) vTaskDelay(pdMS_TO_TICKS(50));
+    holdStopScreen([&] { return run.current(); });
     vTaskDelete(nullptr);
 }
 
@@ -1221,7 +1253,7 @@ void task(void *parameter) {
         show(stoppedScreen(title, problem));
         scan.park();
     }
-    while (scan.current()) vTaskDelay(pdMS_TO_TICKS(50));
+    holdStopScreen([&] { return scan.current(); });
     vTaskDelete(nullptr);
 }
 
@@ -1234,6 +1266,7 @@ void select(bool simpleTest) { simpleMode = simpleTest; }
 void start() {
     screenClaim = claimScreen();
     presses = 0;
+    rs485FallbackShown = false;
     slippedThisSession = false;
     skippedBusy = 0;
     skippedNotOwner = 0;

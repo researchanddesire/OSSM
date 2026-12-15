@@ -56,6 +56,8 @@ void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
 void ossmRestart();
+bool ossmRs485FallbackOffered();
+void ossmRestartWithoutRs485();
 
 namespace actions {
 
@@ -166,6 +168,8 @@ namespace actions {
     constexpr auto setNotHomed = []() { ossmSetNotHomed(); };
 
     constexpr auto restart = []() { ossmRestart(); };
+    constexpr auto restartWithoutRs485 = []() { ossmRestartWithoutRs485(); };
+    constexpr auto rs485FallbackOffered = []() { return ossmRs485FallbackOffered(); };
 
 }  // namespace actions
 

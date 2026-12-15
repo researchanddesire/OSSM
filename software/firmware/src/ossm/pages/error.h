@@ -19,6 +19,9 @@ void drawBeltRehoming();
 // Non-blocking: shown in place of the homing page while the board reads
 // its motor supply under boardSupply::lowVolts.
 void drawLowSupply();
+// The error came from RS485 and this boot uses the HAT: a press restarts
+// once without it (Alex, 2026-12-15).
+bool rs485FallbackOffered();
 // Called by the header task every pass (freshReading after each 5 s supply
 // read): keeps the Low Power page's reading current, swaps it for a short
 // Power Good page once the supply recovers, then returns to the homing page.

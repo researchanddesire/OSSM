@@ -82,7 +82,7 @@ bool mqttPausedForHoming = false;
 SemaphoreHandle_t mqttMutex = nullptr;
 std::atomic_bool taskCreationFailed{false};
 
-void failHoming(const HomingTaskContext &context, const char *message) {
+void failHoming(const HomingTaskContext &context, const char *message, bool rs485 = false) {
     ESP_LOGE("Homing", "Pass %u failed (%s): %s", context.pass,
              context.useHat ? "HAT" : "current sensor", message);
     if (!commitMotorHomingState(context.ticket, [&] {
@@ -101,7 +101,7 @@ void failHoming(const HomingTaskContext &context, const char *message) {
     })) return;
     // SML validates the same ticket again while processing the event. Cleanup
     // from an obsolete task cannot fail or stop a newer home.
-    stateMachine->process_event(HomingFailed{context.ticket, message});
+    stateMachine->process_event(HomingFailed{context.ticket, message, rs485});
 }
 
 // Why the last HAT sample could not be used. hatSampleReady() records it, and
@@ -185,7 +185,7 @@ void failHatSample(const HomingTaskContext &context) {
     if (boardSupply::low() && used > 0 && used < static_cast<int>(sizeof(text)))
         snprintf(text + used, sizeof(text) - used, " Board reads %.1f V: is the DC supply plugged in?",
                  boardSupply::volts());
-    failHoming(context, text);
+    failHoming(context, text, true);
 }
 
 // At rest: waits out the retry window for a usable reading.
@@ -228,7 +228,7 @@ bool moveAndWait(const HomingTaskContext &context, int32_t target, bool markMoti
                 safetyBad = true;
                 safetyBadSinceMs = millis();
             } else if (static_cast<uint32_t>(millis() - safetyBadSinceMs) >= hatRetryMs) {
-                failHoming(context, motorSafetyReason());
+                failHoming(context, motorSafetyReason(), context.useHat);
                 return false;
             }
         }
@@ -317,7 +317,7 @@ bool unloadRestingPress(const HomingTaskContext &context) {
         float errorMm = 0;
         if (unload.needsError()) {
             if (!settledFollowingError(context, since, errorMm)) {
-                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.", true);
                 return false;
             }
             if (std::isnan(restErrorMm)) restErrorMm = errorMm;
@@ -335,7 +335,7 @@ bool unloadRestingPress(const HomingTaskContext &context) {
                      "%.2f A and %.2f mm now, target moved %.2f mm).", context.pass, restAmps,
                      restErrorMm, sample.currentAmps, errorMm, step.offsetMm);
             failHoming(context, "Motor is pressing on something and could not be freed. "
-                                "Turn the motor power off and on.");
+                                "Turn the motor power off and on.", true);
             return false;
         }
         // Native pulses count the encoder up (Config::Hat::countsPerPulse),
@@ -344,7 +344,7 @@ bool unloadRestingPress(const HomingTaskContext &context) {
         const int32_t target = origin +
             static_cast<int32_t>(lroundf(step.offsetMm * Config::Driver::stepsPerMM));
         if (!moveAndWait(context, target, true)) {
-            failHoming(context, motorSafetyReason());
+            failHoming(context, motorSafetyReason(), context.useHat);
             return false;
         }
         since = millis();
@@ -435,7 +435,7 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
         return true;
     })) return RetouchResult::Aborted;
     if (!moveAndWait(context, first - sign * static_cast<int32_t>(3_mm), true)) {
-        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason());
+        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason(), context.useHat);
         return RetouchResult::Aborted;
     }
     vTaskDelay(pdMS_TO_TICKS(150));
@@ -444,7 +444,7 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
         return true;
     })) return RetouchResult::Aborted;
     if (!submitMove(context, first + sign * static_cast<int32_t>(6_mm), true)) {
-        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason());
+        if (motorHomingTicketCurrent(context.ticket)) failHoming(context, motorSafetyReason(), context.useHat);
         return RetouchResult::Aborted;
     }
     bool tripped = false;
@@ -507,7 +507,7 @@ void runHomingPass(const HomingTaskContext &context) {
     return;
 #endif
     if (!motorSafetyBeginHomingPass(context.pass, context.ticket)) {
-        failHoming(context, motorSafetyReason());
+        failHoming(context, motorSafetyReason(), context.useHat);
         return;
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
@@ -522,7 +522,7 @@ void runHomingPass(const HomingTaskContext &context) {
         // during play, or a new home after it). Finding the end stops takes
         // the servo's whole output.
         if (!forceLimit::releaseDriveCap(1500)) {
-            failHoming(context, "Motor force cap could not be reset. Turn the motor power off and on.");
+            failHoming(context, "Motor force cap could not be reset. Turn the motor power off and on.", true);
             return;
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
@@ -531,22 +531,22 @@ void runHomingPass(const HomingTaskContext &context) {
         OssmHatTelemetry sample;
         if (!waitHatSample(context, sample)) return;
         if (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket)) {
-            failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
+            failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.", true);
             return;
         }
     } else if (ossmHatDetected()) {
-        failHoming(context, "OSSM HAT appeared during homing setup. Request a new home.");
+        failHoming(context, "OSSM HAT appeared during homing setup. Request a new home.", true);
         return;
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
     if (!enableMotorSafetyHomingOutputs(context.ticket)) {
-        failHoming(context, motorSafetyReason());
+        failHoming(context, motorSafetyReason(), context.useHat);
         return;
     }
     if (unloadsFirst) {
         if (!unloadRestingPress(context)) return;
         if (!beginMotorFeedbackHomingPass(context.ticket)) {
-            failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
+            failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.", true);
             return;
         }
     }
@@ -555,7 +555,7 @@ void runHomingPass(const HomingTaskContext &context) {
     const int16_t sign = backward ? 1 : -1;
     const int32_t target = round(sign * Config::Driver::maxStrokeSteps);
     if (!submitMove(context, target, true)) {
-        failHoming(context, motorSafetyReason());
+        failHoming(context, motorSafetyReason(), context.useHat);
         return;
     }
     const TickType_t started = xTaskGetTickCount();
@@ -713,7 +713,7 @@ void runHomingPass(const HomingTaskContext &context) {
             })) return;
         }
         if (!moveAndWait(context, retreat, true)) {
-            failHoming(context, motorSafetyReason());
+            failHoming(context, motorSafetyReason(), context.useHat);
             return;
         }
         // The serial axis reads telemetry and takes its own short lock. Keep
@@ -726,7 +726,7 @@ void runHomingPass(const HomingTaskContext &context) {
         })) return;
         if (context.useHat) finishMotorFeedbackHomingPass(context.ticket);
         if (!motorSafetyEndHomingPass(context.ticket)) {
-            failHoming(context, motorSafetyReason());
+            failHoming(context, motorSafetyReason(), context.useHat);
             return;
         }
         if (!runMotorHomingCommand(context.ticket, [] {
@@ -735,18 +735,18 @@ void runHomingPass(const HomingTaskContext &context) {
             return true;
         })) return;
         if (context.useHat && !rebaseMotorFeedbackAtHome(context.ticket) && backward) {
-            failHoming(context, "OSSM HAT position reference failed. Re-home before use.");
+            failHoming(context, "OSSM HAT position reference failed. Re-home before use.", true);
             return;
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
         if (backward && !motorSafetyBeginNormalOperation(context.ticket)) {
-            failHoming(context, motorSafetyReason());
+            failHoming(context, motorSafetyReason(), context.useHat);
             return;
         }
         const int32_t rest = homing_logic::calculatePostHomingPosition(
             sign, calibration.measuredStrokeSteps, parkExtensionMm, Config::Driver::stepsPerMM);
         if ((!context.useHat || backward) && !moveAndWait(context, rest)) {
-            failHoming(context, motorSafetyReason());
+            failHoming(context, motorSafetyReason(), context.useHat);
             return;
         }
         if (!commitMotorHomingState(context.ticket, [] { setHomingActive(false, false); return true; })) return;
@@ -780,6 +780,7 @@ void createHomingTask(MotorHomingTicket ticket, uint8_t pass) {
     delete context;
     if (commitMotorHomingState(ticket, [] { taskCreationFailed.store(true); return true; })) {
         errorState.message = ui::strings::homingTookTooLong;
+        errorState.rs485 = false;
         const HomingTaskContext failed{ticket, pass, ossmHatDetected(), motorMotionUsesSerial()};
         failHoming(failed, ui::strings::homingTookTooLong);
     }
@@ -823,6 +824,7 @@ bool isStrokeTooShort() {
         return false;
     }
     errorState.message = ui::strings::strokeTooShort;
+    errorState.rs485 = false;
     return true;
 }
 

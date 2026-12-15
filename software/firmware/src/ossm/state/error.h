@@ -8,6 +8,9 @@
  */
 struct ErrorState {
     String message = "";
+    // The error came from the RS485 link (HAT feedback, drive alarm, serial
+    // guard). Its page then offers a restart without RS485 on a press.
+    bool rs485 = false;
 };
 
 extern ErrorState errorState;

@@ -10,6 +10,7 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
+#include "services/ossmHatMode.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/network.h"
 #include "ossm/pages/wifi.h"
@@ -67,7 +68,9 @@ void ossmStartSecondHoming(const HomingPassDone &event) {
 }
 
 void ossmSetHomingError(const HomingFailed &event) {
-    if (motorHomingTicketCurrent(event.ticket)) errorState.message = event.message;
+    if (!motorHomingTicketCurrent(event.ticket)) return;
+    errorState.message = event.message;
+    errorState.rs485 = event.rs485;
 }
 
 bool ossmHomingStartupFailed() { return homing::hasTaskCreationFailed(); }
@@ -314,6 +317,10 @@ void ossmSetNotHomed() {
 void ossmResetWiFi() {
     wm.resetSettings();
 }
+
+bool ossmRs485FallbackOffered() { return pages::rs485FallbackOffered(); }
+
+void ossmRestartWithoutRs485() { restartWithoutOssmHat(errorState.message.c_str()); }
 
 void ossmRestart() {
     ESP.restart();

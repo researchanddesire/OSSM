@@ -872,6 +872,7 @@ void report(void *) {
                 settings.speed = 0;
                 settings.speedBLE = 0;
                 errorState.message = motorSafetyReason();
+                errorState.rs485 = true;
                 setHomingActive(false, false);
                 setLEDStatusError();
                 Serial.printf("RAD_GUARD fault=%u reason=%s; stop requested, motor power remains connected\n",
