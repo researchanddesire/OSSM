@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 #include <cmath>
 #include <cctype>
@@ -160,6 +161,42 @@ Screen screenOf(const char *title, const char *a, const char *b = "", const char
     snprintf(screen.lines[3], sizeof(screen.lines[3]), "%s", d);
     snprintf(screen.footerLeft, sizeof(screen.footerLeft), "%s", left);
     snprintf(screen.footerRight, sizeof(screen.footerRight), "%s", right);
+    return screen;
+}
+
+// Plain words for the motor safety guard's longer reasons on a 21-column
+// screen; anything else is shown as it is, wrapped.
+const char *shortProblem(const char *problem) {
+    if (problem == nullptr) return "Stopped";
+    if (strncmp(problem, "Waiting for fresh", 17) == 0)
+        return "HAT not answering. Check RS485 + power.";
+    return problem;
+}
+
+// "Test stopped:" and the reason, word-wrapped over the three lines below
+// it (small font: 21 characters a line); a longer reason ends in "...".
+Screen stoppedScreen(const char *title, const char *problem) {
+    constexpr size_t columns = 21;
+    Screen screen = screenOf(title, "Test stopped:", "", "", "", "Hold: exit", "");
+    const char *text = shortProblem(problem);
+    for (int line = 1; line < 4 && *text != '\0'; ++line) {
+        while (*text == ' ') ++text;
+        size_t length = strlen(text);
+        size_t take = length;
+        if (length > columns) {
+            take = columns;
+            while (take > 0 && text[take] != ' ') --take;
+            if (take == 0) take = columns;
+        }
+        const bool last = line == 3 && take < length;
+        if (last) {
+            take = std::min(take, columns - 3);
+            snprintf(screen.lines[line], sizeof(screen.lines[line]), "%.*s...", static_cast<int>(take), text);
+        } else {
+            snprintf(screen.lines[line], sizeof(screen.lines[line]), "%.*s", static_cast<int>(take), text);
+        }
+        text += take;
+    }
     return screen;
 }
 
@@ -617,7 +654,7 @@ class Run {
 void showError(Run &run, const char *message) {
     ESP_LOGE(tag, "%s", message);
     Serial.printf("BELT_TENSION error \"%s\"\n", message);
-    show(screenOf(hatTitle, "Test stopped:", message, "", "", "Hold: exit", ""));
+    show(stoppedScreen(hatTitle, message));
     run.finish();
 }
 
@@ -1160,7 +1197,7 @@ void task(void *parameter) {
     if (problem != nullptr && scan.current()) {
         ESP_LOGE(tag, "%s", problem);
         Serial.printf("BELT_SCAN error \"%s\"\n", problem);
-        show(screenOf(title, "Test stopped:", problem, "", "", "Hold: exit", ""));
+        show(stoppedScreen(title, problem));
         scan.park();
     }
     while (scan.current()) vTaskDelay(pdMS_TO_TICKS(50));
