@@ -396,7 +396,7 @@ bool prepareHoming(const HomingTaskContext &context) {
     if (!runMotorHomingCommand(context.ticket, [&] {
         if (!stepper->isRunning()) stepperTranslateFrame(StepperFrame::Native);
         stepper->setAcceleration(1000_mm);
-        stepper->setSpeedInHz(25_mm);
+        stepper->setSpeedInHz(30_mm);
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);
         return true;
     })) return false;
@@ -425,13 +425,13 @@ bool prepareHoming(const HomingTaskContext &context) {
 
 enum class RetouchResult { Touched, NoContact, Aborted };
 
-// Backs 3 mm off the stop just found and creeps back at 5 mm/s until the
+// Backs 3 mm off the stop just found and creeps back at 6 mm/s until the
 // homing limit trips again. `second` is where the command stood once it had
 // stopped. Aborted: the pass was cancelled or failed (already reported).
 RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int32_t &second) {
     const int32_t first = stepper->getCurrentPosition();
     if (!runMotorHomingCommand(context.ticket, [] {
-        stepper->setSpeedInHz(25_mm);
+        stepper->setSpeedInHz(30_mm);
         return true;
     })) return RetouchResult::Aborted;
     if (!moveAndWait(context, first - sign * static_cast<int32_t>(3_mm), true)) {
@@ -440,7 +440,7 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
     }
     vTaskDelay(pdMS_TO_TICKS(150));
     if (!runMotorHomingCommand(context.ticket, [] {
-        stepper->setSpeedInHz(5_mm);
+        stepper->setSpeedInHz(6_mm);
         return true;
     })) return RetouchResult::Aborted;
     if (!submitMove(context, first + sign * static_cast<int32_t>(6_mm), true)) {
@@ -654,7 +654,7 @@ void runHomingPass(const HomingTaskContext &context) {
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
             hardStopOnContact(context.serialMotion);
-            stepper->setSpeedInHz(context.serialMotion ? 25_mm : 250_mm);
+            stepper->setSpeedInHz(context.serialMotion ? 30_mm : 300_mm);
             retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
@@ -679,7 +679,7 @@ void runHomingPass(const HomingTaskContext &context) {
             Serial.printf("HOMING_SLIP home pass=%u furthestMm=%.2f\n", context.pass,
                           static_cast<float>(furthest) / Config::Driver::stepsPerMM);
         }
-        // The first contact comes at 25 mm/s and the trip is seen a reading
+        // The first contact comes at 30 mm/s (25 mm/s before 2026-12-15) and the trip is seen a reading
         // late: the command runs 1.0 to 1.4 mm into the stop at 4.9 to 9.5 A
         // (bench, 2026-12-13), above what a loose belt holds (3.4 to 5 A).
         // A belt that skipped there still tripped the limit, so touch the
@@ -708,7 +708,7 @@ void runHomingPass(const HomingTaskContext &context) {
                               context.pass);
             }
             if (!runMotorHomingCommand(context.ticket, [] {
-                stepper->setSpeedInHz(250_mm);
+                stepper->setSpeedInHz(300_mm);
                 return true;
             })) return;
         }
@@ -745,7 +745,10 @@ void runHomingPass(const HomingTaskContext &context) {
         }
         const int32_t rest = homing_logic::calculatePostHomingPosition(
             sign, calibration.measuredStrokeSteps, parkExtensionMm, Config::Driver::stepsPerMM);
-        if ((!context.useHat || backward) && !moveAndWait(context, rest)) {
+        // After the first stop every STEP/DIR board returns fast to where
+        // the pass started before the second pass seeks (Alex, 2026-12-15);
+        // only serial motion leaves that to the second pass.
+        if ((!context.serialMotion || backward) && !moveAndWait(context, rest)) {
             failHoming(context, motorSafetyReason(), context.useHat);
             return;
         }

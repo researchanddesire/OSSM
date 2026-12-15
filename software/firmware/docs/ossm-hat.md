@@ -330,7 +330,7 @@ the bus; it refuses to compete with another master.
 
 The initial conservative policy bounds current to 2.2 A (not a motor rating), loaded contact to 200 ms, and actual homing speed
 to 30 mm/s. Only two explicitly sequenced homing contacts are allowed. Homing and
-retreat use 25 mm/s. After the two contacts it learns physical encoder boundaries;
+retreat use 30 mm/s. After the two contacts it learns physical encoder boundaries;
 normal operation enforces 6 mm margins plus conservative velocity projection over
 the telemetry/stop allowance. Unexpected stationary load trips within 50 ms.
 High-speed stopping dynamics require separate physical validation; this policy
