@@ -175,7 +175,8 @@ feedback.
 The controller board (rev 2.3) reads the motor supply itself through a 1:40
 divider on IO39 (`services/boardSupply.*`), at boot and every 5 s. Under 10 V
 it prints `BOARD_SUPPLY low volts=...` and shows a non-blocking "Low Power"
-page in place of the homing page: the DC supply is most likely unplugged or
+page in place of the homing page (a button press dismisses it until the
+supply reads good again): the DC supply is most likely unplugged or
 the USB-C adapter did not agree a PD voltage. A homing failure while it reads
 low adds the board's reading to the error text.
 

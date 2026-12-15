@@ -18,6 +18,10 @@ void poll();
 float volts();
 // The last reading was under lowVolts.
 bool low();
+// Low and not dismissed: the homing page shows the warning.
+bool warningShown();
+// A button press hides the warning until the supply reads good again.
+void dismiss();
 
 }  // namespace boardSupply
 

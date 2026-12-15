@@ -67,12 +67,14 @@ struct OSSMStateMachine {
             // No ReturnToMenu here: a menu request (a remote, its link dropping)
             // never cancels homing. Only the stops below do.
             "homing.forward"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "homing.forward"_s + buttonPress / dismissLowSupply,
             "homing.forward"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "homing.forward"_s + event<HomingPassDone>[forwardHomeDone] / startSecondHoming = "homing.backward"_s,
             "homing.backward"_s [homingStartupFailed] / emergencyStop = "error"_s,
             "homing.backward"_s + error / emergencyStop = "error"_s,
             "homing.backward"_s + event<HomingFailed>[currentHomeFailure] / (setHomingError, emergencyStop) = "error"_s,
             "homing.backward"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "homing.backward"_s + buttonPress / dismissLowSupply,
             "homing.backward"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && (isStrokeTooShort)] / emergencyStop = "error"_s,
             // Completion returns to a menu (or the belt slip alert below). A

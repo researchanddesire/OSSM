@@ -10,6 +10,7 @@ void ossmDrawMenu();
 void ossmStartHoming();
 void ossmStartSecondHoming(const HomingPassDone &event);
 void ossmSetHomingError(const HomingFailed &event);
+void ossmDismissLowSupply();
 bool ossmHomingStartupFailed();
 bool ossmHomingTicketCurrent(homing_session::Ticket ticket);
 void ossmDrawPlayControls();
@@ -62,6 +63,7 @@ namespace actions {
     // Every homing run after boot shows its own page: without it the menu or
     // play screen stayed up, looking frozen, while the machine homed.
     constexpr auto drawHoming = []() { ossmDrawHoming(); };
+    constexpr auto dismissLowSupply = []() { ossmDismissLowSupply(); };
 
     constexpr auto drawMenu = []() { ossmDrawMenu(); };
 

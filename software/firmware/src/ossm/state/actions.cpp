@@ -40,10 +40,16 @@ void ossmDrawHoming() {
         pages::drawBeltRehoming();
         return;
     }
-    if (boardSupply::low()) {
+    if (boardSupply::warningShown()) {
         pages::drawLowSupply();
         return;
     }
+    pages::drawHoming();
+}
+
+void ossmDismissLowSupply() {
+    if (!boardSupply::warningShown()) return;
+    boardSupply::dismiss();
     pages::drawHoming();
 }
 

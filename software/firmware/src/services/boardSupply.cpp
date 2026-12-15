@@ -15,6 +15,7 @@ constexpr int samples = 16;
 
 std::atomic<float> lastVolts{NAN};
 std::atomic<bool> lastLow{false};
+std::atomic<bool> dismissed{false};
 uint32_t readAtMs = 0;
 bool everRead = false;
 
@@ -32,6 +33,8 @@ void readNow() {
                           "USB-C PD adapter\n", volts, lowVolts);
         else
             Serial.printf("BOARD_SUPPLY ok volts=%.1f\n", volts);
+        // A later drop warns again.
+        if (!isLow) dismissed.store(false);
     }
     everRead = true;
     readAtMs = millis();
@@ -48,5 +51,9 @@ void poll() {
 float volts() { return lastVolts.load(); }
 
 bool low() { return lastLow.load(); }
+
+bool warningShown() { return lastLow.load() && !dismissed.load(); }
+
+void dismiss() { dismissed.store(true); }
 
 }  // namespace boardSupply

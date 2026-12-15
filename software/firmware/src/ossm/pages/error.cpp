@@ -53,6 +53,7 @@ void drawLowSupply() {
         ui::TextPage page;
         page.title = ui::strings::lowSupplyTitle;
         page.body = body;
+        page.bottomText = ui::strings::lowSupplyDismiss;
         ui::drawTextPage(display.getU8g2(), page);
         endPage();
     }
