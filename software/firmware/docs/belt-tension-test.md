@@ -338,7 +338,8 @@ supply in place of any other reason.
 ## Homing speeds (2026-12-15)
 
 Alex raised every homing speed by 20 %: seek 30 mm/s, re-touch back-off
-30 mm/s, slow touch 6 mm/s, retreat and return 300 mm/s. After the first
+30 mm/s, slow touch 6 mm/s; retreat and return stay at 250 mm/s (Alex took them
+back down from 300). After the first
 stop every STEP/DIR board (HAT or not) returns fast to where the pass started
 before the second pass seeks; HAT boards had skipped that move and crawled
 the whole stroke at seek speed. Serial motion still skips it.

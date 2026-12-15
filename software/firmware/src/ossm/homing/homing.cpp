@@ -654,7 +654,7 @@ void runHomingPass(const HomingTaskContext &context) {
         int32_t retreat = 0;
         if (!runMotorHomingCommand(context.ticket, [&] {
             hardStopOnContact(context.serialMotion);
-            stepper->setSpeedInHz(context.serialMotion ? 30_mm : 300_mm);
+            stepper->setSpeedInHz(context.serialMotion ? 30_mm : 250_mm);
             retreat = stepper->getCurrentPosition() - sign * Config::Driver::homingOffsetMn;
             return true;
         })) return;
@@ -708,7 +708,7 @@ void runHomingPass(const HomingTaskContext &context) {
                               context.pass);
             }
             if (!runMotorHomingCommand(context.ticket, [] {
-                stepper->setSpeedInHz(300_mm);
+                stepper->setSpeedInHz(250_mm);
                 return true;
             })) return;
         }
