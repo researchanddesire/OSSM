@@ -45,17 +45,18 @@ void *menuContext(bool chooser) {
                                     (chooser ? 1u : 0u));
 }
 
-// Home screen header, top left: a small motor and the motor supply the
+// Home screen header, top left: a lightning bolt and the motor supply the
 // board reads, to one decimal (Alex, 2026-12-15). Nothing on a board
 // without the supply divider.
 void drawSupplyBadge(u8g2_t *u8g2, float volts) {
     if (!std::isfinite(volts)) return;
-    static const uint8_t motor[] = {0x00, 0x3e, 0xfe, 0x3e, 0x3e, 0x3e, 0x24, 0x00};
+    // A lightning bolt (Alex, 2026-12-15).
+    static const uint8_t bolt[] = {0x30, 0x18, 0x0c, 0x3e, 0x18, 0x0c, 0x06, 0x02};
     u8g2_SetMaxClipWindow(u8g2);
     u8g2_SetDrawColor(u8g2, 0);
     u8g2_DrawBox(u8g2, 0, 0, 40, ui::HEADER_HEIGHT);
     u8g2_SetDrawColor(u8g2, 1);
-    u8g2_DrawXBM(u8g2, 0, 0, 8, 8, motor);
+    u8g2_DrawXBM(u8g2, 0, 0, 8, 8, bolt);
     char text[8];
     snprintf(text, sizeof(text), "%.1fV", static_cast<double>(volts));
     u8g2_SetFont(u8g2, ui::Font::header);
