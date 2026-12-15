@@ -15,6 +15,13 @@ void begin();
 // Reads again when the last reading is pollMs (5 s) old; true when it read.
 // The header task calls it every 100 ms in every state.
 bool poll();
+// Reads now (about 1 ms) and returns low(). Every error page and test stop
+// calls it: a low supply is reported in place of any other error (Alex,
+// 2026-12-15), since a supply that cut out makes the HAT go silent and the
+// motor current fall, which look like other faults.
+bool checkNow();
+// "Motor power lost: board reads X V. ..." for an error page or test stop.
+const char *powerLostText();
 // The last reading in volts, or NAN on a board without the divider.
 float volts();
 // The last reading was under lowVolts.

@@ -327,3 +327,10 @@ its guarded stop. What is left is the servo's own following error (around
 `stopMm - cmdMm` shows the command's overrun and the re-touch shift shows the
 carriage's.
 
+## Power loss
+
+A supply that cuts out while the motor presses the stop drops the current
+just like a slipping belt. After a slip the analog check waits 500 ms and
+reads the board's supply; under 10 V it stops with "Motor power lost" and
+prints `BELT_SCAN slip was power loss`. Both tests' stop screens show a low
+supply in place of any other reason.

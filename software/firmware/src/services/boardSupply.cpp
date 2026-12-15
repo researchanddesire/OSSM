@@ -44,6 +44,18 @@ void readNow() {
 
 void begin() { readNow(); }
 
+bool checkNow() {
+    readNow();
+    return lastLow.load();
+}
+
+const char *powerLostText() {
+    static char text[96];
+    snprintf(text, sizeof(text), "Motor power lost: board reads %.1f V. Plug in the DC supply or use a USB-C PD adapter.",
+             lastVolts.load());
+    return text;
+}
+
 bool poll() {
     if (static_cast<uint32_t>(millis() - readAtMs) < pollMs) return false;
     readNow();

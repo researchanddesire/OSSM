@@ -16,6 +16,7 @@
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "ossm/state/state.h"
+#include "services/boardSupply.h"
 #include "services/display.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
@@ -179,6 +180,14 @@ Screen stoppedScreen(const char *title, const char *problem) {
     constexpr size_t columns = 21;
     Screen screen = screenOf(title, "Test stopped:", "", "", "", "Hold: exit", "");
     const char *text = shortProblem(problem);
+    // A low supply takes precedence over any other reason (Alex, 2026-12-15).
+    char lost[48];
+    if (boardSupply::checkNow()) {
+        Serial.printf("BOARD_SUPPLY test stop shown as power lost volts=%.1f was=\"%s\"\n", boardSupply::volts(),
+                      problem ? problem : "");
+        snprintf(lost, sizeof(lost), "Motor power lost: board reads %.1f V", boardSupply::volts());
+        text = lost;
+    }
     for (int line = 1; line < 4 && *text != '\0'; ++line) {
         while (*text == ' ') ++text;
         size_t length = strlen(text);
@@ -1158,6 +1167,18 @@ void task(void *parameter) {
         if (summary.error != nullptr) {
             problem = summary.error;
             break;
+        }
+        // A supply that cuts out under the press drops the current like a
+        // slipping belt (bench, 2026-12-15). Let the supply settle, then
+        // check the board's own reading before calling it a slip.
+        if (summary.outcome == belt_scan::Outcome::Slip) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            if (boardSupply::checkNow()) {
+                Serial.printf("BELT_SCAN slip was power loss run=%d volts=%.1f\n", runNumber,
+                              boardSupply::volts());
+                problem = "Motor power lost";
+                break;
+            }
         }
         const double amps = std::max(0.0f, estimatedAmps(summary.peakRise));
         int tension = -1;

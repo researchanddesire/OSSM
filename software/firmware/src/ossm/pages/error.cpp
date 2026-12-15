@@ -16,9 +16,15 @@ void drawError() {
     stepper->forceStop();
     showHeaderIcons = true;
 
+    // A low supply takes precedence over any other error (Alex, 2026-12-15).
+    const bool powerLost = boardSupply::checkNow();
+    if (powerLost)
+        Serial.printf("BOARD_SUPPLY error shown as power lost volts=%.1f was=\"%s\"\n", boardSupply::volts(),
+                      errorState.message.c_str());
     if (beginPage()) {
         ui::TextPage page = ui::pages::errorPage;
-        page.body = errorState.message.c_str();
+        if (powerLost) page.title = ui::strings::lowSupplyTitle;
+        page.body = powerLost ? boardSupply::powerLostText() : errorState.message.c_str();
         ui::drawTextPage(display.getU8g2(), page);
         endPage();
     }

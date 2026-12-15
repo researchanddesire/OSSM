@@ -180,6 +180,12 @@ supply reads good again): the DC supply is most likely unplugged or
 the USB-C adapter did not agree a PD voltage. A homing failure while it reads
 low adds the board's reading to the error text.
 
+Every error page and tension-test stop reads the board's supply first and,
+under 10 V, shows "Motor power lost: board reads X V" in place of the other
+error (the original goes to serial as `BOARD_SUPPLY ... was="..."`). A supply
+that cuts out under load silences the HAT and drops the motor current, which
+otherwise reads as lost feedback or a slipping belt (bench, 2026-12-15).
+
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
 (`lib/OSSMLogic/src/uart_drain.h`). Do not go back to one byte per call. When
