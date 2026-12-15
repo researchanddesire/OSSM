@@ -103,11 +103,63 @@ void failHoming(const HomingTaskContext &context, const char *message) {
     stateMachine->process_event(HomingFailed{context.ticket, message});
 }
 
+// Why the last HAT sample could not be used. hatSampleReady() records it, and
+// failHatSample() turns it into the homing error, so a sagging supply or a
+// drive alarm is not reported as lost feedback. Only the homing task writes it.
+struct HatSampleProblem {
+    enum class Kind : uint8_t { None, NoReading, Stale, LowSupply, DriveAlarm } kind = Kind::None;
+    uint32_t ageMs = 0;
+    float volts = 0;
+    uint16_t alarm = 0;
+};
+HatSampleProblem lastHatProblem;
+
 bool hatSampleReady(OssmHatTelemetry &sample) {
-    return readOssmHatTelemetry(sample) &&
-           static_cast<uint32_t>(millis() - sample.updatedAtMs) <= 100 &&
-           sample.voltageVolts >= motor_supply::minimumVolts &&
-           (sample.alarm == 0 || sample.alarm == 0x10);
+    using Kind = HatSampleProblem::Kind;
+    HatSampleProblem problem;
+    if (!readOssmHatTelemetry(sample)) {
+        problem.kind = Kind::NoReading;
+    } else if (static_cast<uint32_t>(millis() - sample.updatedAtMs) > 100) {
+        problem.kind = Kind::Stale;
+        problem.ageMs = static_cast<uint32_t>(millis() - sample.updatedAtMs);
+    } else if (sample.voltageVolts < motor_supply::minimumVolts) {
+        problem.kind = Kind::LowSupply;
+        problem.volts = sample.voltageVolts;
+    } else if (sample.alarm != 0 && sample.alarm != 0x10) {
+        problem.kind = Kind::DriveAlarm;
+        problem.alarm = sample.alarm;
+    }
+    lastHatProblem = problem;
+    return problem.kind == Kind::None;
+}
+
+// Fails the run with the reason the last hatSampleReady() call gave (the
+// error page copies the text).
+void failHatSample(const HomingTaskContext &context) {
+    using Kind = HatSampleProblem::Kind;
+    static char text[112];
+    const HatSampleProblem problem = lastHatProblem;
+    switch (problem.kind) {
+        case Kind::LowSupply:
+            snprintf(text, sizeof(text),
+                     "Motor supply dropped to %.1f V (needs %.0f V). Check the power supply.",
+                     problem.volts, motor_supply::minimumVolts);
+            break;
+        case Kind::DriveAlarm:
+            snprintf(text, sizeof(text),
+                     "Motor drive alarm 0x%02X. Turn the motor power off and on.",
+                     static_cast<unsigned>(problem.alarm));
+            break;
+        case Kind::Stale:
+            snprintf(text, sizeof(text),
+                     "OSSM HAT feedback lost (no reading for %u ms). Check motor power and RS485.",
+                     static_cast<unsigned>(problem.ageMs));
+            break;
+        default:
+            snprintf(text, sizeof(text), "OSSM HAT feedback lost. Check motor power and RS485.");
+            break;
+    }
+    failHoming(context, text);
 }
 
 bool submitMove(const HomingTaskContext &context, int32_t target, bool markMotion) {
@@ -123,8 +175,12 @@ bool moveAndWait(const HomingTaskContext &context, int32_t target, bool markMoti
         if (!motorHomingTicketCurrent(context.ticket)) return false;
         if (context.useHat) {
             OssmHatTelemetry sample;
-            if (!hatSampleReady(sample) || !motorSafetyCanEnableOutputs()) {
-                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+            if (!hatSampleReady(sample)) {
+                failHatSample(context);
+                return false;
+            }
+            if (!motorSafetyCanEnableOutputs()) {
+                failHoming(context, motorSafetyReason());
                 return false;
             }
         }
@@ -201,7 +257,7 @@ bool settledFollowingError(const HomingTaskContext &, uint32_t, float &) { retur
 bool unloadRestingPress(const HomingTaskContext &context) {
     OssmHatTelemetry sample;
     if (!hatSampleReady(sample)) {
-        failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+        failHatSample(context);
         return false;
     }
     homing_logic::RestUnload unload(Config::Hat::homingCurrentAmps);
@@ -248,7 +304,7 @@ bool unloadRestingPress(const HomingTaskContext &context) {
         }
         since = millis();
         if (!settledHatSample(context, since, sample)) {
-            failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+            failHatSample(context);
             return false;
         }
     }
@@ -356,7 +412,7 @@ RetouchResult retouchSlowly(const HomingTaskContext &context, int16_t sign, int3
         if (context.useHat) {
             OssmHatTelemetry sample;
             if (!hatSampleReady(sample)) {
-                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+                failHatSample(context);
                 return RetouchResult::Aborted;
             }
             tripped = tripped ||
@@ -425,8 +481,11 @@ void runHomingPass(const HomingTaskContext &context) {
         // A pass that unloads first takes its start reading further down,
         // once the carriage stands free.
         OssmHatTelemetry sample;
-        if (!hatSampleReady(sample) ||
-            (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket))) {
+        if (!hatSampleReady(sample)) {
+            failHatSample(context);
+            return;
+        }
+        if (!unloadsFirst && !beginMotorFeedbackHomingPass(context.ticket)) {
             failHoming(context, "OSSM HAT feedback unavailable. Check motor power and RS485.");
             return;
         }
@@ -491,7 +550,7 @@ void runHomingPass(const HomingTaskContext &context) {
             }
             OssmHatTelemetry sample;
             if (!hatSampleReady(sample)) {
-                failHoming(context, "OSSM HAT feedback lost. Check motor power and RS485.");
+                failHatSample(context);
                 return;
             }
             const float current = sample.currentAmps;
