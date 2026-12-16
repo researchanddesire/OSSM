@@ -227,6 +227,14 @@ Screen stoppedScreen(const char *title, const char *problem, bool rs485 = false)
     return screen;
 }
 
+// Both tests, when the search runs out of distance without finding the rear
+// stop (Alex, 2026-12-16).
+const char *const noStopError = "Rear stop not found";
+Screen noStopScreen(const char *title) {
+    return screenOf(title, "No hard stop found.", "Check pulley screws", "Tighten belt", "", "Hold: exit",
+                    "Press: retry");
+}
+
 // Keeps a stop screen up until the test is left. A press on one that offers
 // it restarts without RS485.
 template <typename Current>
@@ -570,7 +578,7 @@ class Run {
         }
         while (stepper->isRunning()) vTaskDelay(pdMS_TO_TICKS(5));
         if (!contact) {
-            lastError_ = "Rear stop not found";
+            lastError_ = noStopError;
             return false;
         }
         // Pressing at the contact cap now; let it settle, then read.
@@ -727,6 +735,18 @@ void testTask(void *parameter) {
     while (run.current()) {
         ++attemptNumber;
         const auto result = run.attempt(attemptNumber, resume);
+        if (result.error == noStopError && run.current()) {
+            Serial.printf("BELT_TENSION nostop attempt=%d\n", attemptNumber);
+            run.finish();
+            if (!forceLimit::beginFixedCap()) {
+                showError(run, "Force not readable");
+                break;
+            }
+            show(noStopScreen(hatTitle));
+            if (!run.waitPress(presses.load())) break;
+            resume = 0;
+            continue;
+        }
         if (result.error != nullptr) {
             if (run.current()) showError(run, result.error);
             else forceLimit::endFixedCap();
@@ -1239,9 +1259,10 @@ void task(void *parameter) {
             default: {
                 char peak[32];
                 snprintf(peak, sizeof(peak), "Peak ~%.2fA", amps);
-                done = screenOf(title,
-                                summary.steps > 0 && std::isfinite(summary.contactMm) ? "No decision" : "No stop in 20mm",
-                                peak, "", "", "Hold: exit", "Press: retry");
+                if (summary.steps > 0 && std::isfinite(summary.contactMm))
+                    done = screenOf(title, "No decision", peak, "", "", "Hold: exit", "Press: retry");
+                else
+                    done = noStopScreen(title);
                 break;
             }
         }

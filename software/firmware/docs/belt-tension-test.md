@@ -343,3 +343,10 @@ back down from 300). After the first
 stop every STEP/DIR board (HAT or not) returns fast to where the pass started
 before the second pass seeks; HAT boards had skipped that move and crawled
 the whole stroke at seek speed. Serial motion still skips it.
+
+## No hard stop found (2026-12-16)
+
+When either test's search runs out of distance without finding the rear
+stop (RS485: `Rear stop not found`; analog: no stop within 20 mm), the
+screen reads "No hard stop found." / "Check pulley screws" / "Tighten belt"
+with Press: retry and Hold: exit. The RS485 test logs `BELT_TENSION nostop`.
