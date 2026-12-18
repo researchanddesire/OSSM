@@ -669,8 +669,10 @@ void StrokeEngine::_stroking() {
             xSemaphoreGive(_patternMutex);
         }
 
-        // Delay 10ms
-        vTaskDelay(10 / portTICK_PERIOD_MS);
+        // The next stroke starts only when this loop sees the last one end,
+        // so the poll period is how long the carriage can wait at each end of
+        // a stroke: 10 ms held it still 10-14 ms per turnaround.
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
 }
 
