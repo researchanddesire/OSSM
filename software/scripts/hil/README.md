@@ -471,6 +471,31 @@ must still never move the rail away from its target.
    branches: every firmware merge adds a version-bump commit, which would force
    another rig run on every open PR. Never bypass failed or skipped devices.
 
+### Updating the installed harness
+
+The rig runs the harness installed under `C:\rad-hil\harness`, never a pull
+request's copy, so a harness change takes effect only once it is installed again:
+
+1. Merge the change first. Its own Hardware validation still runs the previous
+   harness, and its comment is written by the pull request's `hil_evidence.py`,
+   which therefore has to keep reading the previous result format.
+2. Wait until no run holds the rig: no `*.holder` in `C:\rad-hil\locks` and no
+   `Runner.Worker` process. Copy `C:\rad-hil\harness` and `C:\rad-hil\cameras.json`
+   aside so the previous harness can be put back.
+3. The release queue worker runs from the same folder and imports `run.py`,
+   `monitor.py` and `ossm_guard.py`. Before installing, run its installed tests
+   (`test_release_queue.py`, `test_release_health.py`) against the new shared files.
+4. Run `install.ps1` from a checkout of the merged commit. It copies this folder's
+   `*.py` and `requirements.txt` and leaves every other installed file in place,
+   the worker's `release_*.py` from LKBX included. A worker that is already running
+   keeps the modules it loaded until its task is restarted.
+5. Add any view the change needs to `C:\rad-hil\cameras.json`, for example `main`
+   and `controller` for the OSSM.
+6. The first run on the new harness has to come from a new pull request or a new
+   push: the queue does not admit a rerun of a merged pull request's workflow.
+   Read that run's comment and watch its video before relying on the harness, and
+   mirror the shared files to the other firmware repositories.
+
 ## Verification
 
 Run `python -m unittest discover -s software/scripts/hil -p 'test_*.py'` from the checkout.
