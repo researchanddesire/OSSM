@@ -171,6 +171,7 @@ class CommentTests(unittest.TestCase):
         (root / 'results' / 'results.json').write_text(json.dumps(results))
         (root / 'results' / 'video' / 'manifest.json').write_text(json.dumps(manifest))
         published, calls = [], []
+        self.previews, self.videos = [], []
 
         class Storage:
             def __init__(self, environment=None):
@@ -184,8 +185,9 @@ class CommentTests(unittest.TestCase):
             calls.append((command, kwargs))
             return MagicMock(stdout='')
 
-        def preview(video, target):
+        def preview(video, target, *sizes):
             target.write_bytes(b'GIF89a')
+            self.previews.append(sizes)
             return 4.0
 
         environment = {'GITHUB_REPOSITORY': 'researchanddesire/lkbx', 'GITHUB_RUN_ID': '2',
@@ -194,7 +196,8 @@ class CommentTests(unittest.TestCase):
         with patch.dict(os.environ, environment), patch.object(sys, 'argv', argv), \
                 patch.object(evidence, 'Storage', Storage), patch.object(evidence.subprocess, 'run', run), \
                 patch.object(evidence, 'preview', preview), patch.object(evidence, 'duration', lambda _: 60.0), \
-                patch.object(evidence, 'web_video', lambda video, target: target.write_bytes(b'mp4')), \
+                patch.object(evidence, 'web_video', lambda video, target, *quality: (
+                    self.videos.append(quality), target.write_bytes(b'mp4'))), \
                 patch('builtins.print'):
             self.assertEqual(evidence.main(), 0)
         body = json.loads(next(kwargs['input'] for _, kwargs in calls if 'input' in kwargs))['body']
@@ -240,6 +243,148 @@ class CommentTests(unittest.TestCase):
         self.assertIn('Skipped the 16MB bench unit video', body)
         self.assertEqual(body.count('Skipped a still'), 3)
         self.assertNotIn('outside', body)
+
+
+def run_step(key, title, status='passed', started=0.0, ended=1.0, detail='', pace='real', settings=None):
+    return dict(key=key, title=title, status=status, started=started, ended=ended, detail=detail, pace=pace,
+                settings=settings)
+
+
+class StepTests(CommentTests):
+    """A run that reports its steps says what passed, what failed and where it is in the video."""
+    STEPS = [
+        run_step('flash', 'Identity check and flash', ended=60.0, pace='fast', detail='every image written and verified'),
+        run_step('boot', 'Boot and homing', started=60.0, ended=80.0, detail='ready 19 s after reset; homed'),
+        run_step('soak', 'Idle for 3 minutes, online', started=80.0, ended=260.0, pace='fast'),
+        run_step('stroke-simple', 'Stroke Engine: Simple Stroke', started=262.0, ended=302.0,
+                 settings=dict(pattern='Simple Stroke', depth=60, stroke=30, sensation=50, speed=5),
+                 detail='49 mm of travel, between 58 and 107 mm from the home stop'),
+        run_step('streaming', 'Streaming', 'failed', started=302.0, ended=326.0,
+                 settings=dict(depth=60, stroke=50, sensation=50, speed=20),
+                 detail="the guard's encoder saw 2 mm of travel in Streaming; at least 20 mm is required"),
+        run_step('stop', 'Stop and return to the menu', 'skipped', started=326.0, ended=326.0, pace='check',
+                 detail='not run: an earlier step failed'),
+        run_step('memory', 'Internal RAM while a mode runs', started=327.0, ended=327.0, pace='check',
+                 detail='lowest over 12 heartbeats: free 25.6 KB (floor 12 KB)'),
+        run_step('controller', 'Controller screen shows its pages', 'warning', started=327.0, ended=327.0,
+                 pace='check', detail='nothing appeared on the controller screen in 3 photographs of 3 pages'),
+    ]
+    SEGMENTS = [dict(start=0.0, end=60.0, speed=8.0), dict(start=60.0, end=80.0, speed=1.0),
+                dict(start=80.0, end=260.0, speed=8.0), dict(start=260.0, end=330.0, speed=1.0)]
+
+    def evidence(self, root, steps=None, **manifest):
+        videos = root / 'results' / 'video'
+        videos.mkdir(parents=True)
+        for name in ('16mb.mp4', 'controller-00.jpg', 'controller-01.jpg'):
+            (videos / name).write_bytes(b'media')
+        results = {'devices': [{'variant': '16mb', 'device_id': 'AABBCC000001', 'product': 'ossm', 'status': 'failed',
+                                'error': 'Streaming did not move', 'heartbeats': 60,
+                                'steps': self.STEPS if steps is None else steps}]}
+        manifest = dict(dict(product='ossm', layout='rail', segments=self.SEGMENTS,
+                             views=[{'variant': '16mb', 'label': 'OSSM rail with test data', 'file': '16mb.mp4'}],
+                             events=[{'t': 70.0, 'video': 17.5, 'variant': '16mb', 'event': 'reset and observe'},
+                                     {'t': 262.0, 'video': 52.0, 'variant': 'camera',
+                                      'event': 'controller photographed: Main menu'}],
+                             controller=dict(label='OSSM remote', required=False,
+                                             verdict=dict(shows=False, seen=2, lit=0, changed=0),
+                                             photographs=[
+                                                 dict(t=2.0, key='before', label='before the run',
+                                                      file='controller-00.jpg'),
+                                                 dict(t=262.0, key='menu', label='Main menu', file='controller-01.jpg'),
+                                                 dict(t=270.0, key='x', label='Elsewhere', file='../../secret.jpg')])),
+                        **manifest)
+        return results, manifest
+
+    def test_every_step_has_a_row_with_its_result_and_its_place_in_the_video(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            body, published = self.run_main(root, *self.evidence(root))
+        self.assertIn('### What the 16MB bench unit did', body)
+        self.assertIn('5 of 8 steps passed; failed at **Streaming**; 1 not run; 1 reported without failing the run.',
+                      body)
+        rows = [line for line in body.splitlines() if re.match(r'\| \d+ \| ', line)]
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(rows[0], '| 1 | Identity check and flash | ✅ passed | every image written and verified '
+                                  '| 0:00 |')
+        # Waits play 8x faster in the video: the boot starts 7.5 s in, the first mode 52 s in.
+        self.assertEqual(rows[1], '| 2 | Boot and homing | ✅ passed | ready 19 s after reset; homed | 0:07 |')
+        self.assertEqual(rows[3], '| 4 | Stroke Engine: Simple Stroke | ✅ passed | sent pattern Simple Stroke, '
+                                  'speed 5 %, stroke 30 %, depth 60 %, sensation 50 %; 49 mm of travel, between 58 '
+                                  'and 107 mm from the home stop | 0:52 |')
+        self.assertIn('| 5 | Streaming | ❌ failed | sent speed 20 %, stroke 50 %, depth 60 %, sensation 50 %; '
+                      "the guard's encoder saw 2 mm of travel in Streaming; at least 20 mm is required | 1:32 |", body)
+        self.assertIn('| 6 | Stop and return to the menu | ⏭️ not run | not run: an earlier step failed | — |', body)
+        self.assertIn('| 8 | Controller screen shows its pages | ⚠️ reported |', body)
+        self.assertNotIn('AABBCC', body)
+
+    def test_the_video_with_test_data_is_published_larger_and_described(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            body, published = self.run_main(root, *self.evidence(root))
+        self.assertEqual(self.previews, [(evidence.RAIL_PREVIEW_SECONDS, evidence.RAIL_PREVIEW_SIZES)])
+        self.assertEqual(self.videos, [(720, 27)])
+        self.assertIn("the rail camera with the run's test data beside it", body)
+        self.assertIn('[video](https://storage.example/read/16mb.mp4)', body)
+        # The timeline is in the finished video's time.
+        self.assertIn('| 18 s | 16mb | reset and observe |', body)
+        self.assertIn('| 52 s | camera | controller photographed: Main menu |', body)
+
+    def test_the_controller_photographs_are_shown_with_what_the_run_found(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            body, published = self.run_main(root, *self.evidence(root))
+        self.assertEqual(sorted(name for name, _ in published),
+                         ['16mb.gif', '16mb.mp4', 'controller-00.jpg', 'controller-01.jpg'])
+        section = body.split('### Controller screen', 1)[1].split('<details>', 1)[0]
+        self.assertIn('⚠️ nothing appeared on the controller screen in 3 photographs of 3 pages', section)
+        self.assertIn('<img src="https://storage.example/read/controller-01.jpg" width="200" alt="Main menu (0:52)"',
+                      section)
+        self.assertIn('Photographed while the carriage rested: before the run (0:00), Main menu (0:52).', section)
+        self.assertEqual(body.count('Skipped a controller photograph'), 1)
+        self.assertNotIn('secret', body)
+
+    def test_text_from_the_rig_cannot_break_the_table_or_notify_anyone(self):
+        steps = [run_step('boot', 'Boot | and <b>homing</b>', 'failed',
+                          detail='state `x` | <img src=x onerror=1> @AJ-Koenig [link](https://example.test) **bold**\n'
+                                 'second line', settings=dict(pattern='A|B', speed='<5>')),
+                 dict(title='no status'), 'not a step', dict(key='x', title='Bad status', status='exploded')]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            body, _ = self.run_main(root, *self.evidence(root, steps))
+        rows = [line for line in body.splitlines() if re.match(r'\| \d+ \| ', line)]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(len(re.findall(r'(?<!\\)\|', row)), 6)       # five cells: no extra column
+        for raw in ('<b>', '<img', '@AJ-Koenig', '`', '](https://', '**bold**', '\n'):
+            self.assertNotIn(raw, row)
+        self.assertIn('Boot \\| and &lt;b&gt;homing&lt;/b&gt;', row)
+        self.assertIn('second line', row)
+
+    def test_a_run_without_steps_or_layout_reads_as_it_always_did(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            results, manifest = self.evidence(root, [], layout=None, controller=None, segments=None, events=[
+                {'t': 70.0, 'variant': '16mb', 'event': 'reset and observe'}])
+            del results['devices'][0]['steps']
+            body, published = self.run_main(root, results, manifest)
+        self.assertNotIn('### What the', body)
+        self.assertNotIn('### Controller screen', body)
+        self.assertEqual(self.previews, [()])
+        self.assertEqual(self.videos, [()])
+        self.assertIn('whole run at 4× speed; the clock in the corner', body)
+        self.assertIn('| 70 s | 16mb | reset and observe |', body)
+
+    def test_helpers(self):
+        self.assertEqual(evidence.video_time(70.0, self.SEGMENTS), 17.5)
+        self.assertEqual(evidence.video_time(262.0, self.SEGMENTS), 52.0)
+        self.assertEqual(evidence.video_time(9999, self.SEGMENTS), 120.0)
+        self.assertEqual(evidence.video_time(12.5, None), 12.5)
+        self.assertIsNone(evidence.video_time('soon', self.SEGMENTS))
+        self.assertIsNone(evidence.video_time(5, [dict(start=0, end=10, speed=0)]))
+        self.assertIsNone(evidence.video_time(5, ['broken']))
+        self.assertEqual([evidence.clock(value) for value in (0, 59.9, 60, 754.2, None, -1, True)],
+                         ['0:00', '0:59', '1:00', '12:34', '—', '—', '—'])
+        self.assertEqual(evidence.cell('a' * 400, 10), 'a' * 9 + '…')
 
 
 class WorkflowTests(unittest.TestCase):

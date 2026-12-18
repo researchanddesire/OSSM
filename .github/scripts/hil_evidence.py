@@ -7,6 +7,11 @@ preview and a web MP4, stores both in the private Supabase Storage bucket
 `hil-evidence`, and posts one comment per run attempt, on pass and fail.
 Missing video or storage never hides the result: the comment says what is absent.
 
+A run that reports its steps (scripts/hil/runlog.py) gets one row per step:
+what ran, whether it passed, what was checked and where it is in the video.
+An OSSM run also shows the photographs of its controller's screen. Runs from
+a harness that reports neither are shown as before.
+
 The job holds no Supabase credential. It proves which pull request workflow
 attempt it is with a GitHub OIDC token, and the dashboard signs uploads and
 links for that attempt's own folder only.
@@ -37,6 +42,13 @@ AUDIENCE = 'rad-firmware-hil-evidence'
 LINK_SECONDS = 30 * 24 * 3600
 PREVIEW_SECONDS = 30
 MAX_GIF_BYTES = 9_000_000
+# (frames per second, longer side in pixels) tried in turn until the GIF fits.
+PREVIEW_SIZES = ((6, 360), (5, 300), (4, 240))
+# A video with test data written on it ("rail" layout) is wider, has text to
+# read and already hurries through its waits.
+RAIL_PREVIEW_SECONDS = 45
+RAIL_PREVIEW_SIZES = ((5, 720), (5, 640), (4, 560), (4, 480), (4, 400))
+MAX_PHOTOGRAPHS = 8
 # What the comment may publish from the rig's evidence: plain files directly in
 # results/video, with a known media extension and at most this many bytes.
 MEDIA_BYTES = {'.mp4': 1 << 30, '.jpg': 10 << 20, '.jpeg': 10 << 20}
@@ -44,6 +56,9 @@ FILE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}')
 VARIANT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,7}')
 PRODUCTS = {'lockbox': 'Lockbox', 'dtt': 'DTT', 'ossm': 'OSSM', 'radr': 'RADR'}
 ICONS = {'passed': '✅', 'failed': '❌'}
+STEP_RESULTS = {'passed': '✅ passed', 'failed': '❌ failed', 'warning': '⚠️ reported', 'skipped': '⏭️ not run',
+                'running': '❌ did not finish'}
+SETTING_ORDER = ('pattern', 'speed', 'stroke', 'depth', 'sensation')
 
 
 def request(url, *, method='GET', headers=None, body=None, timeout=120):
@@ -164,10 +179,10 @@ def duration(video):
     return float(out.strip() or 0)
 
 
-def preview(video, target):
+def preview(video, target, length=PREVIEW_SECONDS, sizes=PREVIEW_SIZES):
     """Speed the whole recording up to a short looping GIF, shrinking until it fits."""
-    speed = max(1.0, duration(video) / PREVIEW_SECONDS)
-    for fps, size in ((6, 360), (5, 300), (4, 240)):
+    speed = max(1.0, duration(video) / length)
+    for fps, size in sizes:
         scale = f"scale='if(gt(iw,ih),{size},-2)':'if(gt(iw,ih),-2,{size})':flags=lanczos"
         ffmpeg('-i', str(video), '-filter_complex',
                f'setpts=PTS/{speed:.3f},fps={fps},{scale},split[a][b];'
@@ -178,9 +193,9 @@ def preview(video, target):
     raise RuntimeError('preview GIF is too large')
 
 
-def web_video(video, target):
-    ffmpeg('-i', str(video), '-an', '-vf', 'scale=-2:min(ih\\,540)', '-c:v', 'libx264', '-preset', 'veryfast',
-           '-crf', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(target))
+def web_video(video, target, height=540, crf=30):
+    ffmpeg('-i', str(video), '-an', '-vf', f'scale=-2:min(ih\\,{height})', '-c:v', 'libx264', '-preset', 'veryfast',
+           '-crf', str(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(target))
 
 
 def load(path):
@@ -192,6 +207,117 @@ def load(path):
 
 def seconds(value):
     return f'{value:.0f} s' if isinstance(value, (int, float)) else '—'
+
+
+def cell(value, limit=300):
+    """Text from the rig's evidence as part of one table cell or line: no markup, links, mentions or breaks."""
+    text = ' '.join(str(value).split())
+    if len(text) > limit:
+        text = text[:limit - 1] + '…'
+    for old, new in (('\\', '\\\\'), ('|', '\\|'), ('&', '&amp;'), ('<', '&lt;'), ('>', '&gt;'), ('"', '&quot;'),
+                     ('`', "'"), ('[', '\\['), (']', '\\]'), ('*', '\\*'), ('_', '\\_'), ('@', '@\u200b'),
+                     ('://', ':\u200b//')):
+        text = text.replace(old, new)
+    return text
+
+
+def clock(value):
+    """Seconds as m:ss, or a dash."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+        return '—'
+    return f'{int(value) // 60}:{int(value) % 60:02d}'
+
+
+def video_time(moment, segments):
+    """Where a moment of the recording is in the finished video, which hurries through waits.
+
+    segments: the manifest's [dict(start, end, speed)] in recording time; without them the two are the same.
+    """
+    if not isinstance(moment, (int, float)) or isinstance(moment, bool):
+        return None
+    if not isinstance(segments, list) or not segments:
+        return moment
+    at = 0.0
+    for part in segments:
+        try:
+            start, end, speed = float(part['start']), float(part['end']), float(part['speed'])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if speed <= 0 or end < start:
+            return None
+        if moment < end:
+            return at + max(0.0, moment - start) / speed
+        at += (end - start) / speed
+    return at
+
+
+def device_steps(device):
+    """The steps a run reported, well formed ones only."""
+    steps = device.get('steps') if isinstance(device, dict) else None
+    return [step for step in steps if isinstance(step, dict) and isinstance(step.get('title'), str)
+            and step.get('status') in STEP_RESULTS] if isinstance(steps, list) else []
+
+
+def step_detail(step):
+    parts = []
+    settings = step.get('settings')
+    if isinstance(settings, dict):
+        sent = [f"{key} {cell(settings[key], 24)}" + ('' if key == 'pattern' else ' %')
+                for key in SETTING_ORDER if isinstance(settings.get(key), (int, str)) and settings.get(key) != '']
+        if sent:
+            parts.append('sent ' + ', '.join(sent))
+    if step.get('detail'):
+        parts.append(cell(step['detail']))
+    return '; '.join(parts) or '—'
+
+
+def steps_section(device, segments, in_video):
+    """One row per step of a device's run: what ran, its result, what was checked and where it is in the video."""
+    steps = device_steps(device)
+    if not steps:
+        return []
+    label = unit_label(device.get('variant'))
+    counted = [step for step in steps if step['status'] != 'skipped']
+    passed = sum(step['status'] == 'passed' for step in steps)
+    failed = [step for step in steps if step['status'] in ('failed', 'running')]
+    reported = [step for step in steps if step['status'] == 'warning']
+    summary = f'{passed} of {len(steps)} steps passed'
+    if failed:
+        summary += '; failed at **' + cell(failed[0]['title'], 80) + '**'
+    if len(steps) - len(counted):
+        summary += f'; {len(steps) - len(counted)} not run'
+    if reported:
+        summary += f'; {len(reported)} reported without failing the run'
+    lines = ['', f'### What the {label} did', '', summary + '.', '',
+             '| # | Step | Result | What was checked |' + (' In the video |' if in_video else ''),
+             '|---|---|---|---|' + ('---|' if in_video else '')]
+    for number, step in enumerate(steps, 1):
+        row = f"| {number} | {cell(step['title'], 80)} | {STEP_RESULTS[step['status']]} | {step_detail(step)} |"
+        if in_video:
+            # A check judged over the whole run has no moment of its own.
+            moment = None if step.get('pace') == 'check' else video_time(step.get('started'), segments)
+            row += f' {clock(moment)} |'
+        lines.append(row)
+    return lines
+
+
+def controller_section(devices, controller, photographs):
+    """The controller's screen: what the run found, and the photographs it took."""
+    if not isinstance(controller, dict):
+        return []
+    lines = ['', '### Controller screen', '']
+    found = next((step for device in devices for step in device_steps(device) if step.get('key') == 'controller'), None)
+    if found:
+        lines.append(f"{STEP_RESULTS[found['status']].split()[0]} {cell(found.get('detail') or found['title'])}")
+    elif not photographs:
+        lines.append('The controller was not photographed in this run.')
+    images = [f'<img src="{url}" width="200" alt="{cell(label, 60)}" title="{cell(label, 60)}">'
+              for label, url in photographs]
+    if images:
+        lines += ['', ' '.join(images), '',
+                  'Photographed while the carriage rested: ' + ', '.join(cell(label, 60) for label, _ in photographs)
+                  + '.']
+    return lines
 
 
 def device_detail(device):
@@ -249,7 +375,9 @@ def main():
 
     notes, media = [], {}
     storage = None
-    if manifest.get('views') or manifest.get('context'):
+    rail = manifest.get('layout') == 'rail'
+    controller = manifest.get('controller') if isinstance(manifest.get('controller'), dict) else None
+    if manifest.get('views') or manifest.get('context') or controller:
         try:
             storage = Storage(os.environ.get('EVIDENCE_ENVIRONMENT') or None)
         except Exception as error:  # noqa: BLE001 - the result comment must still post
@@ -269,8 +397,12 @@ def main():
             name = source.stem
             try:
                 gif, mp4 = temp / f'{name}.gif', temp / f'{name}.mp4'
-                speed = preview(source, gif)
-                web_video(source, mp4)
+                if rail:
+                    speed = preview(source, gif, RAIL_PREVIEW_SECONDS, RAIL_PREVIEW_SIZES)
+                    web_video(source, mp4, 720, 27)
+                else:
+                    speed = preview(source, gif)
+                    web_video(source, mp4)
                 media[view.get('variant')] = dict(
                     gif=storage.publish(f'{name}.gif', gif, 'image/gif'),
                     mp4=storage.publish(f'{name}.mp4', mp4, 'video/mp4'),
@@ -290,6 +422,20 @@ def main():
                                     storage.publish(source.name, source, 'image/jpeg')))
                 except Exception as error:  # noqa: BLE001
                     notes.append(f"Could not publish {source.name}: {error}")
+        photographs = []
+        shots = (controller or {}).get('photographs')
+        for item in (shots if isinstance(shots, list) else [])[:MAX_PHOTOGRAPHS]:
+            if not storage or not isinstance(item, dict):
+                continue
+            source = recording(recordings, item.get('file'), ('.jpg', '.jpeg'))
+            if not source:
+                notes.append('Skipped a controller photograph: not an image in the run\'s evidence folder.')
+                continue
+            try:
+                label = f"{item.get('label', 'controller')} ({clock(video_time(item.get('t'), manifest.get('segments')))})"
+                photographs.append((label, storage.publish(source.name, source, 'image/jpeg')))
+            except Exception as error:  # noqa: BLE001
+                notes.append(f"Could not publish {source.name}: {error}")
 
     lines = [f'<!-- rad-hil-evidence run={run_id} attempt={attempt} -->',
              f'## {icon} Hardware validation {headline}' + (f' — {PRODUCTS.get(product, product)}' if product else ''),
@@ -309,13 +455,28 @@ def main():
                          f"| {device_detail(device)} | {video} |")
     else:
         lines.append(f'The rig produced no device results (hardware job: {args.hardware_result}).')
+    for device in devices:
+        lines += steps_section(device, manifest.get('segments'), rail and device.get('variant') in media)
     for variant, item in media.items():
-        lines += ['', f"**{item['label']}** — whole run at {item['speed']:.0f}× speed; the clock in the corner is "
-                      'seconds since recording started.', '', f'<img src="{item["gif"]}" alt="{item["label"]} on the rig">']
+        if rail:
+            lines += ['', f"**{item['label']}** — the rail camera with the run's test data beside it: the step, the "
+                          'settings sent, what the device reports, internal RAM and the carriage position. Waits '
+                          '(flashing, the idle soak, the rests between modes) play 8× faster in the '
+                          f"[video]({item['mp4']}); this preview plays the whole video at {item['speed']:.0f}× speed."]
+        else:
+            lines += ['', f"**{item['label']}** — whole run at {item['speed']:.0f}× speed; the clock in the corner is "
+                          'seconds since recording started.']
+        lines += ['', f'<img src="{item["gif"]}" alt="{item["label"]} on the rig">']
+    lines += controller_section(devices, controller, photographs)
     events = manifest.get('events') or []
     if events:
         lines += ['', '<details><summary>Timeline</summary>', '', '| Video time | Device | Event |', '|---|---|---|']
-        lines += [f"| {e.get('t', 0):.0f} s | {unit_name(e.get('variant'))} | {e.get('event', '')} |" for e in events]
+        for e in events:
+            # A composed video hurries through waits; the rig then gives each event its time in the video.
+            when = e.get('video', e.get('t', 0))
+            when = when if isinstance(when, (int, float)) else 0
+            name = e.get('variant') if e.get('variant') == 'camera' else unit_name(e.get('variant'))
+            lines.append(f"| {when:.0f} s | {name} | {cell(e.get('event', ''), 200)} |")
         lines += ['', '</details>']
     lines += guard_section(guard, context)
     if not manifest:
