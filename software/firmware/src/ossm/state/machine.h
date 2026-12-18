@@ -206,6 +206,22 @@ struct OSSMStateMachine {
             "bleForget.idle"_s + buttonPress = "menu"_s,
             "bleForget.idle"_s + returnToMenu = "menu"_s,
 
+#ifdef OSSM_DRIVE_LAB
+            // Drive Tuning Lab: bench tests of the servo's loop settings,
+            // run from the wired remote. Every way out goes through the menu,
+            // the error page or homing, which put the drive's own values back.
+            "menu.idle"_s + buttonPress[isOption(Menu::DriveLab) && hasForceLimit] = "driveLab"_s,
+            "driveLab"_s [isNotHomed] = "homing"_s,
+            "driveLab"_s / startDriveLab = "driveLab.idle"_s,
+            "driveLab.idle"_s + buttonPress / driveLabPress = "driveLab.idle"_s,
+            "driveLab.idle"_s + doublePress / driveLabBack = "driveLab.idle"_s,
+            "driveLab.idle"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "driveLab.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
+            "driveLab.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "driveLab.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "driveLab.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+#endif
+
             "help"_s / drawHelp = "help.idle"_s,
             "help.idle"_s + buttonPress = "menu"_s,
             "help.idle"_s + returnToMenu = "menu"_s,

@@ -45,6 +45,9 @@ void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
 void ossmRestart();
+void ossmStartDriveLab();
+void ossmDriveLabPress();
+void ossmDriveLabBack();
 
 namespace actions {
 
@@ -137,6 +140,12 @@ namespace actions {
     constexpr auto setNotHomed = []() { ossmSetNotHomed(); };
 
     constexpr auto restart = []() { ossmRestart(); };
+
+    // Drive Tuning Lab (OSSM_DRIVE_LAB builds): the bench tests of the
+    // servo's loop settings (src/ossm/drive_lab/drive_lab.h).
+    constexpr auto startDriveLab = []() { ossmStartDriveLab(); };
+    constexpr auto driveLabPress = []() { ossmDriveLabPress(); };
+    constexpr auto driveLabBack = []() { ossmDriveLabBack(); };
 
 }  // namespace actions
 
