@@ -222,6 +222,10 @@ void ossmDrawHelp() {
     pages::drawHelp();
 }
 
+void ossmDrawErrorHelp() {
+    pages::drawErrorHelp();
+}
+
 void ossmDrawWiFi() {
     pages::drawWiFi();
 }
