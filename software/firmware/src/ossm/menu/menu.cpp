@@ -168,7 +168,9 @@ void drawMenuTask(void *context) {
 }  // namespace
 
 void drawMenu() {
-    xTaskCreate(drawMenuTask, "drawMenuTask", 5 * configMINIMAL_STACK_SIZE, menuContext(false),
+    // 3,072 B: the menu used 1,884 of 3,840 B (Test Rig, 2026-12-12). The saved
+    // patterns list below keeps its size: it was not measured.
+    xTaskCreate(drawMenuTask, "drawMenuTask", 4 * configMINIMAL_STACK_SIZE, menuContext(false),
                 1, &Tasks::drawMenuTaskH);
 }
 
