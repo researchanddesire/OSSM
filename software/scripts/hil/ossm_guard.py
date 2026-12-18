@@ -90,6 +90,8 @@ class GuardWatch:
         self.failure = None
         self.record = dict(schema=1, preflight=None, motion=None, before=None, after=None,
                            faults=[], contacts=[], recovery=None)
+        # Called with every status the watch reads, for the run's position trace. Evidence only.
+        self.observer = None
         self._stop = threading.Event()
         self._thread = None
         self._faults = None
@@ -201,6 +203,11 @@ class GuardWatch:
             except (OSError, ValueError, KeyError) as error:
                 self._fail(f'guard status unreadable: {error}')
                 continue
+            if self.observer is not None:
+                try:
+                    self.observer(status)
+                except Exception:  # noqa: BLE001 - the trace is evidence and never stops the watch
+                    pass
             for contact in status.get('contacts') or []:
                 if len(self.record['contacts']) < 10 and contact not in self.record['contacts']:
                     self.record['contacts'].append(contact)

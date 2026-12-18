@@ -120,7 +120,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 - PRs into `staging` or `main` that change the firmware directory, or the validation tooling (`software/scripts/hil/`, `pr-firmware.yml`, `hardware-run.yml`, `.github/scripts/hil_evidence.py`), build every hardware variant and run the exact staging bundle for the PR merge SHA on the shared Test Rig. Other PRs skip both; `Build validation` and `Hardware validation` then pass without work.
 - `PR target policy`, `Build validation` and `Hardware validation` are required on `staging` and `main`.
-- The rig records the product's camera for the whole run; `Hardware evidence` comments on the PR with each device's video and result, pass or fail. Video never decides a result.
+- The rig records the product's camera for the whole run; `Hardware evidence` comments on the PR with each device's video and result, pass or fail, and the result of every named step of the run, so a failure says which part failed. A picture decides one thing only: an OSSM run fails when nothing ever appeared on its controller's screen, unless the rig's host-only camera settings waive that for a screen that is out of order.
 - Merging a firmware change into `main` allocates the next version and publishes a signed candidate through `publish_firmware.yml`; staging merges do not.
 - OSSM runs require the independent RS-485 guard on the rig to protect the motor; the harness refuses to flash otherwise (software/scripts/hil/README.md).
 - Firmware bundles and hardware evidence are Actions artifacts, never tracked files.
@@ -131,7 +131,8 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 - Mirror the shared PR harness files in `software/scripts/hil/` across LKBX, DTT, OSSM and RADR. Install the dedicated release queue worker from LKBX with `install-release-queue.ps1`.
 - Keep Wi-Fi credentials, fixture identities, and raw device logs outside the repository.
 - A missing device or incomplete three-minute observation must fail validation.
-- After the soak, an OSSM run plays a fixed slow Stroke Engine pattern over BLE from the rig PC for two minutes and fails if any staging `RAD_HEALTH` heartbeat shows internal RAM below the budget in `software/scripts/hil/ossm_play.py`, or Wi-Fi, MQTT or the BLE link down (software/scripts/hil/README.md). Keep `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in the staging heartbeat. Lower a floor only with rig measurements that justify it.
+- After the soak, an OSSM run plays a fixed sequence over BLE from the rig PC (`SEQUENCE` in `software/scripts/hil/ossm_play.py`: Stroke Engine with three patterns and settings, then Simple Penetration, then Streaming), each part a named step. It fails if the RS-485 guard's encoder does not see a part move, if the OSSM does not report the settings it was sent, or if any staging `RAD_HEALTH` heartbeat while a mode runs shows internal RAM below the budget in that file, or Wi-Fi, MQTT or the BLE link down (software/scripts/hil/README.md). Keep `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in the staging heartbeat. Lower a floor only with rig measurements that justify it.
+- An OSSM run's video is the rail camera with the run's test data written beside it (`software/scripts/hil/overlay.py`): the step and its result, the settings sent, what the OSSM reports, internal RAM and the carriage position from the guard's encoder, with photographs of the controller in a corner. Keep those on the video when the run changes.
 
 ## Emulator runs
 
