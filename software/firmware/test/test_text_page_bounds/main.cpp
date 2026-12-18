@@ -9,6 +9,9 @@
 
 using ui::qr::byteCapacityLow;
 using ui::qr::fitsLow;
+using ui::SCREEN_HEIGHT;
+using ui::SCREEN_WIDTH;
+using ui::SCROLL_BAR_ROOM;
 
 namespace {
 
@@ -215,6 +218,76 @@ void test_text_page_with_a_short_subtitle_is_unchanged() {
     TEST_ASSERT_FALSE(blank());
 }
 
+// The pattern pages are the text pages with a scroll bar.
+constexpr int PATTERN_COUNT = 7;
+
+ui::TextPage patternPage(int index) {
+    ui::TextPage page;
+    page.title = ui::strings::strokeEngineNames[index];
+    page.body = ui::strings::strokeEngineDescriptions[index];
+    page.scrollPercent = ui::scrollPercent(index, PATTERN_COUNT);
+    return page;
+}
+
+void test_pattern_pages_keep_their_text_clear_of_the_scroll_bar() {
+    for (int index = 0; index < PATTERN_COUNT; ++index) {
+        // The scroll bar alone, where the page draws it.
+        ui::TextPage barOnly;
+        barOnly.scrollPercent = ui::scrollPercent(index, PATTERN_COUNT);
+        drawPage(barOnly);
+        uint8_t bar[BUFFER_BYTES];
+        std::memcpy(bar, drawn, BUFFER_BYTES);
+
+        drawPage(patternPage(index));
+        for (int x = SCREEN_WIDTH - SCROLL_BAR_ROOM; x < SCREEN_WIDTH; ++x) {
+            for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                const bool onBar = (bar[(y / 8) * 128 + x] >> (y % 8)) & 1;
+                TEST_ASSERT_EQUAL_MESSAGE(onBar, lit(x, y),
+                                          ui::strings::strokeEngineNames[index]);
+            }
+        }
+    }
+}
+
+void test_pattern_descriptions_fit_the_screen_beside_the_scroll_bar() {
+    for (int index = 0; index < PATTERN_COUNT; ++index) {
+        resetDisplay();
+        // drawTextPage puts the body under the bold title and its rule.
+        u8g2_SetFont(&display, ui::Font::bold);
+        const int top = u8g2_GetAscent(&display) + 4;
+        u8g2_SetFont(&display, ui::Font::base);
+        const int ascent = u8g2_GetAscent(&display);
+        const int lines = ui::drawWrappedText(
+            &display, 0, top, ui::strings::strokeEngineDescriptions[index],
+            false, SCREEN_WIDTH - SCROLL_BAR_ROOM);
+        const int lastBaseline = top + ascent + (lines - 1) * (ascent + 2);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_HEIGHT, lastBaseline,
+                                          ui::strings::strokeEngineNames[index]);
+    }
+}
+
+void test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width() {
+    // The first description reaches past the scroll bar's room at full width.
+    ui::TextPage page = patternPage(0);
+    page.scrollPercent = -1;
+    drawPage(page);
+    bool pastRoom = false;
+    for (int x = SCREEN_WIDTH - SCROLL_BAR_ROOM; x < SCREEN_WIDTH; ++x) {
+        for (int y = 0; y < SCREEN_HEIGHT; ++y) pastRoom |= lit(x, y);
+    }
+    TEST_ASSERT_TRUE(pastRoom);
+}
+
+void test_wifi_page_footers_fit() {
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    // Beside the setup page's version 3 QR code at scale 2 (58 pixels).
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH - 58 - 4,
+                              u8g2_GetUTF8Width(&display, ui::strings::wifiBottom));
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::longPressReset));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -229,5 +302,9 @@ int main(int, char **) {
     RUN_TEST(test_pairing_page_without_room_for_the_qr_still_shows_the_code);
     RUN_TEST(test_text_page_with_a_100_character_subtitle_is_cut_short);
     RUN_TEST(test_text_page_with_a_short_subtitle_is_unchanged);
+    RUN_TEST(test_pattern_pages_keep_their_text_clear_of_the_scroll_bar);
+    RUN_TEST(test_pattern_descriptions_fit_the_screen_beside_the_scroll_bar);
+    RUN_TEST(test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width);
+    RUN_TEST(test_wifi_page_footers_fit);
     return UNITY_END();
 }
