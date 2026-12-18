@@ -1,5 +1,5 @@
 """Live mode: `ossm_emu.py serve` boots the firmware in the modelled world and
-speaks the `ossm-live/1` protocol over WebSocket; `ossm_emu.py client` is a
+speaks the `rad-live/1` protocol (`ossm-live/1` under its shared name) over WebSocket; `ossm_emu.py client` is a
 test client. See README.md ("Live mode").
 
 One session at a time. The first client drives (its input is applied); later
@@ -17,7 +17,7 @@ import pack
 import runfile
 import wsproto
 
-LIVE_SCHEMA = "ossm-live/1"
+LIVE_SCHEMA = "rad-live/1"
 REF_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 TASKS_EVERY_S = 5.0
 
@@ -60,7 +60,7 @@ class LiveSession:
                          "start": self.server.cli.start_kind(self.server.args, self.scenario)})
         source = {k: self.info[k] for k in ("repo", "ref", "sha", "env", "dirty", "elf_sha256", "build")
                   if k in self.info}
-        return {"type": "hello", "schema": LIVE_SCHEMA, "source": source, "emulator": versions,
+        return {"type": "hello", "schema": LIVE_SCHEMA, "product": runfile.PRODUCT, "source": source, "emulator": versions,
                 "speed": self.speed, "role": role,
                 "scenario": {"id": self.scenario["id"], "name": self.scenario["name"]} if self.scenario else None}
 
@@ -325,7 +325,7 @@ class LiveServer:
             self.done.set()
 
     def write(self, run):
-        name = f"live-{run['source'].get('sha', '')[:7]}-{time.strftime('%Y%m%d-%H%M%S')}.ossmrun.json"
+        name = f"live-{run['source'].get('sha', '')[:7]}-{time.strftime('%Y%m%d-%H%M%S')}{runfile.RUN_SUFFIX}"
         runfile.write_run(run, os.path.join(self.out, name))
         return name
 
@@ -369,7 +369,7 @@ class LiveServer:
         if conn is None:
             s = self.session
             wsproto.http_reply(sock, "200 OK", json.dumps({
-                "service": "ossm-emulator", "schema": LIVE_SCHEMA, "path": "/live",
+                "service": "ossm-emulator", "schema": LIVE_SCHEMA, "product": runfile.PRODUCT, "path": "/live",
                 "session": None if not s or s.ended.is_set() else {"sha": s.info["sha"], "speed": s.speed},
                 "clients": len(self.clients)}))
             return

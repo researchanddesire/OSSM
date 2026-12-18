@@ -8,7 +8,7 @@ debugger (GDB breakpoints), so the image that runs is the image `pio run -e stag
 What it is for:
 
 - **Recorded runs.** A scenario file (power on, home, pick a mode, turn the knob, ...) is played against
-  any commit and leaves a run file (`*.ossmrun.json`): motion, screen frames, settings, inputs, log
+  any commit and leaves a run file (`*.radrun.json`): motion, screen frames, settings, inputs, log
   lines, free RAM, largest free block, every task with its stack use and CPU share, failed allocations,
   and a summary with a verdict. A viewer replays it; `compare` puts two runs side by side.
 - **Every pull request.** The `Emulator runs` workflow builds the pull request's commit, plays the
@@ -92,7 +92,7 @@ python3 software/scripts/emulator/ossm_emu.py run --ref staging --scenario strok
 python3 software/scripts/emulator/ossm_emu.py check emulator-runs
 ```
 
-`run` writes `emulator-runs/stroke-engine.ossmrun.json` (`--gzip` for `.json.gz`) and
+`run` writes `emulator-runs/stroke-engine.radrun.json` (`--gzip` for `.json.gz`) and
 `emulator-runs/index.json`, prints the summary, and exits 0 for a pass, 1 for a fail, 2 for an
 incomplete run. Raw records and logs (`world.jsonl`, `tasks.jsonl`, `serial.log`, `gdb.log`,
 `result.json`) go to `--raw` or under the emulator home; `serial.log` is the firmware's own log, so
@@ -132,7 +132,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 - `incomplete`: the scenario did not reach its end (a click the firmware never took, a limit, the
   emulator stopped) and there is no finding. Run it again before reading anything into it.
 
-`check` also verifies the schema and size of each run file and counts occurrences of the
+`check` also verifies the schema, product, screen and size of each run file and counts occurrences of the
 `platformio.ini` MQTT credentials (the values are compared, never shown), private keys, URLs with
 credentials and embedded ELF data. `run` removes credential values from log lines before it writes.
 `check --strict` also fails on a verdict other than pass.
@@ -140,13 +140,37 @@ credentials and embedded ELF data. `run` removes credential values from log line
 ### Compare two runs
 
 ```bash
-python3 software/scripts/emulator/ossm_emu.py compare base/stroke-engine.ossmrun.json.gz \
-    mine/stroke-engine.ossmrun.json.gz --name-a staging --name-b "my branch"
+python3 software/scripts/emulator/ossm_emu.py compare base/stroke-engine.radrun.json.gz \
+    mine/stroke-engine.radrun.json.gz --name-a staging --name-b "my branch"
 python3 software/scripts/emulator/ossm_emu.py summary mine --base base      # the CI table, with differences
 ```
 
 Runs of one image with the same seed are close, not identical (see "Determinism"). Record a build
 twice before reading a small difference between two builds as real.
+
+## Run file format
+
+A run file is `rad-run/1` with `product: "ossm"`: the format the Trainer (DTT), Remote (RADR) and
+Lockbox (LKBX) emulators write too, so one viewer and one set of habits serve all four products.
+
+| Key | Holds |
+|---|---|
+| `schema`, `product`, `variant` | `rad-run/1`, `ossm`, `v2` (16 MB) or `v1` (a 4 MB environment) |
+| `source`, `scenario`, `emulator`, `mode`, `created` | the commit and build, the scenario file itself, tool versions and recorders, `recorded` or `live`, UTC time |
+| `summary` | `duration_ms`, `ram_free_min`, `ram_free_min_after_homing`, `ram_largest_min`, `ram_min_since_boot`, `failed_allocs`, `restarts`, `panics`, `milestones` (labels reached, in order), `endstop_contacts`, `homing`, `stack_peaks`, `verdict`, `notes` |
+| `screen` | `{w: 128, h: 64, format: "mono1", uniq: [base64 of a 1024-byte page], frames: [[t_ms, index]]}` |
+| `inputs` | `[[t_ms, what, name, value]]`: `button` / `encoder` / `knob` changes |
+| `log`, `health`, `ram`, `heap`, `heap_total`, `failures`, `tasks`, `grid`, `chapters`, `events`, `settings`, `start`, `end`, `meta` | shared with the other products, same shapes |
+| `motion`, `enc`, `button`, `frames`, `uniq` | OSSM's own signals; `frames` and `uniq` are the same lists as `screen` holds, kept for older viewers |
+
+Files are named `<scenario>.radrun.json` or `.radrun.json.gz`; the index beside them is
+`rad-run-index/1`, with `product` and `variant` on every entry. Scenario files are `rad-scenario/1`.
+
+Before the shared format, run files were `ossm-run/1` in `*.ossmrun.json(.gz)`, with
+`ossm-run-index/1` and `ossm-scenario/1`. They hold the same data without `product`, `variant`,
+`screen`, `inputs`, `summary.panics` and `summary.milestones`. `check`, `compare`, `summary`, `index`
+and `fetch-base` still read them (`check` says so in a warning), and a scenario file with the older
+schema name still plays; nothing writes them any more.
 
 ## Write a scenario
 
@@ -156,7 +180,7 @@ milliseconds after the milestone.
 
 ```json
 {
-  "schema": "ossm-scenario/1",
+  "schema": "rad-scenario/1",
   "id": "my-scenario",
   "name": "My scenario",
   "boot": {"primed": true},
@@ -204,10 +228,10 @@ milliseconds after the milestone.
 
 ```bash
 python3 software/scripts/emulator/ossm_emu.py serve --ref staging            # ws://127.0.0.1:8765/live
-python3 software/scripts/emulator/ossm_emu.py client --demo --save /tmp/live.ossmrun.json
+python3 software/scripts/emulator/ossm_emu.py client --demo --save /tmp/live.radrun.json
 ```
 
-`serve` boots the image in the same world and speaks `ossm-live/1`: JSON text messages over
+`serve` boots the image in the same world and speaks `rad-live/1`: JSON text messages over
 WebSocket. The first client drives, later clients watch.
 
 - Server to client: `hello`; `rec` with one entry for `motion`, `settings`, `events`, `enc`, `button`,
@@ -320,7 +344,7 @@ It is not a required check, needs no secrets and starts no Test Rig run.
    file.
 3. **Emulator runs**: `index.json`, a second `check`, the summary table on the run's page (with
    differences from the base branch's newest run files when there are any), and the artifact
-   `emulator-runs-<sha>`: `index.json` and `<scenario>.ossmrun.json.gz`, kept 90 days. It fails if a
+   `emulator-runs-<sha>`: `index.json` and `<scenario>.radrun.json.gz`, kept 90 days. It fails if a
    scenario did not pass.
 
 Every job has two checkouts: the tooling at the workspace root and the firmware to run in
@@ -376,7 +400,7 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | `build.py` | worktree, PlatformIO build, flash image, priming |
 | `emulator.py` | finds the tools, starts QEMU halted and the GDB driver, collects the run folder |
 | `pack.py` | raw records to the viewer's keys (motion, frames, tasks, ...) |
-| `runfile.py` | `ossm-run/1` envelope, summary and verdict, index, check, compare |
+| `runfile.py` | `rad-run/1` envelope, summary and verdict, index, check, compare |
 | `serve.py`, `wsproto.py` | live mode server and test client; WebSocket framing |
 | `gdbside/driver.py` | runs inside GDB: connects to QEMU, installs everything, runs, writes `result.json` |
 | `gdbside/world.py` | the machine around the firmware and the world records |

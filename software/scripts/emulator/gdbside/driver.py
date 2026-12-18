@@ -4,7 +4,7 @@ Started by ossm_emu.py, which launches QEMU halted with a GDB port and passes
 a JSON configuration file in OSSM_EMU_CONFIG:
 
   elf, out_dir, gdb_port, stubs [[function, return value or null]],
-  scenario (an ossm-scenario/1 object or null), end_tick (firmware ms, 0 = no
+  scenario (a rad-scenario/1 object or null), end_tick (firmware ms, 0 = no
   limit), wall_s, recorder {"stacks": bool, "heap": bool},
   live {"host", "port"} or null
 

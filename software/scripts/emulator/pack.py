@@ -4,7 +4,7 @@ world.jsonl + serial.log (+ tasks.jsonl, symbols.json, result.json) -> a dict
 with the viewer's keys (motion, frames, uniq, settings, events, log, health,
 enc, button, tasks, grid, heap, heap_total, failures, chapters, start, end,
 meta) plus `ram` (free internal RAM at 4 Hz). ossm_emu.py adds the
-`ossm-run/1` envelope (schema, source, scenario, emulator, mode, created,
+`rad-run/1` envelope (schema, source, scenario, emulator, mode, created,
 summary). All times are firmware milliseconds (FreeRTOS tick).
 
 Memory is charged to the task that allocated it (a task's stack and TCB to

@@ -212,7 +212,7 @@ def cmd_run(args):
     except emulator.EmulatorError as e:
         raise SystemExit(str(e))
     run = finish_run(raw, info, tools, args, scenario, text, recorder, result)
-    name = f"{scenario['id']}.ossmrun.json" + (".gz" if args.gzip else "")
+    name = f"{scenario['id']}{runfile.RUN_SUFFIX}" + (".gz" if args.gzip else "")
     size = runfile.write_run(run, os.path.join(args.out, name))
     runfile.write_index(args.out)
     print_summary(run)
@@ -243,7 +243,7 @@ def run_files(paths):
     for p in paths:
         if os.path.isdir(p):
             files += [os.path.join(p, f) for f in sorted(os.listdir(p))
-                      if f.endswith((".ossmrun.json", ".ossmrun.json.gz"))]
+                      if runfile.is_run_file(f)]
         else:
             files.append(p)
     return files
@@ -362,7 +362,7 @@ def cmd_fetch_base(args):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for name in z.namelist():
                 base = os.path.basename(name)
-                if base == "index.json" or base.endswith(".ossmrun.json.gz"):
+                if base == "index.json" or (base.endswith(".gz") and runfile.is_run_file(base)):
                     with open(os.path.join(args.out, base), "wb") as f:
                         f.write(z.read(name))
         print(f"{found[0]['name']} from run {run['id']} ({run['head_sha'][:7]}) -> {args.out}")
@@ -435,8 +435,8 @@ def main(argv=None):
     build_opts(sp)
     run_opts(sp)
     sp.add_argument("--scenario", required=True, help="a built-in id or a *.scenario.json file")
-    sp.add_argument("--out", required=True, help="folder for <scenario>.ossmrun.json and index.json")
-    sp.add_argument("--gzip", action="store_true", help="write <scenario>.ossmrun.json.gz")
+    sp.add_argument("--out", required=True, help="folder for <scenario>.radrun.json and index.json")
+    sp.add_argument("--gzip", action="store_true", help="write <scenario>.radrun.json.gz")
     sp.add_argument("--raw", help="folder for the raw records and logs (default: under the emulator home)")
     sp.add_argument("--firmware-ms", type=int, help="override the scenario's firmware time limit")
     sp.add_argument("--wall-s", type=int, help="override the scenario's wall time limit")
