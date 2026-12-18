@@ -19,7 +19,7 @@ namespace ui {
         static const char error[] PROGMEM = "Error";
         static const char homing[] PROGMEM = "Homing";
         static const char idle[] PROGMEM = "Initializing";
-        static const char savedPatterns[] PROGMEM = "Saved patterns";
+        static const char savedPatterns[] PROGMEM = "Saved Patterns";
         static const char restart[] PROGMEM = "Restart";
         static const char settings[] PROGMEM = "Settings";
         static const char skip[] PROGMEM = "Click to exit";
@@ -62,7 +62,7 @@ namespace ui {
         static const char homingNoContact[] PROGMEM =
             "Homing travel ended without detecting the end stop. Check motor power and wiring.";
         static const char strokeTooShort[] PROGMEM =
-            "Stroke too short. Please check you drive belt.";
+            "Stroke too short. Please check your drive belt.";
         static const char inDevelopment[] PROGMEM =
             "This feature is in development.";
         static const char noInternalLoop[] PROGMEM =
@@ -113,14 +113,14 @@ namespace ui {
         static const char wifiSetup[] PROGMEM = "Wi-Fi Setup";
         static const char wifiBody[] PROGMEM =
             "Connect to\n'OSSM Setup'";
-        static const char wifiBottom[] PROGMEM = "Restart";
+        static const char wifiBottom[] PROGMEM = "Click to exit";
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
         static const char wifiConnected[] PROGMEM =
-            "You are now connected to WiFi!";
+            "You are now connected to Wi-Fi!";
         static const char longPressReset[] PROGMEM =
-            "Long press to reset WiFi";
+            "Long press to reset Wi-Fi";
 
         // ============================================================
         // Pairing page
