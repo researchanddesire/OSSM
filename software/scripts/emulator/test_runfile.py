@@ -19,12 +19,12 @@ PAGE = base64.b64encode(bytes(1024)).decode()
 def packed(**over):
     """The smallest packed run: homed, on the menu, one task."""
     d = {
-        "motion": [[0, 0, 3.9, 0]], "frames": [[0, 0]], "uniq": [PAGE], "settings": [], "log": [],
+        "motion": {"t": [0, 250, 500], "x": [0, 0, 0], "cur": [3.9, 3.9, 3.9], "knob": [0, 0, 40]}, "frames": [[0, 0]], "uniq": [PAGE], "settings": [], "log": [],
         "events": [{"t": 1000, "msg": "homing pass 1"}, {"t": 7000, "msg": "carriage reached a hard stop"},
                    {"t": 8000, "msg": "homing pass 2"}, {"t": 12000, "msg": "carriage reached a hard stop"},
                    {"t": 12300, "msg": "menu"}],
         "health": [[5000, 50000, 44000, 40000], [10000, 48000, 42000, 39000]],
-        "enc": [], "button": [], "grid": [], "chapters": [["Homing", 1000]],
+        "enc": [[0, 0], [1500, 6]], "button": [[2600, 1], [2720, 0]], "grid": [], "chapters": [["Homing", 1000]],
         "tasks": [{"name": "ossmHat", "hwm": 3300, "stack": 4088}, {"name": "loopTask", "hwm": 2000, "stack": 8192}],
         "heap": [[1000, 47000, 41000], [2000, 46000, 40500]], "heap_total": 300000, "failures": [],
         "ram": [[250, 47500], [500, 45900], [13000, 46200], [14000, 46100]], "start": 0, "end": 15000,
@@ -104,17 +104,59 @@ class Files(unittest.TestCase):
             f.write("[env]\nbuild_flags =\n    -D MQTT_USERNAME=\\\"bench-user\\\"\n    -D MQTT_PASSWORD=\\\"benchbench\\\"\n")
         self.needles = runfile.secret_needles(self.dir.name)
 
-    def write(self, run, name="boot-menu.ossmrun.json"):
+    def write(self, run, name="boot-menu.radrun.json"):
         path = os.path.join(self.dir.name, name)
         runfile.write_run(run, path)
         return path
 
     def test_a_good_run_file_checks_clean_plain_and_gzipped(self):
-        for name in ("a.ossmrun.json", "a.ossmrun.json.gz"):
-            problems, _, facts = runfile.check_file(self.write(run_of(), name), self.needles)
+        for name in ("a.radrun.json", "a.radrun.json.gz"):
+            problems, warnings, facts = runfile.check_file(self.write(run_of(), name), self.needles)
             self.assertEqual(problems, [])
+            self.assertEqual(warnings, [])
             self.assertEqual(facts["secrets"], {"MQTT_USERNAME": 0, "MQTT_PASSWORD": 0})
-        self.assertEqual(runfile.read_run(os.path.join(self.dir.name, "a.ossmrun.json.gz"))["schema"], "ossm-run/1")
+        self.assertEqual(runfile.read_run(os.path.join(self.dir.name, "a.radrun.json.gz"))["schema"], "rad-run/1")
+
+    def test_a_run_file_is_a_rad_run_of_the_ossm(self):
+        run = run_of()
+        self.assertEqual((run["schema"], run["product"], run["variant"]), ("rad-run/1", "ossm", "v2"))
+        self.assertEqual(run["screen"], {"w": 128, "h": 64, "format": "mono1", "uniq": [PAGE], "frames": [[0, 0]]})
+        self.assertEqual((run["frames"], run["uniq"]), ([[0, 0]], [PAGE]))        # the v0 keys stay
+        self.assertEqual(run["inputs"], [[500, "knob", "speed", 40], [1500, "encoder", "encoder", 6],
+                                         [2600, "button", "encoder", 1], [2720, "button", "encoder", 0]])
+        self.assertEqual(run["summary"]["panics"], 0)
+        self.assertEqual(run["summary"]["milestones"], ["homing pass 1", "homing pass 2", "menu"])
+        self.assertEqual(runfile.variant_of({"env": "production-4mb"}), "v1")
+        panicked = run_of(result={"finished": False, "panic": True})
+        self.assertEqual(panicked["summary"]["panics"], 1)
+
+    def test_another_products_run_and_a_broken_screen_are_refused(self):
+        for change in ({"product": "dtt"}, {"screen": {"w": 320, "h": 240, "format": "png", "uniq": [], "frames": []}},
+                       {"screen": {"w": 128, "h": 64, "format": "mono1", "uniq": [PAGE], "frames": [[0, 3]]}},
+                       {"inputs": [[0, "button", 1]]}):
+            run = run_of()
+            run.update(change)
+            self.assertTrue(runfile.check_file(self.write(run), self.needles)[0], change)
+
+    def test_a_run_file_from_before_the_shared_format_is_still_read(self):
+        old = run_of()
+        old["schema"] = "ossm-run/1"
+        for key in ("product", "variant", "screen", "inputs"):
+            del old[key]
+        for key in ("panics", "milestones"):
+            del old["summary"][key]
+        path = self.write(old, "boot-menu.ossmrun.json.gz")
+        problems, warnings, facts = runfile.check_file(path, self.needles)
+        self.assertEqual(problems, [])
+        self.assertTrue(any("ossm-run/1" in w for w in warnings))
+        self.assertEqual(facts["schema"], "ossm-run/1")
+        self.assertIn("| Free RAM lowest (B) | 39000 | 39000 | 0 |",
+                      runfile.compare_markdown(runfile.read_run(path), run_of(), "old", "new").replace(",", ""))
+        index = runfile.write_index(self.dir.name)                               # and listed beside new files
+        self.assertEqual([(r["id"], r["product"], r["file"]) for r in index["runs"]],
+                         [("c3226e2-boot-menu", "ossm", "boot-menu.ossmrun.json.gz")])
+        self.assertEqual(runfile.run_stem("boot-menu.ossmrun.json.gz"), "boot-menu")
+        self.assertEqual(runfile.run_stem("boot-menu.radrun.json"), "boot-menu")
 
     def test_credentials_are_found_and_scrubbed(self):
         self.assertEqual(self.needles, {"MQTT_USERNAME": {"bench-user"}, "MQTT_PASSWORD": {"benchbench"}})
@@ -150,12 +192,13 @@ class Files(unittest.TestCase):
         self.assertTrue(runfile.check_file(self.write(run), self.needles)[0])
 
     def test_the_index_names_each_run_once(self):
-        self.write(run_of(), "boot-menu.ossmrun.json")
-        self.write(run_of(), "boot-menu.ossmrun.json.gz")
+        self.write(run_of(), "boot-menu.radrun.json")
+        self.write(run_of(), "boot-menu.radrun.json.gz")
         other = run_of(scenario={"id": "stroke-engine", "name": "Stroke Engine"})
-        self.write(other, "stroke-engine.ossmrun.json.gz")
+        self.write(other, "stroke-engine.radrun.json.gz")
         index = runfile.write_index(self.dir.name)
-        self.assertEqual(index["schema"], "ossm-run-index/1")
+        self.assertEqual((index["schema"], index["product"]), ("rad-run-index/1", "ossm"))
+        self.assertEqual({(r["product"], r["variant"]) for r in index["runs"]}, {("ossm", "v2")})
         self.assertEqual([r["id"] for r in index["runs"]], ["c3226e2-boot-menu", "c3226e2-stroke-engine"])
         self.assertEqual(index["first"], "c3226e2-boot-menu")
         self.assertEqual(index["runs"][0]["summary"]["verdict"], "pass")

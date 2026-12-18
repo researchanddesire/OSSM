@@ -1,5 +1,5 @@
 {
-  "schema": "ossm-scenario/1",
+  "schema": "rad-scenario/1",
   "id": "simple-penetration",
   "name": "Simple Penetration",
   "description": "Power on, home, scroll the menu down and back, press: Simple Penetration. Stroke up to 60 %, speed knob to 35 % then 70 %, stroke down to 30 %, knob back to zero.",

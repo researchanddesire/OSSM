@@ -1,5 +1,5 @@
 {
-  "schema": "ossm-scenario/1",
+  "schema": "rad-scenario/1",
   "id": "boot-menu",
   "name": "Boot to menu",
   "description": "Power on, home both ways, reach the menu, scroll one row down and back up. The short run: start-up memory, homing and the task set without any play.",

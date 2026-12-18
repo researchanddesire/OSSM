@@ -1,4 +1,4 @@
-"""Scenario engine: plays an `ossm-scenario/1` file against the world, and
+"""Scenario engine: plays a `rad-scenario/1` file (or an older `ossm-scenario/1` one) against the world, and
 applies live input. Pure Python (no gdb import), so it is unit-tested on the
 host with a fake world (test_scenario.py).
 
@@ -22,7 +22,8 @@ DEFAULT_MILESTONES = [
     ("'(anonymous namespace)::emitHealth'", "_health"),
 ]
 
-SCHEMA = "ossm-scenario/1"
+SCHEMA = "rad-scenario/1"
+SCHEMAS = (SCHEMA, "ossm-scenario/1")      # the older name is the same format
 ARM_LEAD_MS = 150         # the GPIO hook is armed this long before a press
 DISARM_LAG_MS = 600       # and disarmed this long after the release
 RETRY_MS = 2500
@@ -43,8 +44,8 @@ class ScenarioError(ValueError):
 
 def validate(sc):
     """Raise ScenarioError for a file the engine would not play as written."""
-    if not isinstance(sc, dict) or sc.get("schema") != SCHEMA:
-        raise ScenarioError(f"schema must be {SCHEMA!r}")
+    if not isinstance(sc, dict) or sc.get("schema") not in SCHEMAS:
+        raise ScenarioError(f"schema must be {SCHEMA!r} (or the older {SCHEMAS[1]!r})")
     for key in ("id", "name"):
         if not isinstance(sc.get(key), str) or not sc[key]:
             raise ScenarioError(f"{key!r} must be a non-empty string")
@@ -271,7 +272,7 @@ class Player:
         if self.homing_failed_at is not None and now - self.homing_failed_at > 2000:
             w.end("homing failed")
 
-    # -- live input (messages of the ossm-live/1 protocol) -----------------------
+    # -- live input (messages of the rad-live/1 protocol) -----------------------
     def live_input(self, w, now, msg):
         """Apply one {"type": "input", ...} message. Returns an error text or None."""
         try:

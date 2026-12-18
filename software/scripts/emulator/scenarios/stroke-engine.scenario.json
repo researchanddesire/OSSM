@@ -1,5 +1,5 @@
 {
-  "schema": "ossm-scenario/1",
+  "schema": "rad-scenario/1",
   "id": "stroke-engine",
   "name": "Stroke Engine",
   "description": "Power on, home, one row down and press: Stroke Engine. Depth up to 70 %, speed knob to 40 %, double press (pattern page), next pattern, press (back), knob to 70 %, press (next setting) and turn it up, knob to zero, long press (stop, back to the menu), four more seconds on the menu.",

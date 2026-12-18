@@ -224,13 +224,18 @@ class BuiltInScenarios(unittest.TestCase):
 
 class Validation(unittest.TestCase):
     def base(self, **kw):
-        sc = {"schema": "ossm-scenario/1", "id": "x", "name": "X", "steps": []}
+        sc = {"schema": "rad-scenario/1", "id": "x", "name": "X", "steps": []}
         sc.update(kw)
         return sc
+
+    def test_the_shared_schema_and_the_older_ossm_name_are_both_played(self):
+        for schema in ("rad-scenario/1", "ossm-scenario/1"):
+            scenario.validate(self.base(schema=schema, steps=[{"after": "menu", "do": [{"at": 0, "end": True}]}]))
 
     def test_rejects_what_the_engine_would_not_play(self):
         bad = [
             self.base(schema="ossm-scenario/2"),
+            self.base(schema="rad-scenario/2"),
             self.base(id="has space"),
             self.base(steps=[{"after": "no such milestone"}]),
             self.base(steps=[{"after": "menu", "do": [{"encoder": 6}]}]),

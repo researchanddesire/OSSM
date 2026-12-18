@@ -1,5 +1,7 @@
-"""Run files (`ossm-run/1`), the run index (`ossm-run-index/1`), their summary,
-the checks every run file must pass, and comparisons between runs.
+"""Run files (`rad-run/1`, product `ossm`), the run index (`rad-run-index/1`),
+their summary, the checks every run file must pass, and comparisons between
+runs. `rad-run/1` is the format the DTT, RADR and LKBX emulators write too;
+files written as `ossm-run/1` (`*.ossmrun.json`) before the move are still read.
 """
 import datetime
 import gzip
@@ -8,13 +10,20 @@ import json
 import os
 import re
 
-RUN_SCHEMA = "ossm-run/1"
-INDEX_SCHEMA = "ossm-run-index/1"
+RUN_SCHEMA = "rad-run/1"
+INDEX_SCHEMA = "rad-run-index/1"
+OLD_RUN_SCHEMA = "ossm-run/1"                       # read, never written
+PRODUCT = "ossm"
+RUN_SUFFIX = ".radrun.json"
+RUN_SUFFIXES = (".radrun.json", ".radrun.json.gz", ".ossmrun.json", ".ossmrun.json.gz")
+SCREEN_W, SCREEN_H = 128, 64
 V0_KEYS = ("motion", "frames", "uniq", "settings", "events", "log", "health", "enc", "button", "tasks",
            "grid", "heap", "heap_total", "failures", "chapters", "start", "end", "meta")
 V1_KEYS = ("schema", "source", "scenario", "emulator", "mode", "created", "summary")
+RAD_KEYS = ("product", "variant", "screen", "inputs")
 SUMMARY_KEYS = ("duration_ms", "ram_free_min", "ram_largest_min", "ram_min_since_boot", "failed_allocs",
                 "restarts", "endstop_contacts", "homing", "stack_peaks", "verdict", "notes")
+RAD_SUMMARY_KEYS = ("panics", "milestones")
 SECRET_FLAGS = ("MQTT_USERNAME", "MQTT_PASSWORD")
 WARN_BYTES, MAX_BYTES = 1 << 20, 8 << 20
 # Content a run file must never carry, whatever the firmware printed.
@@ -33,6 +42,23 @@ def read_run(path):
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8") as f:
         return json.load(f)
+
+
+def is_run_file(name):
+    return name.endswith(RUN_SUFFIXES)
+
+
+def run_stem(name):
+    """`stroke-engine.radrun.json.gz` -> `stroke-engine` (also for the older `.ossmrun` names)."""
+    for suffix in sorted(RUN_SUFFIXES, key=len, reverse=True):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return name
+
+
+def variant_of(source):
+    """`v2` (16 MB) unless the PlatformIO environment is a 4 MB one."""
+    return "v1" if "4mb" in str((source or {}).get("env", "")).lower() else "v2"
 
 
 def write_run(run, path):
@@ -123,6 +149,9 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     s["ram_min_since_boot"] = d["health"][-1][3] if d["health"] else None
     s["failed_allocs"] = len(d["failures"]) if recorded else None
     s["restarts"] = max(facts.get("boots", 1) - 1, result.get("restarts", 0), 0)
+    s["panics"] = 1 if result.get("panic") else 0
+    labels = milestone_labels(scenario)
+    s["milestones"] = list(dict.fromkeys(m for m in msgs if m in labels))
     s["endstop_contacts"] = msgs.count("carriage reached a hard stop")
     if "homing failed" in msgs:
         s["homing"] = "failed"
@@ -182,15 +211,46 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     return s
 
 
+MILESTONE_LABELS = ("homing pass 1", "homing pass 2", "homing failed", "menu", "preflight", "simple penetration",
+                    "play controls", "pattern controls", "stroke engine")
+
+
+def milestone_labels(scenario=None):
+    """The labels `summary.milestones` may list: the built-in ones and the scenario's own."""
+    extra = [m.get("label") for m in (scenario or {}).get("milestones", []) if isinstance(m, dict)]
+    return set(MILESTONE_LABELS) | {x for x in extra if x}
+
+
+def inputs_of(d):
+    """`inputs` of rad-run/1, `[[t, what, name, value]]`: what the scenario or the
+    person did to the controls. Built from the v0 keys, which stay as they are."""
+    rows = [[t, "button", "encoder", int(v)] for t, v in d.get("button", [])]
+    last = None
+    for row in d.get("enc", []):
+        if last is not None and row[1] != last:
+            rows.append([row[0], "encoder", "encoder", row[1]])
+        last = row[1]
+    motion = d.get("motion") or {}
+    last = None
+    for t, knob in zip(motion.get("t", []), motion.get("knob", [])):
+        if last is not None and knob != last:
+            rows.append([t, "knob", "speed", knob])
+        last = knob
+    return sorted(rows, key=lambda r: r[0])
+
+
 def envelope(d, source, scenario, scenario_text, emulator, mode, summary):
-    """The v0 dict with the ossm-run/1 keys added (v0 keys stay as they are)."""
+    """The v0 dict with the rad-run/1 keys added (v0 keys stay as they are)."""
     sha = source.get("sha", "")
     repo = source.get("repo", "researchanddesire/OSSM")
     d["meta"] = {"commit": sha, "repo": repo,
                  "url": f"https://github.com/{repo}/commit/{sha}" if sha else "",
                  "label": f"{scenario.get('name', 'Live session')} · {sha[:7]}",
                  "scenario": scenario.get("name", "Live session"), "kind": mode}
-    run = {"schema": RUN_SCHEMA, "source": source,
+    d["screen"] = {"w": SCREEN_W, "h": SCREEN_H, "format": "mono1", "uniq": d.get("uniq", []),
+                   "frames": d.get("frames", [])}
+    d["inputs"] = inputs_of(d)
+    run = {"schema": RUN_SCHEMA, "product": PRODUCT, "variant": variant_of(source), "source": source,
            "scenario": {"id": scenario.get("id", "live"), "name": scenario.get("name", "Live session"),
                         "sha256": hashlib.sha256(scenario_text.encode()).hexdigest() if scenario_text else None,
                         "file": scenario if scenario_text else None},
@@ -204,7 +264,8 @@ def index_entry(run, file_name, size=None):
     src, sc = run["source"], run["scenario"]
     sha = src.get("sha", "")
     repo = src.get("repo", "researchanddesire/OSSM")
-    entry = {"id": f"{sha[:7]}-{sc['id']}", "label": f"{sc['name']} · {sha[:7]}", "short": sha[:7],
+    entry = {"product": run.get("product", PRODUCT), "variant": run.get("variant") or variant_of(src),
+             "id": f"{sha[:7]}-{sc['id']}", "label": f"{sc['name']} · {sha[:7]}", "short": sha[:7],
              "scenario": sc["name"], "kind": run.get("mode", "recorded"), "file": file_name, "base": sha,
              "chip": sha[:7] + (" + changes" if src.get("dirty") else ""),
              "url": f"https://github.com/{repo}/commit/{sha}", "created": run.get("created"),
@@ -218,7 +279,7 @@ def write_index(folder, source=None):
     """(Re)write <folder>/index.json from the run files beside it."""
     runs = []
     for name in sorted(os.listdir(folder)):
-        if name.endswith((".ossmrun.json", ".ossmrun.json.gz")):
+        if is_run_file(name):
             run = read_run(os.path.join(folder, name))
             runs.append((run.get("created", ""), index_entry(run, name, os.path.getsize(os.path.join(folder, name))),
                          run["source"]))
@@ -231,7 +292,7 @@ def write_index(folder, source=None):
             continue
         seen.add(entry["id"])
         entries.append(entry)
-    index = {"schema": INDEX_SCHEMA, "source": source or runs[0][2], "first": entries[0]["id"], "runs": entries}
+    index = {"schema": INDEX_SCHEMA, "product": PRODUCT, "source": source or runs[0][2], "first": entries[0]["id"], "runs": entries}
     with open(os.path.join(folder, "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, indent=2, ensure_ascii=False)
         f.write("\n")
@@ -250,13 +311,18 @@ def check_file(path, needles=None):
         run = json.loads(text)
     except ValueError as e:
         return [f"not JSON: {e}"], warnings, {"bytes": size}
-    if run.get("schema") != RUN_SCHEMA:
+    old = run.get("schema") == OLD_RUN_SCHEMA
+    if old:
+        warnings.append(f"written as {OLD_RUN_SCHEMA} (before {RUN_SCHEMA}): still read, no longer written")
+    elif run.get("schema") != RUN_SCHEMA:
         problems.append(f"schema is {run.get('schema')!r}, not {RUN_SCHEMA!r}")
-    missing = [k for k in V0_KEYS + V1_KEYS if k not in run]
+    elif run.get("product") != PRODUCT:
+        problems.append(f"product is {run.get('product')!r}, not {PRODUCT!r}")
+    missing = [k for k in V0_KEYS + V1_KEYS + (() if old else RAD_KEYS) if k not in run]
     if missing:
         problems.append("missing keys: " + ", ".join(missing))
     summary = run.get("summary") or {}
-    missing = [k for k in SUMMARY_KEYS if k not in summary]
+    missing = [k for k in SUMMARY_KEYS + (() if old else RAD_SUMMARY_KEYS) if k not in summary]
     if missing:
         problems.append("summary lacks: " + ", ".join(missing))
     if summary.get("verdict") not in ("pass", "fail", "incomplete"):
@@ -265,6 +331,20 @@ def check_file(path, needles=None):
         if len(frame) != 1368:
             problems.append(f"uniq[{i}] is not a 1024-byte page")
             break
+    screen = run.get("screen")
+    if not old and "screen" in run:
+        if not isinstance(screen, dict) or (screen.get("w"), screen.get("h"), screen.get("format")) != (
+                SCREEN_W, SCREEN_H, "mono1"):
+            problems.append("screen is not a 128x64 mono1 screen")
+        else:
+            pages = screen.get("uniq", [])
+            if any(len(page) != 1368 for page in pages):
+                problems.append("screen.uniq holds a frame that is not a 1024-byte page")
+            if any(not (isinstance(f, list) and len(f) == 2 and 0 <= f[1] < len(pages))
+                   for f in screen.get("frames", [])):
+                problems.append("screen.frames names a frame that screen.uniq does not have")
+    if not old and any(not (isinstance(r, list) and len(r) == 4) for r in run.get("inputs") or []):
+        problems.append("inputs rows are not [t, what, name, value]")
     if size > MAX_BYTES:
         problems.append(f"{size} bytes: larger than {MAX_BYTES}")
     elif size > WARN_BYTES:
@@ -279,7 +359,7 @@ def check_file(path, needles=None):
     for name, n in forbidden.items():
         if n:
             problems.append(f"{n} match(es) for: {name}")
-    facts = {"bytes": size, "verdict": summary.get("verdict"), "secrets": secrets, "forbidden": forbidden,
+    facts = {"bytes": size, "schema": run.get("schema"), "verdict": summary.get("verdict"), "secrets": secrets, "forbidden": forbidden,
              "scenario": (run.get("scenario") or {}).get("id"), "sha": (run.get("source") or {}).get("sha", "")[:12],
              "notes": summary.get("notes", [])}
     return problems, warnings, facts

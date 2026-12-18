@@ -7,8 +7,12 @@ description: Build any OSSM commit, play a scenario against it under Espressif Q
 
 The OSSM firmware runs unchanged under Espressif's QEMU with a modelled motor, rail, current sensor,
 knob, encoder, button and OLED around it. A scenario file drives it and leaves a run file
-(`*.ossmrun.json`) with motion, screen frames, RAM, task stacks, CPU share, failed allocations and a
+(`*.radrun.json`) with motion, screen frames, RAM, task stacks, CPU share, failed allocations and a
 verdict. `software/scripts/emulator/README.md` is the full reference; this is the working order.
+
+Run files are `rad-run/1` with `product: "ossm"`, the format the DTT, RADR and LKBX emulators also
+write. Files from before that (`ossm-run/1`, `*.ossmrun.json.gz`, as in older CI artifacts) are still
+read by `check`, `compare` and `summary`; new files are never written that way.
 
 ## Rules
 
@@ -65,8 +69,8 @@ python3 software/scripts/emulator/ossm_emu.py check /tmp/runs/mine
 
 ```bash
 python3 software/scripts/emulator/ossm_emu.py run --ref origin/staging --scenario stroke-engine --out /tmp/runs/base
-python3 software/scripts/emulator/ossm_emu.py compare /tmp/runs/base/stroke-engine.ossmrun.json \
-    /tmp/runs/mine/stroke-engine.ossmrun.json --name-a staging --name-b mine
+python3 software/scripts/emulator/ossm_emu.py compare /tmp/runs/base/stroke-engine.radrun.json \
+    /tmp/runs/mine/stroke-engine.radrun.json --name-a staging --name-b mine
 python3 software/scripts/emulator/ossm_emu.py summary /tmp/runs/mine --base /tmp/runs/base
 ```
 
@@ -76,7 +80,7 @@ calling a difference of that size real.
 ## 5. Read a pull request's run
 
 The `Emulator runs` workflow uploads `emulator-runs-<sha>` (`index.json` and one
-`<scenario>.ossmrun.json.gz` per scenario) and writes the summary table on the workflow run's page.
+`<scenario>.radrun.json.gz` per scenario) and writes the summary table on the workflow run's page.
 
 ```bash
 gh run download <run id> -n emulator-runs-<sha> -D /tmp/runs/pr

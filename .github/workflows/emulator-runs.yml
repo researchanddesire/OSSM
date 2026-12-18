@@ -177,7 +177,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: emulator-run-${{ needs.build.outputs.sha }}-${{ matrix.scenario }}
-          path: emulator-runs/*.ossmrun.json.gz
+          path: emulator-runs/*.radrun.json.gz
           if-no-files-found: error
           retention-days: 3
 
@@ -228,7 +228,7 @@ jobs:
           name: emulator-runs-${{ needs.build.outputs.sha }}
           path: |
             emulator-runs/index.json
-            emulator-runs/*.ossmrun.json.gz
+            emulator-runs/*.radrun.json.gz
           if-no-files-found: error
           retention-days: 90
       - name: Every scenario ran and passed
@@ -239,7 +239,7 @@ jobs:
           python - <<'PY'
           import json, os
           want = json.loads(os.environ["WANTED"])
-          have = [f[:-len(".ossmrun.json.gz")] for f in os.listdir("emulator-runs") if f.endswith(".ossmrun.json.gz")]
+          have = [f[:-len(".radrun.json.gz")] for f in os.listdir("emulator-runs") if f.endswith(".radrun.json.gz")]
           missing = sorted(set(want) - set(have))
           if missing:
               raise SystemExit(f"no run file for: {missing}")
