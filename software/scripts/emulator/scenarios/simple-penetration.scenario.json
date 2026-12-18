@@ -1,0 +1,25 @@
+{
+  "schema": "ossm-scenario/1",
+  "id": "simple-penetration",
+  "name": "Simple Penetration",
+  "description": "Power on, home, scroll the menu down and back, press: Simple Penetration. Stroke up to 60 %, speed knob to 35 % then 70 %, stroke down to 30 %, knob back to zero.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 120000, "wall_s": 5400},
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 2600, "encoder": -6, "label": "encoder: one row up"},
+      {"at": 3600, "press": 120, "label": "button pressed", "retry_until": "simple penetration"}
+    ]},
+    {"after": "simple penetration", "do": [
+      {"at": 1000, "encoder_ramp": {"steps": 30, "each": 4, "every_ms": 50}, "label": "encoder: stroke up to 60 %"},
+      {"at": 3500, "knob_ramp": {"to": 35, "ms": 2000}, "label": "speed knob turned up", "chapter": "Stroking"},
+      {"at": 15000, "knob_ramp": {"to": 70, "ms": 2000}, "label": "speed knob turned further up", "chapter": "Faster"},
+      {"at": 21000, "encoder_ramp": {"steps": 30, "each": -2, "every_ms": 50}, "label": "encoder: stroke down to 30 %", "chapter": "Shorter"},
+      {"at": 28000, "knob_ramp": {"to": 0, "ms": 2000}, "label": "speed knob back to zero", "chapter": "Stop"},
+      {"at": 33000, "end": true}
+    ]}
+  ]
+}
