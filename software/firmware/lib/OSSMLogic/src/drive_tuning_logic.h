@@ -57,16 +57,17 @@ struct Range {
     uint16_t maximum;
 };
 
-// What the tuning layer sets, a little inside the manual's own ranges at
-// the low end: a speed loop P near 0 or an acceleration ramp near 0 rpm/s
-// makes a servo that cannot move or hold the carriage at all.
+// What the tuning layer sets: the manual's own ranges (YZ-AIM v2.55), so the
+// live screen can reach any value the drive takes (Alex, 2026-12-14). Only
+// the acceleration ramp keeps a floor of 100 rpm/s: near 0 the servo cannot
+// move the carriage at all. 0x18 tops out at 600 (units digit 0).
 inline Range rangeOf(uint16_t reg) {
     switch (reg) {
         case accelerationRegister: return {100, 60098};
-        case speedGainRegister: return {100, 10000};
+        case speedGainRegister: return {0, 10000};
         case speedIntegralRegister: return {2, 2000};
         case positionGainRegister: return {60, 30000};
-        case outputCapRegister: return {50, 600};
+        case outputCapRegister: return {0, 600};
         default: return {0, 0};
     }
 }
@@ -282,6 +283,81 @@ inline Gains presetGains(Preset preset, Gains own) {
     out.positionGain = shape(positionGainRegister, static_cast<int32_t>(std::lround(own.positionGain * p)), own.positionGain);
     return out;
 }
+
+// ── Live tuning while stroking ─────────────────────────────────────────────
+
+// The encoder's range for a register on the live screen and where it starts
+// for the value the drive holds now, in steps of the smallest change the
+// register can take: 2 on 0x05/0x07 (their units digit's parity is fixed),
+// 10 on 0x18 (units digit 0), 1 otherwise. The whole register range.
+struct LiveDial {
+    int32_t minimum;
+    int32_t maximum;
+    int32_t at;
+};
+inline int32_t liveStep(uint16_t reg) {
+    if (keepsParity(reg)) return 2;
+    if (reg == outputCapRegister) return 10;
+    return 1;
+}
+inline LiveDial liveDial(uint16_t reg, uint16_t own, uint16_t now) {
+    const Range range = rangeOf(reg);
+    const int32_t step = liveStep(reg);
+    const int32_t offset = keepsParity(reg) ? own % 2 : 0;
+    const int32_t minimum = (range.minimum - offset + step - 1) / step;
+    const int32_t maximum = (range.maximum - offset) / step;
+    int32_t at = (static_cast<int32_t>(now) - offset) / step;
+    if (at < minimum) at = minimum;
+    if (at > maximum) at = maximum;
+    return {minimum, maximum, at};
+}
+// The register value for a dial position, shaped like any other setting.
+inline uint16_t liveValue(uint16_t reg, int32_t dial, uint16_t own) {
+    const int32_t offset = keepsParity(reg) ? own % 2 : 0;
+    return shape(reg, dial * liveStep(reg) + offset, own);
+}
+
+// Commanded positions over the last moments, so a reading can be compared
+// with where the command was when the drive sampled it, not where it is by
+// the time the reply arrives (at 300 mm/s a 15 ms old reading is 4.5 mm
+// "behind" a carriage that is exactly on its command).
+class CommandHistory {
+  public:
+    void add(uint32_t atMs, float depthMm) {
+        at_[head_] = atMs;
+        depth_[head_] = depthMm;
+        head_ = (head_ + 1) % size;
+        if (count_ < size) ++count_;
+    }
+    // The command at `atMs`, interpolated; false when it is older than the
+    // history or there is none.
+    bool at(uint32_t atMs, float &depthMm) const {
+        if (count_ == 0) return false;
+        int newer = -1;
+        for (int i = 0; i < count_; ++i) {
+            const int index = (head_ - 1 - i + size) % size;
+            if (static_cast<int32_t>(at_[index] - atMs) <= 0) {
+                if (newer < 0) {
+                    depthMm = depth_[index];  // newer than every entry
+                    return true;
+                }
+                const float span = static_cast<float>(at_[newer] - at_[index]);
+                const float t = span > 0 ? static_cast<float>(atMs - at_[index]) / span : 0.0f;
+                depthMm = depth_[index] + (depth_[newer] - depth_[index]) * t;
+                return true;
+            }
+            newer = index;
+        }
+        return false;
+    }
+
+  private:
+    static constexpr int size = 64;
+    uint32_t at_[size] = {};
+    float depth_[size] = {};
+    int head_ = 0;
+    int count_ = 0;
+};
 
 // ── Measurements ───────────────────────────────────────────────────────────
 
