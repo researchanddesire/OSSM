@@ -53,13 +53,13 @@ def get_build(args):
     if getattr(args, "build", None):
         if not os.path.exists(os.path.join(args.build, "build.json")):
             raise SystemExit(f"{args.build} is not a build folder (no build.json)")
-        return builder.load(args.build)
+        return builder.load(builder.check_debug_info(args.build))
     ref = getattr(args, "ref", None) or "HEAD"
     try:
         found = builder.find_build(ref, args.env)
         if not found:
             found = builder.build(ref, args.env, jobs=args.jobs)
-        return builder.load(found)
+        return builder.load(builder.check_debug_info(found))
     except builder.BuildError as e:
         raise SystemExit(str(e))
 

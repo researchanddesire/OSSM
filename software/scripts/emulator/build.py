@@ -1,7 +1,8 @@
 """Build the OSSM firmware at any commit and make the 16 MB flash image QEMU boots.
 
 A build lives outside the repository, in <home>/builds/<sha12>-<env>/:
-  firmware.elf      symbols for the debugger (never upload: it holds the build's settings)
+  firmware.elf      symbols for the debugger (never upload: it holds the build's settings); a block
+                    with a negative length in its debug info is set to zero (debuginfo.py)
   flash.bin         bootloader 0x1000, partitions 0x8000, OTA data 0xe000, firmware 0x10000
   flash-primed.bin  the same image after one boot, so a run from it is a normal start
   build.json        where it came from
@@ -14,6 +15,7 @@ import re
 import shutil
 import subprocess
 
+import debuginfo
 import emulator
 
 FLASH_SIZE = 16 << 20
@@ -155,9 +157,11 @@ def build(ref="HEAD", env="staging", jobs=2, repo=None, source=None, ref_name=No
     with open(os.path.join(fw, "platformio.ini")) as f:
         m = re.search(r"^platform\s*=\s*(\S+)", f.read(), re.MULTILINE)
         platform = m.group(1) if m else ""
+    elf_sha256 = sha256(os.path.join(out, "firmware.elf"))      # of the ELF as it was built
     info = {
         "repo": repo_slug(repo), "ref": ref_name or (ref if not source else git(src, "rev-parse", "--abbrev-ref", "HEAD")),
-        "sha": sha, "env": env, "dirty": dirty, "elf_sha256": sha256(os.path.join(out, "firmware.elf")),
+        "sha": sha, "env": env, "dirty": dirty, "elf_sha256": elf_sha256,
+        "debug_info_repairs": debuginfo.repair(os.path.join(out, "firmware.elf"), log),
         "build": ", ".join(x for x in (pio_version, platform) if x),
         "built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         # the checkout it was built from: its platformio.ini names what a run file must not hold
@@ -178,8 +182,10 @@ def import_build(elf, flash, sha, env="staging", ref=None, repo="researchanddesi
     shutil.copyfile(flash, os.path.join(out, "flash.bin"))
     if primed:
         shutil.copyfile(primed, os.path.join(out, "flash-primed.bin"))
+    elf_sha256 = sha256(os.path.join(out, "firmware.elf"))      # of the ELF as it was built
     info = {"repo": repo, "ref": ref or sha[:7], "sha": sha, "env": env, "dirty": False,
-            "elf_sha256": sha256(os.path.join(out, "firmware.elf")), "build": "imported",
+            "elf_sha256": elf_sha256, "build": "imported",
+            "debug_info_repairs": debuginfo.repair(os.path.join(out, "firmware.elf"), log),
             "built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     with open(os.path.join(out, "build.json"), "w") as f:
         json.dump(info, f, indent=2)
@@ -188,11 +194,25 @@ def import_build(elf, flash, sha, env="staging", ref=None, repo="researchanddesi
     return out
 
 
+def check_debug_info(path, log=print):
+    """Repair the ELF of a build folder written before the tooling did so at the build
+    (its build.json does not say how many repairs were made). Returns the folder."""
+    name = os.path.join(path, "build.json")
+    with open(name) as f:
+        info = json.load(f)
+    if "debug_info_repairs" not in info:
+        info["debug_info_repairs"] = debuginfo.repair(os.path.join(path, "firmware.elf"), log)
+        with open(name, "w") as f:
+            json.dump(info, f, indent=2)
+            f.write("\n")
+    return path
+
+
 def prime(path, log=print):
     """Boot the image once so the firmware stores the new image's hash in NVS,
     and keep the flash. A run from it is a normal start: communication starts
     during homing instead of after it."""
-    info = load(path)
+    info = load(check_debug_info(path, log))
     if os.path.exists(info["flash_primed"]):
         return info["flash_primed"]
     log(f"priming {path} (one boot of {PRIME_MS / 1000:.1f} firmware seconds)")

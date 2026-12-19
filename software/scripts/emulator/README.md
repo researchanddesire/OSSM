@@ -85,6 +85,15 @@ register an image built elsewhere. A run file says which start it recorded (`emu
 The ELF and the flash images hold the build's settings, including the MQTT credentials in
 `platformio.ini`. They stay in the build folder: never commit or upload them.
 
+`build` also checks the build folder's copy of the ELF for one thing the debugger trips over. The
+Xtensa toolchain at times gives an inlined call that holds no code a length of -1 in the debug info
+(`DW_AT_high_pc` 0xffffffff). GDB then takes every address above its start, in any source file, for a
+part of that call: a look-up of a name from there takes about a minute and call sites get the wrong
+names (the Lockbox's runs crawled this way, 65 firmware seconds in 25 minutes). `build` sets such a
+length to zero (`debuginfo.py`) and writes how many it found to `build.json` (`debug_info_repairs`),
+with a `debug info:` line in its output; a folder from before is checked at its next run. The image
+that is flashed holds no debug info, so nothing about the firmware changes.
+
 ## Run a scenario
 
 ```bash
@@ -327,6 +336,10 @@ Figures are firmware milliseconds per wall second; 1000 would be real time.
   handler, or with the ADC and the stepper pulse counter modelled inside QEMU, would remove most of
   the cost; both mean maintaining a QEMU build instead of using Espressif's release as it is.
 
+A run that crawls instead, with stalls of about a minute or a short scenario that runs into its wall
+time limit, is the debugger and not the firmware: look for a `debug info:` line in the build's output
+("Build a commit").
+
 ## The workflow
 
 `.github/workflows/emulator-runs.yml` (`Emulator runs`) runs
@@ -398,6 +411,7 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | --- | --- |
 | `ossm_emu.py` | the command line |
 | `build.py` | worktree, PlatformIO build, flash image, priming |
+| `debuginfo.py` | sets a block with a negative length in the build folder's ELF debug info to zero |
 | `emulator.py` | finds the tools, starts QEMU halted and the GDB driver, collects the run folder |
 | `pack.py` | raw records to the viewer's keys (motion, frames, tasks, ...) |
 | `runfile.py` | `rad-run/1` envelope, summary and verdict, index, check, compare |
