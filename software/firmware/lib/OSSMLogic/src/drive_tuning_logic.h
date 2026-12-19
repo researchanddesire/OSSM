@@ -100,6 +100,24 @@ inline uint16_t shape(uint16_t reg, int32_t wanted, uint16_t original) {
     return static_cast<uint16_t>(value);
 }
 
+// The floors a value written during play keeps (Stiffness and its turn-round
+// steps through live_tune::stepToward): a speed loop P near 0 or an output
+// cap near 0 makes a servo that cannot move or hold the carriage at all. Only
+// the Drive Tuning Lab (development builds) reaches the whole range above.
+inline Range playRangeOf(uint16_t reg) {
+    Range range = rangeOf(reg);
+    if (reg == speedGainRegister && range.minimum < 100) range.minimum = 100;
+    if (reg == outputCapRegister && range.minimum < 50) range.minimum = 50;
+    return range;
+}
+
+// shape() inside playRangeOf().
+inline uint16_t shapeForPlay(uint16_t reg, int32_t wanted, uint16_t original) {
+    const Range range = playRangeOf(reg);
+    if (wanted < range.minimum) wanted = range.minimum;
+    return shape(reg, wanted, original);
+}
+
 // A value the UART owner may send as a setting: tunable, in range, and with
 // the side effects of its low digit unchanged from what the drive holds now.
 // Putting an original back is checked with originalUsable() instead: the
