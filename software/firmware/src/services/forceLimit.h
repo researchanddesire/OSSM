@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "held_stroke_logic.h"
+
 // Force Limit ("Warm Up Mode") for machines with an OSSM HAT. The setting is
 // settings.force (0-100 %, 100 = off). It is enforced in one of two ways:
 //
@@ -9,8 +11,11 @@
 //   servo runs on STEP/DIR, the setting becomes the servo's own output cap
 //   (lib/OSSMLogic/src/drive_cap_logic.h). A carriage that meets something
 //   stops there and presses no harder than the setting; the mode that owns
-//   the motor stops feeding steps, waits where it is for as long as the
-//   pattern would have kept going, and retracts when the pattern does.
+//   the motor stops feeding steps and the carriage presses there, following
+//   if what holds it gives way, for as long as the stroke would still have
+//   travelled out. It turns round when the stroke would have, and Stroke
+//   Engine brings it back slower, so that it ends where and when the
+//   pattern's own retraction would have (lib/OSSMLogic/src/held_stroke_logic.h).
 //
 //   From the current reading. Everywhere else (the ALT board, a shared bus,
 //   a drive in serial control), a few readings over the ceiling end the
@@ -49,6 +54,12 @@ bool takeYield();
 // its retraction; false when the stroke ends early and the retraction
 // follows at once.
 bool yieldWaits();
+
+// Where the carriage is, for a mode that holds a stroke at the motor's cap:
+// the servo's own reading in the step counter's frame, and whether it is
+// held short of the commanded position. Known only while the limit is
+// enforced in the motor and the readings are fresh.
+held_stroke::Carriage heldCarriage();
 
 // The same question for a drawn pattern, a timed pulse stream that cannot
 // wait: true once when it has to brake. In the motor that is only when the
