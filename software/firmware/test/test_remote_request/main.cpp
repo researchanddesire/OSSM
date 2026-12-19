@@ -24,7 +24,7 @@ static const char *const kError[] = {"error", "error.idle", "error.help"};
 static const char *const kPages[] = {
     "help.idle",        "pairing.idle",  "pairing.failed", "pairing.success.idle",
     "pairing.wifi.idle", "wifi.idle",    "update.available", "update.idle",
-    "update.failed",    "savedPatterns.idle"};
+    "update.failed",    "update.wifi.idle", "savedPatterns.idle"};
 
 // A RADR whose link drops while the OSSM boots, or that opens its own main
 // menu (it sends go:menu each time), must not cancel homing: the OSSM was
