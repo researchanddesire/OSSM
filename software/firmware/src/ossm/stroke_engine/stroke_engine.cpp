@@ -1,6 +1,7 @@
 #include "stroke_engine.h"
 
 #include <mqtt_client.h>
+#include <atomic>
 #include <new>
 
 #include "constants/UserConfig.h"
@@ -22,6 +23,8 @@ namespace sml = boost::sml;
 using namespace sml;
 
 namespace stroke_engine {
+
+static void startStatePublisherWhenUseful();
 
 static void startStrokeEngineTask(void *pvParameters) {
     const uint64_t safetyRevision = *static_cast<uint64_t *>(pvParameters);
@@ -84,6 +87,8 @@ static void startStrokeEngineTask(void *pvParameters) {
 
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
+        // Pairing or the MQTT connection may arrive during play.
+        startStatePublisherWhenUseful();
         if (isChangeSignificant(lastSetting.speed, settings.speed) ||
             wasLastSpeedCommandFromBLE()) {
             // Speed is float, so give a little wiggle room here to assume 0
@@ -168,6 +173,10 @@ static void startStrokeEngineTask(void *pvParameters) {
     vTaskDelete(nullptr);
 }
 
+// One publisher at a time, also when a new play starts while the last
+// one's publisher is still asleep (it then carries on).
+static std::atomic<bool> statePublisherRunning{false};
+
 static void publishStateTask(void *pvParameters) {
     auto isInCorrectState = []() {
         return stateMachine->is("strokeEngine"_s) ||
@@ -203,13 +212,38 @@ static void publishStateTask(void *pvParameters) {
         }
     }
 
+    statePublisherRunning = false;
     vTaskDelete(nullptr);
+}
+
+// The publisher has nothing to do on an OSSM that is not paired to the
+// dashboard or has no MQTT connection, which is every Bluetooth-only OSSM.
+// Created with every play regardless, its 3.8 KB stack only split the free
+// internal RAM. Create it once there is something to publish to.
+static void startStatePublisherWhenUseful() {
+    static bool failureLogged = false;
+    if (!mqttConnected || !pages::isOssmPaired()) return;
+    if (statePublisherRunning.exchange(true)) return;
+    if (xTaskCreatePinnedToCore(publishStateTask, "publishStateTask",
+                                5 * configMINIMAL_STACK_SIZE, nullptr,
+                                tskIDLE_PRIORITY + 1, nullptr,
+                                Tasks::operationTaskCore) == pdPASS) {
+        failureLogged = false;
+        return;
+    }
+    statePublisherRunning = false;
+    // Asked again on the control task's next pass: report the first failure.
+    if (!failureLogged) {
+        failureLogged = true;
+        ESP_LOGE("StrokeEngine", "Could not create the state publishing task");
+    }
 }
 
 void startStrokeEngine() {
     // Keep the current low-stack allocation and retry policy. The captured
     // revision stays fixed while task creation retries, so stop cannot be undone.
-    const uint32_t stackSize = 4 * configMINIMAL_STACK_SIZE;
+    // 2,048 B: the task used 884 of 3,072 B (Test Rig, 2026-12-12).
+    const uint32_t stackSize = 2048;
     auto *revision = new (std::nothrow) uint64_t(getMotorSafetyStatus().controlRevision);
     if (!revision) return;
     if (!Tasks::startOperation(startStrokeEngineTask, "startStrokeEngineTask",
@@ -218,12 +252,7 @@ void startStrokeEngine() {
         return;
     }
 
-    if (xTaskCreatePinnedToCore(publishStateTask, "publishStateTask",
-                                5 * configMINIMAL_STACK_SIZE, nullptr,
-                                tskIDLE_PRIORITY + 1, nullptr,
-                                Tasks::operationTaskCore) != pdPASS) {
-        ESP_LOGE("StrokeEngine", "Could not create the state publishing task");
-    }
+    startStatePublisherWhenUseful();
 }
 
 }  // namespace stroke_engine

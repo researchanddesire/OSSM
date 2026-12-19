@@ -12,6 +12,13 @@ void test_page_help(void) {
     TEST_ASSERT_TRUE(savePBMGrouped(&u8g2, "textpage/pages", "help"));
 }
 
+void test_page_errorHelp(void) {
+    ui::drawTextPage(&u8g2, ui::pages::errorHelpPage);
+    u8g2_SetMaxClipWindow(&u8g2);
+    TEST_ASSERT_TRUE(bufferHasContent(&u8g2));
+    TEST_ASSERT_TRUE(savePBMGrouped(&u8g2, "textpage/pages", "error_help"));
+}
+
 void test_page_updateChecking(void) {
     ui::drawTextPage(&u8g2, ui::pages::updateCheckingPage);
     u8g2_SetMaxClipWindow(&u8g2);
@@ -116,6 +123,7 @@ static void test_page_pattern(void) {
 void register_pages_tests() {
     // declared pages
     RUN_TEST(test_page_help);
+    RUN_TEST(test_page_errorHelp);
     RUN_TEST(test_page_updateChecking);
     RUN_TEST(test_page_noUpdate);
     RUN_TEST(test_page_updating);

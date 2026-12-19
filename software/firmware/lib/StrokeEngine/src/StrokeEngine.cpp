@@ -326,12 +326,13 @@ bool StrokeEngine::_startPattern(motion_owner::Ticket owner) {
 
         if (!_ownerCurrent(owner)) return false;
         if (_taskStrokingHandle == NULL) {
-            // Create Stroke Task. It peaks under 1 KB of stack; internal RAM
-            // is fragmented, so a smaller block is likelier to be found.
+            // Create Stroke Task. It used 1,144 B of stack over every pattern
+            // (Test Rig, 2026-12-12); internal RAM is fragmented, so a smaller
+            // block is likelier to be found.
             if (xTaskCreatePinnedToCore(
                     this->_strokingImpl,   // Function that should be called
                     "Stroking",            // Name of the task (for debugging)
-                    3072,                  // Stack size (bytes)
+                    2304,                  // Stack size (bytes)
                     this,                  // Pass reference to this class instance
                     24,                    // Pretty high task priority
                     &_taskStrokingHandle,  // Task handle
@@ -468,7 +469,7 @@ void StrokeEngine::setMaxSpeed(float maxSpeed) {
     if (xSemaphoreTake(_patternMutex, portMAX_DELAY) == pdTRUE) {
         // Convert speed into steps
         _maxStepPerSecond =
-            int(0.5 + _motor->maxSpeed * _motor->stepsPerMillimeter);
+            int(0.5 + maxSpeed * _motor->stepsPerMillimeter);
         pattern->setSpeedLimit(_maxStepPerSecond, _maxStepAcceleration,
                               _motor->stepsPerMillimeter);
 
@@ -487,7 +488,7 @@ void StrokeEngine::setMaxAcceleration(float maxAcceleration) {
     if (xSemaphoreTake(_patternMutex, portMAX_DELAY) == pdTRUE) {
         // Convert acceleration into steps
         _maxStepAcceleration =
-            int(0.5 + _motor->maxAcceleration * _motor->stepsPerMillimeter);
+            int(0.5 + maxAcceleration * _motor->stepsPerMillimeter);
         pattern->setSpeedLimit(_maxStepPerSecond, _maxStepAcceleration,
                               _motor->stepsPerMillimeter);
         xSemaphoreGive(_patternMutex);
@@ -669,8 +670,10 @@ void StrokeEngine::_stroking() {
             xSemaphoreGive(_patternMutex);
         }
 
-        // Delay 10ms
-        vTaskDelay(10 / portTICK_PERIOD_MS);
+        // The next stroke starts only when this loop sees the last one end,
+        // so the poll period is how long the carriage can wait at each end of
+        // a stroke: 10 ms held it still 10-14 ms per turnaround.
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
 }
 

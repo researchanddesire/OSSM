@@ -23,8 +23,13 @@
 // #define DEBUG_TALKATIVE             // Show debug messages from the
 // StrokeEngine on Serial #define DEBUG_STROKE                // Show debug
 // messaged for each individual stroke on Serial
-#define DEBUG_CLIPPING  // Show debug messages when motions violating the
-                        // machine physics are commanded
+// Show debug messages when motions violating the machine physics are
+// commanded, in development builds only: a pattern asking for more than the
+// machine's speed or acceleration limit prints on every move, and each print
+// builds Strings on the motion path.
+#ifdef VERSIONDEV
+#define DEBUG_CLIPPING
+#endif
 
 /**************************************************************************/
 /*!

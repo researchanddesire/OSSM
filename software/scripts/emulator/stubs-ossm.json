@@ -1,0 +1,67 @@
+[
+  {
+    "function": "StepperQueue::init_mcpwm_pcnt",
+    "returns": null,
+    "stands_in_for": "MCPWM/PCNT stepper pulse hardware"
+  },
+  {
+    "function": "StepperQueue::connect_mcpwm_pcnt",
+    "returns": null,
+    "stands_in_for": "MCPWM/PCNT stepper pulse hardware"
+  },
+  {
+    "function": "StepperQueue::forceStop_mcpwm_pcnt",
+    "returns": null,
+    "stands_in_for": "replaced by the motor model in gdbside/world.py"
+  },
+  {
+    "function": "StepperQueue::startQueue_mcpwm_pcnt",
+    "returns": null,
+    "stands_in_for": "replaced by the motor model in gdbside/world.py"
+  },
+  {
+    "function": "StepperQueue::isReadyForCommands_mcpwm_pcnt",
+    "returns": 1,
+    "stands_in_for": "MCPWM/PCNT stepper pulse hardware"
+  },
+  {
+    "function": "StepperQueue::_getPerformedPulses_mcpwm_pcnt",
+    "returns": 0,
+    "stands_in_for": "replaced by the motor model in gdbside/world.py"
+  },
+  {
+    "function": "CFastLED::show",
+    "returns": null,
+    "stands_in_for": "RMT (RGB LED)"
+  },
+  {
+    "function": "adc1_get_raw",
+    "returns": 0,
+    "stands_in_for": "ADC; replaced by the current sensor and knob model in gdbside/world.py"
+  },
+  {
+    "function": "esp_bt_controller_init",
+    "returns": 0,
+    "stands_in_for": "Bluetooth controller"
+  },
+  {
+    "function": "esp_bt_controller_enable",
+    "returns": 0,
+    "stands_in_for": "Bluetooth controller"
+  },
+  {
+    "function": "esp_vhci_host_register_callback",
+    "returns": 0,
+    "stands_in_for": "Bluetooth controller (answered by gdbside/fake_hci.py)"
+  },
+  {
+    "function": "esp_vhci_host_check_send_available",
+    "returns": 1,
+    "stands_in_for": "Bluetooth controller (answered by gdbside/fake_hci.py)"
+  },
+  {
+    "function": "esp_wifi_start",
+    "returns": 0,
+    "stands_in_for": "Wi-Fi radio"
+  }
+]
