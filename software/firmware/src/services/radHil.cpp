@@ -28,9 +28,11 @@
 #if CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE || CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA
 #error "Staging must release peer certificates and retain reusable TLS configuration"
 #endif
+// The transmit side is 2,048 B in every build since 2026-12-18 (firmware
+// CLAUDE.md); an sdkconfig that still says 4,096 is one CMake kept.
 static_assert(CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN == 16384 &&
-              CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN == 4096,
-              "Staging must retain standard TLS record capacities");
+              CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN == 2048,
+              "Staging must use the TLS record capacities in sdkconfig.defaults");
 #if __has_include("mqtt.h")
 #include "mqtt.h"
 #define RAD_HIL_LOCKBOX_MQTT

@@ -27,6 +27,7 @@ void ossmStartSimplePenetration();
 void ossmStartStrokeEngine();
 void ossmEmergencyStop();
 void ossmDrawHelp();
+void ossmDrawErrorHelp();
 void ossmDrawWiFi();
 void ossmDrawUpdate();
 void ossmDrawNoUpdate();
@@ -92,6 +93,7 @@ namespace actions {
     constexpr auto emergencyStop = []() { ossmEmergencyStop(); };
 
     constexpr auto drawHelp = []() { ossmDrawHelp(); };
+    constexpr auto drawErrorHelp = []() { ossmDrawErrorHelp(); };
 
     constexpr auto drawWiFi = []() { ossmDrawWiFi(); };
 

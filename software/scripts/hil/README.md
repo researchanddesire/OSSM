@@ -140,8 +140,21 @@ the repository variable `FIRMWARE_EVIDENCE_ENV` (`production` or `staging`) pins
 one. It uploads only media files that sit directly in the run's `results/video`
 folder (plain names, `.mp4` recordings and `.jpg` stills, size-limited, never a
 symbolic link) and names each device by its variant, such as "16MB bench unit",
-never by its device ID. Video never changes a result; a missing camera or an
-unreachable dashboard is reported in the comment.
+never by its device ID. A missing camera or an unreachable dashboard never
+changes a result and is reported in the comment. A picture decides one thing
+only: whether an OSSM's controller screen showed anything (see "OSSM: the rail
+with test data" below).
+
+Every stage of a run is a named step with its own result, kept in
+`results/<variant>-result.json` (`steps`): the identity check and flash, the
+boot (with an OSSM's homing), the idle soak and, on the OSSM, each part of the
+play phase. A step is `passed`, `failed`, `warning` (reported, and does not fail
+the run) or `skipped` (never started, because an earlier step failed). The step
+that was running when a run failed carries the failure. The comment lists them
+under "What the <variant> bench unit did" with what was checked and where the
+step is in the video, so a failed run says which part failed and a passed run
+says what it covered. Text from the rig is escaped before it goes into the
+comment.
 
 The camera map is host-only, like the fixture: `C:\rad-hil\cameras.json` names
 the ffmpeg binary (`C:\rad-hil\tools\ffmpeg-7.1`), each Brio 100 by serial and
@@ -152,14 +165,72 @@ rotation:
 | Camera | Serial | Views |
 | --- | --- | --- |
 | 1 | CAM-SERIAL-1 | DTT V1 (right, 180°) and V2 (left, 180°) |
-| 2 | CAM-SERIAL-2 | OSSM motor and rail, before/after stills |
+| 2 | CAM-SERIAL-2 | OSSM motor and rail: the picture of an OSSM run, and its before/after stills |
 | 3 | CAM-SERIAL-3 | Lockbox R2 (left, 180°) and R8 (right, 180°) |
-| 4 | CAM-SERIAL-4 | RADR (left, 90°) and OSSM screen (right, 270°) |
+| 4 | CAM-SERIAL-4 | RADR (left, 90°) and the OSSM's wired remote (right, 270°), photographed during an OSSM run |
 
 The USB topology supports one streaming camera at a time, so a product's
 devices share one camera. The recorder uses the bench camera service on
 127.0.0.1:8765 when it is running and reads DirectShow directly otherwise. An
 open Windows Camera app blocks every camera; close it before rig runs.
+
+#### OSSM: the rail with test data
+
+A product preset with a `main` view records one picture for the whole run
+instead of a view per device. For the OSSM that is camera 2, the motor and
+rail, so the video shows the homing and every stroke. `overlay.py` writes the
+run's data beside the picture and the recorder burns it into
+`results/video/<variant>.mp4` (1280x720, 10 frames a second):
+
+- the step in progress with its number and result, and the settings it sent;
+- what the OSSM reports over BLE: state, speed, stroke, depth and sensation;
+- internal RAM from every heartbeat (free, largest block, lowest since boot)
+  and whether Wi-Fi, MQTT, Bluetooth and the internet are up;
+- the carriage position from the RS-485 guard's encoder, in millimetres from
+  the home stop, as a number and as a marker on a bar between the two stops.
+  The position the OSSM reports is not written: it is seconds old by the time
+  a frame shows;
+- the run clock, every step so far with its result and, for the last seconds,
+  the run's result.
+
+The recorder gives the encoder the newest rail frame ten times a second, so a
+second of the run is a second of recording whatever the camera delivers. Steps
+that are waits (flashing, the idle soak, the rests between modes, the recovery)
+play 8x faster in the finished video and the clock shows `×8` there.
+`manifest.json` lists those segments, and the comment uses them to give each
+step its time in the video. If the video cannot be composed, the plain rail
+recording is kept and the manifest says so.
+
+`controller` names a second view: the device's own controller, for the OSSM its
+wired remote on camera 4. It is not a live picture, because only one camera can
+stream. The run photographs it before the boot, on the main menu and after
+opening each mode, always while the carriage rests; the rail picture pauses for
+the two to three seconds a photograph takes. The newest photograph sits in the
+top right corner of the video with its time, and the comment shows them all.
+Photographs are saved cropped to the view, never as a whole bench frame.
+
+`controller.screen` says where the screen is in the camera frame. A screen that
+works shows a different page in every mode, so something must stand out from the
+screen's own background in a photograph, and the photographs of two different
+pages must differ. When nothing ever appeared, the step "Controller screen shows
+its pages" fails and the run fails with it. A rig whose screen is out of order
+sets `"required": false` on the view until it is repaired; the finding is then
+a warning in the comment and on the video, and the run's result stands. One
+photographed page is not enough for a verdict.
+
+```json
+"ossm": {
+  "camera": "4",
+  "views": {"16mb": {"label": "OSSM screen", "crop": [0.419, 0.056, 0.263, 0.944], "rotate": 270}},
+  "context": [{"name": "motor", "label": "OSSM motor and rail", "camera": "2", "crop": [0, 0, 1, 1], "rotate": 0}],
+  "main": {"camera": "2", "label": "OSSM rail"},
+  "controller": {"camera": "4", "label": "OSSM remote", "crop": [0.44, 0.25, 0.22, 0.42], "rotate": 270,
+                 "screen": [0.5, 0.368, 0.062, 0.19]}
+}
+```
+
+Without `main` the product records as before, one view per device from
+`camera`.
 
 ### OSSM RS-485 interlock
 
@@ -207,35 +278,64 @@ still apply.
 
 An OSSM run does not end with the idle soak. On the same serial console, with no
 reset, `ossm_play.py` connects to the OSSM over BLE from the rig PC as the R+D
-app does and plays a slow pattern while the OSSM keeps its Wi-Fi and its own
-MQTT session up. This is where internal RAM is tightest: the BLE host and link,
-the motion tasks and the TLS session of the broker connection all hold it at once.
+app does and plays every mode while the OSSM keeps its Wi-Fi and its own MQTT
+session up. This is where internal RAM is tightest: the BLE host and link, the
+motion tasks and the TLS session of the broker connection all hold it at once.
+Each part below is a step of its own in the results and the comment.
 
-1. Find the OSSM advertising at its Bluetooth address (factory MAC + 2) and read
-   its pairing characteristic. Unless that reports the enrolled factory MAC, no
-   command is sent and the run fails.
-2. From `menu.idle`, turn off the knob speed limit for this link only (it is not
-   stored, and the next boot restores it), `go:strokeEngine`, then SimpleStroke,
-   depth 60, stroke 30, sensation 50 and speed 5 (about 50 mm/s at its peak).
-   A board left in preflight (speed knob not at zero) fails.
-3. Play for 120 seconds. Every `RAD_HEALTH` heartbeat must show the bench Wi-Fi
-   with no disconnect, `mqtt` and `ble` true, and internal RAM inside the budget:
-   `ram_free` at least 12 KiB, `ram_largest` at least 8 KiB, and no new
-   low-water mark (`ram_min`, kept by the firmware since boot) under 4 KiB.
-   The floors come from rig measurements (2026-12-03: Stroke Engine takes
-   about 9.6 KB; play stayed at 16.2 KB free or more with a 12 KB largest
-   block); lower one only with rig measurements that justify it. The return
-   to the menu is recorded (`after`) but not judged against the floors:
+1. **Bluetooth link and main menu.** Find the OSSM advertising at its Bluetooth
+   address (factory MAC + 2) and read its pairing characteristic. Unless that
+   reports the enrolled factory MAC, no command is sent and the run fails. From
+   `menu.idle`, turn off the knob speed limit for this link only (it is not
+   stored, and the next boot restores it). A board left in preflight (speed
+   knob not at zero) fails.
+2. **Menu to a mode.** A mode is opened only after the carriage has been still
+   for 11 seconds, longer than the guard's idle limit, so the guard's homing
+   session is closed. `go:<mode>` must then reach `<mode>.idle` without the OSSM
+   homing again. To leave a mode the run sets the speed to 0, waits until the
+   guard's encoder has been still for 1.5 seconds, and only then sends
+   `go:menu`: the firmware drops its home position when a mode is left while
+   the motor still turns.
+3. **The moves**, in this order. Speed is a percentage of the 1000 mm/s top
+   speed; depth and stroke are percentages of the measured stroke.
+
+   | Step | Settings sent | Plays | Least travel |
+   | --- | --- | --- | --- |
+   | Stroke Engine: Simple Stroke | pattern 0, depth 60, stroke 30, sensation 50, speed 5 | 40 s | 20 mm |
+   | Stroke Engine: Deeper | pattern 4, depth 70, stroke 40, sensation 20, speed 8 | 25 s | 10 mm |
+   | Stroke Engine: Stop'n'Go | pattern 5, depth 50, stroke 25, sensation 20, speed 8 | 25 s | 10 mm |
+   | Simple Penetration | stroke 30, speed 5 | 25 s | 20 mm |
+   | Streaming | depth 60, stroke 50, sensation 50, speed 20 | 24 s | 20 mm |
+
+   Streaming sends `stream:<position>:<ms>` points as an app does: 0 and 100
+   one second apart, then 25 and 75 half a second apart, repeated; the first
+   point is reached over two seconds. In every step the OSSM must report the
+   settings it was sent within 5 seconds and a running speed, or the step
+   fails. The speed is sent again every 5 seconds so a twitch of the knob
+   cannot take it back. The RS-485 guard keeps watching, and its encoder, not
+   the OSSM, must show the least travel once the move has settled (5 seconds).
+   The carriage must stay at least 10 mm from both measured stops, or no closer
+   than where homing left it (about 8.5 mm from the home-end stop) less 1 mm.
+4. **Internal RAM while a mode runs.** Every `RAD_HEALTH` heartbeat while a mode
+   runs must show the bench Wi-Fi with no disconnect, `mqtt` and `ble` true, and
+   internal RAM inside the budget: `ram_free` at least 12 KiB, `ram_largest` at
+   least 8 KiB, and no new low-water mark (`ram_min`, kept by the firmware
+   since boot) under 4 KiB. A breach fails the run in the step that was
+   playing, and this row fails with the lows next to their floors. The floors come
+   from rig measurements (2026-12-03: Stroke Engine takes about 9.6 KB; play
+   stayed at 16.2 KB free or more with a 12 KB largest block. 2026-12-18, the
+   whole sequence: 24.2 KB free or more with a 14.5 KB largest block); lower
+   one only with rig measurements that justify it. The menu between two modes
+   and the return to it are recorded but not judged against the floors:
    freeing the motion task briefly splits the largest block.
-   The speed is sent again every 5 seconds so a twitch of the knob cannot take
-   it back. The RS-485 guard keeps watching, and its encoder, not the OSSM,
-   must show at least 5 mm of travel, and the carriage must stay at least 10 mm
-   from both measured stops, or no closer than where homing left it (about
-   8.5 mm from the home-end stop) less 1 mm.
-4. On every path, set the speed to 0, `go:menu`, wait for `menu.idle` and
-   disconnect. Readiness pauses while a mode runs or a central is connected, so
-   within 150 seconds the OSSM must report itself ready and the internet
-   reachable again.
+5. **Stop and return to the menu**, on every path: speed 0, wait for the
+   carriage to rest, `go:menu`, wait for `menu.idle` and disconnect.
+   **Back online after Bluetooth closed:** readiness pauses while a mode runs
+   or a central is connected, so within 150 seconds the OSSM must report itself
+   ready and the internet reachable again.
+
+When a step fails, the steps after it are listed as not run, and the stop in
+step 5 still happens.
 
 On the OSSM, staging firmware counts its own connected MQTT session (a verified
 TLS connection to the broker) as the `internet` evidence and opens its HTTPS
@@ -243,9 +343,10 @@ probe only while the broker is down: on a board without PSRAM a second TLS
 handshake beside the broker's did not reliably fit in internal RAM.
 
 `results/<variant>-result.json` keeps the play record: identity check, the
-states seen, the encoder's travel, rest and stop margins, and the idle, play and
-after-play lows of each memory figure next to its floor. Speed, window and budget are fixed in the
-installed harness; nothing in a pull request or bundle sets them. The harness
+states seen, each move's travel and reported speed, rest and stop margins, and
+the idle, play and after-play lows of each memory figure next to its floor.
+The sequence, its speeds, windows and budget are fixed in the installed
+harness; nothing in a pull request or bundle sets them. The harness
 venv needs `bleak`, which `install.ps1` installs from `requirements.txt`; BLE
 works from the runner's `NETWORK SERVICE` account.
 
@@ -369,6 +470,31 @@ must still never move the rail away from its target.
    ID 15368 (GitHub Actions), for main and staging. Do not require up-to-date
    branches: every firmware merge adds a version-bump commit, which would force
    another rig run on every open PR. Never bypass failed or skipped devices.
+
+### Updating the installed harness
+
+The rig runs the harness installed under `C:\rad-hil\harness`, never a pull
+request's copy, so a harness change takes effect only once it is installed again:
+
+1. Merge the change first. Its own Hardware validation still runs the previous
+   harness, and its comment is written by the pull request's `hil_evidence.py`,
+   which therefore has to keep reading the previous result format.
+2. Wait until no run holds the rig: no `*.holder` in `C:\rad-hil\locks` and no
+   `Runner.Worker` process. Copy `C:\rad-hil\harness` and `C:\rad-hil\cameras.json`
+   aside so the previous harness can be put back.
+3. The release queue worker runs from the same folder and imports `run.py`,
+   `monitor.py` and `ossm_guard.py`. Before installing, run its installed tests
+   (`test_release_queue.py`, `test_release_health.py`) against the new shared files.
+4. Run `install.ps1` from a checkout of the merged commit. It copies this folder's
+   `*.py` and `requirements.txt` and leaves every other installed file in place,
+   the worker's `release_*.py` from LKBX included. A worker that is already running
+   keeps the modules it loaded until its task is restarted.
+5. Add any view the change needs to `C:\rad-hil\cameras.json`, for example `main`
+   and `controller` for the OSSM.
+6. The first run on the new harness has to come from a new pull request or a new
+   push: the queue does not admit a rerun of a merged pull request's workflow.
+   Read that run's comment and watch its video before relying on the harness, and
+   mirror the shared files to the other firmware repositories.
 
 ## Verification
 

@@ -528,9 +528,10 @@ bool initMQTT() {
              activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);
     mqttClient = client;
-    // Started by mqttService once this task has ended and its 6 KB stack is
-    // free again: checked from in here, the start budget was 6 KB short on a
-    // machine with an OSSM HAT and waited 5 s on every boot. A job that
+    // Started by mqttService once this task has ended and its stack is free
+    // again: checked from in here, the start budget was short by that stack
+    // (6 KB then) on a machine with an OSSM HAT and waited 5 s on every boot.
+    // A job that
     // holds a pause starts it with its last resume instead.
     startDue = true;
     armService(OSSM_MQTT_AFTER_INIT_MS);
@@ -585,7 +586,9 @@ static void mqttRestartTask(void*) {
 static void mqttService(void*) {
     if (mqttClient == nullptr) {
         if (!initWanted.load() || initRunning.exchange(true)) return;
-        if (xTaskCreatePinnedToCore(mqttInitTask, "mqttInit", 8 * configMINIMAL_STACK_SIZE,
+        // 3,072 B: creating the client used at most 1,984 of 6,144 B (Test
+        // Rig, 2026-12-12); the task logs what was left.
+        if (xTaskCreatePinnedToCore(mqttInitTask, "mqttInit", 4 * configMINIMAL_STACK_SIZE,
                                     nullptr, 1, nullptr, 0) != pdPASS) {
             initRunning = false;
             ESP_LOGW("MQTT", "MQTT init task did not start; retry in %u ms",

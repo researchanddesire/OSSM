@@ -77,7 +77,8 @@ void drawForget(const ble_pairing::View &view, int pairings) {
         case ForgetPhase::Confirm:
             std::snprintf(count, sizeof(count), "%d paired", pairings);
             page.subtitle = count;
-            page.body = bleForgetBody;
+            // With nothing paired a hold does nothing (requestForgetFromButton).
+            page.body = pairings > 0 ? bleForgetBody : bleForgetNone;
             break;
         case ForgetPhase::Forgetting:
             page.body = bleForgetting;
