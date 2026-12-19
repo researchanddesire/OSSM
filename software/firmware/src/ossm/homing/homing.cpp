@@ -468,8 +468,11 @@ void createHomingTask(MotorHomingTicket ticket, uint8_t pass) {
     for (int attempt = 0; context != nullptr && attempt < 20 && created != pdPASS; ++attempt) {
         if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(250));
         if (!motorHomingTicketCurrent(ticket)) break;
+        // 4,096 B: a homing pass used at most 1,260 of 7,680 B with and without
+        // an OSSM HAT (Test Rig, 2026-12-12). The rule (peak + 1 KB) gives 2,560;
+        // the rest is for a failed pass, which was not measured.
         created = xTaskCreatePinnedToCore(startHomingTask, "startHomingTask",
-            10 * configMINIMAL_STACK_SIZE, context, configMAX_PRIORITIES - 1,
+            4096, context, configMAX_PRIORITIES - 1,
             &Tasks::runHomingTaskH, Tasks::operationTaskCore);
     }
     if (created == pdPASS) return;

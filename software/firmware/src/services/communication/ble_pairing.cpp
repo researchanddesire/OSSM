@@ -102,6 +102,9 @@ void showForgetConfirm() {
 bool requestForgetFromButton() {
     if (!required() || !onButtonTask()) return false;
     if (static_cast<ForgetPhase>(forgetPhase.load()) != ForgetPhase::Confirm) return false;
+    // Nothing to forget: the page says so, and "Forgotten" would tell the
+    // person to remove a pairing that never happened.
+    if (pairingCount() == 0) return false;
     forgetRequested.store(true);
     setForget(ForgetPhase::Forgetting);
     return true;
