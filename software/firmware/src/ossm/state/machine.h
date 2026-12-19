@@ -243,7 +243,7 @@ struct OSSMStateMachine {
 
             "error"_s / drawError = "error.idle"_s,
             "error.idle"_s + buttonPress[rs485FallbackOffered] / restartWithoutRs485 = X,
-            "error.idle"_s + buttonPress / drawHelp = "error.help"_s,
+            "error.idle"_s + buttonPress / drawErrorHelp = "error.help"_s,
             "error.help"_s + buttonPress / restart = X,
 
             "restart"_s / restart = X);

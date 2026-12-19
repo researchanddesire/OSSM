@@ -26,7 +26,7 @@ IRAM heap is full; `heapDiag.cpp` refuses such a buffer.)
 | `heapmap` | every internal heap region (`RAD_HREG`) and a block map of all of them now (`RAD_HSNAP now` / `RAD_HMAP`) |
 | `heapmin` | the block maps taken at the lowest largest block (and, if IRAM had room for a third buffer, the lowest free total) since boot or `heapreset` |
 | `heapreset` | starts the lowest-point maps again |
-| `heaptasks` | every task: priority, core, stack address, bytes of stack never used, TCB (`RAD_HTASK`) |
+| `heaptasks` | every task: priority, core, stack address, bytes of stack never used, TCB (`RAD_HTASK`); and per task name `RAD_HSTACK live|ended <name> <stack block bytes> <bytes never used> <times ended>`, which keeps the deepest use of tasks that have ended since boot |
 | `heaptrace start` | traces allocations still held (leak mode) in two halves of 64 records: when one is half full the trace switches to the other and prints it. A dump that shows 64 records overflowed and lost its oldest records (busy Wi-Fi or TLS starts can do that) |
 | `heaptrace once` / `all` | one window in leak mode, or every allocation and free (no rolling) |
 | `heaptrace stop` / `dump` | ends the trace / prints its records with six call frames each (`RAD_HTRACE`); a dump of a running trace switches halves first |
@@ -70,3 +70,13 @@ rejoin) as a manual, preemptible bench session under the RS-485 guard, keeps
 only the diagnostic lines and heartbeat numbers, then writes the restore image
 and parks the OSSM. Its docstring has the command line. Run it from the
 desktop session, as `ossm_ble_pair.py`, because Windows Bluetooth needs it.
+
+`stack_session.py` is the same session with a longer stress plan, for sizing
+task stacks: two boots (the first start of a new image, then a normal start),
+Stroke Engine with every pattern at three speeds, Simple Penetration, the
+streaming, update and pairing pages, Bluetooth rounds, a Wi-Fi rejoin and a
+second play. It asks for `heaptasks` at every step.
+`STACK_SESSION_HAT=off` in the environment runs the variant with one boot
+without the OSSM HAT and stores `hat auto` again at once.
+`python stack_session.py --table LOG...` prints each task's stack and deepest
+use over the logs given.

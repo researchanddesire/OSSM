@@ -101,6 +101,14 @@ static void startAtBluetoothSpeedZero() {
     if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
 }
 
+// A mode that opens starts its own session: the play page's timer, stroke
+// count and distance, and the values Bluetooth reports, start from zero.
+static void startSessionCounters() {
+    session.startTime = millis();
+    session.strokeCount = 0;
+    session.distanceMeters = 0;
+}
+
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
@@ -122,6 +130,8 @@ void ossmResetSettingsStrokeEngine() {
     encoder.setBoundaries(0, 100, false);
     encoder.setAcceleration(10);
     encoder.setEncoderValue(session.warmUp ? settings.force : settings.depth);
+
+    startSessionCounters();
 }
 
 void ossmArmWarmUp() { session.warmUp = true; }
@@ -166,10 +176,7 @@ void ossmResetSettingsSimplePen() {
     encoder.setAcceleration(10);
     encoder.setEncoderValue(settings.stroke);
 
-    // record session start time rounded to the nearest second
-    session.startTime = millis();
-    session.strokeCount = 0;
-    session.distanceMeters = 0;
+    startSessionCounters();
 }
 
 void ossmResetSettingsStreaming() {
@@ -190,6 +197,8 @@ void ossmResetSettingsStreaming() {
     encoder.setBoundaries(0, 100, false);
     encoder.setAcceleration(10);
     encoder.setEncoderValue(settings.depth);
+
+    startSessionCounters();
 }
 
 void ossmIncrementControlStrokeEngine() {
@@ -250,6 +259,10 @@ void ossmEmergencyStop() {
 
 void ossmDrawHelp() {
     pages::drawHelp();
+}
+
+void ossmDrawErrorHelp() {
+    pages::drawErrorHelp();
 }
 
 void ossmDrawWiFi() {

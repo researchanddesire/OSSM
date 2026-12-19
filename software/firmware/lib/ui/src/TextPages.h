@@ -16,11 +16,24 @@ namespace ui {
             .qrUrl = helpQr,
         };
 
+        // Get Help after an error: its click restarts the OSSM and it homes
+        // again, so it does not say "exit".
+        static const TextPage errorHelpPage = {
+            .title = helpTitle,
+            .body = helpBody,
+            .bottomText = errorHelpBottom,
+            .qrUrl = helpQr,
+        };
+
+        // A title keeps the message under the header icons' row; a page
+        // without one draws its body as a bold line across the top.
         static const TextPage updateCheckingPage = {
+            .title = update,
             .body = updateChecking,
         };
 
         static const TextPage noUpdatePage = {
+            .title = update,
             .body = noUpdateBody,
             .bottomText = noUpdateBottom,
         };
@@ -32,6 +45,7 @@ namespace ui {
 
         static const TextPage errorPage = {
             .title = error,
+            .bottomText = errorBottom,
         };
 
         // Subtitle is filled at draw time with the reason (see Strings reason*).

@@ -38,15 +38,19 @@ SettingPercents OSSM::setting = {.speed = 0,
                                  .buffer = 100,
                                  .pattern = StrokePatterns::SimpleStroke};
 
+// One remote press at a time: the choice is held for exactly that press.
+static std::mutex pressLock;
+
 OSSM::OSSM() {
     // Initialize global state from OSSM::setting
     settings = OSSM::setting;
+    // A std::mutex takes its memory on the first lock. Taken at the first
+    // remote press, it sat in the largest free block of internal RAM.
+    std::lock_guard<std::mutex> firstLock(pressLock);
 }
 
 bool pressMenuEntryForRemote(Menu option) {
     if (stateMachine == nullptr) return false;
-    // One remote press at a time: the choice is held for exactly this press.
-    static std::mutex pressLock;
     std::lock_guard<std::mutex> lock(pressLock);
     menuState.currentOption = option;  // what the menu highlights
     menuState.remotePick.set(static_cast<int>(option));
