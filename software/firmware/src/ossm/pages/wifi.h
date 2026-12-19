@@ -9,6 +9,13 @@ namespace pages {
  */
 void drawWiFi();
 
+/**
+ * The same setup page for Pairing and Update when the OSSM has no Wi-Fi:
+ * titled with the menu entry and saying that it needs Wi-Fi first.
+ */
+void drawPairingWiFi();
+void drawUpdateWiFi();
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_WIFI_H

@@ -72,6 +72,20 @@ namespace ui {
             .qrUrl = wifiQr,
         };
 
+        static const TextPage pairingWifiPage = {
+            .title = pairing,
+            .body = wifiNeededBody,
+            .bottomText = wifiBottom,
+            .qrUrl = wifiQr,
+        };
+
+        static const TextPage updateWifiPage = {
+            .title = update,
+            .body = wifiNeededBody,
+            .bottomText = wifiBottom,
+            .qrUrl = wifiQr,
+        };
+
         static const TextPage wifiConnectedPage = {
             .title = wifiSetup,
             .body = wifiConnected,

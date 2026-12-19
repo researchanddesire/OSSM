@@ -362,6 +362,47 @@ void test_update_pages_keep_their_text_out_of_the_header_icons() {
     assertFooterStandsAlone(ui::pages::noUpdatePage, "no update");
 }
 
+// With no Wi-Fi, Pairing and Update show the setup page under their own title
+// and say why: the same QR code and footer as Wi-Fi Setup, and every pixel of
+// the body beside the QR code and above the footer.
+void test_pairing_and_update_setup_pages_say_they_need_wifi() {
+    const ui::TextPage pages[] = {ui::pages::pairingWifiPage,
+                                  ui::pages::updateWifiPage};
+    const char *titles[] = {"Pairing", "Update"};
+    for (int i = 0; i < 2; ++i) {
+        const ui::TextPage &page = pages[i];
+        TEST_ASSERT_EQUAL_STRING(titles[i], page.title);
+        TEST_ASSERT_EQUAL_STRING(ui::pages::wifiDisconnectedPage.qrUrl,
+                                 page.qrUrl);
+        TEST_ASSERT_EQUAL_STRING(ui::pages::wifiDisconnectedPage.bottomText,
+                                 page.bottomText);
+        TEST_ASSERT_EQUAL_STRING_LEN("Needs Wi-Fi.", page.body, 12);
+
+        ui::TextPage withoutBody = page;
+        withoutBody.body = nullptr;
+        drawPage(withoutBody);
+        uint8_t rest[BUFFER_BYTES];
+        std::memcpy(rest, drawn, BUFFER_BYTES);
+        u8g2_SetFont(&display, ui::Font::base);
+        // drawTextPage puts the footer's baseline on row 62.
+        const int footerTop = 62 - u8g2_GetAscent(&display) - 1;
+
+        drawPage(page);
+        int bodyPixels = 0;
+        for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+            for (int x = 0; x < SCREEN_WIDTH; ++x) {
+                const bool inRest = (rest[(y / 8) * 128 + x] >> (y % 8)) & 1;
+                if (!lit(x, y) || inRest) continue;
+                ++bodyPixels;
+                // Beside the version 3 QR code at scale 2 (58 pixels).
+                TEST_ASSERT_LESS_THAN_MESSAGE(SCREEN_WIDTH - 58 - 4, x, titles[i]);
+                TEST_ASSERT_LESS_THAN_MESSAGE(footerTop, y, titles[i]);
+            }
+        }
+        TEST_ASSERT_GREATER_THAN_MESSAGE(0, bodyPixels, titles[i]);
+    }
+}
+
 void test_bluetooth_pages_fit_above_their_footer() {
     ui::TextPage unavailable;
     unavailable.title = ui::strings::bluetoothPairing;
@@ -404,6 +445,7 @@ int main(int, char **) {
     RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
+    RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     return UNITY_END();
 }

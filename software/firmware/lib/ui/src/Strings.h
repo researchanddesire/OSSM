@@ -119,6 +119,10 @@ namespace ui {
         static const char wifiBody[] PROGMEM =
             "Connect to\n'OSSM Setup'";
         static const char wifiBottom[] PROGMEM = "Click to exit";
+        // Pairing and Update show the setup page when there is no Wi-Fi:
+        // under their own title, with the reason first.
+        static const char wifiNeededBody[] PROGMEM =
+            "Needs Wi-Fi.\nConnect to\n'OSSM Setup'";
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
