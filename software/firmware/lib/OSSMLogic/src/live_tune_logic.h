@@ -88,7 +88,7 @@ inline bool liveRegister(uint16_t reg) {
 inline uint16_t stepToward(uint16_t reg, uint16_t held, int32_t wanted, uint16_t original,
                            float ratio = maxRatio) {
     if (!liveRegister(reg) || held == 0) return held;
-    const uint16_t target = drive_tuning::shape(reg, wanted, original);
+    const uint16_t target = drive_tuning::shapeForPlay(reg, wanted, original);
     if (target == held) return held;
     int32_t next = target;
     ratio = clampRatio(ratio);
@@ -96,11 +96,11 @@ inline uint16_t stepToward(uint16_t reg, uint16_t held, int32_t wanted, uint16_t
     const float down = held / ratio;
     if (next > up) next = static_cast<int32_t>(std::floor(up));
     if (next < down) next = static_cast<int32_t>(std::ceil(down));
-    uint16_t shaped = drive_tuning::shape(reg, next, original);
+    uint16_t shaped = drive_tuning::shapeForPlay(reg, next, original);
     // Parity rounding can land back on `held`: move one parity step on.
     if (shaped == held) {
         const int32_t step = drive_tuning::keepsParity(reg) ? 2 : 1;
-        shaped = drive_tuning::shape(reg, target > held ? held + step : held - step, original);
+        shaped = drive_tuning::shapeForPlay(reg, target > held ? held + step : held - step, original);
     }
     return shaped;
 }

@@ -150,12 +150,13 @@ inline Gains gainsFor(int percent, const Gains &own) {
         return static_cast<int32_t>(std::lround(value * share));
     };
     out.position = s.position >= 1 ? own.position
-        : drive_tuning::shape(drive_tuning::positionGainRegister, scaled(own.position, s.position), own.position);
+        : drive_tuning::shapeForPlay(drive_tuning::positionGainRegister,
+                                     scaled(own.position, s.position), own.position);
     out.speed = s.speed >= 1 ? own.speed
-        : drive_tuning::shape(drive_tuning::speedGainRegister, scaled(own.speed, s.speed), own.speed);
+        : drive_tuning::shapeForPlay(drive_tuning::speedGainRegister, scaled(own.speed, s.speed), own.speed);
     out.integral = s.integralMs <= 0 ? own.integral
-        : drive_tuning::shape(drive_tuning::speedIntegralRegister,
-                              static_cast<int32_t>(std::lround(s.integralMs)), own.integral);
+        : drive_tuning::shapeForPlay(drive_tuning::speedIntegralRegister,
+                                     static_cast<int32_t>(std::lround(s.integralMs)), own.integral);
     // Never firmer than the drive's own (shape may round a gain up by one
     // to keep its parity).
     if (out.position > own.position) out.position = own.position;
