@@ -72,6 +72,12 @@ const char *resultName(Result result);
 Result set(uint16_t reg, int32_t value, uint16_t *applied = nullptr,
            uint32_t timeoutMs = 1500);
 
+// Ask for `value` (shaped as set()) without waiting: for live editing while
+// the carriage moves. The newest request replaces an unsent one. False when
+// it cannot be written (no session, not tunable, bus not owned). `applied`
+// receives the value asked for; current() shows when the drive has it.
+bool request(uint16_t reg, int32_t value, uint16_t *applied = nullptr);
+
 // The drive's own value of `reg` as recorded at beginSession; 0 when none.
 uint16_t original(uint16_t reg);
 // What the drive holds now (last full read or confirmed write); 0 unknown.
