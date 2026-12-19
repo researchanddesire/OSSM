@@ -64,6 +64,9 @@ python3 software/scripts/emulator/ossm_emu.py check /tmp/runs/mine
 - A scenario takes 10 to 20 times its firmware time: about 4 minutes for `boot-menu`, 9 to 13 for
   the other two on a GitHub runner, up to twice that on a busy machine.
 - When a run stops early, read `gdb.log` in the raw folder the command printed.
+- When a run crawls (stalls of about a minute, a short scenario that runs into its wall time
+  limit), suspect what the debugger reads before the firmware: `build` repairs a block with a negative
+  length in the ELF's debug info (`debuginfo.py`, "Build a commit" in the README) and logs it when it does.
 
 ## 4. Compare two builds
 
