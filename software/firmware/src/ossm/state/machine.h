@@ -42,6 +42,7 @@ struct OSSMStateMachine {
             "pairing.failed"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "pairing.success.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "pairing.wifi.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (stopWifiPortal, setNotHomed) = "error"_s,
+            "update.wifi.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (stopWifiPortal, setNotHomed) = "error"_s,
             "update.checking"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "update.available"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "update.installing"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
@@ -169,7 +170,7 @@ struct OSSMStateMachine {
             "pairing.success.idle"_s + longPress = "menu"_s,
             "pairing.success.idle"_s + returnToMenu = "menu"_s,
 
-            "pairing.wifi"_s / drawWiFi = "pairing.wifi.idle"_s,
+            "pairing.wifi"_s / drawPairingWiFi = "pairing.wifi.idle"_s,
             "pairing.wifi.idle"_s + done = "pairing"_s,
             "pairing.wifi.idle"_s + buttonPress = "menu"_s,
             "pairing.wifi.idle"_s + longPress = "menu"_s,
@@ -177,7 +178,13 @@ struct OSSMStateMachine {
 
             "update"_s [isOnline] / (drawUpdate, startUpdate) = "update.checking"_s,
             "update"_s [isRemoteMenuAction] / (setNetworkError("wifi"), drawUpdateFailed) = "update.failed"_s,
-            "update"_s = "wifi"_s,
+            // No Wi-Fi: the setup page, then the check once the OSSM is online.
+            "update"_s = "update.wifi"_s,
+            "update.wifi"_s / drawUpdateWiFi = "update.wifi.idle"_s,
+            "update.wifi.idle"_s + done = "update"_s,
+            "update.wifi.idle"_s + buttonPress = "menu"_s,
+            "update.wifi.idle"_s + longPress = "menu"_s,
+            "update.wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
             "update.checking"_s + updateUnavailable / drawNoUpdate = "update.idle"_s,
             "update.checking"_s + updateAvailable / drawUpdateAvailable = "update.available"_s,
             "update.checking"_s + updateFailed / drawUpdateFailed = "update.failed"_s,
