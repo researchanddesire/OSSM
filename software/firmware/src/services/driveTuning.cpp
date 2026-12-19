@@ -215,6 +215,16 @@ Result set(uint16_t reg, int32_t value, uint16_t *applied, uint32_t timeoutMs) {
     }
 }
 
+bool request(uint16_t reg, int32_t value, uint16_t *applied) {
+    const int index = drive_tuning::indexOf(reg);
+    const auto record = recordSnapshot();
+    if (index < 0 || !sessionOn.load() || !record.has(index) || !available()) return false;
+    const uint16_t shaped = drive_tuning::shape(reg, value, record.values[index]);
+    if (applied) *applied = shaped;
+    restoreOwed = true;
+    return requestOssmHatTuning(reg, shaped, false);
+}
+
 uint16_t original(uint16_t reg) {
     const int index = drive_tuning::indexOf(reg);
     const auto record = recordSnapshot();
@@ -303,6 +313,10 @@ bool beginSession(uint32_t, Owner, uint8_t) { return false; }
 Result set(uint16_t, int32_t, uint16_t *applied, uint32_t) {
     if (applied) *applied = 0;
     return Result::NotPossible;
+}
+bool request(uint16_t, int32_t, uint16_t *applied) {
+    if (applied) *applied = 0;
+    return false;
 }
 uint16_t original(uint16_t) { return 0; }
 uint16_t current(uint16_t) { return 0; }

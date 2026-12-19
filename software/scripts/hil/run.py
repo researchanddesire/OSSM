@@ -19,8 +19,9 @@ import xml.etree.ElementTree as ET
 from bundle import validate, partition_rows
 from catalog import PRODUCTS, REPOSITORIES, installed_layout_allowed, policy, regions, physical_flash_allowed
 from monitor import HAT_PREFIX, Monitor, PREFIX, parse_hat_status
-from ossm_guard import GuardWatch
+from ossm_guard import COUNTS_PER_MM, GuardWatch
 from ossm_play import OssmPlay
+from runlog import RunLog
 from video import Recorder
 
 
@@ -361,7 +362,12 @@ def safe_line(line):
     return '[device log redacted'+(': '+', '.join(hits) if hits else '')+']'
 
 
-def observe(device, port_name, monitor, log, guard=None, play=None):
+def observe(device, port_name, monitor, log, guard=None, play=None, steps=None):
+    """Reset the device and read its console until the soak, and an OSSM's play, pass.
+
+    `steps` (runlog.RunLog) is told where the boot ends, the soak runs and the
+    OSSM recovers, and gets every heartbeat's figures for the video.
+    """
     import serial
     from esptool.reset import HardReset
     port = serial.Serial(port=None, baudrate=115200, timeout=.25, write_timeout=1)
@@ -370,9 +376,18 @@ def observe(device, port_name, monitor, log, guard=None, play=None):
     try:
         port.reset_input_buffer()
         HardReset(port, uses_usb=device['usb_vid'] == 0x303a and device['usb_pid'] == 0x1001)()
-        state = dict(pending=bytearray(), next_hat_poll=0.0)
+        state = dict(pending=bytearray(), next_hat_poll=0.0, steps=steps)
+        reset = time.monotonic()
+        soak = f'Idle for {Monitor.SOAK_SECONDS // 60} minutes, online'
         while not monitor.passed:
             _serial_step(port, monitor, log, guard, state)
+            if steps is not None and monitor.soak_started is not None and not state.get('soaking'):
+                state['soaking'] = True
+                steps.end('boot', 'passed', _boot_detail(monitor, steps, guard, reset))
+                steps.begin('soak', soak, pace='fast')
+        if steps is not None:
+            steps.end('soak', 'passed', f'{monitor.heartbeats} heartbeats; ready, on Wi-Fi and the internet '
+                                        'throughout, no disconnect')
         if play is not None:
             # The OSSM play phase follows the soak on the same console: no reset.
             play.start()
@@ -380,11 +395,46 @@ def observe(device, port_name, monitor, log, guard=None, play=None):
                 while not play.budget.passed:
                     play.check()
                     _serial_step(port, monitor, log, guard, state)
+                    if steps is not None and play.budget.stage == 'recovering' and not state.get('recovering'):
+                        state['recovering'] = True
+                        steps.begin('recovery', 'Back online after Bluetooth closed', pace='fast')
             finally:
                 play.close()
             play.check()
+            if steps is not None:
+                steps.end('recovery', 'passed', 'ready, internet reachable again, Bluetooth link closed')
     finally:
         port.close()
+
+
+def _boot_detail(monitor, steps, guard, reset):
+    """What the boot step saw: time to the first ready heartbeat, and an OSSM's homing."""
+    parts = [f'ready {monitor.soak_started - reset:.0f} s after reset']
+    if monitor.expected.get('product') == 'ossm':
+        homed = steps.values.get('homed')
+        parts.append('homed' if homed is True else 'not homed' if homed is False else 'homing not reported')
+        contacts = (getattr(guard, 'record', None) or {}).get('contacts') or []
+        if contacts:
+            parts.append('end-stop contacts while homing: ' + ', '.join(str(c)[:20] for c in contacts[:4]))
+    return '; '.join(parts)
+
+
+# Heartbeat figures the video shows beside the picture.
+SHOWN_HEALTH = ('ram_free', 'ram_largest', 'ram_min', 'wifi', 'mqtt', 'ble', 'internet', 'homed', 'main_menu')
+
+
+def _note_health(steps, line):
+    """Give the step log the figures of a health heartbeat; anything else in the line is ignored."""
+    for prefix in (PREFIX, *PRODUCTION_PREFIXES):
+        if prefix in line:
+            try:
+                record = json.loads(line.split(prefix, 1)[1])
+            except ValueError:
+                return
+            if isinstance(record, dict) and record.get('event') == 'heartbeat':
+                steps.note(**{key: record[key] for key in SHOWN_HEALTH
+                              if type(record.get(key)) in (bool, int)})
+            return
 
 
 def _serial_step(port, monitor, log, guard, state):
@@ -407,29 +457,71 @@ def _serial_step(port, monitor, log, guard, state):
         now = time.monotonic()
         log.write(f'{now:.3f} {safe_line(line)}\n'); log.flush()
         monitor.feed(line, now)
+        if state.get('steps') is not None:
+            _note_health(state['steps'], line)
+
+
+MEMORY_NAMES = dict(ram_free='free', ram_largest='largest block', ram_min='new low-water mark')
+
+
+def _memory_check(steps, play):
+    """One row for the play phase's RAM budget, which is judged over every mode."""
+    budget = play.budget.result()
+    low, floors = budget['low'], budget['floors']
+    figures = ', '.join(f'{MEMORY_NAMES.get(key, key)} {low[key] / 1024:.1f} KB (floor {floors[key] / 1024:.0f} KB)'
+                        for key in floors if low[key] is not None)
+    if any(low[key] is not None and low[key] < floors[key] for key in floors):
+        steps.check('memory', 'Internal RAM while a mode runs', 'failed', figures)
+    elif budget['heartbeats']:
+        steps.check('memory', 'Internal RAM while a mode runs', 'passed',
+                    f"lowest over {budget['heartbeats']} heartbeats: {figures or 'no figures'}")
+    else:
+        steps.skip('memory', 'Internal RAM while a mode runs', 'not run: no mode was played')
+
+
+def _tally(rows):
+    """The last line of a passed run's video: how many steps passed."""
+    passed = sum(row['status'] == 'passed' for row in rows)
+    warned = sum(row['status'] == 'warning' for row in rows)
+    return (f'{passed} of {len(rows)} steps passed'
+            + (f'; {warned} reported without failing the run' if warned else ''))
 
 
 def test_device(variant, device, manifest, bundle, output, recorder=None, guard=None):
     monitor = play = None
     result = dict(variant=variant, device_id=device['device_id'], status='failed')
     event = recorder.event if recorder else (lambda *_: None)
+    steps = RunLog()
+    if getattr(recorder, 'started', None) is not None:
+        # Step times are then times in the recording.
+        steps.align(recorder.started)
+    if recorder is not None and getattr(recorder, 'steps', False) is None:
+        recorder.steps = steps
+        recorder.title = (f"{str(manifest.get('product', '')).upper()} {variant.upper()} · "
+                          f"{str(manifest.get('build_sha', ''))[:10]}").strip()
     try:
         spec = policy(manifest['repository'], variant)
         port = find_port(device)
-        with (output/(variant+'-flash.log')).open('w', encoding='utf-8') as log:
-            event(variant, 'identity check')
-            probe(port, spec, device, log)
-            event(variant, 'flashing')
-            flash(port, spec, device, bundle/variant, log)
+        with steps.step('flash', 'Identity check and flash', pace='fast',
+                        detail='the enrolled board answered; every image written and verified'):
+            with (output/(variant+'-flash.log')).open('w', encoding='utf-8') as log:
+                event(variant, 'identity check')
+                probe(port, spec, device, log)
+                event(variant, 'flashing')
+                flash(port, spec, device, bundle/variant, log)
         expected = dict(schema=1, product=spec['product'], variant=variant,
                         device_id=device['device_id'], flash_bytes=device['flash_bytes'],
                         build_sha=manifest['build_sha'], track='staging',
                         image_sha256=manifest['variants'][variant]['image_sha256'])
         monitor = Monitor(expected, time.monotonic())
-        if spec['product'] == 'ossm' and guard:
-            # After the soak: internal RAM during play with Wi-Fi, MQTT and BLE up.
-            play = OssmPlay(dict(device, variant=variant), guard, event)
+        ossm = spec['product'] == 'ossm'
+        if ossm and guard:
+            # After the soak: every mode over BLE, with Wi-Fi, MQTT and BLE up.
+            play = OssmPlay(dict(device, variant=variant), guard, event, steps=steps,
+                            look=getattr(recorder, 'controller', None))
             monitor.play = play.budget
+            guard.observer = lambda status: steps.rail(status.get('trace'), status.get('stops'), COUNTS_PER_MM)
+        steps.begin('boot', 'Boot and homing' if ossm else 'Boot to ready')
         if guard:
             # The OSSM is still in its loader after flashing. Its boot must be the
             # only homing in the guard's session, so wait for an earlier one to end.
@@ -437,14 +529,24 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
             event(variant, 'guard homing session clear')
         event(variant, 'reset and observe')
         with (output/(variant+'-serial.log')).open('w', encoding='utf-8') as log:
-            observe(device, port, monitor, log, guard, play)
+            observe(device, port, monitor, log, guard, play, steps)
         result = monitor.result(time.monotonic())
     except Exception as error:
         if monitor:
             result = monitor.result(time.monotonic())
         result.update(status='failed', error=str(error))
+    # The step that was running when the run failed carries the failure.
+    steps.fail_running(result.get('error') or 'the run ended here')
     if play is not None:
         result['play'] = play.result()
+        _memory_check(steps, play)
+        screen = recorder.controller_result() if hasattr(recorder, 'controller_result') else None
+        if screen:
+            steps.check('controller', 'Controller screen shows its pages', *screen)
+            if screen[0] == 'failed' and result['status'] == 'passed':
+                result.update(status='failed', error='controller screen: ' + screen[1])
+    result['steps'] = steps.result()
+    steps.finish(result['status'], result.get('error') or _tally(result['steps']))
     event(variant, result['status'] + (': ' + result['error'] if result.get('error') else ''))
     (output/(variant+'-result.json')).write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
     print(f'{variant}: {result["status"]} {result.get("error", "")}', flush=True)
