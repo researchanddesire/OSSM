@@ -9,6 +9,9 @@
 
 using ui::qr::byteCapacityLow;
 using ui::qr::fitsLow;
+using ui::SCREEN_HEIGHT;
+using ui::SCREEN_WIDTH;
+using ui::SCROLL_BAR_ROOM;
 
 namespace {
 
@@ -215,6 +218,171 @@ void test_text_page_with_a_short_subtitle_is_unchanged() {
     TEST_ASSERT_FALSE(blank());
 }
 
+// The pattern pages are the text pages with a scroll bar.
+constexpr int PATTERN_COUNT = 7;
+
+ui::TextPage patternPage(int index) {
+    ui::TextPage page;
+    page.title = ui::strings::strokeEngineNames[index];
+    page.body = ui::strings::strokeEngineDescriptions[index];
+    page.scrollPercent = ui::scrollPercent(index, PATTERN_COUNT);
+    return page;
+}
+
+void test_pattern_pages_keep_their_text_clear_of_the_scroll_bar() {
+    for (int index = 0; index < PATTERN_COUNT; ++index) {
+        // The scroll bar alone, where the page draws it.
+        ui::TextPage barOnly;
+        barOnly.scrollPercent = ui::scrollPercent(index, PATTERN_COUNT);
+        drawPage(barOnly);
+        uint8_t bar[BUFFER_BYTES];
+        std::memcpy(bar, drawn, BUFFER_BYTES);
+
+        drawPage(patternPage(index));
+        for (int x = SCREEN_WIDTH - SCROLL_BAR_ROOM; x < SCREEN_WIDTH; ++x) {
+            for (int y = 0; y < SCREEN_HEIGHT; ++y) {
+                const bool onBar = (bar[(y / 8) * 128 + x] >> (y % 8)) & 1;
+                TEST_ASSERT_EQUAL_MESSAGE(onBar, lit(x, y),
+                                          ui::strings::strokeEngineNames[index]);
+            }
+        }
+    }
+}
+
+void test_pattern_descriptions_fit_the_screen_beside_the_scroll_bar() {
+    for (int index = 0; index < PATTERN_COUNT; ++index) {
+        resetDisplay();
+        // drawTextPage puts the body under the bold title and its rule.
+        u8g2_SetFont(&display, ui::Font::bold);
+        const int top = u8g2_GetAscent(&display) + 4;
+        u8g2_SetFont(&display, ui::Font::base);
+        const int ascent = u8g2_GetAscent(&display);
+        const int lines = ui::drawWrappedText(
+            &display, 0, top, ui::strings::strokeEngineDescriptions[index],
+            false, SCREEN_WIDTH - SCROLL_BAR_ROOM);
+        const int lastBaseline = top + ascent + (lines - 1) * (ascent + 2);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_HEIGHT, lastBaseline,
+                                          ui::strings::strokeEngineNames[index]);
+    }
+}
+
+void test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width() {
+    // The first description reaches past the scroll bar's room at full width.
+    ui::TextPage page = patternPage(0);
+    page.scrollPercent = -1;
+    drawPage(page);
+    bool pastRoom = false;
+    for (int x = SCREEN_WIDTH - SCROLL_BAR_ROOM; x < SCREEN_WIDTH; ++x) {
+        for (int y = 0; y < SCREEN_HEIGHT; ++y) pastRoom |= lit(x, y);
+    }
+    TEST_ASSERT_TRUE(pastRoom);
+}
+
+void test_wifi_page_footers_fit() {
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    // Beside the setup page's version 3 QR code at scale 2 (58 pixels).
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH - 58 - 4,
+                              u8g2_GetUTF8Width(&display, ui::strings::wifiBottom));
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::longPressReset));
+}
+
+// The rows from just above the footer's text to the bottom of the screen hold
+// the footer and nothing else: the page's other text ends above them.
+void assertFooterStandsAlone(const ui::TextPage &page, const char *label) {
+    TEST_ASSERT_NOT_NULL_MESSAGE(page.bottomText, label);
+    ui::TextPage footerOnly;
+    footerOnly.bottomText = page.bottomText;
+    drawPage(footerOnly);
+    uint8_t footer[BUFFER_BYTES];
+    std::memcpy(footer, drawn, BUFFER_BYTES);
+
+    u8g2_SetFont(&display, ui::Font::base);
+    // drawTextPage puts the footer's baseline on row 62.
+    const int firstRow = 62 - u8g2_GetAscent(&display) - 1;
+    drawPage(page);
+    for (int y = firstRow; y < SCREEN_HEIGHT; ++y) {
+        for (int x = 0; x < SCREEN_WIDTH; ++x) {
+            const bool inFooter = (footer[(y / 8) * 128 + x] >> (y % 8)) & 1;
+            TEST_ASSERT_EQUAL_MESSAGE(inFooter, lit(x, y), label);
+        }
+    }
+}
+
+void test_error_page_footer_stays_clear_of_every_long_error_message() {
+    const char *messages[] = {
+        ui::strings::homingTookTooLong,
+        ui::strings::homingNoContact,
+        ui::strings::strokeTooShort,
+        // The longest texts homing and the motor guard put on this page
+        // (their lowest text row is 51).
+        "Motor is pressing on something and could not be freed. Turn the "
+        "motor power off and on.",
+        "Serial motion needs reviewed UART-timer preflights and a finite stop "
+        "qualification after each boot",
+    };
+    for (const char *message : messages) {
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = message;
+        assertFooterStandsAlone(page, message);
+    }
+}
+
+void test_help_after_an_error_says_what_its_click_does() {
+    TEST_ASSERT_EQUAL_STRING("Click to exit", ui::pages::helpPage.bottomText);
+    TEST_ASSERT_NOT_EQUAL(ui::pages::helpPage.bottomText,
+                          ui::pages::errorHelpPage.bottomText);
+    TEST_ASSERT_EQUAL_STRING(ui::pages::helpPage.qrUrl,
+                             ui::pages::errorHelpPage.qrUrl);
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    // Beside the help page's version 3 QR code at scale 2 (58 pixels).
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH - 58 - 4,
+        u8g2_GetUTF8Width(&display, ui::pages::errorHelpPage.bottomText));
+}
+
+void test_update_pages_keep_their_text_out_of_the_header_icons() {
+    const ui::TextPage pages[] = {ui::pages::updateCheckingPage,
+                                  ui::pages::noUpdatePage};
+    for (const ui::TextPage &page : pages) {
+        drawPage(page);
+        for (int x = ui::ICON_AREA_X; x < SCREEN_WIDTH; ++x) {
+            for (int y = 0; y < ui::HEADER_HEIGHT; ++y) {
+                TEST_ASSERT_FALSE_MESSAGE(lit(x, y), page.body);
+            }
+        }
+        // The whole message is on the screen, inside its width.
+        resetDisplay();
+        u8g2_SetFont(&display, ui::Font::base);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
+            SCREEN_WIDTH, u8g2_GetUTF8Width(&display, page.body), page.body);
+    }
+    assertFooterStandsAlone(ui::pages::noUpdatePage, "no update");
+}
+
+void test_bluetooth_pages_fit_above_their_footer() {
+    ui::TextPage unavailable;
+    unavailable.title = ui::strings::bluetoothPairing;
+    unavailable.body = ui::strings::blePairUnavailable;
+    unavailable.bottomText = ui::strings::skip;
+    assertFooterStandsAlone(unavailable, "could not start pairing");
+
+    // As bluetooth.cpp draws Forget Bluetooth before a hold.
+    const char *bodies[] = {ui::strings::bleForgetNone,
+                            ui::strings::bleForgetBody};
+    const char *counts[] = {"0 paired", "3 paired"};
+    for (int i = 0; i < 2; ++i) {
+        ui::TextPage forget;
+        forget.title = ui::strings::forgetBluetooth;
+        forget.subtitle = counts[i];
+        forget.body = bodies[i];
+        forget.bottomText = ui::strings::skip;
+        assertFooterStandsAlone(forget, counts[i]);
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -229,5 +397,13 @@ int main(int, char **) {
     RUN_TEST(test_pairing_page_without_room_for_the_qr_still_shows_the_code);
     RUN_TEST(test_text_page_with_a_100_character_subtitle_is_cut_short);
     RUN_TEST(test_text_page_with_a_short_subtitle_is_unchanged);
+    RUN_TEST(test_pattern_pages_keep_their_text_clear_of_the_scroll_bar);
+    RUN_TEST(test_pattern_descriptions_fit_the_screen_beside_the_scroll_bar);
+    RUN_TEST(test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width);
+    RUN_TEST(test_wifi_page_footers_fit);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
+    RUN_TEST(test_help_after_an_error_says_what_its_click_does);
+    RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
+    RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     return UNITY_END();
 }
