@@ -17,9 +17,11 @@ namespace ui {
         // General UI labels
         // ============================================================
         static const char error[] PROGMEM = "Error";
+        // The error page's footer: a click opens Get Help.
+        static const char errorBottom[] PROGMEM = "Click for help";
         static const char homing[] PROGMEM = "Homing";
         static const char idle[] PROGMEM = "Initializing";
-        static const char savedPatterns[] PROGMEM = "Saved patterns";
+        static const char savedPatterns[] PROGMEM = "Saved Patterns";
         static const char restart[] PROGMEM = "Restart";
         static const char settings[] PROGMEM = "Settings";
         static const char skip[] PROGMEM = "Click to exit";
@@ -67,7 +69,7 @@ namespace ui {
         static const char homingNoContact[] PROGMEM =
             "Homing travel ended without detecting the end stop. Check motor power and wiring.";
         static const char strokeTooShort[] PROGMEM =
-            "Stroke too short. Please check you drive belt.";
+            "Stroke too short. Please check your drive belt.";
         static const char inDevelopment[] PROGMEM =
             "This feature is in development.";
         static const char noInternalLoop[] PROGMEM =
@@ -86,6 +88,9 @@ namespace ui {
         static const char helpTitle[] PROGMEM = "Get Help";
         static const char helpBody[] PROGMEM = "On Discord,\nor GitHub";
         static const char helpBottom[] PROGMEM = "Click to exit";
+        // Help opened from the error page: a click there restarts the OSSM,
+        // which homes again. Short enough to clear the QR code (66 px).
+        static const char errorHelpBottom[] PROGMEM = "Click to retry";
         static const char helpQr[] PROGMEM =
             "HTTPS://DOCS.RESEARCHANDDESIRE.COM/OSSM";
 
@@ -94,7 +99,7 @@ namespace ui {
         // ============================================================
         static const char updateChecking[] PROGMEM =
             "Checking for update...";
-        static const char noUpdateBody[] PROGMEM = "No Update Available";
+        static const char noUpdateBody[] PROGMEM = "No update available.";
         static const char noUpdateBottom[] PROGMEM = "Click to exit";
         static const char updatingTitle[] PROGMEM = "Updating OSSM...";
         static const char updatingBody[] PROGMEM =
@@ -118,14 +123,14 @@ namespace ui {
         static const char wifiSetup[] PROGMEM = "Wi-Fi Setup";
         static const char wifiBody[] PROGMEM =
             "Connect to\n'OSSM Setup'";
-        static const char wifiBottom[] PROGMEM = "Restart";
+        static const char wifiBottom[] PROGMEM = "Click to exit";
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
         static const char wifiConnected[] PROGMEM =
-            "You are now connected to WiFi!";
+            "You are now connected to Wi-Fi!";
         static const char longPressReset[] PROGMEM =
-            "Long press to reset WiFi";
+            "Long press to reset Wi-Fi";
 
         // ============================================================
         // Pairing page
@@ -155,9 +160,10 @@ namespace ui {
         static const char blePairClosedBody[] PROGMEM =
             "Pairing closed.\nChoose Bluetooth\nPairing to try again.";
         static const char blePairUnavailable[] PROGMEM =
-            "Could not start\npairing.";
+            "Could not start\npairing. Restart the\nOSSM and try again.";
         static const char bleForgetBody[] PROGMEM =
             "Hold the button to\nforget them all.";
+        static const char bleForgetNone[] PROGMEM = "Nothing is paired.";
         static const char bleForgetting[] PROGMEM = "Forgetting...";
         static const char bleForgottenTitle[] PROGMEM = "Forgotten";
         static const char bleForgottenBody[] PROGMEM =
