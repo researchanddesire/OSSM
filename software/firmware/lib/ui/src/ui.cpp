@@ -162,8 +162,11 @@ namespace ui {
             qrPixelWidth = qrSize;
         }
 
-        int textW =
-            qrPixelWidth > 0 ? SCREEN_WIDTH - qrPixelWidth - 4 : SCREEN_WIDTH;
+        // The scroll bar takes the right edge (x 125-127); wrap the text
+        // short of it so no letter touches the bar.
+        int textW = qrPixelWidth > 0       ? SCREEN_WIDTH - qrPixelWidth - 4
+                    : page.scrollPercent >= 0 ? SCREEN_WIDTH - SCROLL_BAR_ROOM
+                                              : SCREEN_WIDTH;
         int y = 0;
 
         if (page.title) {

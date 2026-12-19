@@ -48,7 +48,7 @@ serial control or the ALT board the setting is kept but nothing is written.
   the speed at 0. A change during a running pattern goes in at the
   turn-rounds instead: one step (at most 1.25x of one register, in write
   order) each time the stepper ends a move or reverses
-  (`stiffness::TurnDetector`, `turnStep`). The Drive Tuning Lab's Live tune
+  (`stiffness::TurnDetector`, `turnStep`). The Drive Tuning Lab's former Live tune
   showed writes at a stopped turn-round jump 0.18 mm at most at 40 to
   200 mm/s, and writes mid-stroke 3 to 4 mm at 120 to 200 mm/s
   (2026-12-12), so writes anywhere stay off (`liveWritesKnownSafe`). A
@@ -135,12 +135,14 @@ Before and after the whole run, send `driveconfig` and keep both replies.
    Pass: no drive alarm (0x0E), no hold or `pressing` with nothing touching
    the rod, peak `lagMm` within 1.5x of `0.017 x lagScale x speed` mm.
    By hand (optional): push the rod at rest at each setting and note the
-   give; record deflection with the Drive Tuning Lab's push test.
+   give.
 
 4. **Live writes (decides `liveWritesKnownSafe`).**
-   Steps: the Drive Tuning Lab's Live tune safety check
-   (`drive-tuning-lab.md`, test 9: `livetune start`, then `livetune 07/05/06
-   ...` while the carriage strokes), at 40, 120 and 200 mm/s.
+   Steps: change 0x07, 0x05 and 0x06 on the Drive Tuning Lab's live screen
+   while the carriage strokes, at 40, 120 and 200 mm/s. (Run on 2026-12-12
+   with the lab's former Live tune entry and its `livetune` serial command,
+   which the one-screen lab replaced: turn-round writes passed, mid-stroke
+   writes failed.)
    Log: `DRIVELAB` lines, alarms, any audible clunk, carriage position.
    Pass for "safe": no alarm, no jump of more than 1 mm in the carriage
    position at a write, every write read back. Until this passes, changes
