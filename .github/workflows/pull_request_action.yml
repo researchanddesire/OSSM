@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - name: patterns
-            sha: 7256da7271167f00f1ce7fbcc3c9c95bffba2ce7
+            sha: 5e0ed14f3e1808bca49a864ae6b4912ddb61ffca
             environment: staging-16mb
             screen: disabled
             target: ''
