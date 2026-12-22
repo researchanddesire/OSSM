@@ -36,6 +36,11 @@ void finishStepperDisableHold() {
 void initStepper() {
     stepperEngine.init();
     auto *pulseStepper = stepperEngine.stepperConnectToPin(Pins::Driver::motorStepPin);
+    // FastAccelStepper queues 20 ms of steps ahead by default, and a stop or
+    // a new move only changes the steps after that queue: a Stop at full
+    // speed ran on at speed for about 16 ms before it began to brake. Its
+    // documentation gives 8 ms (two fill cycles) for faster reaction.
+    if (pulseStepper != nullptr) pulseStepper->setForwardPlanningTimeInMs(8);
     stepper = pulseStepper == nullptr ? nullptr : initializeMotorMotion(pulseStepper);
     if (stepper) {
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);
