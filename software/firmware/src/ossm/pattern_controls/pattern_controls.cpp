@@ -1,5 +1,7 @@
 #include "pattern_controls.h"
 
+#include "ossm/pages/health.h"
+
 #include "Strings.h"
 #include "constants/Pins.h"
 #include "services/board.h"
@@ -67,6 +69,13 @@ static void drawPatternControlsTask(void *pvParameters) {
         speed *= forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
+
+        // The drive guard ends play here too: the pattern keeps running
+        // while this page is open (services/driveGuard.h).
+        if (pages::endPlayForDriveGuard()) {
+            pacer.wait();
+            continue;
+        }
 
         const uint32_t click = encoderClick.snapshot();
         if (!EncoderClick::isIdle(click) || !isInCorrectState()) {

@@ -33,10 +33,11 @@ inline bool isValidBleCommand(const std::string& command) {
     using namespace ble_command;
     static const char* const goTargets[] = {
         "simplePenetration", "strokeEngine", "streaming", "menu",
-        "restart",           "update",       "pairing",   "warmUp"};
+        "restart",           "update",       "pairing",   "warmUp",
+        "pressureHold", "teach"};
     static const char* const settings[] = {"speed",     "stroke", "depth",
                                            "sensation", "buffer", "pattern",
-                                           "force"};
+                                           "force", "stiffness"};
 
     if (startsWith(command, "go:")) {
         for (const char* target : goTargets) {

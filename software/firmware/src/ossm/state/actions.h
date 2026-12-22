@@ -49,6 +49,32 @@ void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
 void ossmRestart();
+void ossmDrawStiffness();
+void ossmDrawHealth();
+void ossmDrawCoolDown();
+void ossmStartDriveLab();
+void ossmDriveLabPress();
+void ossmDriveLabBack();
+void ossmResetSettingsPressureHold();
+void ossmStartPressureHold();
+void ossmPressureHoldPress();
+void ossmPressureHoldRelease();
+void ossmPressureHoldLeave(bool unhome);
+void ossmPressureHoldSlack();
+bool ossmPressureHoldLeaving();
+bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event);
+void ossmStartTeach();
+void ossmTeachPress();
+void ossmTeachAgain();
+void ossmTeachLeave(bool unhome);
+bool ossmTeachLeaving();
+bool ossmTeachLeftCurrent(const TeachLeft &event);
+void ossmStartFindDepth();
+void ossmFindDepthPress();
+void ossmFindDepthForget();
+void ossmFindDepthLeave();
+bool ossmFindDepthLeaving();
+bool ossmFindDepthLeftCurrent(const FindDepthLeft &event);
 
 namespace actions {
 
@@ -148,6 +174,54 @@ namespace actions {
     constexpr auto setNotHomed = []() { ossmSetNotHomed(); };
 
     constexpr auto restart = []() { ossmRestart(); };
+
+    // Drive Tuning Lab (OSSM_DRIVE_LAB builds): the bench tests of the
+    // servo's loop settings (src/ossm/drive_lab/drive_lab.h).
+    // Stiffness setting page (src/ossm/pages/stiffness.h).
+    constexpr auto drawStiffness = []() { ossmDrawStiffness(); };
+
+    // Motor Health page and the cool-down page (src/ossm/pages/health.h).
+    constexpr auto drawHealth = []() { ossmDrawHealth(); };
+    constexpr auto drawCoolDown = []() { ossmDrawCoolDown(); };
+
+    constexpr auto startDriveLab = []() { ossmStartDriveLab(); };
+    constexpr auto driveLabPress = []() { ossmDriveLabPress(); };
+    constexpr auto driveLabBack = []() { ossmDriveLabBack(); };
+
+    // Constant-pressure hold and grind (src/ossm/pressure_hold).
+    constexpr auto resetSettingsPressureHold = []() { ossmResetSettingsPressureHold(); };
+    constexpr auto startPressureHold = []() { ossmStartPressureHold(); };
+    constexpr auto pressureHoldPress = []() { ossmPressureHoldPress(); };
+    constexpr auto pressureHoldRelease = []() { ossmPressureHoldRelease(); };
+    // A long press or a menu request: the task retracts, then posts
+    // PressureHoldLeft. A second long press while it does stops at once.
+    constexpr auto pressureHoldLeave = []() { ossmPressureHoldLeave(false); };
+    constexpr auto pressureHoldLeaveUnhomed = []() { ossmPressureHoldLeave(true); };
+    constexpr auto pressureHoldSlack = []() { ossmPressureHoldSlack(); };
+    constexpr auto pressureHoldLeaving = []() { return ossmPressureHoldLeaving(); };
+    constexpr auto pressureHoldLeftCurrent = [](const PressureHoldLeft &event) { return ossmPressureHoldLeftCurrent(event); };
+    constexpr auto pressureHoldLeftUnhomes = [](const PressureHoldLeft &event) { return event.unhome; };
+
+    // Teach by hand (src/ossm/teach).
+    constexpr auto startTeach = []() { ossmStartTeach(); };
+    constexpr auto teachPress = []() { ossmTeachPress(); };
+    constexpr auto teachAgain = []() { ossmTeachAgain(); };
+    // A long press or a menu request: the task stops recording, restores the
+    // drive, then posts TeachLeft. A second long press while it does stops
+    // at once.
+    constexpr auto teachLeave = []() { ossmTeachLeave(false); };
+    constexpr auto teachLeaveUnhomed = []() { ossmTeachLeave(true); };
+    constexpr auto teachLeaving = []() { return ossmTeachLeaving(); };
+    constexpr auto teachLeftCurrent = [](const TeachLeft &event) { return ossmTeachLeftCurrent(event); };
+    constexpr auto teachLeftUnhomes = [](const TeachLeft &event) { return event.unhome; };
+
+    // Find Depth (src/ossm/find_depth).
+    constexpr auto startFindDepth = []() { ossmStartFindDepth(); };
+    constexpr auto findDepthPress = []() { ossmFindDepthPress(); };
+    constexpr auto findDepthForget = []() { ossmFindDepthForget(); };
+    constexpr auto findDepthLeave = []() { ossmFindDepthLeave(); };
+    constexpr auto findDepthLeaving = []() { return ossmFindDepthLeaving(); };
+    constexpr auto findDepthLeftCurrent = [](const FindDepthLeft &event) { return ossmFindDepthLeftCurrent(event); };
 
 }  // namespace actions
 

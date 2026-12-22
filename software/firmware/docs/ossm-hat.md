@@ -309,7 +309,11 @@ On a classic ESP32, the read-only USB command `driveconfig` returns
 `RAD_DRIVE_CONFIG unavailable`. The reply comes from the most recent fresh,
 correlated FC03 read of registers 0 through 25 and includes the address,
 function, byte count and original CRC. This command adds no traffic to RS485.
-Use the register table in the YZ-AIM manual to interpret the words. Register
+Use the register table in the YZ-AIM manual to interpret the words. Loop gains,
+the acceleration ramp and the output cap can be changed in the drive's RAM
+through the drive tuning layer and measured with the Drive Tuning Lab on
+development builds (`drive-tuning-lab.md`). The Stiffness setting softens 0x05, 0x06 and 0x07
+during play through the same layer (`stiffness.md`). Register
 `0x03` selects the drive's internal acceleration curve below 60000. The
 electronic gear ratio is in `0x0A/0x0B` and the input function in `0x19`.
 
@@ -479,6 +483,58 @@ selecting an operating mode requires a new user action. This cancellation
 contract covers homing. Normal-mode task creation captures the control revision;
 stale startup/fault events cannot adopt a newer Home request's revision.
 
+## Temperature, supply and alarms (drive guard)
+
+The servo's temperature (0x12), supply (0x11) and alarm (0x0E) come with every
+telemetry read. The drive guard (`drive-guard.md`) reads them and, during
+play, slows the moves and lowers the Force Limit's setting in force when the
+motor runs hot, caps each move's top speed at what the settled supply can
+reach, softens braking when turn-round pumps near the over-voltage alarm,
+ends play on a cool-down page when the motor is too hot, and ends it on the
+error page with a plain message and recovery step when the servo stops on
+an alarm. It writes nothing to the drive and works on every bus mode. The
+wired remote's Menu > Motor Health (under Help) shows it all; RAD BLE has
+`motor.health`; USB serial has `guard`. Its thresholds are not measured yet.
+
+## Constant-pressure hold and grind
+
+Menu › Pressure Hold (`pressure-hold.md`): the carriage approaches at a low
+output cap, stops at contact (the hold detection's lag, or the force
+reading), and presses a few millimetres past it at the cap the speed knob
+sets, steady, pulsing or as a slow wave. The pressure is register 0x18,
+written through the Force Limit's cap writer (RAM only, units digit 0, never
+above the servo's own); the drive's 3 s stall halving is kept off by writing
+the same cap again before then. Every way out retracts or drops the cap to
+the least first. Only where this board owns the bus in STEP/DIR. USB serial
+has `pressure`; RAD BLE has `motion.pressureHold`; Bluetooth
+`go:pressureHold` enters it. Its constants are not measured yet.
+
+## Teach by hand
+
+Menu › Teach by Hand (`teach-by-hand.md`): record a stroke by moving the rod,
+save it as a drawn pattern and play it from Streaming. The cap goes to its
+least (confirmed) and then, through the drive tuning layer (RAM only, put
+back on every exit and after a restart), its gains go to the Stiffness
+table's softest; Free also disables the motor on ENA (and tries 0x01 = 0,
+which a drive under STEP/DIR control has been seen to ignore), re-enables
+it at the least cap and homes before the next play.
+While recording the STEP target follows the measured carriage, so nothing
+snaps back when the output returns. Only where this board owns the bus in
+STEP/DIR. USB serial has `teach`; RAD BLE has `motion.teach`; Bluetooth
+`go:teach` enters it. Its constants are not measured yet.
+
+## Find Depth (auto-depth by touch)
+
+Menu › Find Depth (`auto-depth.md`): a press moves the carriage out at
+15 mm/s with Warm Up Mode's cap at that speed (through the Force Limit's
+pressure-cap writer, confirmed before it moves), stops on the constant-pressure
+hold's contact detector, reads the settled following error with a full read
+(`requestOssmHatDriveConfigRead`) for the contact point, and retracts at once.
+Depth (contact less a margin) is kept for the next Stroke Engine and Streaming
+sessions on the same rail. Only where this board owns the bus in STEP/DIR.
+USB serial has `finddepth`; RAD BLE has `motion.findDepth`. Its constants are
+not measured yet.
+
 ## Inspecting the running ESP32
 
 The existing USB input reader accepts the read-only `hat` command on every track.
@@ -609,6 +665,17 @@ power, not force:
 A push shows up as mechanical power (push x speed) plus winding heat, which
 grows with the square of the push. The push itself has not been measured with
 a force gauge; the percentage is not newtons.
+
+Since the force-reading change (`force-reading.md`) the gauge, the play
+screen's trace and the retract-early ceiling no longer use the supply current
+directly. They use an estimate of the push itself, blended from the winding
+current (duty 0x13 x supply 0x11 less back-EMF from speed 0x10, over the
+winding resistance) and, at low speed, the drive's following error
+(0x0C/0x0D) scaled by the loop gains Stiffness applied. The estimate is put
+back on this supply-current scale as the current a carriage held still at
+that push would draw, so the ceilings and the tables below keep their
+meaning. Its constants are not measured yet; development builds can switch
+back to the supply current with `force supply` for comparison.
 
 ### What a free stroke needs
 

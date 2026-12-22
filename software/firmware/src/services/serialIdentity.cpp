@@ -11,6 +11,15 @@
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/stiffness.h"
+#include "services/leadLimit.h"
+#include "services/forceLimit.h"
+#include "services/driveGuard.h"
+#include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
+#include "services/registerScan.h"
+#include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
 #include "services/wm.h"
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -110,6 +119,24 @@ void announce() {
 }
 
 #if OSSM_HAT_SERIAL_BACKEND
+// The Stiffness setting and what the drive holds for it, one line of JSON
+// (docs/stiffness.md). Read-only; adds no RS-485 traffic.
+void announceStiffness() {
+    const auto st = stiffness::status();
+    Serial.printf("RAD_STIFFNESS {\"percent\":%d,\"available\":%s,\"playing\":%s,\"session\":%s,"
+                  "\"pending\":%s,\"waitingForRest\":%s,\"failed\":%s,"
+                  "\"own\":[%u,%u,%u],\"applied\":[%u,%u,%u],\"target\":[%u,%u,%u],"
+                  "\"lagScale\":%.2f,\"changes\":%lu,\"failures\":%lu}\n",
+                  st.percent, st.available ? "true" : "false", st.playing ? "true" : "false",
+                  st.session ? "true" : "false", st.pending ? "true" : "false",
+                  st.waitingForRest ? "true" : "false", st.failed ? "true" : "false",
+                  st.own.position, st.own.speed, st.own.integral,
+                  st.applied.position, st.applied.speed, st.applied.integral,
+                  st.target.position, st.target.speed, st.target.integral,
+                  st.lagScale, static_cast<unsigned long>(st.changes),
+                  static_cast<unsigned long>(st.failures));
+}
+
 void announceDriveConfig() {
     OssmHatDriveConfig config;
     if (!readOssmHatDriveConfig(config)) {
@@ -347,6 +374,15 @@ void console(void*) {
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
+            else if (strcmp(command, "stiffness") == 0) announceStiffness();
+#endif
+#if OSSM_HAT_SERIAL_BACKEND && defined(VERSIONDEV)
+            // Development builds only: set the Stiffness setting for the
+            // bench checklist (docs/stiffness.md), as the wired remote would.
+            else if (serialIdentity::unsignedArgument(command, "stiffness", argument) && argument <= 100) {
+                stiffness::setPercent(static_cast<int>(argument));
+                announceStiffness();
+            }
 #endif
 #if defined(RAD_HIL_VARIANT)
             else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
@@ -356,6 +392,32 @@ void console(void*) {
             // prints its code here (never in production builds).
             else if (strcmp(command, "blepair") == 0) ble_pairing::openWindowFromConsole();
 #endif
+            // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
+            // and on development builds the source and constants.
+            else if (forceLimit::consoleCommand(command)) {}
+            // Warm Up Mode's lead limit (docs/warm-up-lead-limit.md): `lead`,
+            // `lead stream <hz>`, `lead reset`; development builds `lead
+            // on|off`, `lead mm|band|trail|creep <value>`, `lead sim ...`.
+            else if (leadLimit::consoleCommand(command)) {}
+            // The drive guard (docs/drive-guard.md): `guard`, `guard stream
+            // <hz>`, `guard reset`; development builds `guard sim ...`,
+            // `guard set ...`.
+            else if (driveGuard::consoleCommand(command)) {}
+            // The constant-pressure hold (docs/pressure-hold.md): `pressure`,
+            // `pressure stream <hz>`; development builds `pressure enter`,
+            // `pressure knob ...` and the rest of its bench commands.
+            else if (pressure_hold::consoleCommand(command)) {}
+            // Teach by hand (docs/teach-by-hand.md): `teach`, `teach stream
+            // <hz>`, `teach pattern`; development builds `teach enter`,
+            // `teach record` and the rest of its bench commands.
+            else if (teach::consoleCommand(command)) {}
+            // Find Depth (docs/auto-depth.md): `finddepth`, `finddepth stream
+            // <hz>`; development builds `finddepth enter|go|margin|repeat ...`.
+            else if (find_depth::consoleCommand(command)) {}
+            // Development builds: read-only scan of undocumented drive
+            // registers (docs/force-reading.md, "Register scan").
+            else if (registerScan::consoleCommand(command)) {}
+            else if (stall_test::consoleCommand(command)) {}
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
             else if (heapDiagCommand(command)) {}
@@ -367,6 +429,13 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
+        forceLimit::consolePoll();
+        leadLimit::consolePoll();
+        driveGuard::consolePoll();
+        pressure_hold::consolePoll();
+        teach::consolePoll();
+        find_depth::consolePoll();
+        registerScan::consolePoll();
         ossmHealthHeartbeat();
         telemetryStream::poll();
         announceHatPresenceChange(hatPresence);

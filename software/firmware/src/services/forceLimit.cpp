@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 #include <atomic>
+#include <cstdio>
+#include <cstring>
 #include <cmath>
 #include <esp_timer.h>
 #include <nvs.h>
@@ -9,9 +11,12 @@
 #include "constants/Config.h"
 #include "drive_cap_logic.h"
 #include "fast_code.h"
+#include "force_estimate_logic.h"
 #include "force_gauge_logic.h"
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
+#include "services/driveGuard.h"
+#include "services/leadLimit.h"
 #include "services/motor.h"
 #include "services/motorFeedback.h"
 #include "services/motorMotion.h"
@@ -53,6 +58,25 @@ force_limit::RecentSpeed recentSpeed;
 // the settled supply voltage, as the cap controller sees them.
 std::atomic<float> floorPercentNow{NAN};
 std::atomic<float> supplyVoltsNow{NAN};
+// Stiffness: how much further a free carriage trails its command (1 = stock).
+std::atomic<float> lagScaleNow{1.0f};
+// Stiffness: the drive's position and speed gains as shares of its own.
+std::atomic<float> positionShareNow{1.0f};
+std::atomic<float> speedShareNow{1.0f};
+
+// The force reading (force_estimate_logic.h). The constants can be changed
+// over USB serial on development builds, so the timer copies them under a
+// lock; everything else here belongs to the timer.
+std::atomic<uint8_t> sourceNow{static_cast<uint8_t>(force_estimate::Source::Blend)};
+portMUX_TYPE estimateMux = portMUX_INITIALIZER_UNLOCKED;
+force_estimate::Constants estimateConstants;
+force_estimate::AccelFilter accelFilter;
+force_estimate::DutyOffset dutyOffset;
+force_estimate::CatchUp catchUp;
+uint32_t estimatedSequence = 0;  // the telemetry reading last estimated
+float blendLoad = NAN;            // ...and its push, as held supply amps
+bool followingErrorAsked = false;
+ForceReading lastReading;  // under estimateMux
 
 // Enforcement in the motor (drive_cap_logic.h). Only the reading timer
 // touches the controller; everything else goes through these.
@@ -89,6 +113,10 @@ std::atomic<bool> capResting{false};
 // What NVS holds: the servo's own cap as last recorded, 0 for none.
 std::atomic<uint16_t> capStored{0};
 std::atomic<bool> capBootChecked{false};
+// The constant-pressure hold's cap (setPressureCapPercent): a cap at the
+// reference supply, NAN for none, and the register value it came to.
+std::atomic<float> pressureReference{NAN};
+std::atomic<uint16_t> pressureRegister{0};
 
 constexpr const char *capNamespace = "ossmHat";
 constexpr const char *capKey = "outputCap";
@@ -158,6 +186,12 @@ struct Reading {
     float amps = NAN;
     float speedMmS = NAN;
     float volts = NAN;
+    float speedRpm = NAN;
+    float dutyPercent = NAN;
+    bool followingErrorKnown = false;
+    int32_t followingErrorCounts = 0;
+    uint32_t followingErrorAtMs = 0;
+    float followingErrorSpeedMmS = NAN;
 };
 
 constexpr float mmPerRevolution = Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm;
@@ -170,12 +204,22 @@ OSSM_FAST_CODE bool readHat(Reading &out) {
     out.amps = sample.currentAmps;
     out.speedMmS = sample.speedRpm / 60.0f * mmPerRevolution;
     out.volts = sample.voltageVolts;
+    out.speedRpm = sample.speedRpm;
+    out.dutyPercent = sample.outputPercent;
+    out.followingErrorKnown = sample.followingErrorKnown;
+    out.followingErrorCounts = sample.followingErrorCounts;
+    out.followingErrorAtMs = sample.followingErrorAtMs;
+    out.followingErrorSpeedMmS = sample.followingErrorSpeedRpm / 60.0f * mmPerRevolution;
 #else
     const auto sample = ossm_hat::telemetry();
     out.sequence = sample.sampledMs;
     out.amps = sample.currentAmps;
     out.speedMmS = sample.speedRpm / 60.0f * mmPerRevolution;
     out.volts = sample.voltage;
+    out.speedRpm = sample.speedRpm;
+    out.dutyPercent = sample.outputPercent;
+    // The ALT board's reader does not read registers 0x0C/0x0D: the winding
+    // current alone.
 #endif
     return true;
 }
@@ -190,14 +234,25 @@ OSSM_FAST_CODE bool carriageCounter(int32_t &position) {
 
 // The ceiling for the part of a reading that free travel does not explain,
 // where the limit is enforced from the readings. NAN when the limit is off.
+// The setting in force: the user's, or the thermal guard's when that is
+// lower (services/driveGuard.h). Never above the user's.
+std::atomic<int> guardPercentNow{100};
+
+OSSM_FAST_CODE float effectivePercent() {
+    const float user = settings.force;
+    const int guard = guardPercentNow.load();
+    return guard < 100 && guard < user ? static_cast<float>(guard) : user;
+}
+
 OSSM_FAST_CODE float ceilingNow() {
-    return force_limit::ceilingAmps(settings.force, Config::Hat::forceLimitMinimumAmps,
+    return force_limit::ceilingAmps(effectivePercent(), Config::Hat::forceLimitMinimumAmps,
                                     Config::Hat::forceLimitMaximumAmps);
 }
 
 // The setting as the share of the range it asks for; NAN when off.
 OSSM_FAST_CODE float limitShareNow() {
-    return force_limit::enabled(settings.force) ? force_limit::shareOfPercent(settings.force) : NAN;
+    const float percent = effectivePercent();
+    return force_limit::enabled(percent) ? force_limit::shareOfPercent(percent) : NAN;
 }
 
 // Where a reading (already less free travel) sits on the setting's own 0-100
@@ -287,7 +342,16 @@ OSSM_FAST_CODE void watch(void *) {
         const bool braking = takenAt != 0 && now - takenAt < brakeWindowMs;
         if (counter && pulse != nullptr && pulse->isRampGeneratorActive() && !braking) {
             in.planned = true;
-            in.plannedSpeedMmS = pulse->getSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
+            // The mode's own speed, not the pulse engine's: while Warm Up
+            // Mode's lead limit holds the pulses slower, sizing the cap's
+            // running floor by the held speed lowered the cap, which slowed
+            // the carriage, which held the pulses slower still.
+            const uint32_t modeHz = motorGuardedSpeedHz();
+            const uint32_t pulseMilliHz = pulse->getSpeedInMilliHz();
+            in.plannedSpeedMmS = (modeHz != 0 && uint64_t{modeHz} * 1000 > pulseMilliHz
+                                      ? static_cast<float>(modeHz)
+                                      : pulseMilliHz / 1000.0f) /
+                                 Config::Driver::stepsPerMM;
             in.plannedAccelMmS2 = pulse->getAcceleration() / Config::Driver::stepsPerMM;
             in.remainingMm = static_cast<float>(pulse->targetPos() - position) / Config::Driver::stepsPerMM;
             in.targetMm = axis * static_cast<float>(pulse->targetPos()) / Config::Driver::stepsPerMM;
@@ -302,26 +366,49 @@ OSSM_FAST_CODE void watch(void *) {
             in.volts = measured.voltageVolts;
         }
         if (restarting) capController.reset();
+        capController.setLagScale(lagScaleNow.load());
         const auto out = capTick(in);
         floorPercentNow = capController.floorPercent();
         supplyVoltsNow = capController.supplyVolts();
         pressingNow = out.pressing;
         lagNow = out.lagMm;
+        // Warm Up Mode's lead limit eases the pulses while the carriage is
+        // behind them (services/leadLimit.h), from this same reading.
+        leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
+                        in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
+                        counter && frame == StepperFrame::StrokeEngine);
+        const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
         holdCount = capController.holds();
         const bool armed = capArmed.load() && original != 0;
         // Without a reading of where the carriage is, a held carriage cannot
         // be told from a free one: the servo keeps its own cap and the
         // current reading does the limiting.
         const bool control = armed && !homing && bus.possible && in.sampleValid;
+        // The constant-pressure hold sets the cap itself (setPressureCapPercent),
+        // scaled by the settled supply like every other cap, never above the
+        // servo's own and with units digit 0 (drive_cap::toRegister). It
+        // needs no carriage reading: the cap is the pressure.
+        const float pressure = pressureReference.load();
+        uint16_t pressureCap = 0;
+        if (std::isfinite(pressure) && original != 0)
+            pressureCap = drive_cap::toRegister(
+                std::floor(drive_cap::fromReference(capModel(), pressure, capController.supplyVolts()) + 0.5f),
+                original);
+        pressureRegister = pressureCap;
         if (capRelease.load() && original != 0) requestOssmHatOutputCap(original, true);
         else if (!armed) requestOssmHatOutputCap(0, false);
         else if (homing) requestOssmHatOutputCap(original, false);
+        else if (simCap != 0 && armed && bus.possible)
+            // Development builds' simulated obstacle (`lead sim`).
+            requestOssmHatOutputCap(simCap < original ? simCap : original, true);
+        else if (pressureCap != 0 && bus.possible)
+            requestOssmHatOutputCap(pressureCap, bus.known == 0 || pressureCap < bus.known);
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
         // Play is over and the servo has its own cap again: nothing is
         // requested until a play mode arms the cap.
-        if (in.resting && armed && !out.pressing && bus.known >= original) {
+        if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original) {
             capArmed = false;
             capRestoreOwed = false;
             capResting = false;
@@ -357,12 +444,84 @@ OSSM_FAST_CODE void watch(void *) {
     float commandedMmS = 0;
     if (FastAccelStepper *pulse = getMotorPulseStepper())
         commandedMmS = pulse->getCurrentSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
-    const float load =
+    const float supplyLoad =
         fresh ? force_limit::aboveFreeTravel(
                     reading.amps,
                     recentSpeed.update(force_limit::travelSpeedMmS(reading.speedMmS, commandedMmS), now),
                     reading.volts)
               : NAN;
+    // The force reading: the push the blend estimates, on the same scale.
+    // Without duty, supply and speed it falls back to the supply current.
+    const auto source = static_cast<force_estimate::Source>(sourceNow.load());
+    // Worked out once per telemetry reading (about every 20 ms), not on
+    // every 5 ms pass: this runs on the shared esp_timer task.
+    if (fresh && reading.sequence != estimatedSequence) {
+        estimatedSequence = reading.sequence;
+        portENTER_CRITICAL(&estimateMux);
+        const force_estimate::Constants constants = estimateConstants;
+        portEXIT_CRITICAL(&estimateMux);
+        accelFilter.update(reading.speedMmS, now);
+        dutyOffset.update(reading.dutyPercent, reading.speedRpm, reading.amps);
+        const float duty = reading.dutyPercent - dutyOffset.percent();
+        force_estimate::Input in;
+        in.dutyPercent = duty;
+        in.volts = reading.volts;
+        in.speedRpm = reading.speedRpm;
+        in.supplyAmps = reading.amps;
+        in.accelMmS2 = accelFilter.mmS2();
+        in.catchingUp = catchUp.update(constants, in.accelMmS2,
+                                       reading.followingErrorKnown ? reading.followingErrorCounts : 0, now);
+        in.haveFollowingError = reading.followingErrorKnown;
+        in.followingErrorCounts = reading.followingErrorCounts;
+        in.followingErrorAgeMs = reading.followingErrorKnown ? now - reading.followingErrorAtMs : UINT32_MAX;
+        in.followingErrorSpeedMmS = reading.followingErrorSpeedMmS;
+        in.positionShare = positionShareNow.load();
+        in.speedShare = speedShareNow.load();
+        const auto estimate = force_estimate::estimate(constants, in);
+        blendLoad = estimate.valid ? estimate.heldAmps : NAN;
+        const float load = source == force_estimate::Source::Blend && estimate.valid ? estimate.heldAmps
+                                                                                     : supplyLoad;
+#if OSSM_HAT_SERIAL_BACKEND
+        // The following error comes with every reading only while it counts:
+        // a slow carriage, with a margin so it is there when the carriage
+        // slows down. Four more bytes a read (ossmHat.h).
+        const bool want = source == force_estimate::Source::Blend && estimate.valid &&
+                          estimate.speedMmS < constants.feNoneAboveMmS * 1.25f;
+        if (want != followingErrorAsked) {
+            followingErrorAsked = want;
+            requestOssmHatFollowingError(want);
+        }
+#endif
+        ForceReading out;
+        out.available = true;
+        out.source = source;
+        out.sequence = reading.sequence;
+        out.atMs = now;
+        out.dutyPercent = reading.dutyPercent;
+        out.dutyOffsetPercent = dutyOffset.percent();
+        out.dutyOffsetLearned = dutyOffset.learned();
+        out.volts = reading.volts;
+        out.speedRpm = reading.speedRpm;
+        out.supplyAmps = reading.amps;
+        out.accelMmS2 = in.accelMmS2;
+        out.followingErrorKnown = reading.followingErrorKnown;
+        out.followingErrorCounts = reading.followingErrorCounts;
+        out.followingErrorAgeMs = in.followingErrorAgeMs;
+        out.followingErrorWanted = followingErrorAsked;
+        out.catchingUp = in.catchingUp;
+        out.positionShare = in.positionShare;
+        out.speedShare = in.speedShare;
+        out.estimate = estimate;
+        out.supplyLoadAmps = std::isfinite(supplyLoad) ? supplyLoad : 0.0f;
+        out.loadAmps = std::isfinite(load) ? load : 0.0f;
+        out.fitOhms = force_estimate::fitOhms(duty, reading.volts, reading.amps, reading.speedRpm);
+        out.fitKe = force_estimate::fitKe(duty, reading.volts, reading.amps, reading.speedRpm, constants.ohms);
+        portENTER_CRITICAL(&estimateMux);
+        lastReading = out;
+        portEXIT_CRITICAL(&estimateMux);
+    }
+    const float load =
+        fresh && source == force_estimate::Source::Blend && std::isfinite(blendLoad) ? blendLoad : supplyLoad;
     gaugeAmps = gauge.update(load, now);
     bool yield = false;
     portENTER_CRITICAL(&mux);
@@ -501,6 +660,7 @@ bool releaseDriveCap(uint32_t timeoutMs) {
         // Nothing is requested again until a play mode arms the cap.
         capArmed = false;
         capRestoreOwed = false;
+        pressureReference = NAN;
     }
     capRelease = false;
     return released;
@@ -518,11 +678,17 @@ int takePeakPercent() {
 void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
     if (stepper == nullptr) return;
     const uint32_t start = millis();
+    // The brake against a body is never softened by the drive guard; the
+    // stroke's own ramp goes back under the guard's limits afterwards.
+    driveGuard::setBraking(true);
     force_limit::endStroke(*stepper,
         static_cast<uint32_t>(Config::Driver::maxAcceleration * (1_mm)), owner, validator, [&] {
             vTaskDelay(1);
             return millis() - start < 400 && (validator == nullptr || validator(owner));
         });
+    driveGuard::setBraking(false);
+    const uint32_t ramp = stepper->getAcceleration();
+    if (ramp > 0) stepper->setAcceleration(static_cast<int32_t>(ramp));
 }
 
 int loadPercent() {
@@ -541,11 +707,58 @@ void restart() {
     playing = true;
 #if OSSM_HAT_SERIAL_BACKEND
     armCap();
+    // A play mode starts: whatever the constant-pressure hold left (its
+    // least cap after a Stop) goes. The cap then comes up only once the
+    // carriage is not held (drive_cap::Controller: never while pressing).
+    pressureReference = NAN;
 #endif
     restartPending = true;
     yieldAtMs = 0;
     drawnBrakeAtMs = 0;
     scale = 1.0f;
+}
+
+void setPressureCapPercent(float referencePercent) {
+#if OSSM_HAT_SERIAL_BACKEND
+    pressureReference = std::isfinite(referencePercent) && referencePercent > 0 ? referencePercent : NAN;
+#else
+    (void)referencePercent;
+#endif
+}
+
+uint16_t pressureCapRegister() {
+#if OSSM_HAT_SERIAL_BACKEND
+    return std::isfinite(pressureReference.load()) ? pressureRegister.load() : 0;
+#else
+    return 0;
+#endif
+}
+
+bool pressureCapInForce() {
+#if OSSM_HAT_SERIAL_BACKEND
+    const uint16_t wanted = pressureCapRegister();
+    if (!capArmed.load() || wanted == 0) return false;
+    const OssmHatOutputCap bus = getOssmHatOutputCap();
+    return bus.possible && !bus.unreliable && bus.known == wanted;
+#else
+    return false;
+#endif
+}
+
+bool armPressureCap() {
+#if OSSM_HAT_SERIAL_BACKEND
+    available();
+    armCap();
+    return capArmed.load();
+#else
+    return false;
+#endif
+}
+
+void rewritePressureCap() {
+#if OSSM_HAT_SERIAL_BACKEND
+    if (std::isfinite(pressureReference.load()) && pressureRegister.load() != 0) requestOssmHatOutputCapRewrite();
+#endif
 }
 
 Status status() {
@@ -586,7 +799,201 @@ Status status() {
     out.capWrites = bus.writes;
     out.capFailures = bus.failures;
 #endif
+    out.guardPercent = guardPercentNow.load();
+    out.source = source();
+    {
+        portENTER_CRITICAL(&estimateMux);
+        out.pushNewtons = lastReading.estimate.pushNewtons;
+        portEXIT_CRITICAL(&estimateMux);
+    }
     return out;
+}
+
+void setLagScale(float scale) {
+    lagScaleNow = std::isfinite(scale) && scale > 1 ? scale : 1.0f;
+}
+
+void setGuardPercent(int percent) {
+    guardPercentNow = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+}
+
+int guardPercent() { return guardPercentNow.load(); }
+
+void setLoopGainShares(float position, float speed) {
+    positionShareNow = force_estimate::clampShare(position);
+    speedShareNow = force_estimate::clampShare(speed);
+}
+
+force_estimate::Source source() { return static_cast<force_estimate::Source>(sourceNow.load()); }
+
+void setSource(force_estimate::Source source) { sourceNow = static_cast<uint8_t>(source); }
+
+force_estimate::Constants constants() {
+    portENTER_CRITICAL(&estimateMux);
+    const force_estimate::Constants out = estimateConstants;
+    portEXIT_CRITICAL(&estimateMux);
+    return out;
+}
+
+void setConstants(const force_estimate::Constants &constants) {
+    portENTER_CRITICAL(&estimateMux);
+    estimateConstants = constants;
+    portEXIT_CRITICAL(&estimateMux);
+}
+
+ForceReading forceReading() {
+    if (!available()) return ForceReading{};
+    portENTER_CRITICAL(&estimateMux);
+    ForceReading out = lastReading;
+    portEXIT_CRITICAL(&estimateMux);
+    out.source = source();
+    out.percent = percentOnScale(out.loadAmps);
+    return out;
+}
+
+namespace {
+
+uint32_t streamIntervalMs = 0;  // 0 = not streaming
+uint32_t streamedSequence = 0;
+uint32_t streamedAtMs = 0;
+
+const char *flag(bool value) { return value ? "true" : "false"; }
+
+// JSON has no NaN: a missing fit prints null.
+void printNumber(const char *name, float value, const char *after = ",") {
+    if (std::isfinite(value)) Serial.printf("\"%s\":%.4g%s", name, value, after);
+    else Serial.printf("\"%s\":null%s", name, after);
+}
+
+void announceConstants(const force_estimate::Constants &c) {
+    Serial.printf("\"constants\":{\"ke\":%.5g,\"r\":%.4g,\"npa\":%.4g,\"fe\":%.4g,\"friction\":%.4g,"
+                  "\"drag\":%.4g,\"mass\":%.4g,\"feFull\":%.4g,\"feNone\":%.4g,\"feAge\":%lu,"
+                  "\"lag\":%.4g,\"maxA\":%.4g}",
+                  c.keVoltsPerRpm, c.ohms, c.newtonsPerAmp, c.feNewtonsPerMm, c.frictionNewtons,
+                  c.dragNewtonsPerMS, c.massKg, c.feFullBelowMmS, c.feNoneAboveMmS,
+                  static_cast<unsigned long>(c.feMaxAgeMs), c.stockLagSeconds, c.maxWindingAmps);
+}
+
+void announce() {
+    const ForceReading r = forceReading();
+    const auto &e = r.estimate;
+    Serial.printf("RAD_FORCE {\"available\":%s,\"source\":\"%s\",\"seq\":%lu,\"ageMs\":%lu,", flag(r.available),
+                  force_estimate::sourceName(r.source), static_cast<unsigned long>(r.sequence),
+                  static_cast<unsigned long>(r.available ? millis() - r.atMs : 0));
+    Serial.printf("\"duty\":%.2f,\"dutyOffset\":%.2f,\"offsetLearned\":%s,\"volts\":%.2f,\"rpm\":%.1f,"
+                  "\"supplyA\":%.3f,\"accel\":%.0f,",
+                  r.dutyPercent, r.dutyOffsetPercent, flag(r.dutyOffsetLearned), r.volts, r.speedRpm, r.supplyAmps,
+                  r.accelMmS2);
+    Serial.printf("\"fe\":{\"known\":%s,\"counts\":%ld,\"ageMs\":%lu,\"wanted\":%s,\"catchingUp\":%s},",
+                  flag(r.followingErrorKnown), static_cast<long>(r.followingErrorCounts),
+                  static_cast<unsigned long>(r.followingErrorKnown ? r.followingErrorAgeMs : 0),
+                  flag(r.followingErrorWanted), flag(r.catchingUp));
+    Serial.printf("\"gains\":[%.3f,%.3f],", r.positionShare, r.speedShare);
+    Serial.printf("\"estimate\":{\"valid\":%s,\"clipped\":%s,\"fromBalance\":%s,\"speedMmS\":%.1f,\"windingA\":%.3f,"
+                  "\"currentN\":%.2f,\"freeN\":%.2f,\"feMm\":%.3f,\"feN\":%.2f,\"feWeight\":%.2f,"
+                  "\"pushN\":%.2f,\"heldA\":%.3f,",
+                  flag(e.valid), flag(e.clipped), flag(e.fromBalance), e.speedMmS, e.windingAmps, e.currentNewtons, e.freeNewtons,
+                  e.feMm, e.feNewtons, e.feWeight, e.pushNewtons, e.heldAmps);
+    printNumber("balanceA", e.balanceAmps);
+    printNumber("balanceN", e.balanceNewtons, "},");
+    Serial.printf("\"supplyLoadA\":%.3f,\"loadA\":%.3f,\"percent\":%d,", r.supplyLoadAmps, r.loadAmps,
+                  r.percent);
+    printNumber("fitR", r.fitOhms);
+    printNumber("fitKe", r.fitKe);
+    announceConstants(constants());
+    Serial.print("}\n");
+}
+
+void streamLine(const ForceReading &r) {
+    const auto &e = r.estimate;
+    // One line per reading; columns in docs/force-reading.md.
+    Serial.printf("FORCE,%lu,%lu,%s,%.2f,%.2f,%.1f,%.3f,%.0f,%d,%ld,%lu,%.3f,%.3f,%.3f,%.2f,%.2f,%.3f,%.2f,"
+                  "%.2f,%.2f,%.3f,%.3f,%d,%.2f,%d,%.3f,%d\n",
+                  static_cast<unsigned long>(r.atMs), static_cast<unsigned long>(r.sequence),
+                  force_estimate::sourceName(r.source), r.dutyPercent, r.volts, r.speedRpm, r.supplyAmps,
+                  r.accelMmS2, r.followingErrorKnown ? 1 : 0, static_cast<long>(r.followingErrorCounts),
+                  static_cast<unsigned long>(r.followingErrorKnown ? r.followingErrorAgeMs : 0),
+                  r.positionShare, r.speedShare, e.windingAmps, e.currentNewtons, e.freeNewtons, e.feMm,
+                  e.feNewtons, e.feWeight, e.pushNewtons, e.heldAmps, r.supplyLoadAmps, r.percent,
+                  r.dutyOffsetPercent, r.catchingUp ? 1 : 0,
+                  std::isfinite(e.balanceAmps) ? e.balanceAmps : 0.0f, e.fromBalance ? 1 : 0);
+}
+
+#if defined(VERSIONDEV)
+// `force <name> <value>`: one constant, RAM only.
+bool setConstant(const char *name, float value) {
+    if (!std::isfinite(value)) return false;
+    force_estimate::Constants c = constants();
+    if (strcmp(name, "ke") == 0 && value >= 0) c.keVoltsPerRpm = value;
+    else if (strcmp(name, "r") == 0 && value > 0) c.ohms = value;
+    else if (strcmp(name, "trust") == 0 && value >= 0) c.balanceTrustDutyPercent = value;
+    else if (strcmp(name, "moving") == 0 && value >= 0) c.balanceMovingRpm = value;
+    else if (strcmp(name, "npa") == 0 && value > 0) c.newtonsPerAmp = value;
+    else if (strcmp(name, "fe") == 0 && value >= 0) c.feNewtonsPerMm = value;
+    else if (strcmp(name, "friction") == 0 && value >= 0) c.frictionNewtons = value;
+    else if (strcmp(name, "drag") == 0 && value >= 0) c.dragNewtonsPerMS = value;
+    else if (strcmp(name, "mass") == 0 && value >= 0) c.massKg = value;
+    else if (strcmp(name, "fefull") == 0 && value >= 0) c.feFullBelowMmS = value;
+    else if (strcmp(name, "fenone") == 0 && value >= 0) c.feNoneAboveMmS = value;
+    else if (strcmp(name, "feage") == 0 && value >= 0) c.feMaxAgeMs = static_cast<uint32_t>(value);
+    else if (strcmp(name, "lag") == 0 && value >= 0) c.stockLagSeconds = value;
+    else if (strcmp(name, "catchup") == 0 && value >= 0) c.feCatchUpMmS2 = value;
+    else if (strcmp(name, "catchuphold") == 0 && value >= 0) c.feCatchUpHoldMs = static_cast<uint32_t>(value);
+    else if (strcmp(name, "acclag") == 0 && value >= 0) c.accelLagSeconds2 = value;
+    else return false;
+    setConstants(c);
+    return true;
+}
+#endif
+
+}  // namespace
+
+bool consoleCommand(const char *command) {
+    if (strncmp(command, "force", 5) != 0 || (command[5] != '\0' && command[5] != ' ')) return false;
+    const char *rest = command + 5;
+    while (*rest == ' ') ++rest;
+    if (*rest == '\0') {
+        announce();
+        return true;
+    }
+    unsigned hz = 0;
+    if (sscanf(rest, "stream %u", &hz) == 1) {
+        streamIntervalMs = hz == 0 ? 0 : 1000 / (hz > 50 ? 50 : hz);
+        streamedSequence = 0;
+        Serial.printf("FORCE_STREAM %u\n", hz > 50 ? 50 : hz);
+        return true;
+    }
+#if defined(VERSIONDEV)
+    if (strcmp(rest, "blend") == 0 || strcmp(rest, "supply") == 0) {
+        setSource(rest[0] == 'b' ? force_estimate::Source::Blend : force_estimate::Source::Supply);
+        announce();
+        return true;
+    }
+    if (strcmp(rest, "defaults") == 0) {
+        setConstants(force_estimate::Constants{});
+        announce();
+        return true;
+    }
+    char name[12] = {};
+    float value = NAN;
+    if (sscanf(rest, "%11s %f", name, &value) == 2 && setConstant(name, value)) {
+        announce();
+        return true;
+    }
+#endif
+    Serial.println("RAD_FORCE_ERROR unknown");
+    return true;
+}
+
+void consolePoll() {
+    if (streamIntervalMs == 0) return;
+    const uint32_t now = millis();
+    if (now - streamedAtMs < streamIntervalMs) return;
+    const ForceReading r = forceReading();
+    if (!r.available || r.sequence == streamedSequence) return;
+    streamedSequence = r.sequence;
+    streamedAtMs = now;
+    streamLine(r);
 }
 
 }  // namespace forceLimit

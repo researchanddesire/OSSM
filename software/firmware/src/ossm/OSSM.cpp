@@ -1,5 +1,6 @@
 #include "OSSM.h"
 
+#include <cmath>
 #include <mutex>
 
 #include "FirmwareProvenance.h"
@@ -18,6 +19,8 @@
 #include "guard_logic.h"
 #include "services/board.h"
 #include "services/forceLimit.h"
+#include "services/stiffness.h"
+#include "services/driveGuard.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
 #include "services/communication/remote_request.h"
@@ -113,6 +116,14 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
 // dropped: homing ends in the menu and the remote asks again.
 static void requestModeFromBle(Menu option, const String &stateName) {
     if (stateMachine == nullptr) return;
+    // Too hot to play (docs/drive-guard.md): the cool-down page stays up
+    // instead of a mode that the guard would stop again at once.
+    if (driveGuard::hot()) {
+        ESP_LOGW("OSSM", "BLE mode request %d refused: motor cooling down",
+                 (int)option);
+        Serial.printf("RAD_DRIVE_GUARD_REFUSED mode=%d\n", (int)option);
+        return;
+    }
     const auto request = remote_request::modeRequest(stateName.c_str());
     // Info pages (help, pairing, Wi-Fi, an offered update) go back to the menu.
     if (request == remote_request::ModeRequest::LeaveThenPress)
@@ -154,6 +165,16 @@ void OSSM::ble_click(String commandString) {
             // instead of starting an unlimited Stroke Engine.
             if (forceLimit::available()) requestModeFromBle(Menu::WarmUp, currentState);
             break;
+        case Commands::goToPressureHold:
+            // Needs an OSSM HAT; the mode itself refuses a bus it cannot
+            // write (src/ossm/pressure_hold).
+            if (forceLimit::available()) requestModeFromBle(Menu::PressureHold, currentState);
+            break;
+        case Commands::goToTeach:
+            // Needs an OSSM HAT; the mode itself refuses a bus it cannot
+            // write (src/ossm/teach).
+            if (forceLimit::available()) requestModeFromBle(Menu::Teach, currentState);
+            break;
         case Commands::goToMenu:
             if (stateMachine == nullptr) break;
             // Homing ends in the menu by itself. A menu request, or the
@@ -194,6 +215,9 @@ void OSSM::ble_click(String commandString) {
             break;
         case Commands::setForce:
             play_controls::setRemoteForce(command.value);
+            break;
+        case Commands::setStiffness:
+            stiffness::setPercent(command.value);
             break;
         case Commands::setPattern:
             settings.pattern = static_cast<StrokePatterns>(command.value % 7);
@@ -282,6 +306,14 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.pattern = static_cast<int>(settings.pattern);
     input.hat = forceLimit::available();
     input.force = force_limit::clampPercent(settings.force);
+    input.stiffness = stiffness::percent();
+    if (input.hat) {
+        const auto health = driveGuard::status();
+        if (health.available && std::isfinite(health.temperatureC))
+            input.tempC = static_cast<int>(lroundf(health.temperatureC));
+        input.guard = health.available ? drive_guard::noticeId(health.notice) : nullptr;
+        input.alarm = health.available ? health.alarm : 0;
+    }
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;

@@ -192,7 +192,10 @@ OSSM_FAST_CODE_WHOLE void monitor(void *) {
 // event below one of the past.
 bool announceFault(const MotorSafetyStatus &status) {
     const MotorSafetyTexts texts = textsFor(status.fault, status.interlock, status.receiveOnly);
-    calibration.isHomed = false;
+    if (calibration.isHomed) {
+        calibration.isHomed = false;
+        logHomeDropped("motor-safety fault latched");
+    }
     settings.speed = 0;
     settings.speedBLE = 0;
     errorState.message = texts.customer;
@@ -331,6 +334,7 @@ bool completeMotorHomingSession(MotorHomingTicket ticket) {
 }
 
 MotorHomingTicket beginMotorHomingSession() {
+    HomeDropLog dropLog("homing started");
     // Reserve intent before any mutex/task allocation can block. A Stop during
     // the following command flush invalidates this exact ticket permanently.
     portENTER_CRITICAL(&safetyMux);
