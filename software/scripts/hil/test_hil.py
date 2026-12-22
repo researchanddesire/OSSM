@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import hashlib
 import io
 import itertools
@@ -353,11 +354,15 @@ class FakeBle:
     MODES = ('strokeEngine', 'simplePenetration', 'streaming')
 
     def __init__(self, mac='aa:bb:cc:00:00:01', preflight=False, found=True, security=None, bonded=True,
-                 rehome=None, deaf=()):
+                 rehome=None, deaf=(), drops=(), noticed_after=0):
         self.mac, self.preflight, self.found = mac, preflight, found
         self.security, self.bonded = security, bonded
         # rehome: a mode the OSSM homes again before opening. deaf: settings it ignores.
         self.rehome, self.deaf = rehome, deaf
+        # drops: where each connection in turn loses its link: 'connect', a characteristic, or None.
+        # noticed_after: how often is_connected still says yes once the link is gone.
+        self.drops, self.noticed_after = list(drops), noticed_after
+        self.connections = 0
         self.writes, self.state, self.speed = [], 'menu.idle', 0
         self.settings = {}
         self.connected = False
@@ -370,13 +375,30 @@ class FakeBle:
                 fake.address = address
                 return object() if fake.found else None
         class Client:
-            def __init__(self, device, timeout): pass
-            async def __aenter__(self):
+            def __init__(self, device, timeout):
+                self.gone, self.stale = False, fake.noticed_after
+            async def connect(self):
+                fake.connections += 1
+                self.drop = fake.drops.pop(0) if fake.drops else None
+                if self.drop == 'timeout':
+                    raise asyncio.TimeoutError()
+                if self.drop == 'connect':
+                    raise OSError(f'Device with address {fake.address} was not found')
                 fake.connected = True
-                return self
-            async def __aexit__(self, *exc):
+            async def disconnect(self):
                 fake.connected = False
+            @property
+            def is_connected(self):
+                if self.gone and self.stale:
+                    self.stale -= 1
+                    return True
+                return not self.gone
             async def read_gatt_char(self, uuid):
+                if self.gone:
+                    raise OSError('Not connected')
+                if uuid == self.drop:
+                    self.gone = True
+                    raise OSError('Operation aborted')
                 if uuid == ossm_play.PROTOCOL_INFO:
                     info = dict(protocol='rad-ble', version=1)
                     if fake.security:
@@ -432,7 +454,7 @@ class OssmPlayTests(unittest.TestCase):
         with patch.dict(sys.modules, bleak=fake.module()), patch('ossm_play.read_status', side_effect=status), \
              patch('ossm_play.START_TIMEOUT_S', 1.5), patch('ossm_play.STOP_TIMEOUT_S', 1.5), \
              patch('ossm_play.CONFIRM_TIMEOUT_S', .4), patch('ossm_play.POLL_S', .05), \
-             patch('ossm_play.STILL_SECONDS', .1):
+             patch('ossm_play.STILL_SECONDS', .1), patch('ossm_play.LINK_RETRY_S', .05):
             play = OssmPlay(dict(OSSM_DEVICE, variant='16mb'), guard, lambda *a: events.append(a),
                             budget=budget, sequence=sequence, rest_s=.15, look=look)
             play.start()
@@ -596,6 +618,60 @@ class OssmPlayTests(unittest.TestCase):
         play, _ = self.run_play(FakeBle(security='open'), sequence=SHORT[:1])
         self.assertIsNone(play.error)
         self.assertEqual(play.result()['security'], 'open')
+
+    def test_a_link_lost_before_the_identity_is_connected_again(self):
+        for drops, security in ((['connect'], 'open'), ([ossm_play.PROTOCOL_INFO], 'open'),
+                                ([ossm_play.PAIRING], 'paired'), ([ossm_play.PROTOCOL_INFO, ossm_play.PAIRING], 'paired')):
+            with self.subTest(drops=drops):
+                fake = FakeBle(security=security, drops=drops)
+                play, events = self.run_play(fake, sequence=SHORT[:1])
+                self.assertIsNone(play.error)
+                self.assertEqual(fake.connections, len(drops) + 1)
+                self.assertFalse(fake.connected)
+                record = play.result()
+                self.assertEqual((record['security'], record['identity']), (security, True))
+                self.assertEqual(len(record['lost_links']), len(drops))
+                # The step passes and says how many links it took, without the OSSM's address.
+                link = play.steps.result()[0]
+                self.assertEqual((link['key'], link['status']), ('link', 'passed'))
+                self.assertIn(f'connected on attempt {len(drops) + 1}', link['detail'])
+                self.assertNotIn(play.address, link['detail'])
+                self.assertEqual(fake.writes[:2], ['knob-limit:false', 'go:strokeEngine'])
+                self.assertEqual(len([text for _, text in events if 'lost before the identity' in text]), len(drops))
+
+    def test_a_first_connection_that_holds_reports_no_lost_link(self):
+        play, _ = self.run_play(FakeBle(), sequence=SHORT[:1])
+        self.assertEqual(play.result()['lost_links'], [])
+        self.assertNotIn('attempt', play.steps.result()[0]['detail'])
+
+    def test_a_lost_link_windows_notices_late_is_still_a_lost_link(self):
+        fake = FakeBle(security='paired', drops=[ossm_play.PAIRING], noticed_after=3)
+        play, _ = self.run_play(fake, sequence=SHORT[:1])
+        self.assertIsNone(play.error)
+        self.assertEqual(fake.connections, 2)
+
+    def test_an_ossm_that_keeps_losing_the_link_fails_and_gets_no_command(self):
+        for security, hint in (('open', False), ('paired', True)):
+            with self.subTest(security=security):
+                fake = FakeBle(security=security, drops=[ossm_play.PAIRING] * 10)
+                play, _ = self.run_play(fake)
+                self.assertEqual(fake.connections, ossm_play.LINK_ATTEMPTS)
+                self.assertIn(f'lost {ossm_play.LINK_ATTEMPTS} times before the identity', play.error)
+                # A paired OSSM that forgot this PC may close the link instead of refusing the read.
+                self.assertEqual('pair it again' in play.error, hint)
+                self.assertEqual(fake.writes, [])
+                self.assertEqual(self.results(play)['link'], 'failed')
+
+    def test_only_a_lost_link_is_tried_again(self):
+        # Never connected, refused by a paired build, or lost once the identity was confirmed: one connection.
+        for fake, message in ((FakeBle(drops=['timeout']), 'TimeoutError'),
+                              (FakeBle(security='paired', bonded=False), ossm_play.PAIRING_NEEDED),
+                              (FakeBle(drops=[ossm_play.STATE]), 'Operation aborted')):
+            with self.subTest(message=message):
+                play, _ = self.run_play(fake)
+                self.assertIn(message, play.error)
+                self.assertEqual(fake.connections, 1)
+                self.assertEqual(play.result()['lost_links'], [])
 
     def test_a_missing_ossm_fails_without_connecting(self):
         play, _ = self.run_play(FakeBle(found=False))
@@ -763,6 +839,13 @@ class HostTests(unittest.TestCase):
                 write_verified('COM99', spec, MAC, Path('bundle'))
             writer.assert_not_called()
             connected._port.close.assert_called_once()
+
+    def test_a_closed_bluetooth_link_keeps_only_its_reason_number(self):
+        line = '\x1b[0;32mI (81234) NIMBLE: Client disconnected: aa:bb:cc:00:00:01, reason: 531\x1b[0m'
+        self.assertEqual(safe_line(line), '[device log redacted: BLE client disconnected, reason 531]')
+        for other in ('Client disconnected: secret-value', 'Client disconnected: secret-value, reason: secret-value',
+                      'reason: 12 secret-value'):
+            self.assertEqual(safe_line(other), '[device log redacted]')
 
     def test_sensitive_unstructured_logs_are_redacted(self):
         self.assertEqual(safe_line('RAD_STATE pairing'), 'RAD_STATE pairing')
