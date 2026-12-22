@@ -19,6 +19,8 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include "radPerf.h"
+#include "radPerfTasks.h"
 // MQTT and the staging HTTPS observer share limited internal RAM. CMake can
 // retain an older sdkconfig even when sdkconfig.hil.defaults has changed.
 // Fail the build instead of silently shipping that incompatible TLS setup.
@@ -318,6 +320,9 @@ void observeTask(void*) {
             static_cast<unsigned>(heap_caps_get_free_size(internalRam)),
             static_cast<unsigned>(heap_caps_get_largest_free_block(internalRam)),
             static_cast<unsigned>(heap_caps_get_minimum_free_size(internalRam)));
+        // Memory, frame rates and task stacks, after the heartbeat has gone
+        // out: its line buffer and this report's are never on the stack together.
+        radPerfReport(bootId, radPerfTasks, sizeof(radPerfTasks) / sizeof(radPerfTasks[0]));
         // Say so when this task's stack gets closer to its end than before.
         const uint32_t stackLeft = uxTaskGetStackHighWaterMark(nullptr);
         if (stackLeft + 128 <= leastStack) {
@@ -342,6 +347,8 @@ extern "C" int __wrap_log_printf(const char* format, ...) {
 
 void radHilStateChanged(const char* state) {
     probeGate.menuIdle(std::strcmp(state, "menu.idle") == 0);
+    // Frames are counted under the state's name.
+    radPerfMode(state);
 }
 void radHilBleConnected(bool connected) {
     bleLinked.store(connected, std::memory_order_relaxed);

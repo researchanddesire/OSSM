@@ -7,6 +7,7 @@
 
 #include "display_diff.h"
 #include "panelBus.h"
+#include "radPerf.h"
 
 SemaphoreHandle_t displayMutex = nullptr;
 static auto TAG = "DISPLAY";
@@ -86,7 +87,12 @@ void flushDisplay() {
         }
     }
     shownKnown = true;
-    if (tiles > 0) displayStats::draw(micros() - started, tiles);
+    if (tiles > 0) {
+        const uint32_t took = micros() - started;
+        displayStats::draw(took, tiles);
+        // Test Rig builds count and time the pictures that reach the panel.
+        radPerfFrame(took);
+    }
 }
 
 void refreshPage(bool, bool) { flushDisplay(); }

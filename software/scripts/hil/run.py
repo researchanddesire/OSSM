@@ -21,6 +21,7 @@ from catalog import PRODUCTS, REPOSITORIES, installed_layout_allowed, policy, re
 from monitor import HAT_PREFIX, Monitor, PREFIX, parse_hat_status
 from ossm_guard import COUNTS_PER_MM, GuardWatch
 from ossm_play import OssmPlay
+from perf import PERF_PREFIX, PerfLog, safe_perf
 from runlog import RunLog
 from video import Recorder
 
@@ -356,6 +357,8 @@ def safe_line(line):
         return '[malformed or unexpected HAT record redacted]'
     # Retain the structured, credential-free health protocols.
     # Normal firmware logs may contain request bodies, Wi-Fi keys or pairing codes.
+    if PERF_PREFIX in line:
+        return safe_perf(line)
     if PREFIX in line:
         return _safe_health(line, PREFIX, HEALTH_FIELDS[PREFIX])
     for prefix in PRODUCTION_PREFIXES:
@@ -415,6 +418,14 @@ def observe(device, port_name, monitor, log, guard=None, play=None, steps=None):
         port.close()
 
 
+def _phase(monitor):
+    """Where the run is when a performance record arrives: startup, soak or a play stage."""
+    play = getattr(monitor, 'play', None)
+    if play is not None and play.stage != 'pending':
+        return play.stage
+    return 'startup' if monitor.soak_started is None else 'soak'
+
+
 def _boot_detail(monitor, steps, guard, reset):
     """What the boot step saw: time to the first ready heartbeat, and an OSSM's homing."""
     parts = [f'ready {monitor.soak_started - reset:.0f} s after reset']
@@ -464,6 +475,13 @@ def _serial_step(port, monitor, log, guard, state):
         line = raw.decode('utf-8', errors='replace').rstrip('\r')
         now = time.monotonic()
         log.write(f'{now:.3f} {safe_line(line)}\n'); log.flush()
+        perf = getattr(monitor, 'perf', None)
+        if perf is not None:
+            # Before the monitor, so the figures up to a failure are kept.
+            try:
+                perf.feed(line, _phase(monitor))
+            except Exception:  # noqa: BLE001 - evidence only: a fault here never fails a device
+                perf.damaged += 1
         monitor.feed(line, now)
         if state.get('steps') is not None:
             _note_health(state['steps'], line)
@@ -496,7 +514,7 @@ def _tally(rows):
 
 
 def test_device(variant, device, manifest, bundle, output, recorder=None, guard=None):
-    monitor = play = None
+    monitor = play = perf = None
     result = dict(variant=variant, device_id=device['device_id'], status='failed')
     event = recorder.event if recorder else (lambda *_: None)
     steps = RunLog()
@@ -522,6 +540,8 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
                         build_sha=manifest['build_sha'], track='staging',
                         image_sha256=manifest['variants'][variant]['image_sha256'])
         monitor = Monitor(expected, time.monotonic())
+        # Memory, task stacks and frame rates the firmware reports beside its health.
+        perf = monitor.perf = PerfLog(spec['product'])
         ossm = spec['product'] == 'ossm'
         if ossm and guard:
             # After the soak: every mode over BLE, with Wi-Fi, MQTT and BLE up.
@@ -553,6 +573,18 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
             steps.check('controller', 'Controller screen shows its pages', *screen)
             if screen[0] == 'failed' and result['status'] == 'passed':
                 result.update(status='failed', error='controller screen: ' + screen[1])
+    if perf is not None:
+        try:
+            performance = perf.result()
+            failure = perf.failure(performance)
+        except Exception as error:  # noqa: BLE001 - evidence only: a fault here never fails a device
+            print(f'{variant}: performance evidence could not be summarized: {error}', flush=True)
+        else:
+            result['performance'] = performance
+            for flag in performance['flags']:
+                print(f"{variant}: performance {flag['level']}: {flag['message']}", flush=True)
+            if failure and result['status'] == 'passed':
+                result.update(status='failed', error=failure)
     result['steps'] = steps.result()
     steps.finish(result['status'], result.get('error') or _tally(result['steps']))
     event(variant, result['status'] + (': ' + result['error'] if result.get('error') else ''))
