@@ -951,13 +951,15 @@ class HostTests(unittest.TestCase):
         # The child stands in for a bench session; this test plays the rig watchdog.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'ossm.lock'
-            code = ('import sys, time; from pathlib import Path; from run import rig_lock\n'
+            # It names its own process: a Windows venv's python.exe only starts the real interpreter.
+            code = ('import os, sys, time; from pathlib import Path; from run import rig_lock\n'
                     'with rig_lock(Path(sys.argv[1]), owner="bench session"):\n'
-                    '    print("held", flush=True); time.sleep(60)')
+                    '    print("held", os.getpid(), flush=True); time.sleep(60)')
             child = subprocess.Popen([sys.executable, '-c', code, str(path)], cwd=Path(__file__).parent,
                                      stdout=subprocess.PIPE, text=True)
             try:
-                self.assertEqual(child.stdout.readline().strip(), 'held')
+                word, holder_pid = child.stdout.readline().split()
+                self.assertEqual(word, 'held')
                 preempt = Path(directory)/'ossm.lock.preempt'
                 seen = {}
 
@@ -973,7 +975,7 @@ class HostTests(unittest.TestCase):
                 with rig_lock(path, priority=True, owner='researchanddesire/OSSM run 7-1', wait_s=20):
                     thread.join()
                     self.assertEqual(seen['request']['pid'], os.getpid())
-                    self.assertEqual(seen['holder']['pid'], child.pid)
+                    self.assertEqual(seen['holder']['pid'], int(holder_pid))
                     self.assertFalse(seen['holder']['priority'])
                     self.assertFalse(preempt.exists())
                     now = json.loads((Path(directory)/'ossm.lock.holder').read_text())
