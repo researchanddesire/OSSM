@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 
+#include "MenuItems.h"
 #include "QrCapacity.h"
 #include "motor_safety_text.h"
 #include "ui.h"
@@ -444,6 +445,37 @@ void test_bluetooth_pages_fit_above_their_footer() {
     }
 }
 
+// After a mode chosen on the OSSM had to home first (#3456), the menu shows
+// "Homing done", the mode's name and what the click does. Title and name stay
+// out of the header icons, every play mode's name fits on one line, and the
+// footer stands alone.
+void test_homing_done_page_names_every_play_mode_on_one_line() {
+    TEST_ASSERT_EQUAL_STRING("Homing done", ui::pages::homedModePage.title);
+    TEST_ASSERT_EQUAL_STRING("Click to start",
+                             ui::pages::homedModePage.bottomText);
+    const Menu modes[] = {Menu::SimplePenetration, Menu::StrokeEngine,
+                          Menu::WarmUp, Menu::Streaming};
+    for (Menu mode : modes) {
+        const char *name = menuStrings[mode];
+        ui::TextPage page = ui::pages::homedModePage;
+        page.subtitle = name;
+        drawPage(page);
+        for (int x = ui::ICON_AREA_X; x < SCREEN_WIDTH; ++x) {
+            for (int y = 0; y < ui::HEADER_HEIGHT; ++y) {
+                TEST_ASSERT_FALSE_MESSAGE(lit(x, y), name);
+            }
+        }
+        // drawTextPage keeps a subtitle on one line in the medium font, or
+        // in bold when that is too wide ("Simple Penetration"), and splits
+        // it only when neither fits.
+        resetDisplay();
+        u8g2_SetFont(&display, ui::Font::bold);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
+            SCREEN_WIDTH, u8g2_GetUTF8Width(&display, name), name);
+        assertFooterStandsAlone(page, name);
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -468,5 +500,6 @@ int main(int, char **) {
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
+    RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
     return UNITY_END();
 }

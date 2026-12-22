@@ -76,6 +76,9 @@ struct OSSMStateMachine {
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && (isStrokeTooShort)] / emergencyStop = "error"_s,
             // Completion always returns to a menu. A subsequent mode needs an
             // explicit request; stale completion cannot trigger automatic Home.
+            // When a mode chosen on the OSSM's own button asked for this homing,
+            // the menu says "Homing done" and names it (noteModeHoming): its
+            // click is that request.
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone] / setHomed = "menu"_s,
 
             "menu"_s / (drawMenu, clearRemoteMenuAction) = "menu.idle"_s,
@@ -105,7 +108,7 @@ struct OSSMStateMachine {
             "menu.idle"_s + buttonPress[(isOption(Menu::Restart))] = "restart"_s,
             "menu.idle"_s + home / setNotHomed = "homing"_s,
 
-            "simplePenetration"_s [isNotHomed] = "homing"_s,
+            "simplePenetration"_s [isNotHomed] / noteModeHoming = "homing"_s,
             "simplePenetration"_s [isPreflightSafe] / (resetSettingsSimplePen, drawPlayControls, startSimplePenetration) = "simplePenetration.idle"_s,
             "simplePenetration"_s / drawPreflight = "simplePenetration.preflight"_s,
             "simplePenetration.preflight"_s + done / (resetSettingsSimplePen, drawPlayControls, startSimplePenetration) = "simplePenetration.idle"_s,
@@ -118,7 +121,7 @@ struct OSSMStateMachine {
             "simplePenetration.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "simplePenetration.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 
-            "strokeEngine"_s [isNotHomed] = "homing"_s,
+            "strokeEngine"_s [isNotHomed] / noteModeHoming = "homing"_s,
             "strokeEngine"_s [isPreflightSafe] / (resetSettingsStrokeEngine, drawPlayControls, startStrokeEngine) = "strokeEngine.idle"_s,
             "strokeEngine"_s / drawPreflight = "strokeEngine.preflight"_s,
             "strokeEngine.preflight"_s + done / (resetSettingsStrokeEngine, drawPlayControls, startStrokeEngine) = "strokeEngine.idle"_s,
@@ -139,7 +142,7 @@ struct OSSMStateMachine {
             "strokeEngine.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
             "strokeEngine.pattern"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 
-            "streaming"_s [isNotHomed] = "homing"_s,
+            "streaming"_s [isNotHomed] / noteModeHoming = "homing"_s,
             "streaming"_s [isPreflightSafe] / (resetSettingsStreaming, drawPlayControls, startStreaming) = "streaming.idle"_s,
             "streaming"_s / drawPreflight = "streaming.preflight"_s,
             "streaming.preflight"_s + done / (resetSettingsStreaming, drawPlayControls, startStreaming) = "streaming.idle"_s,
