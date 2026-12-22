@@ -8,6 +8,7 @@
 
 #include "constants/Config.h"
 #include "drive_cap_logic.h"
+#include "fast_code.h"
 #include "force_gauge_logic.h"
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
@@ -156,7 +157,7 @@ struct Reading {
 
 constexpr float mmPerRevolution = Config::Driver::pulleyToothCount * Config::Driver::beltPitchMm;
 
-bool readHat(Reading &out) {
+OSSM_FAST_CODE bool readHat(Reading &out) {
 #if OSSM_HAT_SERIAL_BACKEND
     OssmHatTelemetry sample;
     if (!readOssmHatTelemetry(sample)) return false;
@@ -180,7 +181,7 @@ bool readHat(Reading &out) {
 // it is used only once that selection has been made. There it also folds the
 // newest HAT sample into the axis's position estimate, as every other caller
 // does; watch() keeps it out of homing, where that estimate is re-referenced.
-bool carriageCounter(int32_t &position) {
+OSSM_FAST_CODE bool carriageCounter(int32_t &position) {
     if (motorMotionSerialLatched()) {
         if (stepper == nullptr) return false;
         position = stepper->getCurrentPosition();
@@ -194,13 +195,13 @@ bool carriageCounter(int32_t &position) {
 
 // The ceiling for the part of a reading that free travel does not explain,
 // where the limit is enforced from the readings. NAN when the limit is off.
-float ceilingNow() {
+OSSM_FAST_CODE float ceilingNow() {
     return force_limit::ceilingAmps(settings.force, Config::Hat::forceLimitMinimumAmps,
                                     Config::Hat::forceLimitMaximumAmps);
 }
 
 // The setting as the share of the range it asks for; NAN when off.
-float limitShareNow() {
+OSSM_FAST_CODE float limitShareNow() {
     return force_limit::enabled(settings.force) ? force_limit::shareOfPercent(settings.force) : NAN;
 }
 
@@ -221,7 +222,7 @@ int percentOnScale(float amps) {
 // Nothing depends on a reading within 5 ms: no limit is set, the servo has its
 // own cap back, and nothing moves or is about to. Only the gauge and the
 // screen still use the readings then.
-bool atRest() {
+OSSM_FAST_CODE bool atRest() {
     if (playing.load() || restartPending.load() || force_limit::enabled(settings.force)) return false;
 #if OSSM_HAT_SERIAL_BACKEND
     if (capArmed.load() || capRestoreOwed.load() || capRelease.load() || capResting.load()) return false;
@@ -231,10 +232,16 @@ bool atRest() {
     return pulse == nullptr || !pulse->isRunning();
 }
 
+#if OSSM_HAT_SERIAL_BACKEND
+OSSM_FAST_CODE_WHOLE drive_cap::Controller::Output capTick(const drive_cap::Controller::Input &in) {
+    return capController.tick(in);
+}
+#endif
+
 // One reading every 5 ms, every 50 ms at rest, from the shared esp_timer task:
 // no task or stack of its own, because internal RAM is what this firmware runs
 // short of. Nothing here blocks or allocates.
-void watch(void *) {
+OSSM_FAST_CODE void watch(void *) {
     if (!pace.due(atRest())) return;
     if (!motor::hasHat()) {
         scale = 1.0f;
@@ -300,7 +307,7 @@ void watch(void *) {
             in.volts = measured.voltageVolts;
         }
         if (restarting) capController.reset();
-        const auto out = capController.tick(in);
+        const auto out = capTick(in);
         floorPercentNow = capController.floorPercent();
         supplyVoltsNow = capController.supplyVolts();
         pressingNow = out.pressing;

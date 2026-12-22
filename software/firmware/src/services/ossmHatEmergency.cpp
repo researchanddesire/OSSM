@@ -21,6 +21,7 @@
 #include <rom/ets_sys.h>
 #include "AimFrame.h"
 #include "constants/Pins.h"
+#include "fast_code.h"
 
 // Pinned ESP-IDF4.4.7 cache_utils.h (component-private header). These existing
 // IRAM entry points also back the flash driver; no erase/write is performed.
@@ -473,7 +474,7 @@ void ossmHatEmergencyFault() {
 void ossmHatEmergencyCancelProcedure() {
     ossm_hat_emergency::faultRequested=1;
 }
-OssmHatEmergencyStatus getOssmHatEmergencyStatus() {
+OSSM_FAST_CODE OssmHatEmergencyStatus getOssmHatEmergencyStatus() {
     using namespace ossm_hat_emergency;
     OssmHatEmergencyStatus s;
     s.available=available; s.irqInstalled=installed; s.outputMayBeOn=possible;
