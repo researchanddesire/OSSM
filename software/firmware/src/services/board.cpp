@@ -1,5 +1,6 @@
 #include "services/serialIdentity.h"
 #include "board.h"
+#include "bench2298.h"
 
 #include "services/forceLimit.h"
 #include "services/motor.h"
@@ -81,6 +82,7 @@ void initBoard(bool waitForDisableHold) {
     pollSpeedKnobPercent();
     analogRead(Pins::Driver::currentSensorPin);
     initStepper();
+    bench2298::begin();
     motor::begin();
     initMotorSafety();
     forceLimit::begin();

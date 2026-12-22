@@ -1,3 +1,4 @@
+#include "bench2298.h"
 #include "ossmHat.h"
 
 #if OSSM_HAT_SERIAL_BACKEND
@@ -305,6 +306,7 @@ void reader(void *) {
         uint8_t received[uart_drain::kChunkBytes];
         auto consume = [&](const uint8_t *chunk, size_t count) {
             now = millis();
+            if (bench2298::deaf()) return;
             lastByteAt = now;
             if (count != 0) bootSearch.heardByte();
             for (size_t i = 0; i < count; ++i) {
@@ -595,7 +597,9 @@ OSSM_FAST_CODE_WHOLE step_dir_interlock::Observation getOssmHatInterlockObservat
     const auto sample = publishedSample;
     const auto controls = publishedControls;
     portEXIT_CRITICAL(&stateMux);
-    return ossm_hat::interlockObservation(status, sample, controls, millis());
+    auto seen = ossm_hat::interlockObservation(status, sample, controls, millis());
+    if (bench2298::driveTaken()) seen.modbusEnable = 1;
+    return seen;
 }
 
 OSSM_FAST_CODE bool readOssmHatTelemetry(OssmHatTelemetry &out) {

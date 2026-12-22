@@ -1,4 +1,5 @@
 #include "motorMotion.h"
+#include "bench2298.h"
 
 #include <Arduino.h>
 #include <atomic>
@@ -98,7 +99,7 @@ public:
     bool isRunning() override { return pulse_->isRunning(); }
     int32_t getCurrentPosition() override { return pulse_->getCurrentPosition(); }
     void setCurrentPosition(int32_t logical) override { pulse_->setCurrentPosition(logical); }
-    void stopMove() override { pulse_->stopMove(); }
+    void stopMove() override { bench2298::stopRequested(); pulse_->stopMove(); }
     void forceStop() override {
         if (pulseQueue_.owned() || primingPulse_) stopPulsesNow();
         else { drawn_pattern::stopPulseRamp(*pulse_); needsPulseRamp_ = true; }
