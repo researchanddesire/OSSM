@@ -25,7 +25,7 @@ inline bool unsignedArgument(const char *command, const char *name, uint32_t &va
 // A single bounded parser owns the input stream in every build. Invalid binary
 // and oversized lines are discarded in full, never interpreted as a suffix.
 class CommandBuffer {
-    char line[32]{};
+    char line[240]{};  // bench: a part of a message fits
     size_t used = 0;
     bool invalid = false;
 public:
