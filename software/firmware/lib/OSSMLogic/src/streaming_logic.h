@@ -26,11 +26,28 @@ inline int32_t calculateDepthOffset(float measuredStrokeSteps,
 }
 
 /// Scale a BLE position percentage (0-100) into a native-frame stepper target
-/// (services/stepper.h: extension is negative counts).
+/// (services/stepper.h: extension is negative counts). A percentage outside
+/// 0-100 is taken as the nearer end.
 ///
 inline int32_t scaleStreamPosition(int posPercent, int32_t maxStroke,
                                    int32_t depth) {
+    posPercent = std::min(std::max(posPercent, 0), 100);
     return -(1 - (static_cast<float>(posPercent) / 100.0f)) * maxStroke - depth;
+}
+
+/// Keep a streamed target inside the homed travel. Homing leaves the counter
+/// at 0, the retracted end, and the calibrated rail extends from there to
+/// -measuredStrokeSteps (native frame: extension is negative counts). Without
+/// a measured travel the only target inside it is 0.
+inline int32_t clampToHomedTravel(int32_t target, float measuredStrokeSteps) {
+    int32_t deepest = 0;
+    if (std::isfinite(measuredStrokeSteps)) {
+        const double travel = std::fabs(static_cast<double>(measuredStrokeSteps));
+        deepest = travel >= static_cast<double>(INT32_MAX)
+                      ? -INT32_MAX
+                      : -static_cast<int32_t>(travel);
+    }
+    return std::max(deepest, std::min(target, int32_t{0}));
 }
 
 /// Result of motion profile planning.
@@ -86,5 +103,33 @@ inline MotionProfile planMotion(int32_t currentPosition,
 
     return {requiredSpeed, requiredAccel, distance, targetPosition};
 }
+
+/// After the force limit ends a streamed move, the stream may not push the
+/// carriage deeper until it has asked for a retraction. Stroke Engine and
+/// Simple Penetration have a retraction to go on to. A stream only has the
+/// sender's next point, and that point is often deeper still: without this
+/// the carriage would go back into the load at the set speed every time the
+/// limiter re-arms. Native frame: extension is negative counts.
+class ExtensionHold {
+  public:
+    void yielded() { held_ = true; }
+    void clear() { held_ = false; }
+    bool held() const { return held_; }
+
+    /// Whether the move from `current` to `requested` may run. While held,
+    /// only a request at least `releaseSteps` behind the carriage runs: that
+    /// is the retraction, and it ends the hold. Anything deeper, or a nudge
+    /// too small to be a retraction, leaves the carriage where it stopped.
+    bool allows(int32_t current, int32_t requested, int32_t releaseSteps) {
+        if (!held_) return true;
+        const int64_t back = static_cast<int64_t>(requested) - current;
+        if (back < std::max<int32_t>(releaseSteps, 1)) return false;
+        held_ = false;
+        return true;
+    }
+
+  private:
+    bool held_ = false;
+};
 
 }  // namespace streaming_logic

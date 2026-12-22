@@ -5,9 +5,18 @@
 #include <cstring>
 #include <string>
 
+#include "QrCapacity.h"
+
 extern "C" {
 #include "qrcode.h"
 }
+
+#if defined(ESP_PLATFORM)
+#include <esp_log.h>
+#define UI_LOGE(...) ESP_LOGE("UI", __VA_ARGS__)
+#else
+#define UI_LOGE(...) ((void)0)
+#endif
 
 namespace ui {
 
@@ -29,8 +38,14 @@ namespace ui {
     }
 
     void clearIcons(u8g2_t* u8g2) {
-        u8g2_SetClipWindow(u8g2, ICON_AREA_X, 0, SCREEN_WIDTH, HEADER_HEIGHT);
-        u8g2_ClearBuffer(u8g2);
+        // u8g2_ClearBuffer ignores the clip window and wipes the whole
+        // picture. The icons are drawn over a finished page, so clear only
+        // their own corner.
+        u8g2_SetMaxClipWindow(u8g2);
+        u8g2_SetDrawColor(u8g2, 0);
+        u8g2_DrawBox(u8g2, ICON_AREA_X, 0, SCREEN_WIDTH - ICON_AREA_X,
+                     HEADER_HEIGHT);
+        u8g2_SetDrawColor(u8g2, 1);
     }
 
     void setHeader(u8g2_t* u8g2, const char* text) {
@@ -129,7 +144,11 @@ namespace ui {
         u8g2_SetMaxClipWindow(u8g2);
 
         int qrPixelWidth = 0;
-        if (page.qrUrl) {
+        if (page.qrUrl && !qr::fitsLow(page.qrUrl, page.qrVersion)) {
+            // Too long for the symbol: no QR code, the text still shows.
+            UI_LOGE("QR text (%u bytes) does not fit QR version %u",
+                    (unsigned)strlen(page.qrUrl), (unsigned)page.qrVersion);
+        } else if (page.qrUrl) {
             QRCode qrcode;
             uint8_t qrcodeData[qrcode_getBufferSize(page.qrVersion)];
             qrcode_initText(&qrcode, qrcodeData, page.qrVersion, 0, page.qrUrl);
@@ -143,8 +162,11 @@ namespace ui {
             qrPixelWidth = qrSize;
         }
 
-        int textW =
-            qrPixelWidth > 0 ? SCREEN_WIDTH - qrPixelWidth - 4 : SCREEN_WIDTH;
+        // The scroll bar takes the right edge (x 125-127); wrap the text
+        // short of it so no letter touches the bar.
+        int textW = qrPixelWidth > 0       ? SCREEN_WIDTH - qrPixelWidth - 4
+                    : page.scrollPercent >= 0 ? SCREEN_WIDTH - SCROLL_BAR_ROOM
+                                              : SCREEN_WIDTH;
         int y = 0;
 
         if (page.title) {
@@ -175,7 +197,12 @@ namespace ui {
                     int len = strlen(page.subtitle);
                     int half = len / 2;
                     char firstHalf[32] = {0};
-                    strncpy(firstHalf, page.subtitle, half);
+                    // An overlong subtitle is cut short on screen.
+                    if (half > (int)sizeof(firstHalf) - 1) {
+                        half = sizeof(firstHalf) - 1;
+                    }
+                    snprintf(firstHalf, sizeof(firstHalf), "%.*s", half,
+                             page.subtitle);
                     u8g2_DrawUTF8(u8g2, 0, y + ascent, firstHalf);
                     y += ascent + 2;
                     u8g2_DrawUTF8(u8g2, 0, y + ascent, page.subtitle + half);
@@ -367,6 +394,14 @@ namespace ui {
                                   RIGHT_ALIGNED);
         }
 
+        if (data.isStrokeEngine && data.forceTrace) {
+            // Between the Speed label and the bars, above the timer.
+            drawShape::forceChart(u8g2, FORCE_CHART_X, FORCE_CHART_Y,
+                                  FORCE_CHART_W, FORCE_CHART_H,
+                                  data.forceTrace, data.forceTraceCount,
+                                  data.force);
+        }
+
         short lh3 = 56;
         short lh4 = 64;
 
@@ -439,6 +474,10 @@ namespace ui {
 
     void drawQR(u8g2_t* u8g2, const char* text, int originX, int originY,
                 uint8_t version, int scale) {
+        if (!qr::fitsLow(text, version)) {
+            UI_LOGE("QR text does not fit QR version %u", (unsigned)version);
+            return;
+        }
         QRCode qrcode;
         uint8_t qrcodeData[qrcode_getBufferSize(version)];
         qrcode_initText(&qrcode, qrcodeData, version, 0, text);
@@ -459,8 +498,16 @@ namespace ui {
 
     void drawHeaderIcons(u8g2_t* u8g2, const HeaderIconsData& data) {
         clearIcons(u8g2);
-        u8g2_SetMaxClipWindow(u8g2);
+        // Stay inside the icon corner: the page below is already drawn.
+        u8g2_SetClipWindow(u8g2, ICON_AREA_X, 0, SCREEN_WIDTH, HEADER_HEIGHT);
         u8g2_SetFont(u8g2, Font::icons);
+
+        if (data.hat) {
+            // A top hat: an OSSM HAT (RS-485) answered.
+            static const uint8_t hat[] = {0x00, 0x3c, 0x3c, 0x3c,
+                                          0x3c, 0x3c, 0xff, 0x00};
+            u8g2_DrawXBM(u8g2, HAT_ICON_X, 0, 8, 8, hat);
+        }
 
         switch (data.wifi) {
             case WifiStatus::DISCONNECTED:
@@ -519,6 +566,7 @@ namespace ui {
                 break;
             }
         }
+        u8g2_SetMaxClipWindow(u8g2);
     }
 
 }  // namespace ui

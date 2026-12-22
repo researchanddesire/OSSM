@@ -9,6 +9,7 @@
 #include "ossm/state/menu.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
+#include "state_fingerprint.h"
 #include "structs/SettingPercents.h"
 
 /**
@@ -39,12 +40,15 @@ class OSSM {
     // portal. Returns false when the menu could not be reached.
     bool triggerMenuActionFromBle(Menu option);
 
-    // Get current state as JSON string (includes timestamp)
-    String getCurrentState();
+    // Get current state as JSON string (includes timestamp). MQTT passes
+    // false: the pairing code goes only to Bluetooth readers.
+    String getCurrentState(bool includePairingCode = true);
     static void writeStateName(String &output);
 
-    // Get state fingerprint without timestamp (for change detection)
-    void writeStateFingerprint(String &output);
+    // True when the state a Bluetooth client was last told about has changed
+    // since the last call with this watch (its timestamp and position do not
+    // count).
+    bool stateChanged(state_fingerprint::Watch<String> &watch);
 
     // Backward compatibility accessors (deprecated - use globals directly)
     int getSpeed() { return settings.speed; }

@@ -18,6 +18,7 @@
 
 using namespace fakeit;
 
+#include "force_limit_logic.h"
 #include "pattern.h"
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -770,6 +771,144 @@ void test_insist_name() {
     TEST_ASSERT_EQUAL_STRING("Insist", p.getName());
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Force limit: the stroke after a yield takes the carriage back
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// The Stroke Engine ends an extending stroke at the force limit and runs the
+// pattern's next stroke from wherever the carriage stopped (StrokeEngine.cpp,
+// _stroking). These walk every pattern the way that loop does, with a yield
+// part-way through each extension. Extension counts up.
+
+struct YieldWalk {
+    int pushes = 0;      // strokes after a yield that went deeper
+    int fallbacks = 0;   // pattern's own next target was not a retraction
+    int yields = 0;
+};
+
+static unsigned long walkNowMs = 0;
+
+static YieldWalk walkWithYields(Pattern& p, float sensation, float fraction) {
+    const int stroke = 3000, depth = 5000;
+    // Stop'n'Go pauses on the clock: let it run.
+    walkNowMs = 0;
+    When(Method(ArduinoFake(), millis)).AlwaysDo([]() -> unsigned long { return walkNowMs; });
+    setupPattern(p, stroke, depth, 1.0f, sensation);
+    YieldWalk walk;
+    int carriage = depth - stroke;  // play starts retracted
+    int strokeStart = carriage;
+    bool owed = false;
+    int owedStart = 0;
+    unsigned int index = 0;
+    for (int pass = 0; pass < 600; ++pass) {
+        walkNowMs += 500;
+        const motionParameter m = p.nextTarget(index);
+        if (m.skip) continue;  // a pause: the carriage and the index stay
+        ++index;
+        int target = m.stroke;
+        if (owed) {
+            owed = false;
+            if (!(m.stroke < carriage)) ++walk.fallbacks;
+            target = force_limit::strokeAfterYield(m.stroke, carriage, owedStart);
+            if (target > carriage) ++walk.pushes;
+        }
+        strokeStart = carriage;
+        if (target > carriage) {
+            // An extension: the limit stops it part of the way in.
+            carriage += static_cast<int>((target - carriage) * fraction);
+            owed = true;
+            owedStart = strokeStart;
+            ++walk.yields;
+        } else {
+            carriage = target;
+        }
+    }
+    return walk;
+}
+
+template <class P> static void assertNeverPushesAfterAYield(const char* name, int expectFallbacks) {
+    const float sensations[] = {-100.0f, -60.0f, 0.0f, 60.0f, 90.0f};
+    const float fractions[] = {0.05f, 0.5f, 0.95f};
+    int fallbacks = 0;
+    for (float sensation : sensations) {
+        for (float fraction : fractions) {
+            P p(name);
+            const YieldWalk walk = walkWithYields(p, sensation, fraction);
+            // Every setting that strokes at all is cut short many times.
+            if (sensation == 0.0f) TEST_ASSERT_GREATER_THAN_INT_MESSAGE(10, walk.yields, name);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, walk.pushes, name);
+            fallbacks += walk.fallbacks;
+        }
+    }
+    if (expectFallbacks == 0) TEST_ASSERT_EQUAL_INT_MESSAGE(0, fallbacks, name);
+    else TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, fallbacks, name);
+}
+
+void test_every_pattern_retracts_after_a_yield() {
+    // These always go back out to depth - stroke: their own next stroke is
+    // the retraction wherever the carriage stopped.
+    assertNeverPushesAfterAYield<SimpleStroke>("Simple Stroke", 0);
+    assertNeverPushesAfterAYield<TeasingPounding>("Teasing or Pounding", 0);
+    assertNeverPushesAfterAYield<RoboStroke>("Robo Stroke", 0);
+    assertNeverPushesAfterAYield<HalfnHalf>("Half'n'Half", 0);
+    assertNeverPushesAfterAYield<Deeper>("Deeper", 0);
+    assertNeverPushesAfterAYield<StopNGo>("Stop'n'Go", 0);
+}
+
+void test_insist_goes_back_to_where_it_came_from_after_a_yield() {
+    // With positive sensation Insist works a short zone at the deep end and
+    // its "out" position is inside that zone. Stopped short of the zone, its
+    // own next stroke would carry on in; the carriage goes back instead.
+    assertNeverPushesAfterAYield<Insist>("Insist", 1);
+
+    Insist p("Insist");
+    setupPattern(p, 3000, 5000, 1.0f, 90.0f);
+    const int out = p.nextTarget(1).stroke;
+    TEST_ASSERT_EQUAL_INT(4700, out);  // 300 steps short of full depth
+    // Stopped at 3000 on the way in from 2000: "out" is ahead of the carriage.
+    TEST_ASSERT_EQUAL_INT32(2000, force_limit::strokeAfterYield(out, 3000, 2000));
+    // Stopped inside the zone: the pattern's own retraction stands.
+    TEST_ASSERT_EQUAL_INT32(out, force_limit::strokeAfterYield(out, 4900, out));
+}
+
+// ─── Before any setting ─────────────────────────────────────────────────
+
+// A pattern asked for a target before StrokeEngine has handed it any setting
+// makes no stroke: its "in" and "out" targets are the same point and its
+// speed and acceleration are 0.
+template <typename P>
+static void assertFreshPatternMakesNoStroke(const char *name) {
+    P p(name);
+    const motionParameter in = p.nextTarget(0);
+    const motionParameter out = p.nextTarget(1);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(in.stroke, out.stroke, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, in.stroke, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, in.speed, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, out.speed, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, in.acceleration, name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, out.acceleration, name);
+}
+
+void test_a_fresh_pattern_makes_no_stroke() {
+    assertFreshPatternMakesNoStroke<SimpleStroke>("Simple Stroke");
+    assertFreshPatternMakesNoStroke<TeasingPounding>("Teasing or Pounding");
+    assertFreshPatternMakesNoStroke<RoboStroke>("Robo Stroke");
+    assertFreshPatternMakesNoStroke<HalfnHalf>("Half'n'Half");
+    assertFreshPatternMakesNoStroke<Deeper>("Deeper");
+    assertFreshPatternMakesNoStroke<StopNGo>("Stop'n'Go");
+    assertFreshPatternMakesNoStroke<Insist>("Insist");
+}
+
+// A name longer than the name buffer is cut short and stays terminated.
+void test_a_long_pattern_name_is_cut_to_the_buffer() {
+    char longName[STRING_LEN * 2];
+    memset(longName, 'x', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    SimpleStroke p(longName);
+    TEST_ASSERT_EQUAL_size_t(STRING_LEN - 1, strlen(p.getName()));
+    TEST_ASSERT_EQUAL_INT(0, strncmp(longName, p.getName(), STRING_LEN - 1));
+}
+
 // ─── Runner ──────────────────────────────────────────────────────────────
 
 int main() {
@@ -859,6 +998,15 @@ int main() {
     RUN_TEST(test_insist_negative_max_sensation_tiny_stroke);
     RUN_TEST(test_insist_skip_is_false);
     RUN_TEST(test_insist_name);
+
+
+    // Force limit
+    RUN_TEST(test_every_pattern_retracts_after_a_yield);
+    RUN_TEST(test_insist_goes_back_to_where_it_came_from_after_a_yield);
+
+    // Before any setting
+    RUN_TEST(test_a_fresh_pattern_makes_no_stroke);
+    RUN_TEST(test_a_long_pattern_name_is_cut_to_the_buffer);
 
     return UNITY_END();
 }

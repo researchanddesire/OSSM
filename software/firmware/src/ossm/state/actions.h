@@ -5,6 +5,7 @@
 
 // Forward declarations for action implementations (defined in actions.cpp)
 void ossmDrawHello();
+void ossmDrawHoming();
 void ossmDrawMenu();
 void ossmStartHoming();
 void ossmStartSecondHoming(const HomingPassDone &event);
@@ -26,7 +27,10 @@ void ossmStartSimplePenetration();
 void ossmStartStrokeEngine();
 void ossmEmergencyStop();
 void ossmDrawHelp();
+void ossmDrawErrorHelp();
 void ossmDrawWiFi();
+void ossmDrawPairingWiFi();
+void ossmDrawUpdateWiFi();
 void ossmDrawUpdate();
 void ossmDrawNoUpdate();
 void ossmDrawUpdating();
@@ -48,6 +52,9 @@ void ossmRestart();
 namespace actions {
 
     constexpr auto drawHello = []() { ossmDrawHello(); };
+    // Every homing run after boot shows its own page: without it the menu or
+    // play screen stayed up, looking frozen, while the machine homed.
+    constexpr auto drawHoming = []() { ossmDrawHoming(); };
 
     constexpr auto drawMenu = []() { ossmDrawMenu(); };
 
@@ -88,8 +95,12 @@ namespace actions {
     constexpr auto emergencyStop = []() { ossmEmergencyStop(); };
 
     constexpr auto drawHelp = []() { ossmDrawHelp(); };
+    constexpr auto drawErrorHelp = []() { ossmDrawErrorHelp(); };
 
     constexpr auto drawWiFi = []() { ossmDrawWiFi(); };
+    // Pairing and Update with no Wi-Fi: the setup page under their own title.
+    constexpr auto drawPairingWiFi = []() { ossmDrawPairingWiFi(); };
+    constexpr auto drawUpdateWiFi = []() { ossmDrawUpdateWiFi(); };
 
     constexpr auto drawUpdate = []() { ossmDrawUpdate(); };
 

@@ -12,7 +12,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for name in ["publish_firmware.yml", "hotfix-sync.yml"]:
             with self.subTest(workflow=name):
                 workflow = (workflows / name).read_text()
-                self.assertIn("uses: actions/create-github-app-token@v2", workflow)
+                self.assertRegex(
+                    workflow, r"uses: actions/create-github-app-token@[0-9a-f]{40} "
+                )
                 self.assertIn(
                     "app-id: ${{ vars.RAD_VERSION_CONTROL_APP_ID }}", workflow
                 )
@@ -30,11 +32,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     r"(?m)^\s+(?:token|github-token):\s+\$\{\{ github\.token \}\}$",
                 )
         workflow = (workflows / "publish_firmware.yml").read_text()
+        # The App token reaches only the version push (test_workflow_secrets.py).
         self.assertIn(
-            "token: ${{ steps.version_token.outputs.token }}", workflow
-        )
-        self.assertIn(
-            "github-token: ${{ steps.version_token.outputs.token }}", workflow
+            "VERSION_CONTROL_TOKEN: ${{ steps.version_token.outputs.token }}",
+            workflow,
         )
         self.assertIn(
             "GH_TOKEN: ${{ steps.version_token.outputs.token }}",

@@ -78,6 +78,22 @@ void test_pairing_fields_reported_when_set() {
     TEST_ASSERT_TRUE(doc["isPaired"].as<bool>());
 }
 
+void test_mqtt_payload_leaves_out_the_pairing_code() {
+    // MQTT telemetry (stroke_engine.cpp) builds without the pairing code; the
+    // Bluetooth state keeps it.
+    StateJsonInput in = baseInput();
+    in.state = "pairing.idle";
+    in.pairingCode = "ABC123";
+    in.isPaired = true;
+    JsonDocument doc = parse(buildStateJson(in, false));
+    TEST_ASSERT_FALSE(doc["pairingCode"].is<JsonVariant>());
+    TEST_ASSERT_TRUE(doc["isPaired"].as<bool>());
+    TEST_ASSERT_EQUAL(12, doc.as<JsonObject>().size());
+
+    doc = parse(buildStateJson(in));
+    TEST_ASSERT_EQUAL_STRING("ABC123", doc["pairingCode"].as<const char*>());
+}
+
 void test_target_version_reported_when_set() {
     StateJsonInput in = baseInput();
     in.state = "update.available";
@@ -129,6 +145,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_base_values_round_trip);
     RUN_TEST(test_error_is_reported_when_set);
     RUN_TEST(test_pairing_fields_reported_when_set);
+    RUN_TEST(test_mqtt_payload_leaves_out_the_pairing_code);
     RUN_TEST(test_target_version_reported_when_set);
     RUN_TEST(test_force_limit_reported_only_with_a_hat);
     RUN_TEST(test_longest_payload_still_fits);

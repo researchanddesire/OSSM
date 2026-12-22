@@ -53,7 +53,8 @@ FRAME_BUDGETS = {
         # play/page.cpp paces both loops at 120 Hz; the header countdown changes 100 times a second.
         ('Training play loop', r'play\.loop', 100, True),
         ('Training distance sensor', r'play\.sensor', 100, True),
-        ('Training redraw', r'play\.training', 100, False),
+        # Every picture that reaches the panel while the state machine is in `play`.
+        ('Training redraw', r'play', 100, False),
     ),
     'ossm': (
         # play_controls.cpp and pattern_controls.cpp redraw on change and about once a second at rest.
@@ -61,10 +62,10 @@ FRAME_BUDGETS = {
     ),
     'lockbox': (
         ('Lock animation', r'locking', 30, False),
-        # Floors sit at about half the designed cadence: a push every 100 ms pass
-        # (LKBX.cpp), every 250 ms pass (LKBX.break.cpp), a frame every 66 ms.
-        ('Locked countdown', r'locked\.timer|emergency\.blocked', 5, True),
-        ('Break countdown', r'locked\.break', 2, True),
+        # The panel gets only what changed: a countdown is one small picture a second.
+        ('Locked countdown', r'locked\.timer|emergency\.blocked', 30, False),
+        ('Break countdown', r'locked\.break', 30, False),
+        # A floor under the designed cadence, a frame every 67 ms (LKBX.animation.cpp).
         ('Loading animation', r'update|calibrate\.motor|init\.preflight(\.(wifiCheck|wifiConnecti|updateCheck|'
                               r'datetimeSync|mqttConnecti|pairingCheck|syncLockStat))?', 10, True),
     ),

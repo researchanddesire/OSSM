@@ -9,14 +9,18 @@
 #include "ossm/OSSM.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/state/state.h"
+#include "press_pair.h"
 #include "services/board.h"
 #include "services/radHil.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/nimble.h"
+#include "services/communication/queue.h"
 #include "services/display.h"
 #include "services/encoder.h"
+#include "services/heapDiag.h"
 #include "services/led.h"
 #include "services/stepper.h"
+#include "services/tasks.h"
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/wm.h"
@@ -45,18 +49,89 @@ using namespace sml;
 
 OneButton button(Pins::Remote::encoderSwitch, false);
 
+// Only the button task uses these two.
+static PressPair pressPair;
+// The page on show has a double click, so a press waits for a second one.
+static bool waitsForDoubleClick = false;
+
+static bool pageHasDoubleClick() {
+    return stateMachine->is("strokeEngine.idle"_s) ||
+           stateMachine->is("strokeEngine.pattern"_s) ||
+           stateMachine->is("streaming.idle"_s);
+}
+
+static void clickPage() {
+    if (stateMachine->is("savedPatterns.idle"_s))
+        stateMachine->process_event(menu::WiredPatternChoice{});
+    else
+        stateMachine->process_event(ButtonPress{});
+}
+
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
 // Keep Arduino core startup from accepting a pending image before OSSM has
 // initialized enough of the application to confirm it explicitly.
 extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
+// The MQTT TLS session competes with homing for internal RAM and can leave
+// the backward homing pass unable to start. Bring MQTT and the pairing check
+// up once the boot homing run is over (capped so comms still come up if
+// something else stalls). Later re-homes pause and resume MQTT themselves.
+// It used 2,112 of 4,608 B (Test Rig, 2026-12-12) and logs what was left.
+static constexpr uint32_t bootWaitStackBytes = 3328;
+
+// Stack of the task that starts Bluetooth and Wi-Fi. It was 24 KB, which only
+// fits the largest heap region: the permanent Bluetooth and Wi-Fi blocks were
+// placed above it, and when the task ended it left a 24 KB hole under them
+// that later stacks and MQTT buffers cut up. 8 KB fits a smaller region, so
+// those blocks start at the bottom of the large one. The task's deepest use
+// was about 2 KB on the Test Rig (2026-12-11) and 3.4 KB in the emulator
+// (first start of a new image, hashing included); it logs what was left.
+static constexpr uint32_t commsStartStackBytes = 8192;
+
+static void waitForBootHoming() {
+    for (int waited = 0; waited < 1200; waited++) {
+        const bool bootHomingPending =
+            stateMachine->is("idle"_s) || stateMachine->is("homing"_s) ||
+            stateMachine->is("homing.forward"_s) ||
+            stateMachine->is("homing.backward"_s);
+        if (!bootHomingPending) break;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
+// First start of a new image: hash it now that the boot homing run is over
+// and before Bluetooth, Wi-Fi and MQTT start (getSketchMD5 needs a big
+// buffer). Hashing stalls everything outside IRAM, which no longer holds up
+// homing. Runs at low priority so the idle task still feeds the watchdog.
+static void hashNewImageAfterBootHoming() {
+    if (imageHashesReady()) return;
+    waitForBootHoming();
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, 1);
+    cacheSketchMd5();
+    vTaskPrioritySet(nullptr, priority);
+    ossmHealthBoot();
+}
+
+static void startPairingAfterBootHoming() {
+    waitForBootHoming();
+    // Only schedules the pairing-status check: a timer starts each round,
+    // and retries if it cannot. MQTT's client is created when the first
+    // round is over; internal RAM cannot hold both at once (see
+    // ossm/pages/pairing.cpp).
+    pages::startPairingStatusCheck();
+}
+
 void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
+#ifdef OSSM_HEAP_DIAG_ACTIVE
+    heapDiagStart();  // before anything else allocates
+#endif
 
     /** Board setup */
-    initBoard();
+    initBoard(false);  // the drive-disable hold is finished below
     radHilStart();
 
     // Why the previous run ended (panic, task watchdog, brownout, ...), so an
@@ -73,23 +148,33 @@ void __attribute__((weak)) setup() {
            millis() - discoveryStarted < 10000) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    // What is left of the 600 ms the drive is held disabled at start-up
+    // (initStepper). The HAT search and the display start ran during it.
+    finishStepperDisableHold();
 
     // Initialize header bar task
     initHeaderBar();
 
     // Create OSSM instance for backward compatibility (BLE command handling)
     ossm = new OSSM();
+    // The BLE queues' locks are created on first use: take them here rather
+    // than at a remote's first command, after the communication task's stack
+    // has been freed around them.
+    (void)messageQueue.empty();
+    (void)targetQueue.empty();
 
-    // Before BLE/Wi-Fi/MQTT (getSketchMD5 needs a big buffer) and before the
-    // state machine can start homing: hashing the image stalls everything
-    // outside IRAM, including the OSSM HAT readings homing stops on.
-    cacheSketchMd5();
+    // The image's MD5 and SHA-256 come from NVS. On the first start of a new
+    // image there are none yet: hashing stalls everything outside IRAM,
+    // including the OSSM HAT readings homing stops on, so the communication
+    // task hashes it after the boot homing run (hashNewImageAfterBootHoming)
+    // and homing starts straight away (utils/firmware_md5.h).
+    const bool imageHashesStored = loadStoredImageHashes();
     streaming::loadSavedPattern();
 
-    // The production health boot record hashes the running image too, so it
-    // belongs here, before homing. It registers its Wi-Fi hook before the
-    // communication task below starts Wi-Fi.
-    ossmHealthBoot();
+    // The production health boot record carries the image's SHA-256. It
+    // registers its Wi-Fi hook before the communication task starts Wi-Fi;
+    // on a new image's first start that task sends it after hashing.
+    if (imageHashesStored) ossmHealthBoot();
 
     // Initialize state machine after global state is set up
     initStateMachine();
@@ -103,13 +188,15 @@ void __attribute__((weak)) setup() {
     updateLEDForMachineStatus();  // Set initial LED state
 
     // // link functions to be called on events.
+    button.attachPress([]() { pressPair.down(millis()); });
     button.attachClick([]() {
-        if (stateMachine->is("savedPatterns.idle"_s))
-            stateMachine->process_event(menu::WiredPatternChoice{});
-        else
-            stateMachine->process_event(ButtonPress{});
+        if (pressPair.counts(millis(), waitsForDoubleClick)) clickPage();
     });
     button.attachDoubleClick([]() {
+        // One that began as the second press of a quick pair is left out.
+        if (!pressPair.counts(millis(), true)) return;
+        // Two presses too quick to tell apart, on a page without one.
+        if (!waitsForDoubleClick) return clickPage();
         // Only the physical switch may start a loop without a BLE lease.
         if (stateMachine->is("streaming.idle"_s)) {
             streaming::toggleWiredPattern();
@@ -117,19 +204,27 @@ void __attribute__((weak)) setup() {
             stateMachine->process_event(DoublePress{});
         }
     });
-    button.attachLongPressStart(
-        []() { stateMachine->process_event(LongPress{}); });
+    button.attachLongPressStart([]() {
+        // Holding stops the machine, always. Only where it erases something
+        // does it need a press of its own, not the second of a quick pair.
+        if (pressPair.second() && (stateMachine->is("wifi.idle"_s) ||
+                                   stateMachine->is("bleForget.idle"_s)))
+            return;
+        stateMachine->process_event(LongPress{});
+    });
 
     xTaskCreatePinnedToCore(
         [](void *pvParameters) {
             while (true) {
+                waitsForDoubleClick = pageHasDoubleClick();
+                button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
         "buttonTask", 4 * configMINIMAL_STACK_SIZE, nullptr,
-        configMAX_PRIORITIES - 1, nullptr, 0);
+        configMAX_PRIORITIES - 1, &Tasks::buttonTaskH, 0);
 
     // Communication must remain available while homing and in motor-power
     // error states. This also makes diagnostics and recovery possible when the
@@ -137,29 +232,34 @@ void __attribute__((weak)) setup() {
     xTaskCreatePinnedToCore(
         [](void *pvParameters) {
             ESP_LOGD("MAIN", "Initializing communication services");
+            hashNewImageAfterBootHoming();
             initNimble();
             initWM();
-            // The MQTT TLS session competes with homing for internal RAM and
-            // can leave the backward homing pass unable to start. Bring MQTT
-            // and the pairing check up once the boot homing run is over
-            // (capped so comms still come up if something else stalls).
-            // Later re-homes pause and resume MQTT themselves.
-            for (int waited = 0; waited < 1200; waited++) {
-                const bool bootHomingPending =
-                    stateMachine->is("idle"_s) ||
-                    stateMachine->is("homing"_s) ||
-                    stateMachine->is("homing.forward"_s) ||
-                    stateMachine->is("homing.backward"_s);
-                if (!bootHomingPending) break;
-                vTaskDelay(pdMS_TO_TICKS(100));
+            // The wait for the boot homing run goes to a small task, so this
+            // one's stack is free while the machine homes. Held through the
+            // wait (it was 24 KB then), it left 23 KB of internal RAM during
+            // homing (17 KB with an OSSM HAT), and a remote connecting in
+            // that window took it down to 1.0 to 5.8 KB (Test Rigs,
+            // 2026-12-09): the window in which the second homing pass could
+            // not create its task.
+            if (xTaskCreatePinnedToCore(
+                    [](void *) {
+                        startPairingAfterBootHoming();
+                        ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
+                                 (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                                 (unsigned)bootWaitStackBytes);
+                        vTaskDelete(nullptr);
+                    },
+                    "bootWait", bootWaitStackBytes, nullptr, 1, nullptr, 0) != pdPASS) {
+                ESP_LOGW("MAIN", "Boot wait task did not start; waiting here");
+                startPairingAfterBootHoming();
             }
-            initMQTT();
-            // Only schedules the pairing-status check: a timer starts each
-            // round once this task's stack is free, and retries if it cannot.
-            pages::startPairingStatusCheck();
+            ESP_LOGW("MAIN", "Communication start task: stack left=%u of %u",
+                     (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                     (unsigned)commsStartStackBytes);
             vTaskDelete(nullptr);
         },
-        "initNimbleTask", 32 * configMINIMAL_STACK_SIZE, nullptr,
+        "initNimbleTask", commsStartStackBytes, nullptr,
         configMAX_PRIORITIES - 1, nullptr, 0);
 };
 

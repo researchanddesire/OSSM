@@ -20,6 +20,9 @@ struct Boot {
     const char *imageSha256 = "";
     int resetReason = 0;
     const char *hatMode = "auto";  // "auto" or "off"
+    // The factory device ID from eFuse, as RAD_ID prints it: "1234-5678-9ABC",
+    // or "none", "foreign" or "unreadable" (factoryIdRecord.h).
+    const char *factoryId = "unreadable";
 };
 
 struct Heartbeat {
@@ -42,9 +45,11 @@ inline size_t formatBoot(char *output, size_t capacity, const Boot &boot) {
     return complete(std::snprintf(output, capacity,
         "\nOSSM_HEALTH {\"event\":\"boot\",\"boot_id\":%lu,\"uptime_ms\":%llu,"
         "\"build_sha\":\"%s\",\"track\":\"%s\",\"variant\":\"%s\",\"device_id\":\"%s\","
-        "\"image_sha256\":\"%s\",\"reset_reason\":%d,\"hat_mode\":\"%s\"}\n",
+        "\"image_sha256\":\"%s\",\"reset_reason\":%d,\"hat_mode\":\"%s\","
+        "\"factory_id\":\"%s\"}\n",
         static_cast<unsigned long>(boot.bootId), boot.uptimeMs, boot.buildSha, boot.track,
-        boot.variant, boot.deviceId, boot.imageSha256, boot.resetReason, boot.hatMode),
+        boot.variant, boot.deviceId, boot.imageSha256, boot.resetReason, boot.hatMode,
+        boot.factoryId),
         capacity);
 }
 

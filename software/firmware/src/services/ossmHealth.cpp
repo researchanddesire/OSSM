@@ -9,10 +9,12 @@
 #include <serialIdentityBuild.h>
 
 #include "FirmwareProvenance.h"
+#include "utils/firmware_md5.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/state.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/factoryId.h"
 #include "services/ossmHealthProtocol.h"
 #include "services/serialIdentity.h"
 
@@ -66,7 +68,8 @@ void ossmHealthBoot() {
     char deviceId[13];
     serialIdentityDeviceId(deviceId);
     // The same running-image digest the Lockbox reports.
-    const auto imageHash = firmware::provenance::runningImageSha256();
+    // Hashed once per image (utils/firmware_md5.h).
+    const String &imageHash = runningImageSha256Hex();
     ossm_health::Boot boot;
     boot.bootId = id;
     boot.uptimeMs = uptimeMs();
@@ -77,6 +80,7 @@ void ossmHealthBoot() {
     boot.imageSha256 = imageHash.c_str();
     boot.resetReason = static_cast<int>(esp_reset_reason());
     boot.hatMode = ossm_hat_mode::name(ossmHatBootMode());
+    boot.factoryId = factoryIdText();
     char frame[448];
     const size_t size = ossm_health::formatBoot(frame, sizeof(frame), boot);
     lastHeartbeatMs = millis();

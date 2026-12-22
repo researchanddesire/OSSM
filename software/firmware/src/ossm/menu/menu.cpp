@@ -6,12 +6,16 @@
 #include <WiFi.h>
 
 #include "constants/Menu.h"
+#include "ossm/homing/homing.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "services/display.h"
+#include "services/displayStats.h"
+#include "services/screenPacer.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
+#include "services/communication/ble_pairing.h"
 #include "services/radHil.h"
 #include "services/tasks.h"
 #include "ui.h"
@@ -33,8 +37,16 @@ bool ownsMenu(bool chooser, TaskHandle_t task) {
                    : stateMachine->is("menu"_s) || stateMachine->is("menu.idle"_s);
 }
 
+// The task's parameter: its screen claim, with the chooser flag in bit 0.
+void *menuContext(bool chooser) {
+    return reinterpret_cast<void *>((static_cast<uintptr_t>(claimScreen()) << 1) |
+                                    (chooser ? 1u : 0u));
+}
+
 void drawMenuTask(void *context) {
-    const bool chooser = context != nullptr;
+    const auto packed = reinterpret_cast<uintptr_t>(context);
+    const bool chooser = (packed & 1u) != 0;
+    const uint32_t screen = static_cast<uint32_t>(packed >> 1);
     const auto task = xTaskGetCurrentTaskHandle();
     if (!ownsMenu(chooser, task)) {
         vTaskDelete(nullptr);
@@ -50,10 +62,13 @@ void drawMenuTask(void *context) {
     Menu options[Menu::NUM_OPTIONS]{};
     const char *optionRows[Menu::NUM_OPTIONS]{};
     bool warmUp = !chooser && forceLimit::available();
-    int count = visibleMenuOptions(warmUp, options);
+    int count = visibleMenuOptions(warmUp, options, ble_pairing::required());
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
-    int row = menuRowOf(menuState.currentOption, options, count);
-    if (!chooser) menuState.currentOption = options[row];
+    // Written only when the highlighted entry is not shown (Warm Up Mode
+    // without an OSSM HAT): writing the value back raced a remote's choice.
+    const Menu highlighted = menuState.currentOption;
+    int row = menuRowOf(highlighted, options, count);
+    if (!chooser && options[row] != highlighted) menuState.currentOption = options[row];
     if (chooser) {
         const auto catalog = streaming::getPatternCatalog();
         count = 0;
@@ -84,18 +99,29 @@ void drawMenuTask(void *context) {
     wl_status_t wifi = WL_IDLE_STATUS;
 
     bool firstPass = true;
+    uint32_t referenceCheckedAt = millis();
+    ScreenPacer pacer;
     while (ownsMenu(chooser, task)) {
+        displayStats::loop();
         if (!chooser) radHilProgress(stateMachine->is("menu.idle"_s));
         // Report this loop's own progress: a heartbeat from another task
         // alone must not hide a frozen menu task.
         if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
         firstPass = false;
+        // A machine that lost its measured home while it sat in the menu
+        // says so at once (`homed` over Bluetooth and in the heartbeat)
+        // instead of at the next mode request. Nothing moves: the home is
+        // only marked as gone.
+        if (!chooser && static_cast<uint32_t>(millis() - referenceCheckedAt) >= 250) {
+            referenceCheckedAt = millis();
+            homing::dropHomeIfReferenceLost(!stateMachine->is("menu.idle"_s));
+        }
         const auto click = encoderClick.snapshot();
         if (!chooser && warmUp != forceLimit::available() && encoderClick.unchangedAndIdle(click)) {
             // The HAT answered (or stopped answering) while the menu is open.
             const Menu selected = options[row];
             warmUp = !warmUp;
-            count = visibleMenuOptions(warmUp, options);
+            count = visibleMenuOptions(warmUp, options, ble_pairing::required());
             for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
             row = menuRowOf(selected, options, count);
             menuState.currentOption = options[row];
@@ -123,33 +149,35 @@ void drawMenuTask(void *context) {
         const bool failed = chooser && writeFailed.load();
         redraw |= failed != showedFailure;
         if (redraw && xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            if (ownsMenu(chooser, task)) {
+            if (ownsMenu(chooser, task) && ownsScreen(screen)) {
                 if (chooser) highlightedSlot = slotForRow[row];
                 const char *const *items = chooser ? rows : optionRows;
                 const char *retry[] = {"Save failed - retry"};
                 showedFailure = failed;
                 ui::MenuData data{failed ? retry : items, failed ? 1 : count, failed ? 0 : row};
                 ui::drawMenu(display.getU8g2(), data);
-                refreshPage(true, true);
+                flushDisplay();
                 redraw = false;
             }
             xSemaphoreGive(displayMutex);
         }
-        vTaskDelay(pdMS_TO_TICKS(50));
+        pacer.wait();
     }
     vTaskDelete(nullptr);
 }
 }  // namespace
 
 void drawMenu() {
-    xTaskCreate(drawMenuTask, "drawMenuTask", 5 * configMINIMAL_STACK_SIZE, nullptr,
+    // 3,072 B: the menu used 1,884 of 3,840 B (Test Rig, 2026-12-12). The saved
+    // patterns list below keeps its size: it was not measured.
+    xTaskCreate(drawMenuTask, "drawMenuTask", 4 * configMINIMAL_STACK_SIZE, menuContext(false),
                 1, &Tasks::drawMenuTaskH);
 }
 
 void drawSavedPatterns() {
     highlightedSlot = back;
     writeFailed = false;
-    xTaskCreate(drawMenuTask, "savedPatterns", 5 * configMINIMAL_STACK_SIZE, &highlightedSlot,
+    xTaskCreate(drawMenuTask, "savedPatterns", 5 * configMINIMAL_STACK_SIZE, menuContext(true),
                 1, &Tasks::drawMenuTaskH);
 }
 

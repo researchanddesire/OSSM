@@ -3,8 +3,9 @@
 Two printed jigs for building the actuator. Each one sets a position that
 would otherwise be measured or judged by eye, and comes off again once its
 part is fixed. The
-[Actuator Build Guide](../../build-guides/actuator-1.1.pdf) shows them in
-steps 2, 3, 7 and 8.
+[Actuator Build Guide 1.1](../../build-guides/actuator-1.1.pdf) shows them in
+steps 2, 3, 7 and 8. Actuator 1.1 is not released yet: its guide is shared for
+review only, and R+D does not distribute its parts yet.
 
 | Jig | Files | What it sets |
 | --- | --- | --- |

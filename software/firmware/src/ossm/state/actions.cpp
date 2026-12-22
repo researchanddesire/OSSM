@@ -33,7 +33,12 @@ void ossmDrawHello() {
     pages::drawHello();
 }
 
+void ossmDrawHoming() {
+    pages::drawHoming();
+}
+
 void ossmDrawMenu() {
+    forceLimit::rest();
     menu::drawMenu();
 }
 
@@ -71,11 +76,26 @@ void ossmDrawPreflight() {
     pages::drawPreflight();
 }
 
+// A mode entered over Bluetooth with the knob out of the speed path starts
+// stopped and under Bluetooth speed, not at whatever the knob is turned to.
+static void startAtBluetoothSpeedZero() {
+    if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
+}
+
+// A mode that opens starts its own session: the play page's timer, stroke
+// count and distance, and the values Bluetooth reports, start from zero.
+static void startSessionCounters() {
+    session.startTime = millis();
+    session.strokeCount = 0;
+    session.distanceMeters = 0;
+}
+
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
     settings.speed = 0;
     settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 50;
     settings.depth = 10;
     settings.sensation = 50;
@@ -91,6 +111,8 @@ void ossmResetSettingsStrokeEngine() {
     encoder.setBoundaries(0, 100, false);
     encoder.setAcceleration(10);
     encoder.setEncoderValue(session.warmUp ? settings.force : settings.depth);
+
+    startSessionCounters();
 }
 
 void ossmArmWarmUp() { session.warmUp = true; }
@@ -102,6 +124,7 @@ void ossmResetSettingsSimplePen() {
 
     settings.speed = 0;
     settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 0;
     settings.depth = 50;
     settings.sensation = 50;
@@ -114,10 +137,7 @@ void ossmResetSettingsSimplePen() {
     encoder.setAcceleration(10);
     encoder.setEncoderValue(settings.stroke);
 
-    // record session start time rounded to the nearest second
-    session.startTime = millis();
-    session.strokeCount = 0;
-    session.distanceMeters = 0;
+    startSessionCounters();
 }
 
 void ossmResetSettingsStreaming() {
@@ -125,6 +145,7 @@ void ossmResetSettingsStreaming() {
 
     settings.speed = 0;
     settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 50;
     settings.depth = 50;
     settings.sensation = 50;
@@ -137,6 +158,8 @@ void ossmResetSettingsStreaming() {
     encoder.setBoundaries(0, 100, false);
     encoder.setAcceleration(10);
     encoder.setEncoderValue(settings.depth);
+
+    startSessionCounters();
 }
 
 void ossmIncrementControlStrokeEngine() {
@@ -199,8 +222,20 @@ void ossmDrawHelp() {
     pages::drawHelp();
 }
 
+void ossmDrawErrorHelp() {
+    pages::drawErrorHelp();
+}
+
 void ossmDrawWiFi() {
     pages::drawWiFi();
+}
+
+void ossmDrawPairingWiFi() {
+    pages::drawPairingWiFi();
+}
+
+void ossmDrawUpdateWiFi() {
+    pages::drawUpdateWiFi();
 }
 
 void ossmDrawUpdate() {
@@ -224,6 +259,7 @@ void ossmDrawUpdateAvailable() {
 }
 
 void ossmDrawError() {
+    forceLimit::rest();
     pages::drawError();
 }
 

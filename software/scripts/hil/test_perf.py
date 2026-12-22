@@ -48,7 +48,7 @@ class RecordTests(unittest.TestCase):
                             wifi_key='secret'))
         self.assertEqual(kept['ext_largest'], 4 * 1024 * KIB)
         self.assertNotIn('wifi_key', kept)
-        self.assertEqual(parse(frames('play.training', 599, 4990))['mode'], 'play.training')
+        self.assertEqual(parse(frames('play', 599, 4990))['mode'], 'play')
         self.assertEqual(parse(tasks(('loopTask', 8192, 2100)))['tasks'], [['loopTask', 8192, 2100]])
 
     def test_unexpected_shapes_are_refused(self):
@@ -74,7 +74,7 @@ class RecordTests(unittest.TestCase):
 
     def test_performance_records_never_look_like_health_or_a_fault(self):
         monitor = Monitor(dict(product='dtt'), 0)
-        for line in (memory(), frames('play.training', 599, 4990), tasks(('loopTask', 8192, 2100))):
+        for line in (memory(), frames('play', 599, 4990), tasks(('loopTask', 8192, 2100))):
             self.assertIsNone(FAULT.search(line))
             monitor.feed(line, 1)
         self.assertIsNone(monitor.boot_id)
@@ -197,7 +197,7 @@ class FrameTests(unittest.TestCase):
         for _ in range(windows):
             log.feed(frames('play.loop', loop, 4990, gap_max_us=14000))
             log.feed(frames('play.sensor', 599, 4990))
-            log.feed(frames('play.training', redraws, 4990, timed=redraws + 1, draw_us=(redraws + 1) * draw_us,
+            log.feed(frames('play', redraws, 4990, timed=redraws + 1, draw_us=(redraws + 1) * draw_us,
                             draw_max_us=draw_max_us))
         return log
 
@@ -206,7 +206,7 @@ class FrameTests(unittest.TestCase):
         log.feed(frames('play.idle', 0, 0))
         result = log.result()
         rows = {row['mode']: row for row in result['frames']}
-        loop, redraw, idle = rows['play.loop'], rows['play.training'], rows['play.idle']
+        loop, redraw, idle = rows['play.loop'], rows['play'], rows['play.idle']
         self.assertEqual((loop['label'], loop['expected_fps'], loop['steady'], loop['verdict']),
                          ('Training play loop', 100, True, 'passed'))
         self.assertEqual((loop['fps_average'], loop['fps_slowest_window'], loop['gap_max_ms']), (120.0, 120.0, 14.0))
@@ -219,11 +219,11 @@ class FrameTests(unittest.TestCase):
     def test_a_redraw_rate_follows_what_changed_and_is_not_judged(self):
         # Repetition and bounce redraw only when the follower moves a pixel.
         result = self.play(redraws=40).result()
-        row = {row['mode']: row for row in result['frames']}['play.training']
+        row = {row['mode']: row for row in result['frames']}['play']
         self.assertEqual((row['fps_average'], row['verdict']), (8.0, 'passed'))
         self.assertEqual(result['flags'], [])
         slow = self.play(redraws=40, draw_us=12000, draw_max_us=15000).result()
-        self.assertEqual([(flag['level'], flag['subject']) for flag in slow['flags']], [('red', 'play.training')])
+        self.assertEqual([(flag['level'], flag['subject']) for flag in slow['flags']], [('red', 'play')])
 
     def test_a_slow_or_dipping_play_loop_is_flagged(self):
         slow = PerfLog('dtt')
@@ -247,8 +247,8 @@ class FrameTests(unittest.TestCase):
                 ('ossm', 'strokeEngine.preflight', None, None), ('ossm', 'menu.idle', None, None),
                 ('radr', 'device_draw_control', 30, False), ('radr', 'device_menu', 30, False),
                 ('radr', 'main_menu', None, None),
-                ('lockbox', 'locking', 30, False), ('lockbox', 'locked.timer', 5, True),
-                ('lockbox', 'locked.break', 2, True), ('lockbox', 'init.preflight.wifiConnecti', 10, True),
+                ('lockbox', 'locking', 30, False), ('lockbox', 'locked.timer', 30, False),
+                ('lockbox', 'locked.break', 30, False), ('lockbox', 'init.preflight.wifiConnecti', 10, True),
                 ('lockbox', 'init.preflight.wifiSetup', None, None), ('lockbox', 'home.idle', None, None),
                 ('dtt', 'play.sensor', 100, True), ('dtt', 'play.idle', None, None)):
             with self.subTest(product=product, mode=mode):
@@ -258,14 +258,22 @@ class FrameTests(unittest.TestCase):
                 row = log.result()['frames'][0]
                 self.assertEqual((row['expected_fps'], row['steady']), (expected, steady))
 
-    def test_a_steady_lockbox_countdown_is_held_to_its_rate(self):
+    def test_a_steady_loading_animation_is_held_to_its_rate(self):
         log = PerfLog('lockbox')
         log.feed(memory())
-        log.feed(frames('locked.timer', 45, 5000))
+        log.feed(frames('update', 74, 5000))
         self.assertEqual(log.result()['flags'], [])
-        log.feed(frames('locked.timer', 12, 5000))
-        log.feed(frames('locked.timer', 12, 5000))
+        log.feed(frames('update', 30, 5000))
+        log.feed(frames('update', 30, 5000))
         self.assertEqual(levels(log.result(), 'frames'), ['red'])
+
+    def test_a_countdown_that_changes_once_a_second_is_not_a_slow_page(self):
+        log = PerfLog('lockbox')
+        log.feed(memory())
+        for _ in range(4):
+            log.feed(frames('locked.timer', 5, 4990, timed=5, draw_us=45000, draw_max_us=9500))
+        result = log.result()
+        self.assertEqual((result['frames'][0]['verdict'], result['flags']), ('passed', []))
 
     def test_a_critical_mode_the_rig_never_reached_is_named(self):
         log = PerfLog('ossm')
@@ -402,7 +410,7 @@ class CommentTests(unittest.TestCase):
             log.feed(memory(free=(40 - index) * KIB, largest=(30 - 2 * index) * KIB, low=13 * KIB,
                             uptime_ms=5000 * (index + 1)))
         log.feed(frames('play.loop', 599, 4990))
-        log.feed(frames('play.training', 499, 4990, timed=500, draw_us=1000000, draw_max_us=6000))
+        log.feed(frames('play', 499, 4990, timed=500, draw_us=1000000, draw_max_us=6000))
         log.feed(tasks(('loopTask', 8192, 2100), ('radHil', 5120, 180)))
         return dict(variant='v2', status='passed', performance=log.result())
 
@@ -412,7 +420,7 @@ class CommentTests(unittest.TestCase):
                          'these figures do not change the result', '🚩 Task radHil: 96 % of its 5.0 KB stack used',
                          '| Internal RAM (300.0 KB) | 29.0 KB | 8.0 KB | 13.0 KB |', 'Free internal RAM over the run',
                          '| `play.loop` | 600 | 5.0 s | 120.0 fps |', '| ≥ 100 fps ✅ |',
-                         '| `play.training` | 500 | 5.0 s | 100.0 fps |', '| 2.00 ms / 6.00 ms | ≤ 10.0 ms a frame ✅ |',
+                         '| `play` | 500 | 5.0 s | 100.0 fps |', '| 2.00 ms / 6.00 ms | ≤ 10.0 ms a frame ✅ |',
                          'Not exercised on the rig in this run: Training distance sensor (≥ 100 fps).',
                          'Task stacks (2)'):
             with self.subTest(expected=expected):

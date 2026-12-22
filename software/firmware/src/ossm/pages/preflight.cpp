@@ -9,6 +9,8 @@
 #include "ossm/state/state.h"
 #include "services/board.h"
 #include "services/display.h"
+#include "services/displayStats.h"
+#include "services/screenPacer.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
 #include "ui.h"
@@ -22,8 +24,11 @@ using namespace sml;
 namespace pages {
 
 static void drawPreflightTask(void *pvParameters) {
+    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
     auto menuString = menuStrings[menuState.currentOption];
     float speedPercentage;
+    int shownPercentage = -1;
+    ScreenPacer pacer;
 
     auto isInPreflight = []() {
         return stateMachine->is("simplePenetration.preflight"_s) ||
@@ -37,23 +42,29 @@ static void drawPreflightTask(void *pvParameters) {
 #ifdef AJ_DEVELOPMENT_HARDWARE
         speedPercentage = 0;
 #else
-        speedPercentage = readSpeedKnobPercent();
+        speedPercentage = pollSpeedKnobPercent();
 #endif
+        displayStats::loop();
         if (speedPercentage < Config::Advanced::commandDeadZonePercentage) {
             stateMachine->process_event(Done{});
             break;
         };
 
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::PreflightData data{menuString, speedPercentage,
-                                   ui::strings::speed,
-                                   ui::strings::speedWarning};
-            ui::drawPreflight(display.getU8g2(), data);
-            refreshPage(true, true);
+        // The page shows the speed as a whole percentage.
+        if (static_cast<int>(speedPercentage) != shownPercentage &&
+            xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+            if (ownsScreen(screen)) {
+                ui::PreflightData data{menuString, speedPercentage,
+                                       ui::strings::speed,
+                                       ui::strings::speedWarning};
+                ui::drawPreflight(display.getU8g2(), data);
+                flushDisplay();
+                shownPercentage = static_cast<int>(speedPercentage);
+            }
             xSemaphoreGive(displayMutex);
         }
 
-        vTaskDelay(100);
+        pacer.wait();
     } while (isInPreflight());
 
     vTaskDelete(nullptr);
@@ -61,8 +72,9 @@ static void drawPreflightTask(void *pvParameters) {
 
 void drawPreflight() {
     int stackSize = 3 * configMINIMAL_STACK_SIZE;
-    xTaskCreate(drawPreflightTask, "drawPreflightTask", stackSize, nullptr, 1,
-                &Tasks::drawPreflightTaskH);
+    const uintptr_t screen = claimScreen();
+    xTaskCreate(drawPreflightTask, "drawPreflightTask", stackSize,
+                reinterpret_cast<void *>(screen), 1, &Tasks::drawPreflightTaskH);
 }
 
 }  // namespace pages

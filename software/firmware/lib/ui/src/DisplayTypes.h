@@ -28,6 +28,10 @@ struct PlayControlsData {
     // Force Limit (OSSM HAT): a fourth Stroke Engine bar, 100 = off.
     bool showForce = false;
     float force = 100;
+    // Live load trace (OSSM HAT): one value (0-100, the Force Limit's own
+    // scale) per column, oldest first. nullptr hides the chart.
+    const uint8_t* forceTrace = nullptr;
+    int forceTraceCount = 0;
 };
 
 struct MenuData {
@@ -42,6 +46,8 @@ enum class BleStatus { DISCONNECTED, CONNECTING, CONNECTED, ADVERTISING, ERROR }
 struct HeaderIconsData {
     WifiStatus wifi;
     BleStatus ble;
+    // An OSSM HAT (RS-485 motor feedback) answered.
+    bool hat = false;
 };
 
 struct PreflightData {

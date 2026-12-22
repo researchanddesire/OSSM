@@ -281,6 +281,56 @@ void test_rejects_bad_hash_build_sha_and_missing_fields() {
     TEST_ASSERT_FALSE(firmware::parseDecision("{}", "ossm", decision, error));
 }
 
+void test_semver_accepts_release_pre_release_and_build_versions() {
+    TEST_ASSERT_TRUE(firmware::isSemver("1.0.77"));
+    TEST_ASSERT_TRUE(firmware::isSemver("1.0.77-rc.1"));
+    TEST_ASSERT_TRUE(firmware::isSemver("1.0.77+build.5"));
+    TEST_ASSERT_TRUE(firmware::isSemver("1.0.77-rc.1+build.5"));
+    TEST_ASSERT_TRUE(firmware::isSemver("1.0.77-beta-2"));
+    TEST_ASSERT_TRUE(firmware::isSemver("10.20.30"));
+    // Exactly 32 characters.
+    const std::string longest = "1.0.0-" + std::string(26, 'a');
+    TEST_ASSERT_EQUAL(32, longest.size());
+    TEST_ASSERT_TRUE(firmware::isSemver(longest));
+}
+
+void test_semver_rejects_long_or_malformed_suffixes() {
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0-" + std::string(100, 'a')));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0-"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0+"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0-a b"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0-rc_1"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0-rc\n"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0-\xC3\xA9"));
+    TEST_ASSERT_FALSE(firmware::isSemver(std::string("1.0.0-a\0b", 9)));
+    // 33 characters, with and without a suffix.
+    const std::string withSuffix = "1.0.0-" + std::string(27, 'a');
+    TEST_ASSERT_EQUAL(33, withSuffix.size());
+    TEST_ASSERT_FALSE(firmware::isSemver(withSuffix));
+    const std::string numeric = "123456789012345.1234567890.123456";
+    TEST_ASSERT_EQUAL(33, numeric.size());
+    TEST_ASSERT_FALSE(firmware::isSemver(numeric));
+    // The core is still checked as before.
+    TEST_ASSERT_FALSE(firmware::isSemver(""));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0-rc.1"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1..0"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.0.0"));
+    TEST_ASSERT_FALSE(firmware::isSemver("v1.0.0"));
+    TEST_ASSERT_FALSE(firmware::isSemver("1.0.-rc"));
+}
+
+void test_rejects_decision_with_long_target_version() {
+    const std::string payload = mutateResponse([](JsonDocument &document) {
+        document["targetVersion"] = "1.0.35-" + std::string(100, 'a');
+    });
+    firmware::Decision decision;
+    std::string error;
+    TEST_ASSERT_FALSE(
+        firmware::parseDecision(payload, "ossm", decision, error));
+    TEST_ASSERT_TRUE(decision.targetVersion.empty());
+}
+
 }  // namespace
 
 int main(int, char **) {
@@ -294,5 +344,8 @@ int main(int, char **) {
     RUN_TEST(test_rejects_mismatched_report_identity);
     RUN_TEST(test_rejects_wrong_bucket_and_non_https_urls);
     RUN_TEST(test_rejects_bad_hash_build_sha_and_missing_fields);
+    RUN_TEST(test_semver_accepts_release_pre_release_and_build_versions);
+    RUN_TEST(test_semver_rejects_long_or_malformed_suffixes);
+    RUN_TEST(test_rejects_decision_with_long_target_version);
     return UNITY_END();
 }

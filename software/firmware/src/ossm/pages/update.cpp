@@ -10,30 +10,27 @@ namespace pages {
 void drawUpdate() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::drawTextPage(display.getU8g2(), ui::pages::updateCheckingPage);
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 
 void drawNoUpdate() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::drawTextPage(display.getU8g2(), ui::pages::noUpdatePage);
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 
 void drawUpdating() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::drawTextPage(display.getU8g2(), ui::pages::updatingPage);
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 
@@ -49,24 +46,22 @@ const char* networkErrorReason(const String& code) {
 void drawUpdateAvailable() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::TextPage page = ui::pages::updateAvailablePage;
         page.subtitle = networkStatus.targetVersion.c_str();
         ui::drawTextPage(display.getU8g2(), page);
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 
 void drawUpdateFailed() {
     showHeaderIcons = true;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+    if (beginPage()) {
         ui::TextPage page = ui::pages::updateFailedPage;
         page.subtitle = networkErrorReason(networkStatus.error);
         ui::drawTextPage(display.getU8g2(), page);
-        refreshPage(true, true);
-        xSemaphoreGive(displayMutex);
+        endPage();
     }
 }
 

@@ -17,6 +17,19 @@ constexpr uint16_t telemetryStart = 0x0E;
 constexpr uint16_t telemetryCount = 10;
 constexpr uint32_t replyTimeoutMs = 100;
 
+// How long the bus's one master waits for the reply to a telemetry read
+// before it asks again: the request and the whole reply at this baud rate,
+// plus 15 ms for the drive to answer (it takes about 1 ms). Consumers such as
+// homing accept a reading for 100 ms, so one lost reply must cost less than
+// that: at 19200 baud the next reading is 55 to 75 ms after the last one.
+constexpr uint32_t pollReplyWaitMs(uint32_t baudRate, uint16_t registers) {
+    if (baudRate == 0) return replyTimeoutMs;
+    // Request 8 bytes; reply address, function, count, two bytes a register, CRC.
+    const uint32_t bytes = 8U + 5U + 2U * registers;
+    const uint32_t wait = bytes * 10U * 1000U / baudRate + 15U;
+    return wait < replyTimeoutMs ? wait : replyTimeoutMs;
+}
+
 inline bool fresh(const OssmHatTelemetry &sample, uint32_t now) {
     return sample.sequence != 0 &&
            static_cast<uint32_t>(now - sample.updatedAtMs) <= ossmHatFreshnessMs;

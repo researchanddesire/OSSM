@@ -124,6 +124,22 @@ void test_a_connected_broker_is_the_evidence_and_no_probe_runs_beside_it() {
     TEST_ASSERT_TRUE(staging_probe::evidence(false, false, true) == Evidence::None);
 }
 
+// The probe is a TLS handshake: the broker's client goes first, and it needs
+// the RAM a handshake takes.
+void test_the_probe_waits_for_the_broker_and_for_room() {
+    const size_t minFree = 36 * 1024, minBlock = 8 * 1024;
+    // Boot, before the broker's client is asked for: room.
+    TEST_ASSERT_TRUE(staging_probe::room(false, 49508, 24576, minFree, minBlock));
+    // The broker waits for RAM after a RADR left: 26,336 B free. The probe
+    // ran there, failed and left 1,776 B.
+    TEST_ASSERT_FALSE(staging_probe::room(true, 26336, 9216, minFree, minBlock));
+    TEST_ASSERT_FALSE(staging_probe::room(false, 26336, 9216, minFree, minBlock));
+    // Enough RAM, but the broker's client is about to handshake.
+    TEST_ASSERT_FALSE(staging_probe::room(true, 49508, 24576, minFree, minBlock));
+    // Enough in total, in pieces.
+    TEST_ASSERT_FALSE(staging_probe::room(false, 49508, 6144, minFree, minBlock));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_probe_stands_aside_from_the_firmwares_own_tls_job);
@@ -133,5 +149,6 @@ int main() {
     RUN_TEST(test_inflight_handshake_drops_on_owner_thread_before_http_can_send);
     RUN_TEST(test_probe_cadence_uses_last_actual_attempt_and_survives_uptime_wrap);
     RUN_TEST(test_a_connected_broker_is_the_evidence_and_no_probe_runs_beside_it);
+    RUN_TEST(test_the_probe_waits_for_the_broker_and_for_room);
     return UNITY_END();
 }

@@ -36,7 +36,10 @@ struct StateJsonInput {
     int force = 100;
 };
 
-inline String buildStateJson(const StateJsonInput& in) {
+// includePairingCode false leaves `pairingCode` out: MQTT telemetry does not
+// carry it, only the Bluetooth state the remote shows it from.
+inline String buildStateJson(const StateJsonInput& in,
+                             bool includePairingCode = true) {
     JsonDocument doc;
     doc["timestamp"] = in.timestamp;
     doc["state"] = in.state;
@@ -50,7 +53,8 @@ inline String buildStateJson(const StateJsonInput& in) {
     doc["sessionId"] = in.sessionId;
     doc["firmwareProvenanceId"] = in.firmwareProvenanceId;
     if (in.error.length() > 0) doc["error"] = in.error;
-    if (in.pairingCode.length() > 0) doc["pairingCode"] = in.pairingCode;
+    if (includePairingCode && in.pairingCode.length() > 0)
+        doc["pairingCode"] = in.pairingCode;
     if (in.isPaired) doc["isPaired"] = true;
     if (in.targetVersion.length() > 0) doc["targetVersion"] = in.targetVersion;
     if (in.hat) {

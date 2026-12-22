@@ -29,7 +29,7 @@ constexpr uint32_t serialIdentity = 3584;  // consoleStackBytes, serialIdentity.
 
 // OSSM_HAT_SERIAL_BACKEND (services/ossmHat.h) picks the HAT reader.
 #if defined(CONFIG_IDF_TARGET_ESP32) && !defined(OSSM_ALT)
-constexpr uint32_t hatReader = 4096;  // ossmHat.cpp
+constexpr uint32_t hatReader = 4864;  // ossmHat.cpp
 #else
 constexpr uint32_t hatReader = 3072;  // readerStack, ossmHatAlt.cpp
 #endif
@@ -56,7 +56,7 @@ constexpr uint32_t mqtt = 6 * 1024;  // MQTT_TASK_STACK, esp-mqtt mqtt_config.h
 
 inline constexpr RadPerfTask radPerfTasks[] = {
     // Running from boot.
-    {"radHil", 10240},                                   // radHil.cpp
+    {"radHil", 5120},                                    // observerStack, radHil.cpp (RAD_HIL_BROKER_ONLY)
     {"serialIdentity", rad_perf_tasks::serialIdentity},  // serialIdentity.cpp
     {"buttonTask", 4 * configMINIMAL_STACK_SIZE},        // main.cpp
     {"headerBar", 4 * configMINIMAL_STACK_SIZE},         // components/HeaderBar.cpp
@@ -64,39 +64,45 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"rad-ble-v1", 12288},       // radble::DEFAULT_TASK_STACK_BYTES; rad_ble.cpp asks for the default
     {"motorSafety", 4096},       // motorSafety.cpp
     {"motorSafetyRepo", 4096},   // "motorSafetyReport", motorSafety.cpp
-    {"serialMotion", 4096},      // motorMotion.cpp
+    {"serialMotion", 4096},      // motorMotion.cpp, only once a HAT has taken over motion
     {"ossmHat", rad_perf_tasks::hatReader},
     {"StepperTask", 2000},       // STACK_SIZE, FastAccelStepper pd_esp32/esp32_queue.cpp (ESP-IDF 4)
 
     // One screen task at a time.
     {"drawHello", 3 * configMINIMAL_STACK_SIZE},        // pages/hello.cpp
-    {"drawMenuTask", 5 * configMINIMAL_STACK_SIZE},     // menu/menu.cpp
+    {"drawMenuTask", 4 * configMINIMAL_STACK_SIZE},     // menu/menu.cpp
     {"savedPatterns", 5 * configMINIMAL_STACK_SIZE},    // menu/menu.cpp
     {"drawPreflightTa", 3 * configMINIMAL_STACK_SIZE},  // "drawPreflightTask", pages/preflight.cpp
-    {"drawPlayControl", 3 * configMINIMAL_STACK_SIZE},  // "drawPlayControlsTask", play_controls.cpp
+    {"drawPlayControl", 4 * configMINIMAL_STACK_SIZE},  // "drawPlayControlsTask", play_controls.cpp
     {"drawPatternCont", 3 * configMINIMAL_STACK_SIZE},  // "drawPatternControlsTask", pattern_controls.cpp
+    {"blePairingPage", 3 * 1024},                       // pages/bluetooth.cpp
+    {"bleForgetPage", 5 * 1024},                        // pages/bluetooth.cpp
 
     // Homing and the motion modes.
-    {"startHomingTask", 10 * configMINIMAL_STACK_SIZE},  // homing/homing.cpp
-    {"startSimplePene", 4 * configMINIMAL_STACK_SIZE},   // "startSimplePenetrationTask", simple_penetration.cpp
-    {"startStrokeEngi", 4 * configMINIMAL_STACK_SIZE},   // "startStrokeEngineTask", stroke_engine.cpp
+    {"startHomingTask", 4096},                           // homing/homing.cpp
+    {"startSimplePene", 2048},                           // "startSimplePenetrationTask", simple_penetration.cpp
+    {"startStrokeEngi", 2048},                           // "startStrokeEngineTask", stroke_engine.cpp
     {"publishStateTas", 5 * configMINIMAL_STACK_SIZE},   // "publishStateTask", stroke_engine.cpp
-    {"Stroking", 3072},                                  // lib/StrokeEngine/src/StrokeEngine.cpp
+    {"Stroking", 2304},                                  // lib/StrokeEngine/src/StrokeEngine.cpp
     {"startStreamingT", 5 * configMINIMAL_STACK_SIZE},   // "startStreamingTask", streaming/streaming.cpp
     {"drawnPlan", 4096},        // RawFramePlanner::stackBytes, streaming/drawn_frame_planner.h
     {"serialStopProbe", 6144},  // motorSafety.cpp
     {"serialTimerTest", 8192},  // motorSafety.cpp
 
     // Network and setup jobs that end by themselves.
-    {"initNimbleTask", 32 * configMINIMAL_STACK_SIZE},   // main.cpp
-    {"pairingTask", 20 * configMINIMAL_STACK_SIZE},      // pages/pairing.cpp
-    {"pairingStatusTa", 20 * configMINIMAL_STACK_SIZE},  // "pairingStatusTask", pairingStatusStackBytes
+    {"initNimbleTask", 8192},                            // commsStartStackBytes, main.cpp
+    {"bootWait", 3328},                                  // bootWaitStackBytes, main.cpp
+    {"mqttInit", 4 * configMINIMAL_STACK_SIZE},          // communication/mqtt.cpp
+    {"mqttRestart", 4 * configMINIMAL_STACK_SIZE},       // communication/mqtt.cpp
+    {"wifiRetry", 4 * configMINIMAL_STACK_SIZE},         // wm.cpp
+    {"pairingTask", 12 * configMINIMAL_STACK_SIZE},      // OSSM_PAIRING_PAGE_STACK_BYTES, pages/pairing.cpp
+    {"pairingStatusTa", 12 * configMINIMAL_STACK_SIZE},  // "pairingStatusTask", OSSM_PAIRING_STATUS_STACK_BYTES
     {"updateTask", 20 * configMINIMAL_STACK_SIZE},       // utils/update.cpp
     {"installTask", 20 * configMINIMAL_STACK_SIZE},      // utils/update.cpp
     {"wmProcessTask", 4 * configMINIMAL_STACK_SIZE},     // pages/wifi.cpp
-    {"wifiConnect", 4 * configMINIMAL_STACK_SIZE},       // communication/pairing.hpp
+    {"wifiConnect", 4 * configMINIMAL_STACK_SIZE},       // communication/wifi_join.hpp
     {"rad-net-ota", 2048},      // communication/rad_ble.cpp
-    {"rad-restart", 2048},      // communication/rad_ble.cpp and RadBle.cpp
+    {"rad-restart", 4096},      // communication/rad_ble.cpp (2048 when RadBle.cpp starts it)
     {"rad-ble-restart", 2048},  // RadBle.cpp
 
     // ESP-IDF, Arduino and the radio stacks.

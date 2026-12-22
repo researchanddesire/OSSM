@@ -4,13 +4,14 @@
 #include "Arduino.h"
 #include "NimBLECharacteristic.h"
 #include "NimBLEService.h"
+#include "ble_pairing.h"
 #include "NimBLEUUID.h"
 
 inline NimBLECharacteristic* initStateCharacteristic(NimBLEService* pService,
                                               NimBLEUUID uuid) {
     // State characteristic (read/notify string payload for state)
     NimBLECharacteristic* pStateChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY));
     static const char boot_state[] PROGMEM = "ok:boot";
     pStateChar->setValue(String(FPSTR(boot_state)));
 

@@ -1,4 +1,3 @@
-#include <atomic>
 #include "nimble.h"
 
 #include <ArduinoJson.h>
@@ -6,6 +5,7 @@
 #include <services/board.h>
 #include <services/tasks.h>
 
+#include <atomic>
 #include <mutex>
 #include <queue>
 
@@ -13,7 +13,11 @@
 #include "command/commands.hpp"
 #include "config.hpp"
 #include "gpio.hpp"
+#include "advertising_watch.h"
+#include "ble_pairing.h"
+#include "fts_logic.h"
 #include "motion_link.h"
+#include "mqtt.h"
 #include "disconnect_speed.h"
 #include "ossm/state/ble.h"
 #include "services/feedbackTiming.h"
@@ -169,6 +173,11 @@ void restartAdvertisingWithCurrentName() {
     advertising->start();
 }
 
+// True once the RAD BLE task runs. From then on that task is the only writer
+// of the state value: it stores the full state for readers four times a
+// second (readSnapshotHandler in rad_ble.cpp).
+static std::atomic<bool> radBleStoresState{false};
+
 class StateCallbacks : public NimBLECharacteristicCallbacks {
     // A long read arrives as several ATT requests, each of which calls
     // onRead. Rebuilding the value on every one of them hands the reader
@@ -176,8 +185,15 @@ class StateCallbacks : public NimBLECharacteristicCallbacks {
     // Keep the value stable for the duration of one long read.
     uint32_t lastBuildMs = 0;
 
+    // Runs on the Bluetooth host task. It must not touch the value while the
+    // RAD BLE task stores it: NimBLEAttValue takes its lock only around the
+    // copy, not around the length and capacity it works out first, so two
+    // writers overrun the buffer or free it twice.
+    // Rebuilding the value here as well did that during a burst of reads: a
+    // heap block header was overwritten with state text and the processor
+    // restarted (Test Rig Canada, 2026-12-09).
     void onRead(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
-        if (!ossm) return;
+        if (!ossm || radBleStoresState.load()) return;
         const uint32_t now = millis();
         if (lastBuildMs != 0 && now - lastBuildMs < 300) return;
         lastBuildMs = now;
@@ -203,6 +219,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
         feedbackTimingMilestone(feedback_timing::Milestone::BleConnected);
         radHilBleConnected(true);
+        mqttCentralLinked(true);
         ESP_LOGI(NIMBLE_TAG, "Client connected: %s",
                  connInfo.getAddress().toString().c_str());
         ESP_LOGI(NIMBLE_TAG, "Connection count: %d",
@@ -225,6 +242,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
         const int remaining = pServer->getConnectedCount();
         radHilBleConnected(remaining != 0);
+        mqttCentralLinked(remaining != 0);
         bool stopMotion, drawnBraking = false;
         {
             std::lock_guard<std::mutex> guard(motionOwnerLock);
@@ -252,7 +270,10 @@ class ServerCallbacks : public NimBLEServerCallbacks {
                          "Motion owner disconnected (%d links remain); stopping",
                          remaining);
             // A moving drawn pattern brakes along its drawing first (never a
-            // hard stop); the BLE loop then returns to the menu.
+            // hard stop); the BLE loop then returns to the menu. A homing
+            // run is not the link's motion: go:menu leaves it running
+            // (remote_request::menuRequest), so a remote that drops while
+            // the OSSM boots no longer makes it home twice.
             if (drawnBraking) menuAfterDrawnBrake = true;
             else ossm->ble_click("go:menu");
         }
@@ -270,6 +291,17 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         ESP_LOGD(NIMBLE_TAG, "MTU changed to: %d for connection: %s", MTU,
                  connInfo.getAddress().toString().c_str());
     }
+
+    // Bluetooth pairing (ble_pairing.h): RAD BLE decides each step.
+    uint32_t onPassKeyDisplay() override { return radBleServer.onPassKeyDisplay(); }
+
+    void onConfirmPassKey(NimBLEConnInfo& connInfo, uint32_t pin) override {
+        radBleServer.onConfirmPassKey(connInfo, pin);
+    }
+
+    void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
+        radBleServer.onAuthenticationComplete(connInfo);
+    }
 } serverCallbacks;
 
 #ifdef PRETEND_TO_BE_FLESHY_THRUST_SYNC
@@ -279,10 +311,15 @@ class FTSCallbacks : public NimBLECharacteristicCallbacks {
         std::string value = pCharacteristic->getValue();
 
         // Expected format: [position, timeHigh, timeLow]
-        // position: uint8 (0-180), convert to 100
+        // position: uint8 (0-180), convert to 100; above 180 is dropped
         // time: uint16 big-endian (MSB first)
         if (value.length() >= 3) {
-            uint8_t position = static_cast<uint8_t>(value[0]/1.8);
+            uint8_t position = 0;
+            if (!fts_logic::decodePosition(static_cast<uint8_t>(value[0]), position)) {
+                ESP_LOGW("NIMBLE", "FTS write - Position byte %u above 180, dropped",
+                         static_cast<unsigned>(static_cast<uint8_t>(value[0])));
+                return;
+            }
             uint16_t time = (static_cast<uint8_t>(value[1]) << 8) |
                             static_cast<uint8_t>(value[2]);
 
@@ -340,11 +377,15 @@ static void stepLostConnectionRamp() {
     if (next) writeBleSpeed(*next, true);
 }
 
+// Starts advertising again when it has been off for 1.5 s with no link, then
+// every 3 s while that lasts.
+static advertising_watch::Watch advertisingWatch(1500, 3000);
+
 void nimbleLoop(void* pvParameters) {
     NimBLEServer* pServer = (NimBLEServer*)pvParameters;
     /** Loop here and send notifications to connected peers */
 
-    String lastState, fingerprint;
+    state_fingerprint::Watch<String> lastState;
     int lastConnCount = 0;
     uint32_t lastMessageTime = 0, lastStatusCheck = 0;
     uint32_t lastRampStepMs = 0;
@@ -366,17 +407,24 @@ void nimbleLoop(void* pvParameters) {
             if (deferred && ossm) ossm->ble_click("go:menu");
         }
 
-        // Check if we should be advertising (no connections)
+        // With no central connected the OSSM must be advertising. The check
+        // that stood here tested NimBLEServer::getAdvertising(), which
+        // returns the advertiser object and is never null, so it never ran:
+        // an OSSM whose advertising had stopped (a failed start, or a
+        // connection attempt that was never established) stayed invisible
+        // until it was restarted (Test Rig Thailand, 2026-12-09).
         const int currentConnCount = pServer->getConnectedCount();
+        if (advertisingWatch.due(currentConnCount,
+                                 NimBLEDevice::getAdvertising()->isAdvertising(), millis())) {
+            // The advertising data is already set; only the start is needed.
+            const bool started = NimBLEDevice::startAdvertising();
+            ESP_LOGW(NIMBLE_TAG,
+                     "No link and not advertising: start %u %s (loop stack left=%u)",
+                     (unsigned)advertisingWatch.starts(), started ? "ok" : "failed",
+                     (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+        }
         if (currentConnCount == 0) {
             lastConnCount = 0;
-            // If not advertising and no connections, restart advertising
-            if (!pServer->getAdvertising()) {
-                ESP_LOGI(NIMBLE_TAG,
-                         "No connections and not advertising, restarting "
-                         "advertising");
-                restartAdvertisingWithCurrentName();
-            }
 
             vTaskDelay(pdMS_TO_TICKS(disconnectSpeed.active() ? 50 : 200));
             continue;
@@ -384,13 +432,13 @@ void nimbleLoop(void* pvParameters) {
 
         // Clear last state when connection count changes
         if (currentConnCount != lastConnCount) {
-            lastState = "";
+            lastState.forget();
             lastConnCount = currentConnCount;
         }
 
         // Cached when the service is created, before this task is started.
         if (!pStateCharacteristic) {
-            lastState = "";
+            lastState.forget();
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
@@ -407,15 +455,13 @@ void nimbleLoop(void* pvParameters) {
         }
 
         const uint32_t currentTime = millis();
-        if (!handledCommand && lastState.length() && currentTime - lastStatusCheck < 20) {
+        if (!handledCommand && lastState.known() && currentTime - lastStatusCheck < 20) {
             vTaskDelay(1);
             continue;
         }
         lastStatusCheck = currentTime;
-        ossm->writeStateFingerprint(fingerprint);
-        const bool stateChanged = fingerprint != lastState;
+        const bool stateChanged = ossm->stateChanged(lastState);
         if (stateChanged) {
-            lastState = fingerprint;
             String currentState = ossm->getCurrentState();
             ESP_LOGD(NIMBLE_TAG, "State changed to: %s", currentState.c_str());
             radBleServer.publishStateNotification(currentState);
@@ -488,7 +534,10 @@ void initNimble() {
     uint8_t systemId[] = {0x88, 0x1A, 0x14, 0xFF, 0xFE, 0x34, 0x29, 0x63};
     pSystemId->setValue(systemId, 8);
 
-    if (!initRadBle(pServer)) {
+    if (initRadBle(pServer)) {
+        radBleStoresState = true;
+    } else {
+        // Without its task nothing refreshes the state value; onRead does.
         ESP_LOGE(NIMBLE_TAG, "Universal RAD BLE service failed to initialize");
     }
 
@@ -500,9 +549,9 @@ void initNimble() {
         NimBLEUUID("0000ffe0-0000-1000-8000-00805f9b34fb"));
     NimBLECharacteristic* pFTSCharacteristic = pFTS->createCharacteristic(
         NimBLEUUID("0000ffe1-0000-1000-8000-00805f9b34fb"),
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
-            NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::INDICATE |
-            NIMBLE_PROPERTY::WRITE_NR);
+        ble_pairing::protect(NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
+                             NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::INDICATE |
+                             NIMBLE_PROPERTY::WRITE_NR));
     pFTSCharacteristic->setCallbacks(&ftsCallbacks);
     pFTS->start();
 #endif

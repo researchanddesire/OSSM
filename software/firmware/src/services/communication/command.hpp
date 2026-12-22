@@ -6,6 +6,7 @@
 #include "Arduino.h"
 #include "NimBLECharacteristic.h"
 #include "NimBLEService.h"
+#include "ble_pairing.h"
 #include "NimBLEUUID.h"
 #include "queue.h"
 #include "command/command_pattern.hpp"
@@ -62,7 +63,8 @@ inline NimBLECharacteristic* initCommandCharacteristic(NimBLEService* pService,
                                                 NimBLEUUID uuid) {
     // Command characteristic (writable, readable)
     NimBLECharacteristic* pChar = pService->createCharacteristic(
-        uuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE_NR);
+        uuid, ble_pairing::protect(NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::READ |
+                                    NIMBLE_PROPERTY::WRITE_NR));
 
     // Store the characteristic pointer globally
 

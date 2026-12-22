@@ -19,6 +19,17 @@ inline bool fullControlPoll(bool positionRequested, bool controlsPolled,
         static_cast<uint32_t>(now - lastControlPoll) >= 1000;
 }
 
+// Whether the once-a-second full read still counts as made after a reply was
+// lost. The controls snapshot is trusted for 2000 ms, and STEP/DIR motion
+// needs it: with the next full read a second away, one lost reply let the
+// snapshot reach that age, the motion gate closed for an instant and the
+// running pattern ended without a word (Simple Penetration at 100 % on a
+// 19 V machine, 3 of 19 runs of 25 s, 2026-12-08). A full read that got no
+// reply is asked for again on the next poll.
+inline bool controlsPolledAfterLostReply(bool controlsPolled, bool lostReplyWasFullRead) {
+    return controlsPolled && !lostReplyWasFullRead;
+}
+
 inline bool deferredStopReady(bool pending, uint32_t now, uint32_t requestedAt,
                               bool passive, bool uartReady, bool locked, bool detected) {
     return pending && (passive || static_cast<uint32_t>(now - requestedAt) >= 10000 ||

@@ -10,6 +10,7 @@ namespace Tasks {
     TaskHandle_t drawPatternControlsTaskH = nullptr;
     TaskHandle_t wmTaskH = nullptr;
     TaskHandle_t drawPreflightTaskH = nullptr;
+    TaskHandle_t buttonTaskH = nullptr;
 
     TaskHandle_t runHomingTaskH = nullptr;
     TaskHandle_t runSimplePenetrationTaskH = nullptr;

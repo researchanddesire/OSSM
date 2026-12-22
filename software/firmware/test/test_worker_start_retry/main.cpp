@@ -172,8 +172,23 @@ void test_deferrals_count_toward_the_back_off() {
     TEST_ASSERT_EQUAL_UINT32(8000, backoff.nextDelayMs());  // it failed
 }
 
+void test_a_stored_paired_answer_is_confirmed_once_per_boot() {
+    using worker_start_retry::answerKnown;
+    // Stored from an earlier boot, not yet confirmed, MQTT still waiting:
+    // ask.
+    TEST_ASSERT_FALSE(answerKnown(true, false, false));
+    // Confirmed on this boot: nothing to ask.
+    TEST_ASSERT_TRUE(answerKnown(true, true, false));
+    // The first round is over without an answer: the stored one is trusted.
+    TEST_ASSERT_TRUE(answerKnown(true, false, true));
+    // "Not paired" is asked again whatever else is known.
+    TEST_ASSERT_FALSE(answerKnown(false, true, true));
+    TEST_ASSERT_FALSE(answerKnown(false, false, false));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_stored_paired_answer_is_confirmed_once_per_boot);
     RUN_TEST(test_unpaired_worker_is_created_when_no_foreground_tls_job_runs);
     RUN_TEST(test_foreground_tls_job_defers_the_allocation);
     RUN_TEST(test_paired_device_needs_no_worker);

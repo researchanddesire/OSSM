@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,9 @@ from bundle import validate, package, merge, partition_rows, validate_partitions
 from catalog import (PRODUCTS, REPOSITORIES, policy, regions, DTT_V1, OSSM_4MB, OSSM_16MB,
                      installed_layout_allowed, physical_flash_allowed)
 from monitor import HAT_PREFIX, Monitor, EvidenceError, PREFIX
+import run
 from run import RadarHold, find_port, load_fixture, probe, rig_lock, safe_line, test_device, main
+from runlog import RunLog
 import ossm_play
 from ossm_play import OssmPlay, PlayBudget, ble_address, pairing_mac, state_summary
 
@@ -266,6 +269,36 @@ class PlayBudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, 'ram_min'):
             self.play(self.soaked(), ram_min=ossm_play.RAM_MIN_FLOOR - 1)
 
+    def test_the_menu_between_two_modes_is_recorded_not_judged(self):
+        monitor = self.soaked()
+        budget = monitor.play
+        budget.enter('connecting', 190)
+        budget.enter('playing', 192)
+        playing = dict(ready=False, app_age_ms=30000, internet=False, network_age_ms=90000, ble=True)
+        self.heartbeat(monitor, 195, **playing)
+        budget.settle(True)
+        # Leaving a mode splits the largest block for a moment, as the final return to the menu does.
+        self.heartbeat(monitor, 200, **dict(playing, ram_largest=6400, ram_free=9000, ram_min=3000))
+        budget.settle(False)
+        self.heartbeat(monitor, 205, **dict(playing, ram_min=3000))
+        result = budget.result()
+        self.assertEqual(result['heartbeats'], 2)
+        self.assertEqual(result['after'], dict(ram_free=9000, ram_largest=6400, ram_min=3000))
+        self.assertEqual(result['low'], dict(ram_free=40000, ram_largest=20000, ram_min=None))
+        # The network and the link are still required on the way through the menu.
+        budget.settle(True)
+        with self.assertRaisesRegex(EvidenceError, 'BLE link lost'):
+            self.heartbeat(monitor, 210, **dict(playing, ble=False))
+        # And the next mode is judged again, a new low-water mark included.
+        monitor = self.soaked()
+        monitor.play.enter('connecting', 190)
+        monitor.play.enter('playing', 192)
+        monitor.play.settle(True)
+        self.heartbeat(monitor, 195, **dict(playing, ram_min=9000))
+        monitor.play.settle(False)
+        with self.assertRaisesRegex(EvidenceError, 'ram_min 3000 B'):
+            self.heartbeat(monitor, 200, **dict(playing, ram_min=3000))
+
     def test_firmware_without_memory_figures_fails_the_ossm_soak(self):
         monitor = self.monitor()
         record = dict(event='heartbeat', boot_id=1, uptime_ms=5000, ready=True, app_age_ms=50, wifi=True,
@@ -293,14 +326,19 @@ class PlayBudgetTests(unittest.TestCase):
             budget.enter('recovering', 2)
 
     def test_helpers(self):
-        self.assertEqual(ble_address('4CC3821011DC'), '4C:C3:82:10:11:DE')
+        self.assertEqual(ble_address('AABBCC000001'), 'AA:BB:CC:00:00:03')
         self.assertEqual(ble_address('AABBCCDDEEFF'), 'AA:BB:CC:DD:EF:01')
-        self.assertEqual(pairing_mac(b'4c:c3:82:10:11:dc;ESP32-D0WD-V3;1;abc;1.0.73'), '4CC3821011DC')
+        self.assertEqual(pairing_mac(b'aa:bb:cc:00:00:01;ESP32-D0WD-V3;1;abc;1.0.73'), 'AABBCC000001')
         self.assertIsNone(pairing_mac(b'garbage'))
         summary = state_summary(b'{"state":"strokeEngine.idle","speed":5,"position":"41.25",'
                                 b'"pairingCode":"secret-value","sessionId":"secret-value"}')
         self.assertEqual(summary, dict(state='strokeEngine.idle', speed=5, position_mm=41.2))
         self.assertIsNone(state_summary(b'{'))
+        # The settings a move sets are kept when the OSSM reports them; nothing else is.
+        summary = state_summary(b'{"state":"strokeEngine.idle","speed":8,"stroke":40,"sensation":20,"depth":70,'
+                                b'"buffer":100,"pattern":4,"position":"-41.25","sessionId":"secret-value"}')
+        self.assertEqual(summary, dict(state='strokeEngine.idle', speed=8, position_mm=-41.2, pattern=4, depth=70,
+                                       stroke=40, sensation=20))
 
     def test_play_fields_are_kept_in_logs(self):
         record = dict(event='heartbeat', boot_id=1, uptime_ms=5000, ready=False, app_age_ms=50, wifi=True,
@@ -311,10 +349,17 @@ class PlayBudgetTests(unittest.TestCase):
 
 
 class FakeBle:
-    """Stands in for bleak: an OSSM that follows go:/set: commands."""
-    def __init__(self, mac='4c:c3:82:10:11:dc', preflight=False, found=True):
+    """Stands in for bleak: an OSSM that follows go:/set:/stream: commands."""
+    MODES = ('strokeEngine', 'simplePenetration', 'streaming')
+
+    def __init__(self, mac='aa:bb:cc:00:00:01', preflight=False, found=True, security=None, bonded=True,
+                 rehome=None, deaf=()):
         self.mac, self.preflight, self.found = mac, preflight, found
+        self.security, self.bonded = security, bonded
+        # rehome: a mode the OSSM homes again before opening. deaf: settings it ignores.
+        self.rehome, self.deaf = rehome, deaf
         self.writes, self.state, self.speed = [], 'menu.idle', 0
+        self.settings = {}
         self.connected = False
 
     def module(self):
@@ -332,59 +377,137 @@ class FakeBle:
             async def __aexit__(self, *exc):
                 fake.connected = False
             async def read_gatt_char(self, uuid):
+                if uuid == ossm_play.PROTOCOL_INFO:
+                    info = dict(protocol='rad-ble', version=1)
+                    if fake.security:
+                        info['security'] = fake.security
+                    return json.dumps(info).encode()
+                if fake.security == 'paired' and not fake.bonded:
+                    raise OSError('Protocol Error 0x05: Insufficient Authentication')
                 if uuid == ossm_play.PAIRING:
                     return (fake.mac + ';ESP32;1;md5;1.0').encode()
                 return json.dumps(dict(state=fake.state, speed=fake.speed, position='40.00',
-                                       sessionId='secret-value')).encode()
+                                       sessionId='secret-value', **fake.settings)).encode()
             async def write_gatt_char(self, uuid, data, response):
                 text = data.decode()
                 fake.writes.append(text if uuid == ossm_play.COMMAND else f'knob-limit:{text}')
-                if text == 'go:strokeEngine':
-                    fake.state = 'strokeEngine.preflight' if fake.preflight else 'strokeEngine.idle'
+                kind, _, rest = text.partition(':')
+                if kind == 'go' and rest in fake.MODES:
+                    fake.settings = dict(pattern=0, depth=10, stroke=50, sensation=50)
+                    fake.state = (f'{rest}.preflight' if fake.preflight
+                                  else 'homing.forward' if fake.rehome == rest else f'{rest}.idle')
                 elif text == 'go:menu':
                     fake.state, fake.speed = 'menu.idle', 0
-                elif text.startswith('set:speed:'):
-                    fake.speed = int(text.rsplit(':', 1)[1])
+                elif kind == 'set':
+                    key, _, value = rest.partition(':')
+                    if key == 'speed':
+                        fake.speed = int(value)
+                    elif key not in fake.deaf:
+                        fake.settings[key] = int(value)
         module = MagicMock()
         module.BleakScanner, module.BleakClient = Scanner, Client
         return module
 
 
+Move = ossm_play.Move
+# The real sequence's modes and settings, each played for a moment.
+SHORT = (Move('stroke-simple', 'Stroke Engine: Simple Stroke', 'strokeEngine', 0, 5, 30, 60, 50, .5, 5.0),
+         Move('stroke-deeper', 'Stroke Engine: Deeper', 'strokeEngine', 4, 8, 40, 70, 20, .5, 5.0),
+         Move('simple-penetration', 'Simple Penetration', 'simplePenetration', None, 5, 30, None, None, .5, 5.0),
+         Move('streaming', 'Streaming', 'streaming', None, 20, 50, 60, 50, .5, 5.0))
+
+
 class OssmPlayTests(unittest.TestCase):
-    def run_play(self, fake, positions=None, play_s=1.2):
-        positions = iter(positions or [-60000, -70000, -80000] * 20)
-        status = lambda path: dict(latest=dict(position=next(positions)), stops=[-156557, -8347])
+    def run_play(self, fake, positions=None, sequence=SHORT, look=None):
+        """Play against the fake OSSM. The carriage follows `positions` while a speed is set and rests otherwise."""
+        positions = iter(positions or [-60000, -70000, -80000] * 200)
+        seen = {}
+        def status(path):
+            if 'at' not in seen or (fake.speed > 0 and fake.state != 'menu.idle'):
+                seen['at'] = next(positions)
+            return dict(latest=dict(position=seen['at']), stops=[-156557, -8347])
         budget = PlayBudget(min_heartbeats=0)
         guard = MagicMock()
         events = []
         with patch.dict(sys.modules, bleak=fake.module()), patch('ossm_play.read_status', side_effect=status), \
-             patch('ossm_play.START_TIMEOUT_S', 1.5), patch('ossm_play.STOP_TIMEOUT_S', 1.5):
+             patch('ossm_play.START_TIMEOUT_S', 1.5), patch('ossm_play.STOP_TIMEOUT_S', 1.5), \
+             patch('ossm_play.CONFIRM_TIMEOUT_S', .4), patch('ossm_play.POLL_S', .05), \
+             patch('ossm_play.STILL_SECONDS', .1):
             play = OssmPlay(dict(OSSM_DEVICE, variant='16mb'), guard, lambda *a: events.append(a),
-                            budget=budget, play_s=play_s)
+                            budget=budget, sequence=sequence, rest_s=.15, look=look)
             play.start()
-            play._thread.join(timeout=20)
+            play._thread.join(timeout=30)
         return play, events
 
-    def test_plays_slowly_in_the_middle_then_stops_and_disconnects(self):
+    def results(self, play):
+        return {step['key']: step['status'] for step in play.steps.result()}
+
+    def test_plays_every_mode_then_stops_and_disconnects(self):
         fake = FakeBle()
-        play, events = self.run_play(fake)
+        looks = []
+        play, events = self.run_play(fake, look=lambda key, label: looks.append(key))
         self.assertIsNone(play.error)
-        self.assertEqual(fake.address, '4C:C3:82:10:11:DE')
+        self.assertEqual(fake.address, 'AA:BB:CC:00:00:03')
         self.assertEqual(fake.writes[:7], ['knob-limit:false', 'go:strokeEngine', 'set:pattern:0', 'set:depth:60',
-                                           'set:stroke:30', 'set:sensation:50', f'set:speed:{ossm_play.SPEED}'])
-        self.assertEqual(fake.writes[-2:], ['set:speed:0', 'go:menu'])
+                                           'set:stroke:30', 'set:sensation:50', 'set:speed:5'])
+        writes = fake.writes
+        # Every mode is opened from the menu, in order, and left with the carriage stopped first.
+        self.assertEqual([w for w in writes if w.startswith('go:')],
+                         ['go:strokeEngine', 'go:menu', 'go:simplePenetration', 'go:menu', 'go:streaming',
+                          'go:menu', 'go:menu'])
+        for index, write in enumerate(writes):
+            if write == 'go:menu':
+                self.assertEqual(writes[index - 1], 'set:speed:0')
+        # The second pattern is set inside Stroke Engine, without a visit to the menu.
+        self.assertLess(writes.index('set:pattern:4'), writes.index('go:menu'))
+        self.assertIn('set:stroke:30', writes[writes.index('go:simplePenetration'):writes.index('go:streaming')])
+        stream = [w for w in writes if w.startswith('stream:')]
+        self.assertEqual(stream[0], f'stream:0:{ossm_play.STREAM_APPROACH_MS}')
+        self.assertTrue(set(stream[1:]) <= {f'stream:{p}:{ms}' for p, ms in ossm_play.STREAM})
+        self.assertEqual(writes[-2:], ['set:speed:0', 'go:menu'])
         self.assertFalse(fake.connected)
         self.assertEqual(play.budget.stage, 'recovering')
         record = play.result()
         self.assertTrue(record['identity'] and record['stopped'])
         self.assertEqual(record['travel_mm'], round(20000 / ossm_play.COUNTS_PER_MM, 1))
+        self.assertEqual([move['key'] for move in record['moves']], [move.key for move in SHORT])
         self.assertNotIn('secret-value', json.dumps(record))
+        self.assertNotIn('secret-value', json.dumps(play.steps.snapshot()))
+        # One named result per part of the run, all passed, in the order they ran.
+        self.assertEqual([step['key'] for step in play.steps.result()],
+                         ['link', 'open-strokeEngine', 'stroke-simple', 'stroke-deeper', 'open-simplePenetration',
+                          'simple-penetration', 'open-streaming', 'streaming', 'stop'])
+        self.assertEqual(set(self.results(play).values()), {'passed'})
+        simple = play.steps.result()[2]
+        self.assertEqual(simple['settings'], dict(pattern='Simple Stroke', depth=60, stroke=30, sensation=50, speed=5))
+        self.assertIn('mm of travel', simple['detail'])
+        # The controller is photographed at the menu and once in every mode.
+        self.assertEqual(looks, ['menu', 'strokeEngine', 'simplePenetration', 'streaming'])
+
+    def test_the_real_sequence_covers_what_a_run_must_show(self):
+        modes = [move.mode for move in ossm_play.SEQUENCE]
+        self.assertEqual(sorted(set(modes), key=modes.index), ['strokeEngine', 'simplePenetration', 'streaming'])
+        self.assertGreaterEqual(len({move.pattern for move in ossm_play.SEQUENCE if move.mode == 'strokeEngine'}), 3)
+        self.assertEqual(len({move.key for move in ossm_play.SEQUENCE}), len(ossm_play.SEQUENCE))
+        for move in ossm_play.SEQUENCE:
+            # Slow, and a window that stays off both ends of the rail.
+            self.assertLessEqual(move.speed, 20)
+            self.assertLessEqual(move.stroke, 50)
+            if move.depth is not None:
+                # Streaming's stroke is a share of its depth; Stroke Engine's is a share of the rail.
+                near = (move.depth * (100 - move.stroke) / 100 if move.mode == 'streaming'
+                        else move.depth - move.stroke)
+                self.assertLessEqual(move.depth, 70)
+                self.assertGreaterEqual(near, 20)
+        self.assertGreater(ossm_play.REST_SECONDS, ossm_play.SESSION_IDLE_S)
+        self.assertGreater(ossm_play.MIN_PLAY_HEARTBEATS, 15)
 
     def test_another_board_gets_no_command(self):
         fake = FakeBle(mac='11:22:33:44:55:66')
         play, _ = self.run_play(fake)
         self.assertIn('enrolled factory MAC', play.error)
         self.assertEqual(fake.writes, [])
+        self.assertEqual(self.results(play)['link'], 'failed')
 
     def test_a_board_that_stays_in_preflight_is_stopped_and_fails(self):
         fake = FakeBle(preflight=True)
@@ -392,31 +515,92 @@ class OssmPlayTests(unittest.TestCase):
         self.assertIn('speed knob at zero', play.error)
         self.assertEqual(fake.writes[-2:], ['set:speed:0', 'go:menu'])
         self.assertNotEqual(play.budget.stage, 'recovering')
+        # The step that failed is named, and what never ran is marked so.
+        results = self.results(play)
+        self.assertEqual((results['link'], results['open-strokeEngine']), ('passed', 'failed'))
+        self.assertEqual({results[key] for key in ('stroke-simple', 'open-streaming', 'streaming', 'stop')},
+                         {'skipped'})
+
+    def test_an_ossm_that_homes_again_between_modes_fails_that_step(self):
+        fake = FakeBle(rehome='simplePenetration')
+        play, _ = self.run_play(fake)
+        self.assertIn('homed again before Simple Penetration', play.error)
+        results = self.results(play)
+        self.assertEqual((results['stroke-deeper'], results['open-simplePenetration'], results['streaming']),
+                         ('passed', 'failed', 'skipped'))
+        self.assertEqual(fake.writes[-2:], ['set:speed:0', 'go:menu'])
+
+    def test_a_setting_the_ossm_does_not_take_fails_that_step(self):
+        fake = FakeBle(deaf=('pattern',))
+        play, _ = self.run_play(fake)
+        self.assertIn('pattern 0 after pattern 4 was set', play.error)
+        results = self.results(play)
+        self.assertEqual((results['stroke-simple'], results['stroke-deeper']), ('passed', 'failed'))
+        self.assertNotIn('set:speed:8', fake.writes)
 
     def test_no_motion_or_a_carriage_near_a_stop_fails(self):
         rest = -8347 - round(8.6 * ossm_play.COUNTS_PER_MM)   # where homing leaves it
         closer = -8347 - round(5.0 * ossm_play.COUNTS_PER_MM)
-        for positions, message in (([-60000] * 60, 'mm of travel'),
-                                   ([-60000] + [-10000, -60000] * 30, 'measured stop'),
-                                   ([rest] + [closer, -60000] * 30, 'measured stop')):
+        for positions, message in (([-60000] * 600, 'mm of travel'),
+                                   ([-60000] + [-10000, -60000] * 300, 'measured stop'),
+                                   ([rest] + [closer, -60000] * 300, 'measured stop')):
             with self.subTest(message=message, rest=positions[0]):
                 fake = FakeBle()
                 play, _ = self.run_play(fake, positions)
                 self.assertIn(message, play.error)
                 self.assertEqual(fake.writes[-2:], ['set:speed:0', 'go:menu'])
+                self.assertEqual(self.results(play)['stroke-simple'], 'failed')
+
+    def test_a_mode_that_moves_too_little_fails_only_its_own_step(self):
+        # The carriage moves in Stroke Engine and stands still in Simple Penetration.
+        fake = FakeBle()
+        def positions():
+            cycle = itertools.cycle([-60000, -70000, -80000])
+            while True:
+                yield next(cycle) if fake.state.startswith('strokeEngine') else -60000
+        play, _ = self.run_play(fake, positions(), sequence=(SHORT[0], SHORT[2]))
+        self.assertIn('travel in Simple Penetration', play.error)
+        results = self.results(play)
+        self.assertEqual((results['stroke-simple'], results['simple-penetration'], results['stop']),
+                         ('passed', 'failed', 'skipped'))
 
     def test_play_may_start_where_homing_left_the_carriage(self):
         rest = -8347 - round(8.6 * ossm_play.COUNTS_PER_MM)
         fake = FakeBle()
-        play, _ = self.run_play(fake, [rest] + [-60000, -70000, -80000] * 20)
+        play, _ = self.run_play(fake, [rest] + [-60000, -70000, -80000] * 200)
         self.assertIsNone(play.error)
         record = play.result()
         self.assertEqual(record['rest_margin_mm'], 8.6)
         self.assertEqual(record['stop_margin_mm'], 8.6)
 
+    def test_a_photograph_that_fails_does_not_fail_the_play(self):
+        def look(key, label):
+            return False
+        play, _ = self.run_play(FakeBle(), look=look)
+        self.assertIsNone(play.error)
+
+    def test_a_paired_build_plays_once_this_pc_is_paired(self):
+        fake = FakeBle(security='paired')
+        play, _ = self.run_play(fake, sequence=SHORT[:1])
+        self.assertIsNone(play.error)
+        self.assertEqual(play.result()['security'], 'paired')
+        self.assertTrue(play.result()['identity'])
+
+    def test_a_paired_build_that_refuses_this_pc_says_so_and_gets_no_command(self):
+        fake = FakeBle(security='paired', bonded=False)
+        play, _ = self.run_play(fake)
+        self.assertEqual(play.error, ossm_play.PAIRING_NEEDED)
+        self.assertEqual(fake.writes, [])
+
+    def test_an_open_build_reports_open(self):
+        play, _ = self.run_play(FakeBle(security='open'), sequence=SHORT[:1])
+        self.assertIsNone(play.error)
+        self.assertEqual(play.result()['security'], 'open')
+
     def test_a_missing_ossm_fails_without_connecting(self):
         play, _ = self.run_play(FakeBle(found=False))
         self.assertIn('not advertising', play.error)
+        self.assertEqual(self.results(play)['link'], 'failed')
 
 
 class HostTests(unittest.TestCase):
@@ -470,7 +654,7 @@ class HostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)/'fixture.json'
             device = dict(product='ossm', chip='esp32', flash_bytes=16777216, psram=None, enrolled=True,
-                          device_id=MAC, usb_vid=4292, usb_pid=60000, usb_location='1-4.3.4.2',
+                          device_id=MAC, usb_vid=4292, usb_pid=60000, usb_location='9-9.3.4.2',
                           allow_larger_flash=True)
             fixture.write_text(json.dumps(dict(schema=1, products=dict(ossm={'16mb': device}))))
             self.assertEqual(list(load_fixture(fixture, 'researchanddesire/OSSM')), ['16mb'])
@@ -532,7 +716,8 @@ class HostTests(unittest.TestCase):
 
     def test_production_and_main_track_health_lines_are_kept(self):
         boot = {'event': 'boot', 'boot_id': 7, 'uptime_ms': 812, 'build_sha': 'a'*40, 'track': 'main',
-                'variant': '4mb', 'device_id': MAC, 'image_sha256': 'b'*64, 'reset_reason': 1, 'hat_mode': 'off'}
+                'variant': '4mb', 'device_id': MAC, 'image_sha256': 'b'*64, 'reset_reason': 1, 'hat_mode': 'off',
+                'factory_id': '1234-5678-9ABC'}
         heartbeat = {'event': 'heartbeat', 'boot_id': 7, 'uptime_ms': 5000, 'main_menu': True,
                      'menu_age_ms': 12, 'hat': False, 'homed': True}
         for prefix in ('LKBX_HEALTH ', 'OSSM_HEALTH ', 'DTT_HEALTH ', 'RADR_HEALTH '):
@@ -542,10 +727,16 @@ class HostTests(unittest.TestCase):
                 line = prefix+json.dumps(record)
                 self.assertEqual(json.loads(safe_line('I (12) x: '+line).split(prefix, 1)[1]), record)
         broker = {'event': 'mqtt_connected', 'boot_id': 7, 'uptime_ms': 9,
-                  'broker': 'mqtts://te9acc16.ala.us-east-1.emqxsl.com'}
-        self.assertIn('emqxsl.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
+                  'broker': 'mqtts://broker.example.com'}
+        self.assertIn('broker.example.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
+        for factory_id in ('none', 'foreign', 'unreadable', 'FFFF-FFFF-FFFF'):
+            line = 'DTT_HEALTH '+json.dumps({**boot, 'factory_id': factory_id})
+            self.assertEqual(json.loads(safe_line(line).split('DTT_HEALTH ', 1)[1])['factory_id'], factory_id)
+        for damaged in ('1234-5678-9abc', '123456789ABC', 'none ', ''):
+            self.assertIn('redacted', safe_line('DTT_HEALTH '+json.dumps({**boot, 'factory_id': damaged})))
         for unsafe in ({**broker, 'broker': 'mqtts://user:secret-value@host'}, {**boot, 'password': 'secret-value'},
-                       {**boot, 'track': 'secret-value'}, {**heartbeat, 'hat': 'secret-value'}):
+                       {**boot, 'track': 'secret-value'}, {**heartbeat, 'hat': 'secret-value'},
+                       {**boot, 'factory_id': 'secret-value'}):
             self.assertNotIn('secret-value', safe_line('OSSM_HEALTH '+json.dumps(unsafe)))
         self.assertNotIn('secret-value', safe_line('OSSM_HEALTH {"event":"boot","note":"secret-value"'))
         staging = {'event': 'boot', 'boot_id': 1, 'uptime_ms': 2, 'track': 'main', 'product': 'ossm'}
@@ -640,16 +831,16 @@ class HostTests(unittest.TestCase):
     def test_usb_location_matches_with_or_without_the_interface_suffix(self):
         def port(device, location, serial_number=None, vid=4292, pid=60000):
             return MagicMock(device=device, location=location, serial_number=serial_number, vid=vid, pid=pid)
-        ports = [port('COM6', '1-4.3.4.2:x.0'), port('COM5', '1-4.4:x.0'), port('COM7', '1-4.3.3:x.0'),
-                 port('COM4', '1-4.2', '0001'), port('COM10', None, 'D8:3B', 12346, 4097)]
+        ports = [port('COM6', '9-9.3.4.2:x.0'), port('COM5', '9-9.4:x.0'), port('COM7', '9-9.3.3:x.0'),
+                 port('COM4', '9-9.2', '0001'), port('COM10', None, 'D8:3B', 12346, 4097)]
         fixture = lambda **identity: dict(usb_vid=4292, usb_pid=60000, **identity)
         with patch('serial.tools.list_ports.comports', return_value=ports):
-            self.assertEqual(find_port(fixture(usb_location='1-4.3.4.2')), 'COM6')
-            self.assertEqual(find_port(fixture(usb_location='1-4.3.3:x.0')), 'COM7')
+            self.assertEqual(find_port(fixture(usb_location='9-9.3.4.2')), 'COM6')
+            self.assertEqual(find_port(fixture(usb_location='9-9.3.3:x.0')), 'COM7')
             self.assertEqual(find_port(fixture(usb_serial='0001')), 'COM4')
             # A deeper path is a different socket, and a port without a location never matches.
             with self.assertRaisesRegex(RuntimeError, 'exactly one USB identity'):
-                find_port(fixture(usb_location='1-4.3.4'))
+                find_port(fixture(usb_location='9-9.3.4'))
             with self.assertRaisesRegex(RuntimeError, 'exactly one USB identity'):
                 find_port(dict(usb_vid=12346, usb_pid=4097, usb_location=None))
 
@@ -722,9 +913,9 @@ class HostTests(unittest.TestCase):
 
 
 RADAR_DEVICE = dict(product='radr', enrolled=True, chip='esp32s3', flash_bytes=16777216, psram='r8',
-                    device_id='A4CB8FC2DCB8', usb_vid=4292, usb_pid=60000, usb_serial='0001')
+                    device_id='AABBCC000002', usb_vid=4292, usb_pid=60000, usb_serial='0001')
 OSSM_DEVICE = dict(product='ossm', enrolled=True, chip='esp32', flash_bytes=16777216, psram=None,
-                   device_id='4CC3821011DC', usb_vid=4292, usb_pid=60000, usb_location='1-4.3.4.2')
+                   device_id='AABBCC000001', usb_vid=4292, usb_pid=60000, usb_location='9-9.3.4.2')
 
 
 class RadarIsolationTests(unittest.TestCase):
@@ -884,6 +1075,131 @@ class RadarIsolationTests(unittest.TestCase):
         self.assertEqual(self.fixtures, ['researchanddesire/dtt'])
         self.assertNotIn('radr.lock', self.locks)
         self.assertNotIn('radar', report)
+
+
+class FakeMonitor:
+    """A monitor whose soak, and play, passed."""
+    SOAK_SECONDS = 180
+
+    def __init__(self, expected, started):
+        self.expected, self.play = expected, None
+
+    def result(self, now):
+        return dict(self.expected, status='passed', heartbeats=40)
+
+
+class StepReportTests(unittest.TestCase):
+    """Every part of a run is a named step with its own result in the results file."""
+    MANIFEST = dict(repository='researchanddesire/OSSM', product='ossm', build_sha=SHA,
+                    variants={'16mb': dict(image_sha256='b'*64)})
+
+    def recorder(self, screen=None):
+        recorder = MagicMock()
+        recorder.started, recorder.steps, recorder.title = None, None, ''
+        recorder.controller_result.return_value = screen
+        return recorder
+
+    def device(self, recorder=None, guard=None, observe=None, probe=None):
+        def passing(device, port, monitor, log, guard, play, steps):
+            steps.end('boot', 'passed', 'ready 19 s after reset')
+        with tempfile.TemporaryDirectory() as directory, patch('run.find_port', return_value='COM6'), \
+             patch('run.probe', side_effect=probe), patch('run.flash'), patch('run.Monitor', FakeMonitor), \
+             patch('run.observe', side_effect=observe or passing):
+            result = test_device('16mb', OSSM_DEVICE, self.MANIFEST, Path(directory), Path(directory), recorder, guard)
+            saved = json.loads(Path(directory, '16mb-result.json').read_text())
+        self.assertEqual(saved['steps'], result['steps'])
+        return result
+
+    def statuses(self, result):
+        return [(step['key'], step['status']) for step in result['steps']]
+
+    def test_a_passing_run_lists_its_steps_and_shows_them_on_the_video(self):
+        recorder = self.recorder()
+        result = self.device(recorder)
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(self.statuses(result), [('flash', 'passed'), ('boot', 'passed')])
+        self.assertEqual(result['steps'][0]['pace'], 'fast')
+        self.assertIsInstance(recorder.steps, RunLog)
+        self.assertEqual(recorder.title, 'OSSM 16MB · aaaaaaaaaa')
+        self.assertEqual(recorder.steps.snapshot()['verdict']['status'], 'passed')
+
+    def test_the_step_that_failed_carries_the_failure(self):
+        result = self.device(probe=RuntimeError('factory MAC mismatch; refusing to write'))
+        self.assertEqual(self.statuses(result), [('flash', 'failed')])
+        self.assertEqual(result['steps'][0]['detail'], 'factory MAC mismatch; refusing to write')
+        def lost(device, port, monitor, log, guard, play, steps):
+            raise EvidenceError('Wi-Fi lost before the soak')
+        result = self.device(observe=lost)
+        self.assertEqual(self.statuses(result), [('flash', 'passed'), ('boot', 'failed')])
+        self.assertEqual(result['steps'][1]['detail'], 'Wi-Fi lost before the soak')
+        self.assertEqual(result['status'], 'failed')
+
+    def test_an_ossm_run_adds_its_memory_and_controller_rows(self):
+        dark = 'nothing appeared on the controller screen in 5 photographs of 5 pages'
+        result = self.device(self.recorder(('warning', dark)), MagicMock())
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(self.statuses(result), [('flash', 'passed'), ('boot', 'passed'), ('memory', 'skipped'),
+                                                 ('controller', 'warning')])
+        self.assertEqual(result['steps'][0]['title'], 'Identity check and flash')
+        self.assertEqual(result['steps'][1]['title'], 'Boot and homing')
+
+    def test_a_rig_that_requires_the_controller_screen_fails_a_run_that_showed_nothing(self):
+        dark = 'nothing appeared on the controller screen in 5 photographs of 5 pages'
+        recorder = self.recorder(('failed', dark))
+        result = self.device(recorder, MagicMock())
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['error'], 'controller screen: ' + dark)
+        self.assertEqual(self.statuses(result)[-1], ('controller', 'failed'))
+        self.assertEqual(recorder.steps.snapshot()['verdict']['status'], 'failed')
+        # A screen that showed its pages changes nothing.
+        result = self.device(self.recorder(('passed', 'the screen showed its pages in 5 photographs')), MagicMock())
+        self.assertEqual((result['status'], self.statuses(result)[-1]), ('passed', ('controller', 'passed')))
+
+    def test_the_play_is_given_the_step_log_the_guard_trace_and_the_camera(self):
+        recorder, guard = self.recorder(), MagicMock()
+        seen = {}
+        def observe(device, port, monitor, log, guard, play, steps):
+            seen.update(play=play, steps=steps)
+            guard.observer(dict(trace=[[time.time(), -8347 - 8192]], stops=[-156557, -8347]))
+        self.device(recorder, guard, observe)
+        self.assertIs(seen['play'].steps, seen['steps'])
+        self.assertIs(seen['play'].look, recorder.controller)
+        self.assertEqual(seen['steps'].snapshot()['rail_mm'], 180.9)
+        self.assertEqual(seen['steps'].snapshot()['positions'][0][1], 10.0)
+
+    def test_heartbeat_figures_reach_the_video_and_nothing_else_does(self):
+        log = RunLog()
+        record = dict(event='heartbeat', boot_id=1, uptime_ms=5000, ready=True, wifi=True, bench_wifi=True,
+                      ip='192.168.1.10', internet=True, mqtt=True, ble=False, device_id='AABBCC000001', **MEMORY)
+        run._note_health(log, PREFIX + json.dumps(record))
+        self.assertEqual(log.values, dict(wifi=True, internet=True, mqtt=True, ble=False, **MEMORY))
+        run._note_health(log, 'OSSM_HEALTH ' + json.dumps(dict(event='heartbeat', homed=True, main_menu=True,
+                                                               ram_free=39000, ram_largest='big')))
+        self.assertEqual(log.values['homed'], True)
+        self.assertEqual((log.values['ram_free'], log.values['ram_largest']), (39000, 20000))
+        before = dict(log.values)
+        for line in (PREFIX + '{broken', PREFIX + json.dumps(dict(record, event='boot', ram_free=1)),
+                     'wifi password=secret-value', PREFIX + '[1, 2]'):
+            run._note_health(log, line)
+        self.assertEqual(log.values, before)
+
+    def test_the_memory_row_is_judged_over_every_mode(self):
+        def row(low, heartbeats=27):
+            play = MagicMock()
+            play.budget.result.return_value = dict(low=low, heartbeats=heartbeats, floors=dict(
+                ram_free=ossm_play.RAM_FREE_FLOOR, ram_largest=ossm_play.RAM_LARGEST_FLOOR,
+                ram_min=ossm_play.RAM_MIN_FLOOR))
+            log = RunLog()
+            run._memory_check(log, play)
+            return log.result()[0]
+        passed = row(dict(ram_free=26240, ram_largest=18432, ram_min=None))
+        self.assertEqual((passed['key'], passed['status']), ('memory', 'passed'))
+        self.assertEqual(passed['detail'], 'lowest over 27 heartbeats: free 25.6 KB (floor 12 KB), '
+                                           'largest block 18.0 KB (floor 8 KB)')
+        failed = row(dict(ram_free=26240, ram_largest=7000, ram_min=3000))
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn('largest block 6.8 KB (floor 8 KB), new low-water mark 2.9 KB (floor 4 KB)', failed['detail'])
+        self.assertEqual(row(dict(ram_free=None, ram_largest=None, ram_min=None), 0)['status'], 'skipped')
 
 
 if __name__ == '__main__':

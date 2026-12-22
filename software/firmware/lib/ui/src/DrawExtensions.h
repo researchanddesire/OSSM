@@ -184,6 +184,34 @@ static void settingBarSmall(u8g2_t* u8g2, float value, int x = 0, int y = 0,
     u8g2_DrawBox(u8g2, x, barFillY, w, boxHeight);
 }
 
+// The motor's load over the last few seconds, newest at the right edge, as a
+// filled trace above a baseline. `limit` (0-99) draws the Force Limit as a
+// dotted line across it on the same scale; 100 or more draws none.
+static void forceChart(u8g2_t* u8g2, int x, int y, int w, int h,
+                       const uint8_t* values, int count, float limit) {
+    const int base = y + h - 1;
+    const int span = h - 2;  // tallest column, leaving the baseline
+    u8g2_DrawHLine(u8g2, x, base, w);
+    if (values && count > 0) {
+        const int shown = count < w ? count : w;
+        const uint8_t* first = values + (count - shown);
+        const int left = x + w - shown;
+        for (int column = 0; column < shown; ++column) {
+            const int value = first[column] > 100 ? 100 : first[column];
+            const int height = (value * span + 50) / 100;
+            if (height > 0)
+                u8g2_DrawVLine(u8g2, left + column, base - height, height);
+        }
+    }
+    if (limit >= 0 && limit < 100) {
+        const int level = base - (static_cast<int>(limit) * span + 50) / 100;
+        // Dots flip what is under them, so the line shows over the trace too.
+        u8g2_SetDrawColor(u8g2, 2);
+        for (int px = x; px < x + w; px += 3) u8g2_DrawPixel(u8g2, px, level);
+        u8g2_SetDrawColor(u8g2, 1);
+    }
+}
+
 static void lines(u8g2_t* u8g2, std::initializer_list<Point> points) {
     auto it = points.begin();
     Point start = *it;

@@ -1,4 +1,5 @@
 #include "rad_ble.h"
+#include "ble_pairing.h"
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
@@ -16,7 +17,9 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
+#include "guard_logic.h"
 #include "ossm/state/actions.h"
+#include "ossm/state/ble.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/pattern_speed_json.h"
@@ -27,6 +30,7 @@
 #include "position_telemetry_logic.h"
 #include "services/encoder.h"
 #include "services/board.h"
+#include "services/communication/remote_request.h"
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
@@ -194,13 +198,23 @@ bool returnToMenuSafely() {
 
 bool selectMenuTarget(Menu target) {
     if (!returnToMenuSafely()) return false;
-    menuState.currentOption = target;
-    return stateMachine->process_event(ButtonPress{});
+    // A play mode entered by a RAD BLE target starts at Bluetooth speed 0
+    // when the controller has said the knob is not the speed limit, like the
+    // legacy go: commands (OSSM::ble_click). The flag is up only for this
+    // press: the preflight guard and the mode's reset both run inside it.
+    const bool playMode = target == Menu::StrokeEngine || target == Menu::WarmUp ||
+                          target == Menu::SimplePenetration || target == Menu::Streaming;
+    bleState.startingUnderBluetoothSpeed =
+        playMode && guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
+    const bool entered = pressMenuEntryForRemote(target);
+    bleState.startingUnderBluetoothSpeed = false;
+    return entered;
 }
 
 void requestRestartTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(500));
-    selectMenuTarget(Menu::Restart);
+    // Also restarts from the error page, where no menu can be reached.
+    if (ossm != nullptr) ossm->triggerMenuActionFromBle(Menu::Restart);
     vTaskDelete(nullptr);
 }
 
@@ -209,8 +223,13 @@ void requestNetworkOtaTask(void*) {
     if (stateMachine != nullptr) {
         stateMachine->process_event(ReturnToMenu{});
         vTaskDelay(pdMS_TO_TICKS(20));
-        menuState.currentOption = Menu::UpdateOSSM;
-        stateMachine->process_event(ButtonPress{});
+        // The state was checked when the request arrived, half a second ago.
+        // A press means "open the update page" only in the menu.
+        if (currentStateName() == "menu.idle") {
+            pressMenuEntryForRemote(Menu::UpdateOSSM);
+        } else {
+            Serial.println("[RAD BLE][OSSM] network OTA request dropped: not in the menu");
+        }
     }
     vTaskDelete(nullptr);
 }
@@ -231,11 +250,21 @@ radble::Result settingValue(const String& path) {
         const auto force = forceLimit::status();
         document["value"] = force.percent;
         document["available"] = force.available;
+        document["load"] = forceLimit::loadPercent();
         document["ceilingAmps"] = force.ceilingAmps;
         document["motorAmps"] = force.amps;
         document["speedScale"] = force.speedScale;
         document["yields"] = force.yields;
-        document["trims"] = force.trims;
+        // Enforced by the servo's own output cap (services/forceLimit.h).
+        document["inMotor"] = force.inMotor;
+        document["capPercent"] = force.capPercent;
+        document["ownCapPercent"] = force.ownCapPercent;
+        document["floorPercent"] = force.floorPercent;
+        document["pressing"] = force.pressing;
+        document["lagMm"] = force.lagMm;
+        document["holds"] = force.holds;
+        document["capWrites"] = force.capWrites;
+        document["capFailures"] = force.capFailures;
     }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
@@ -627,6 +656,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["outputEnables"] = tx.outputEnables;
             document["outputDisables"] = tx.outputDisables;
             document["setupWrites"] = tx.setupWrites;
+            document["outputCapWrites"] = tx.outputCapWrites;
             document["modeWrites"] = tx.modeWrites;
             document["lastType"] = static_cast<uint8_t>(tx.lastType);
             document["lastFunction"] = tx.lastFunction;
@@ -885,8 +915,17 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         const String state = currentStateName();
         bool handled = false;
         bool deferred = false;
+        const std::string stateName = state.c_str();
         if (path == "target.menu") {
-            handled = returnToMenuSafely();
+            // Homing ends in the menu by itself; a menu request must not
+            // cancel it and leave the machine unhomed.
+            if (remote_request::menuRequest(stateName) ==
+                remote_request::MenuRequest::AfterHoming) {
+                deferred = true;
+                handled = true;
+            } else {
+                handled = returnToMenuSafely();
+            }
         } else if (path == "target.simplePenetration" ||
                    path == "target.strokeEngine" ||
                    path == "target.streaming") {
@@ -900,7 +939,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                  std::string("go:") + targetState.c_str());
             if (state.startsWith(targetState)) {
                 handled = true;
-            } else if (state.startsWith("homing")) {
+            } else if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = target;
                 deferred = true;
                 handled = true;
@@ -915,25 +954,28 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!forceLimit::available())
                 return radble::Result::failure("unavailable", "Warm Up Mode needs an OSSM HAT");
             noteBleMotionCommand(radBleServer.currentRequestConnection(), "go:warmUp");
-            if (state.startsWith("homing")) {
+            if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = Menu::WarmUp;
                 deferred = true;
                 handled = true;
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing") {
-            handled = selectMenuTarget(Menu::Pairing);
-        } else if (path == "target.wifi") {
-            handled = selectMenuTarget(Menu::WiFiSetup);
-        } else if (path == "target.update") {
-            handled = selectMenuTarget(Menu::UpdateOSSM);
-        } else if (path == "target.help") {
-            handled = selectMenuTarget(Menu::Help);
+        } else if (path == "target.pairing" || path == "target.wifi" ||
+                   path == "target.update" || path == "target.help") {
+            // Opening a menu page leaves the current one, which would
+            // cancel a homing run.
+            if (!remote_request::menuActionAllowed(stateName, false))
+                return radble::Result::failure(
+                    "invalid_state", "Not available while homing or on the error page");
+            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
+                                       : path == "target.wifi"   ? Menu::WiFiSetup
+                                       : path == "target.update" ? Menu::UpdateOSSM
+                                                                 : Menu::Help);
         } else if (path == "target.restart") {
             // Restart is a recovery action and must remain available when
             // homing cannot complete because motor power is absent.
-            handled = xTaskCreate(requestRestartTask, "rad-restart", 2048,
+            handled = xTaskCreate(requestRestartTask, "rad-restart", 4096,
                                   nullptr, 1, nullptr) == pdPASS;
         } else if (path == "target.home") {
             handled = stateMachine->process_event(Home{});
@@ -1069,6 +1111,14 @@ String snapshot(radble::Surface surface, void*) {
             document["positionMm"] = motor::getPositionMm();
             document["sessionDistanceMeters"] = session.distanceMeters;
             document["sessionStrokeCount"] = session.strokeCount;
+            // Only with an OSSM HAT, for a remote's force gauge: the live
+            // reading and the Force Limit (100 = off), both 0-100 on one
+            // scale.
+            if (forceLimit::available()) {
+                const auto force = forceLimit::status();
+                document["forceLoad"] = forceLimit::loadPercent();
+                document["forceLimit"] = force.percent;
+            }
             break;
         }
         case radble::Surface::Button:
@@ -1178,6 +1228,31 @@ String snapshot(radble::Surface surface, void*) {
 // remaining stack after a request.
 constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 
+// Each RAD BLE request queue entry holds one message (about 520 bytes of
+// internal RAM), and there are two queues. With Bluetooth pairing the staging
+// build on the Test Rig kept 26.1 KB of internal RAM free with MQTT up and only
+// a 6.9 KB largest block while playing, under the rig's 8 KB floor; staging
+// without pairing kept 30.5 KB. Eight entries each (the library default is 16)
+// give back about 8 KB. The app and the Radar send one request at a time.
+constexpr uint8_t kRadBleQueueDepth = 8;
+
+// Direct OTA installs only signed releases (RAD BLE 2), and only of this
+// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
+// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
+// no published releases yet.
+#if defined(OSSM_ALT)
+constexpr const char* kOtaHardwareVariant = "alt";
+#elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
+constexpr const char* kOtaHardwareVariant = "v1";
+#else
+constexpr const char* kOtaHardwareVariant = "v2";
+#endif
+#if defined(VERSIONDEV)
+constexpr const char* kOtaTrack = nullptr;  // either track
+#else
+constexpr const char* kOtaTrack = FIRMWARE_TRACK;
+#endif
+
 radble::Result handleCommand(JsonObjectConst request, void*) {
     radble::Result result = handleCommandOnServerTask(request);
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -1199,7 +1274,13 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     disarmMotorSafety();
     if (stepper != nullptr) ossmEmergencyStop();
     settings.speed = 0;
-    if (stateMachine != nullptr) stateMachine->process_event(ReturnToMenu{});
+    if (stateMachine != nullptr) {
+        // The motor was just stopped. A homing run cannot go on, and a menu
+        // request does not end one: stop it.
+        if (!stateMachine->process_event(ReturnToMenu{}) &&
+            remote_request::isHoming(currentStateName().c_str()))
+            stateMachine->process_event(EmergencyStop{});
+    }
     Serial.println("[RAD BLE][OSSM] direct OTA safety stop applied");
     return radble::Result::success();
 }
@@ -1243,9 +1324,17 @@ bool initRadBle(NimBLEServer* server) {
                 return ossm == nullptr ? String(R"({"state":"starting"})")
                                        : ossm->getCurrentState();
             },
+            .otaVerifyHandler = nullptr,
+            .authorizeHandler = nullptr,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,
+        .otaVerification = {.hardwareVariant = kOtaHardwareVariant, .track = kOtaTrack},
+        .queueDepth = kRadBleQueueDepth,
+        // Must begin before advertising starts: it also protects every
+        // subscription (CCCD) registered when the services start.
+        .security = ble_pairing::security(),
+        .pairing = ble_pairing::callbacks(),
     };
     return radBleServer.begin(server, config);
 }

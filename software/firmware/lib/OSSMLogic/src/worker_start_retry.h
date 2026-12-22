@@ -6,7 +6,7 @@
 // internal RAM when it is first asked for. Pure logic, testable on the native
 // platform; the firmware supplies the timer, the task creation and the logs.
 //
-// The OSSM pairing-status check needs a 15 KB task stack for each round. At
+// The OSSM pairing-status check needs a 9 KB task stack for each round. At
 // boot the initializer asks for it while still holding its own large stack
 // and MQTT is connecting, and later rounds compete with MQTT and BLE, so a
 // creation can fail. Every attempt therefore runs from a one-shot timer, and
@@ -22,12 +22,21 @@ enum class Decision : uint8_t {
 
 // A drawn pattern plays from a timed pulse planner on the radio core and
 // allocates its own worker when Play is accepted. A background TLS round
-// (15 KB stack plus handshake buffers, Wi-Fi bursts at high priority) can then
+// (its stack plus handshake buffers, Wi-Fi bursts at high priority) can then
 // starve both, so it waits until the pattern ends.
 inline Decision decide(bool answerKnown, bool foregroundTlsActive, bool drawnPatternPlaying = false) {
     if (answerKnown) return Decision::NotNeeded;
     if (foregroundTlsActive || drawnPatternPlaying) return Decision::Defer;
     return Decision::Create;
+}
+
+// Whether the pairing answer still needs asking. `paired` can come from a
+// stored answer of an earlier boot. Such an answer is confirmed with the
+// dashboard once per boot if a round can run before MQTT is brought up
+// (`firstRoundSettled`); after that it is trusted, because a round beside
+// MQTT rarely fits in internal RAM. "Not paired" is always asked again.
+inline bool answerKnown(bool paired, bool confirmedThisBoot, bool firstRoundSettled) {
+    return paired && (confirmedThisBoot || firstRoundSettled);
 }
 
 // Delay before the next round after `waits` rounds that did not start the

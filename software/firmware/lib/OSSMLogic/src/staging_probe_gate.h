@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace staging_probe {
@@ -79,6 +80,18 @@ inline Evidence evidence(bool wifi, bool brokerConnected, bool probeDue) {
     if (!wifi) return Evidence::None;
     if (brokerConnected) return Evidence::Broker;
     return probeDue ? Evidence::Probe : Evidence::None;
+}
+
+// The probe is a TLS handshake of its own, so it is budgeted like the
+// firmware's: none while the broker's client wants a session (it is about to
+// handshake, or waits for the same RAM, and goes first), and none below the
+// RAM a handshake takes. Unbudgeted, it ran 1.4 s after a RADR left a machine
+// whose broker waited for RAM: with 26 KB free it failed with
+// `alloc(4770 bytes) failed`, took internal RAM down to 1,776 bytes and kept
+// the broker from reconnecting (Test Rig Thailand, 2026-12-09).
+inline bool room(bool brokerWantsSession, size_t freeBytes, size_t largestBlock,
+                 size_t minFree, size_t minLargestBlock) {
+    return !brokerWantsSession && freeBytes >= minFree && largestBlock >= minLargestBlock;
 }
 
 constexpr uint32_t intervalMs = 30000;
