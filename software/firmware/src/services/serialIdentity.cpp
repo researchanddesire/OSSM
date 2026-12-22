@@ -19,7 +19,6 @@
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
-#include "services/stepper.h"
 #include <ArduinoJson.h>
 #include <serialIdentityBuild.h>
 #if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
@@ -289,12 +288,10 @@ void announcePatternFeel(uint32_t sequence) {
 }
 
 // `hat off` / `hat auto`: stored for the next boot, answered with one line.
+// Taken at any time, also while the machine homes: the release check stores the
+// setting right after a boot and stops the board before that homing goes on.
 void setHatMode(ossm_hat_mode::Mode mode) {
-    const char* error = nullptr;
-    // A flash write holds up both cores, so nothing is stored while the
-    // carriage moves.
-    if (stepper != nullptr && stepper->isRunning()) error = "motor_armed";
-    else if (!storeOssmHatMode(mode)) error = "storage";
+    const char* error = storeOssmHatMode(mode) ? nullptr : "storage";
     char frame[96];
     const size_t size = ossm_hat_mode::formatReply(
         frame, sizeof(frame), error ? ossmHatStoredMode() : mode, error);
