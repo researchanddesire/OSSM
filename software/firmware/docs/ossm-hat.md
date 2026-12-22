@@ -515,11 +515,11 @@ pass. The most upstream stage that stopped is reported as the `finding`:
 
 The firmware writes one `RAD_FEEDBACK {json}` line on USB serial for each stall
 when it ends, at most one a second. When the monitor latches a fault (a refusal),
-it writes the stall that was open at that moment, then again when that stall ends. Only the
-first refusal of a boot is kept. The read-only `feedback` command prints the
-latest stall and the refusal. Each line also gives the longest gap since boot for
-every stage, with the time it ended (`longest`). The `last` object gives the last
-time homing finished, MQTT started and connected, a pairing-status round started,
+it writes the stall that was open at that moment, then again when that stall
+ends. Only the first refusal of a boot is kept. The read-only `feedback` command
+prints the latest stall and the refusal. Each line also gives the longest gap since
+boot for every stage, with the time it ended (`longest`). The `last` object gives
+the last time homing finished, MQTT started and connected, a pairing-status round started,
 and a BLE central connected. The pull-request harness drops these lines from its
 redacted log, so read them from a raw serial capture.
 
@@ -992,9 +992,11 @@ no measured carriage position (it comes back with the next homing run)
   early and the gauge stayed at 0. Contact has not been run on this path
   since the change.
 
-If the readings stop while a ceiling is set, the speed is held at zero until
-they return: a ceiling that cannot be measured is treated as reached. That is
-the only case in which the limit changes the speed.
+If the readings stop while a ceiling is set, the ceiling is treated as reached
+after 250 ms. On a classic board the interlock stops the motor at the same
+moment, with code G2 ([When the motor may move](#when-the-motor-may-move)). The
+ALT board has no interlock on the readings: it holds the speed at zero until they
+return, which is the only case in which the limit changes the speed.
 
 Readings are 5 to 10 ms apart, the drive filters them, and braking takes
 distance, so the push passes the ceiling briefly before it drops. It is a ceiling the machine backs away
