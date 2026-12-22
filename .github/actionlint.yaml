@@ -1,2 +1,0 @@
-self-hosted-runner:
-  labels: [lkbx-rig-01, rad-hil]
