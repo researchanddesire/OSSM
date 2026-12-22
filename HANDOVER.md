@@ -10,4 +10,4 @@ Merge the parent you need by its commit id, never this branch:
 | #128, with #121 to #127 below it | 90f30c519c4cc049ae32857aba286054d6d245df |
 | #133 | 84df4efaf5c5856c520c48c02afedabdaddfd0c7 |
 
-Each one is the pull request's own branch merged with `staging` of 19 December 2026 (c3226e2).
+Each one is the pull request's own branch merged with `staging` as of 926478f (19 December 2026).
