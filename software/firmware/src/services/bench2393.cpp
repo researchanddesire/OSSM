@@ -4,10 +4,15 @@
 #include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include <mbedtls/base64.h>
+#include <nvs.h>
+#include <esp_rom_crc.h>
 
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <new>
 
+#include "services/motorSafety.h"
 #include "services/serialIdentityProtocol.h"
 
 namespace {
@@ -173,6 +178,53 @@ void memory(const char *when) {
                   unsigned(heap_caps_get_free_size(internal)), unsigned(heap_caps_get_largest_free_block(internal)),
                   unsigned(heap_caps_get_minimum_free_size(internal)));
 }
+
+// What the OSSM keeps about its patterns: names of the entries, sizes and
+// checksums, never the content. Read before and after the test and compared.
+constexpr char patternStorage[] = "drawnPattern";
+
+void listStorage() {
+    unsigned count = 0;
+    nvs_handle_t handle;
+    if (nvs_open(patternStorage, NVS_READONLY, &handle) != ESP_OK) {
+        Serial.print("RAD_BENCH_STORAGE none\n");
+        return;
+    }
+    for (auto it = nvs_entry_find("nvs", patternStorage, NVS_TYPE_ANY); it; it = nvs_entry_next(it), ++count) {
+        nvs_entry_info_t entry;
+        nvs_entry_info(it, &entry);
+        size_t size = 0;
+        uint32_t sum = 0;
+        if (entry.type == NVS_TYPE_BLOB && nvs_get_blob(handle, entry.key, nullptr, &size) == ESP_OK) {
+            std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[size]);
+            if (data && nvs_get_blob(handle, entry.key, data.get(), &size) == ESP_OK) sum = esp_rom_crc32_le(0, data.get(), size);
+        }
+        Serial.printf("RAD_BENCH_STORAGE %s type %u size %u crc %08lx\n", entry.key, unsigned(entry.type), unsigned(size),
+                      static_cast<unsigned long>(sum));
+    }
+    nvs_close(handle);
+    Serial.printf("RAD_BENCH_STORAGE entries %u\n", count);
+}
+
+// Takes one slot and every note about dashboard versions out again. For a slot
+// that was empty before the test.
+bool forget(uint32_t slot) {
+    if (slot > 3) return false;
+    return runStoppedMotorStorage([&] {
+        nvs_handle_t handle;
+        if (nvs_open(patternStorage, NVS_READWRITE, &handle) != ESP_OK) return false;
+        char key[16];
+        snprintf(key, sizeof(key), "slot4_%lu", static_cast<unsigned long>(slot));
+        nvs_erase_key(handle, key);
+        for (unsigned i = 0; i < 4; ++i) {
+            snprintf(key, sizeof(key), "link%u", i);
+            nvs_erase_key(handle, key);
+        }
+        const bool done = nvs_commit(handle) == ESP_OK;
+        nvs_close(handle);
+        return done;
+    });
+}
 }  // namespace
 
 namespace bench2393 {
@@ -208,6 +260,10 @@ bool command(const char *command) {
         Serial.printf("RAD_BENCH_CUT %s\n", client >= 0 ? "ok" : "no session");
     } else if (strcmp(command, "benchmemory") == 0) {
         memory("now");
+    } else if (strcmp(command, "benchstorage") == 0) {
+        listStorage();
+    } else if (serialIdentity::unsignedArgument(command, "benchforget", value)) {
+        Serial.printf("RAD_BENCH_FORGET %s\n", forget(value) ? "ok" : "failed");
     } else {
         return false;
     }
