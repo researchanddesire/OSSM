@@ -10,6 +10,18 @@ The separate [upper v1.1](pitclamp-upper-v1.1.step) and
 [handle](pitclamp-handle.step) remain available; joining them takes an
 M4 screw and nut that the kit does not include.
 
+## Motor ring
+
+[57AIM ring v1.1](57aim-ring-v1.1.step) · [print file](57aim-ring-v1.1.stl)
+
+The four pockets in its back hold the M5 nuts of the motor screws. They are
+8.2 mm across flats since December 2026 (8.0 mm before), so that the nuts go in
+by hand. Every wall of a pocket moved 0.1 mm out and nothing else changed, so
+rings with either pocket fit the same clamp and motor. The new fit still needs a
+test print.
+
+Print the ring as it lies in the file, pockets facing up.
+
 ## Current actuator clamp
 
 The [actuator-source variant](actuator-pitclamp/README.md) includes the refreshed
