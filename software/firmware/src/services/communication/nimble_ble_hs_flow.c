@@ -43,6 +43,7 @@
  */
 
 #include "NimBLECppVersion.h"
+#include <stdbool.h>
 #include "nimble/porting/nimble/include/syscfg/syscfg.h"
 #include "nimble/nimble/host/src/ble_hs_priv.h"
 
@@ -81,6 +82,70 @@ static uint16_t ble_hs_flow_mbuf_conn_handle[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_
  * counted once: when it is released or when its link drops.
  */
 static uint8_t ble_hs_flow_mbuf_rx_pending[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT) ];
+
+/* Bench build only: counts what passes through this file and changes nothing. */
+struct ble_hs_flow_bench {
+    uint32_t received;   /* packets that arrived */
+    uint32_t done;       /* of these, released while their link was up */
+    uint32_t late;       /* of these, released after their link was gone */
+    uint32_t own;        /* entries released that the host had filled itself */
+    uint32_t reported;   /* told to the controller */
+    uint32_t held;       /* packets the host still held when their link dropped */
+    uint32_t drops;      /* links that dropped */
+    uint32_t peak;       /* highest count between two reports */
+    uint32_t resets;     /* resets of the host asked for here */
+    uint32_t starts;     /* starts of the host */
+    uint32_t chip;       /* what the controller believes the host still holds */
+    uint32_t chip_peak;
+};
+static struct ble_hs_flow_bench bench;
+static uint8_t bench_packet[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT) ];
+
+int
+ble_hs_flow_bench_read(uint32_t *out, int count)
+{
+    const uint32_t *from = (const uint32_t *)&bench;
+    int i;
+
+    for (i = 0; i < count && i < (int)(sizeof bench / sizeof *from); i++) {
+        out[i] = __atomic_load_n(&from[i], __ATOMIC_RELAXED);
+    }
+    if (count >= 17) {
+        out[12] = MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT);
+        out[13] = MYNEWT_VAL(BLE_TRANSPORT_ACL_SIZE);
+        out[14] = MYNEWT_VAL(BLE_HS_FLOW_CTRL_ITVL);
+        out[15] = MYNEWT_VAL(BLE_HS_FLOW_CTRL_THRESH);
+        out[16] = MYNEWT_VAL(BLE_HS_FLOW_CTRL_TX_ON_DISCONNECT);
+    }
+    return i;
+}
+
+static void
+bench_add(uint32_t *counter, uint32_t by)
+{
+    __atomic_fetch_add(counter, by, __ATOMIC_RELAXED);
+}
+
+static void
+bench_max(uint32_t *counter, uint32_t value)
+{
+    if (value > *counter) {
+        *counter = value;
+    }
+}
+
+/* The controller's own count stops at zero. */
+static void
+bench_report(uint32_t by)
+{
+    uint32_t old = __atomic_load_n(&bench.chip, __ATOMIC_RELAXED);
+    uint32_t left;
+
+    bench_add(&bench.reported, by);
+    do {
+        left = old > by ? old - by : 0;
+    } while (!__atomic_compare_exchange_n(&bench.chip, &old, left, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+}
 
 static inline int
 ble_hs_flow_mbuf_index(const struct os_mbuf *om)
@@ -125,6 +190,7 @@ ble_hs_flow_tx_num_comp_pkts(void)
             cmd->h[0].handle = htole16(conn->bhc_handle);
             cmd->h[0].count = htole16(conn->bhc_completed_pkts);
 
+            bench_report(conn->bhc_completed_pkts);
             conn->bhc_completed_pkts = 0;
 
             /* The host-number-of-completed-packets command does not elicit a
@@ -174,8 +240,10 @@ ble_hs_flow_inc_completed_pkts(struct ble_hs_conn *conn)
 
     conn->bhc_completed_pkts++;
     ble_hs_flow_num_completed_pkts++;
+    bench_max(&bench.peak, ble_hs_flow_num_completed_pkts);
 
     if (ble_hs_flow_num_completed_pkts > MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT)) {
+        bench_add(&bench.resets, 1);
         ble_hs_sched_reset(BLE_HS_ECONTROLLER);
         return;
     }
@@ -203,10 +271,12 @@ ble_hs_flow_acl_free(struct os_mempool_ext *mpe, void *data, void *arg)
     uint8_t rx_pending;
     int idx;
     int rc;
+    uint8_t packet;
 
     om = data;
 
     idx = ble_hs_flow_mbuf_index(om);
+    packet = __atomic_exchange_n(&bench_packet[idx], 0, __ATOMIC_RELAXED);
 
     /* Allow nested locks - there are too many places where acl buffers can get
      * freed.
@@ -219,6 +289,12 @@ ble_hs_flow_acl_free(struct os_mempool_ext *mpe, void *data, void *arg)
 
     /* Free the mbuf back to its pool. */
     rc = os_memblock_put_from_cb(&mpe->mpe_mp, data);
+
+    if (!packet) {
+        bench_add(&bench.own, 1);
+    } else {
+        bench_add(rx_pending ? &bench.done : &bench.late, 1);
+    }
 
     /* Host-owned entries go back to the pool unreported. */
     if (rc == 0 && rx_pending) {
@@ -243,6 +319,7 @@ ble_hs_flow_connection_broken(uint16_t conn_handle)
     int i;
 
     ble_hs_lock();
+    bench_add(&bench.drops, 1);
 
     /* Count what the host still holds of this link.  The controller sent all
      * of it before it announced the disconnection, and it is released right
@@ -255,6 +332,7 @@ ble_hs_flow_connection_broken(uint16_t conn_handle)
                 ble_hs_flow_mbuf_conn_handle[i] == conn_handle) {
                 ble_hs_flow_mbuf_rx_pending[i] = 0;
                 conn->bhc_completed_pkts++;
+                bench_add(&bench.held, 1);
             }
         }
     }
@@ -279,6 +357,11 @@ ble_hs_flow_track_data_mbuf(struct os_mbuf *om)
 #if MYNEWT_VAL(BLE_HS_FLOW_CTRL)
     const struct hci_data_hdr *hdr;
     int idx = ble_hs_flow_mbuf_index(om);
+
+    bench_add(&bench.received, 1);
+    bench_add(&bench.chip, 1);
+    bench_max(&bench.chip_peak, bench.chip);
+    __atomic_store_n(&bench_packet[idx], 1, __ATOMIC_RELAXED);
 
     hdr = (void *)om->om_data;
     ble_hs_flow_mbuf_conn_handle[idx] = BLE_HCI_DATA_HANDLE(hdr->hdh_handle_pb_bc);
@@ -330,6 +413,9 @@ ble_hs_flow_startup(void)
                           &enable_cmd, sizeof(enable_cmd), NULL, 0);
         return rc;
     }
+
+    bench_add(&bench.starts, 1);
+    __atomic_store_n(&bench.chip, 0, __ATOMIC_RELAXED);
 
     /* Flow control successfully enabled. */
     ble_hs_flow_num_completed_pkts = 0;
