@@ -63,9 +63,8 @@ static_assert(CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN == 16384 &&
 #include <HTTPClient.h>
 #include <time.h>
 #else
-// Arduino 2 also ships a header with this name exposing only its wrapper.
-// The IDF symbol is present in the pinned SDK's libmbedtls.a in both builds.
-extern "C" esp_err_t esp_crt_bundle_attach(void *conf);
+// The certificate bundle, offering the fast key exchange groups first.
+#include "TlsGroups.h"
 #endif
 #if ESP_IDF_VERSION_MAJOR >= 5
 #include <esp_mac.h>
@@ -206,11 +205,7 @@ bool checkInternet(uint32_t ticket) {
     config.timeout_ms = 5000;
     config.disable_auto_redirect = true;
     config.buffer_size = 512;
-#if defined(FIRMWARE_USE_IDF_CRT_BUNDLE)
-    config.crt_bundle_attach = esp_crt_bundle_attach;
-#else
-    config.crt_bundle_attach = arduino_esp_crt_bundle_attach;
-#endif
+    config.crt_bundle_attach = firmware::tls::attachBundleFastGroups;
     auto client = esp_http_client_init(&config);
     if (!client) return false;
     const auto result = esp_http_client_perform(client);
