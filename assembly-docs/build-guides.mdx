@@ -11,6 +11,22 @@ then shows how to mount a toy on the finished OSSM.
 
 Stand 1.0 and Actuator 1.0 are the latest released editions. Build with these.
 
+<Callout type="warning" title="Wiring 1.0, step 15: the motor plug is drawn in mirror order">
+The drawing in step 15 shows the wires of the green 6-pin motor plug in the
+wrong order. Wiring the plug that way can destroy the board. A ready-made motor
+harness is not affected: plug it in as it came.
+
+If you wire the plug yourself, hold it with the screws facing you and the wires
+pointing down. From left to right, the order is:
+
+| 24V | GND | PU+ | PU- | DIR+ | DIR- |
+| --- | --- | --- | --- | --- | --- |
+| red | black | black | red | blue | grey |
+
+Compare it with the labels on the motor and the
+[wiring diagram](/ossm/cable-harnesses) before you switch the power on.
+</Callout>
+
 <div className="not-prose my-6" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 10rem), 1fr))", gap: "1rem" }}>
 
 <Photo caption={<a href="https://github.com/researchanddesire/OSSM/blob/main/hardware/build-guides/stand-1.0.pdf" style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>Stand 1.0</a>}>
