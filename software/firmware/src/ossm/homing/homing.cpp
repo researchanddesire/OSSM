@@ -71,6 +71,14 @@ void failHoming(const HomingTaskContext &context, const char *message) {
     stateMachine->process_event(HomingFailed{context.ticket, message});
 }
 
+// The motor guard refused or stopped a step. The Error page gets the customer
+// text (motor_safety_text.h); the log keeps the guard's own reason.
+void failHomingForSafety(const HomingTaskContext &context) {
+    const MotorSafetyTexts texts = motorSafetyTexts();
+    ESP_LOGE("Homing", "Pass %u stopped by the motor guard: %s", context.pass, texts.reason);
+    failHoming(context, texts.customer);
+}
+
 bool hatSampleReady(OssmHatTelemetry &sample) {
     return readOssmHatTelemetry(sample) &&
            static_cast<uint32_t>(millis() - sample.updatedAtMs) <= 100 &&
@@ -211,7 +219,7 @@ bool unloadRestingPress(const HomingTaskContext &context) {
         const int32_t target = origin +
             static_cast<int32_t>(lroundf(step.offsetMm * Config::Driver::stepsPerMM));
         if (!moveAndWait(context, target, true)) {
-            failHoming(context, motorSafetyReason());
+            failHomingForSafety(context);
             return false;
         }
         since = millis();
@@ -302,7 +310,7 @@ void runHomingPass(const HomingTaskContext &context) {
     return;
 #endif
     if (!motorSafetyBeginHomingPass(context.pass, context.ticket)) {
-        failHoming(context, motorSafetyReason());
+        failHomingForSafety(context);
         return;
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
@@ -335,7 +343,7 @@ void runHomingPass(const HomingTaskContext &context) {
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
     if (!enableMotorSafetyHomingOutputs(context.ticket)) {
-        failHoming(context, motorSafetyReason());
+        failHomingForSafety(context);
         return;
     }
     if (unloadsFirst) {
@@ -350,7 +358,7 @@ void runHomingPass(const HomingTaskContext &context) {
     const int16_t sign = backward ? 1 : -1;
     const int32_t target = round(sign * Config::Driver::maxStrokeSteps);
     if (!submitMove(context, target, true)) {
-        failHoming(context, motorSafetyReason());
+        failHomingForSafety(context);
         return;
     }
     const TickType_t started = xTaskGetTickCount();
@@ -409,7 +417,7 @@ void runHomingPass(const HomingTaskContext &context) {
             return true;
         })) return;
         if (!moveAndWait(context, retreat, true)) {
-            failHoming(context, motorSafetyReason());
+            failHomingForSafety(context);
             return;
         }
         // The serial axis reads telemetry and takes its own short lock. Keep
@@ -422,7 +430,7 @@ void runHomingPass(const HomingTaskContext &context) {
         })) return;
         if (context.useHat) finishMotorFeedbackHomingPass(context.ticket);
         if (!motorSafetyEndHomingPass(context.ticket)) {
-            failHoming(context, motorSafetyReason());
+            failHomingForSafety(context);
             return;
         }
         if (!runMotorHomingCommand(context.ticket, [] {
@@ -436,13 +444,13 @@ void runHomingPass(const HomingTaskContext &context) {
         }
         if (!motorHomingTicketCurrent(context.ticket)) return;
         if (backward && !motorSafetyBeginNormalOperation(context.ticket)) {
-            failHoming(context, motorSafetyReason());
+            failHomingForSafety(context);
             return;
         }
         const int32_t rest = homing_logic::calculatePostHomingPosition(
             sign, calibration.measuredStrokeSteps, parkExtensionMm, Config::Driver::stepsPerMM);
         if ((!context.useHat || backward) && !moveAndWait(context, rest)) {
-            failHoming(context, motorSafetyReason());
+            failHomingForSafety(context);
             return;
         }
         if (!commitMotorHomingState(context.ticket, [] { setHomingActive(false, false); return true; })) return;

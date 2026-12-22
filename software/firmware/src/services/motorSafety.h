@@ -75,6 +75,14 @@ MotorSafetyStatus getMotorSafetyStatus();
 bool motorSafetyEventCurrent(uint64_t revision);
 MotorSafetyFaultInfo getMotorSafetyFaultInfo();
 const char *motorSafetyReason();
+// The guard's reason (serial log, Bluetooth guard report) and the Error page
+// text for it (lib/OSSMLogic/src/motor_safety_text.h), from one reading of
+// the guard so both describe the same moment.
+struct MotorSafetyTexts {
+    const char *reason;
+    const char *customer;
+};
+MotorSafetyTexts motorSafetyTexts();
 bool motorSafetyCanEnableOutputs();
 bool enableMotorSafetyOutputs();
 bool enableMotorSafetyHomingOutputs(MotorHomingTicket ticket);

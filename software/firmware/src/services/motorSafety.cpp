@@ -1,5 +1,6 @@
 #include "motorSafety.h"
 
+#include "motor_safety_text.h"
 #include "services/ossmHat.h"
 #include "saved_pattern_library.h"
 
@@ -873,11 +874,14 @@ void report(void *) {
                 calibration.isHomed = false;
                 settings.speed = 0;
                 settings.speedBLE = 0;
-                errorState.message = motorSafetyReason();
+                // The page gets the customer text; the serial line keeps the
+                // guard's reason for support and the Test Rig.
+                const MotorSafetyTexts texts = motorSafetyTexts();
+                errorState.message = texts.customer;
                 setHomingActive(false, false);
                 setLEDStatusError();
                 Serial.printf("RAD_GUARD fault=%u reason=%s; stop requested, motor power remains connected\n",
-                              currentState.fault, motorSafetyReason());
+                              currentState.fault, texts.reason);
                 const auto detail = getMotorSafetyFaultInfo();
                 if (detail.available)
                     Serial.printf("RAD_GUARD_SAMPLE seq=%u sampleAt=%u decisionAt=%u delta=%lld gapMs=%u instantMmS=%.2f windowMmS=%.2f windowMs=%u\n",
@@ -1007,19 +1011,33 @@ MotorSafetyFaultInfo getMotorSafetyFaultInfo() {
     return result;
 }
 
-const char *motorSafetyReason() {
+MotorSafetyTexts motorSafetyTexts() {
+    using motor_safety_text::Refusal;
+    using motor_safety_text::forRefusal;
     const auto status = getMotorSafetyStatus();
-    if (status.latched) return motor_guard::reason(static_cast<motor_guard::Fault>(status.fault));
-    const auto sharedInterlock = shared_bus::interlock(sharedBusObservation());
+    if (status.latched) {
+        const auto fault = static_cast<motor_guard::Fault>(status.fault);
+        return {motor_guard::reason(fault), motor_safety_text::forFault(fault)};
+    }
+    const auto observation = sharedBusObservation();
+    const auto sharedInterlock = shared_bus::interlock(observation);
     if (sharedInterlock != shared_bus::Interlock::NotShared)
-        return shared_bus::reason(sharedInterlock, sharedBusObservation().receiveOnly);
-    if (!status.required) return "Legacy board without a detected HAT";
+        return {shared_bus::reason(sharedInterlock, observation.receiveOnly),
+                forRefusal(motor_safety_text::refusalFor(sharedInterlock))};
+    if (!status.required)
+        return {"Legacy board without a detected HAT", forRefusal(Refusal::Unexplained)};
     if (ossmHatDetected() && !independentSerialStopVerified())
-        return "Serial motion needs reviewed UART-timer preflights and a finite stop qualification after each boot";
-    if (!status.activeMaster && localExclusive) return "Another RS485 master owns the bus";
-    if (!status.ready && !status.armed) return "Waiting for fresh 30 Hz motor feedback and verified stopped output";
-    return "ESP32 motor safety guard is monitoring";
+        return {"Serial motion needs reviewed UART-timer preflights and a finite stop qualification after each boot",
+                forRefusal(Refusal::SerialStopUnqualified)};
+    if (!status.activeMaster && localExclusive)
+        return {"Another RS485 master owns the bus", forRefusal(Refusal::BusOwnedElsewhere)};
+    if (!status.ready && !status.armed)
+        return {"Waiting for fresh 30 Hz motor feedback and verified stopped output",
+                forRefusal(Refusal::FeedbackNotReady)};
+    return {"ESP32 motor safety guard is monitoring", forRefusal(Refusal::Unexplained)};
 }
+
+const char *motorSafetyReason() { return motorSafetyTexts().reason; }
 
 bool motorSafetyCanEnableOutputs() {
     const bool needed = required();
@@ -2215,7 +2233,11 @@ bool motorSafetyEventCurrent(uint64_t revision) {
     return current;
 }
 MotorSafetyFaultInfo getMotorSafetyFaultInfo() { return {}; }
-const char *motorSafetyReason() { return "legacy STEP/DIR (serial guard unavailable)"; }
+MotorSafetyTexts motorSafetyTexts() {
+    return {"legacy STEP/DIR (serial guard unavailable)",
+            motor_safety_text::forRefusal(motor_safety_text::Refusal::Unexplained)};
+}
+const char *motorSafetyReason() { return motorSafetyTexts().reason; }
 bool motorSafetyCanEnableOutputs() { return legacyCommandMutex != nullptr && stepper != nullptr; }
 bool enableMotorSafetyOutputs() {
     return motorSafetyCanEnableOutputs() && stepper->enableOutputs();

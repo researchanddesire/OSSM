@@ -5,6 +5,7 @@
 #include <string>
 
 #include "QrCapacity.h"
+#include "motor_safety_text.h"
 #include "ui.h"
 
 using ui::qr::byteCapacityLow;
@@ -315,14 +316,33 @@ void test_error_page_footer_stays_clear_of_every_long_error_message() {
         ui::strings::homingTookTooLong,
         ui::strings::homingNoContact,
         ui::strings::strokeTooShort,
-        // The longest texts homing and the motor guard put on this page
-        // (their lowest text row is 51).
+        // The longest text homing puts on this page (its lowest text row
+        // is 51).
         "Motor is pressing on something and could not be freed. Turn the "
         "motor power off and on.",
-        "Serial motion needs reviewed UART-timer preflights and a finite stop "
-        "qualification after each boot",
     };
     for (const char *message : messages) {
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = message;
+        assertFooterStandsAlone(page, message);
+    }
+}
+
+// Every text the motor guard can put on the Error page (#3462): each stored
+// fault, a value no fault has, and each refused homing step.
+void test_error_page_footer_stays_clear_of_every_motor_guard_text() {
+    for (int value = 0; value <= 18; ++value) {
+        const char *message =
+            motor_safety_text::forFault(static_cast<motor_guard::Fault>(value));
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = message;
+        assertFooterStandsAlone(page, message);
+    }
+    using motor_safety_text::Refusal;
+    for (Refusal refusal : {Refusal::MonitorSilent, Refusal::DriveNotStepDir,
+                            Refusal::BusOwnedElsewhere, Refusal::SerialStopUnqualified,
+                            Refusal::FeedbackNotReady, Refusal::Unexplained}) {
+        const char *message = motor_safety_text::forRefusal(refusal);
         ui::TextPage page = ui::pages::errorPage;
         page.body = message;
         assertFooterStandsAlone(page, message);
@@ -443,6 +463,7 @@ int main(int, char **) {
     RUN_TEST(test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width);
     RUN_TEST(test_wifi_page_footers_fit);
     RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_motor_guard_text);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
