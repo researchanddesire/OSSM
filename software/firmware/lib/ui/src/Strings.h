@@ -37,13 +37,18 @@ namespace ui {
             "Simple Penetration";
         static const char strokeEngine[] PROGMEM = "Stroke Engine";
         static const char warmUp[] PROGMEM = "Warm Up Mode";
-        static const char rampTest[] PROGMEM = "Ramp Test";
         static const char streaming[] PROGMEM = "Streaming (beta)";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
         static const char pairing[] PROGMEM = "Pairing";
         static const char bluetoothPairing[] PROGMEM = "Bluetooth Pairing";
         static const char forgetBluetooth[] PROGMEM = "Forget Bluetooth";
+        static const char driveLab[] PROGMEM = "Drive Tuning Lab";
+        static const char stiffness[] PROGMEM = "Stiffness";
+        static const char motorHealth[] PROGMEM = "Motor Health";
+        static const char pressureHold[] PROGMEM = "Pressure Hold";
+        static const char teach[] PROGMEM = "Teach by Hand";
+        static const char findDepth[] PROGMEM = "Find Depth";
         static const char update[] PROGMEM = "Update";
         static const char wifi[] PROGMEM = "Wi-Fi";
 

@@ -24,6 +24,10 @@ enum class Commands {
     goToUpdate,
     goToPairing,
     goToWarmUp,
+    // Constant-pressure hold and grind (needs an OSSM HAT that owns the bus).
+    goToPressureHold,
+    // Teach by hand (needs an OSSM HAT that owns the bus).
+    goToTeach,
 
     // SET VALUES
     setDepth,
@@ -35,6 +39,9 @@ enum class Commands {
     setBuffer,
     // Force Limit, 0-100 %; 100 switches it off. Needs an OSSM HAT.
     setForce,
+    // Stiffness, 0-100 %; 100 is the drive's own gains. Needs an OSSM HAT
+    // that owns the bus (services/stiffness.h).
+    setStiffness,
 
     // STREAMING
     streamPosition,
@@ -86,6 +93,8 @@ inline CommandValue setCommandValue(const String& str) {
         return {Commands::setBuffer, value, 0};
     } else if (command == "force") {
         return {Commands::setForce, value, 0};
+    } else if (command == "stiffness") {
+        return {Commands::setStiffness, value, 0};
     } else {
         return {Commands::ignore, 0, 0};
     }
@@ -170,6 +179,8 @@ inline CommandValue commandFromString(const String& str) {
         if (str == "go:update") return {Commands::goToUpdate, 0, 0};
         if (str == "go:pairing") return {Commands::goToPairing, 0, 0};
         if (str == "go:warmUp") return {Commands::goToWarmUp, 0, 0};
+        if (str == "go:pressureHold") return {Commands::goToPressureHold, 0, 0};
+        if (str == "go:teach") return {Commands::goToTeach, 0, 0};
         return {Commands::goToMenu, 0, 0};  // Default
     }
 

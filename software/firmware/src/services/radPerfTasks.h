@@ -64,7 +64,6 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"rad-ble-v1", 12288},       // radble::DEFAULT_TASK_STACK_BYTES; rad_ble.cpp asks for the default
     {"motorSafety", 4096},       // motorSafety.cpp
     {"motorSafetyRepo", 4096},   // "motorSafetyReport", motorSafety.cpp
-    {"serialMotion", 4096},      // motorMotion.cpp, only once a HAT has taken over motion
     {"ossmHat", rad_perf_tasks::hatReader},
     {"StepperTask", 2000},       // STACK_SIZE, FastAccelStepper pd_esp32/esp32_queue.cpp (ESP-IDF 4)
 
@@ -86,8 +85,6 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"Stroking", 2304},                                  // lib/StrokeEngine/src/StrokeEngine.cpp
     {"startStreamingT", 5 * configMINIMAL_STACK_SIZE},   // "startStreamingTask", streaming/streaming.cpp
     {"drawnPlan", 4096},        // RawFramePlanner::stackBytes, streaming/drawn_frame_planner.h
-    {"serialStopProbe", 6144},  // motorSafety.cpp
-    {"serialTimerTest", 8192},  // motorSafety.cpp
 
     // Network and setup jobs that end by themselves.
     {"initNimbleTask", 8192},                            // commsStartStackBytes, main.cpp

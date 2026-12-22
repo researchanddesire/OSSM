@@ -1,8 +1,10 @@
 #include "services/serialIdentity.h"
 #include "board.h"
 
+#include "services/driveTuning.h"
+#include "services/stiffness.h"
+#include "services/driveGuard.h"
 #include "services/forceLimit.h"
-#include "ossm/ramp_test/ramp_test.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
 #include "services/motorSafety.h"
@@ -85,7 +87,11 @@ void initBoard(bool waitForDisableHold) {
     motor::begin();
     initMotorSafety();
     forceLimit::begin();
-    ramp_test::begin();
+    // A tuning session a restart cut short: the drive's own values go back.
+    driveTuning::begin();
+    stiffness::begin();
+    // Thermal and supply guard, alarm messages: reads only (driveGuard.h).
+    driveGuard::begin();
     // A HAT owns IO2/IO22/IO33; otherwise the expansion pins are outputs.
     const int expansionPins[] = {Pins::GPIO::pin1, Pins::GPIO::pin2,
                                  Pins::GPIO::pin3, Pins::GPIO::pin4};

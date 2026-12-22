@@ -437,6 +437,9 @@ class PressDetector {
   public:
     explicit PressDetector(PressTuning tuning = {}) : tuning_(tuning) {}
 
+    // New thresholds (a Stiffness change); what was detected stands.
+    void setTuning(const PressTuning &tuning) { tuning_ = tuning; }
+
     void reset() {
         pressing_ = false;
         over_ = 0;
@@ -609,9 +612,10 @@ class Writer {
     uint32_t writes_ = 0;
 };
 
-// A write's echo that arrives after its exchange gave up is still this
-// board's own frame. Without this the bus parser would take it for another
-// master and go receive-only until reboot.
+// The servo's answer to a register write repeats the request, so the bus parser
+// would take it for another master's write and go receive-only until reboot.
+// This tells it apart, whether it comes at once or after its exchange gave up,
+// and with line noise in front of it.
 class LateEcho {
   public:
     static constexpr uint32_t lifetimeMs = 300;
@@ -647,6 +651,10 @@ class LateEcho {
         active_ = false;
         return true;
     }
+
+    // The register's value in the frame that push() last recognised: what was
+    // written, or the servo's own where it did not take that.
+    uint16_t value() const { return static_cast<uint16_t>((window_[4] << 8) | window_[5]); }
 
   private:
     bool active_ = false;
@@ -789,13 +797,34 @@ class Controller {
         bool holdYield = false;       // stop feeding steps now and wait
         bool brakeYield = false;      // a timed stream: brake now
         float lagMm = 0;
+        // The carriage's own speed along the extension axis, between the
+        // last two readings, and how fast that speed is rising; NAN when
+        // there are not enough readings to compare. `sequence` is the
+        // reading they and `lagMm` were taken from.
+        float measuredMmS = NAN;
+        float gainMmS2 = NAN;
+        uint32_t sequence = 0;
     };
 
     static constexpr uint32_t yieldRearmMs = 150;
     static constexpr uint32_t urgentAfterRetractMs = 500;
 
     explicit Controller(Model model = {}, PressTuning tuning = {})
-        : model_(model), tuning_(tuning), press_(tuning) {}
+        : model_(model), base_(tuning), tuning_(tuning), press_(tuning) {}
+
+    // A free carriage trails its command by `scale` times the stock lag (a
+    // lower position gain: stiffness_logic.h, lagScale). The allowance for
+    // speed in the hold and retract tests grows by the same factor, so a
+    // softer drive is not taken for a held carriage. 1 = the drive's own.
+    void setLagScale(float scale) {
+        if (!std::isfinite(scale) || scale < 1) scale = 1;
+        if (scale == lagScale_) return;
+        lagScale_ = scale;
+        tuning_ = base_;
+        tuning_.lagSecondsOfSpeed = base_.lagSecondsOfSpeed * scale;
+        press_.setTuning(tuning_);
+    }
+    float lagScale() const { return lagScale_; }
 
     // The counter changed frame or a new session began: forget the motion.
     void reset() {
@@ -892,6 +921,7 @@ class Controller {
                                     press_.pressing(), measuredMmS, gain, tuning_);
                     haveMeasuredSpeed_ = true;
                     measuredMmS_ = measuredMmS;
+                    measuredGain_ = gain;
                 } else {
                     haveMeasuredSpeed_ = false;
                 }
@@ -934,6 +964,9 @@ class Controller {
         out.pressing = pressing;
         out.retracting = retracting;
         out.lagMm = press_.lagMm();
+        out.measuredMmS = haveMeasuredSpeed_ ? measuredMmS_ : NAN;
+        out.gainMmS2 = haveMeasuredSpeed_ ? measuredGain_ : NAN;
+        out.sequence = lastSequence_;
         // With the limit switched off the servo gets its own cap back, but not
         // while the carriage is held: the stored move would go in at full
         // force. The cap then stays until the command has come back to it.
@@ -968,7 +1001,9 @@ class Controller {
 
   private:
     Model model_;
+    PressTuning base_;
     PressTuning tuning_;
+    float lagScale_ = 1;
     Envelope envelope_;
     FloorLevel floor_;
     float rampPeak_ = 0;   // the move in progress: top speed and acceleration,
@@ -987,6 +1022,7 @@ class Controller {
     uint32_t measuredAtMs_ = 0;
     bool haveMeasuredSpeed_ = false;
     float measuredMmS_ = 0;
+    float measuredGain_ = NAN;
     bool holdYielded_ = false;
     bool brakeYielded_ = false;
     uint32_t holdYieldAtMs_ = 0;

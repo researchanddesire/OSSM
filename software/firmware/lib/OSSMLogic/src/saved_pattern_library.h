@@ -67,13 +67,11 @@ inline bool validPatternName(const char *name, size_t length) {
 struct PatternStorageState {
     bool homing = false;
     bool pulsesRunning = false;
-    bool armed = false;
-    bool serialQuiet = true;
     bool hasFeedback = false;
     bool fresh = false;
     float speedRpm = 0;
     bool stopped() const {
-        return !homing && !pulsesRunning && !armed && serialQuiet &&
+        return !homing && !pulsesRunning &&
                (!hasFeedback || (fresh && std::abs(speedRpm) <= 0.1f));
     }
 };
