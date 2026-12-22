@@ -20,6 +20,10 @@ namespace ui {
         // The error page's footer: a click opens Get Help.
         static const char errorBottom[] PROGMEM = "Click for help";
         static const char homing[] PROGMEM = "Homing";
+        // After a mode chosen on the OSSM had to home first (#3456): homing
+        // ends in the menu, and its click starts the mode.
+        static const char homedTitle[] PROGMEM = "Homing done";
+        static const char homedBottom[] PROGMEM = "Click to start";
         static const char idle[] PROGMEM = "Initializing";
         static const char savedPatterns[] PROGMEM = "Saved Patterns";
         static const char restart[] PROGMEM = "Restart";
