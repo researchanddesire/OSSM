@@ -1,5 +1,7 @@
 #include "deviceIdentity.h"
 
+#include "bench2393.h"
+
 #include <Preferences.h>
 #include <esp_log.h>
 #include <esp_system.h>
@@ -38,6 +40,11 @@ void readKey(Preferences &prefs, const char *key, char *out, size_t size) {
 void loadLocked() {
     if (loaded) return;
     loaded = true;
+    // Bench: never read, use or replace this OSSM's own.
+    strncpy(secret, bench2393::secret, sizeof secret - 1);
+    strncpy(login.username, bench2393::login, sizeof login.username - 1);
+    strncpy(login.password, "bench", sizeof login.password - 1);
+    return;
     Preferences prefs;
     if (!prefs.begin(kNamespace, false)) {
         ESP_LOGE("IDENTITY", "Identity storage could not be opened");
@@ -124,6 +131,7 @@ void withBrokerLogin(void (*use)(const BrokerLogin *login, void *context), void 
 }
 
 bool offerBrokerLogin(const char *username, const char *password) {
+    return false;  // bench
     if (!broker_identity::isLoginName(username) || !broker_identity::isLoginPassword(password)) {
         ESP_LOGW("IDENTITY", "Sign-in answer's broker login is not in the expected form; kept the one held");
         return false;
