@@ -18,6 +18,7 @@
 #include "ossm/state/state.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
+#include "utils/firmware_md5.h"
 #include "utils/tls_session.hpp"
 
 #ifndef FIRMWARE_BUILD_SHA
@@ -61,14 +62,18 @@ const char *currentPartitionLayout() {
     return "unknown";
 }
 
+// The image's SHA-256 as stored for it (firmware_md5.h): the running image
+// cannot change until a restart. Hashing it here took 1.5 to 1.65 s of core 0
+// on every check, with IDLE0 kept out (Test Rig, 160 MHz, 2026-12-19).
 std::string runningFirmwareHash() {
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    unsigned char digest[32] = {};
-    if (running == nullptr || esp_partition_get_sha256(running, digest) != ESP_OK) {
-        return "";
-    }
-    return firmware::sha256Hex(digest);
+    return std::string(runningImageSha256Hex().c_str());
 }
+
+// A turn for IDLE0 between two steps that each hold core 0 for a second or
+// more (researchanddesire/rad-app#3492). This task runs at priority 1, above
+// IDLE0, so without a wait the answer's checks followed the key exchange in
+// one stretch that, with a RADR's link up, outlasted the 5 s task watchdog.
+void letIdleRun() { vTaskDelay(pdMS_TO_TICKS(10)); }
 
 firmware::DeviceReport makeDeviceReport() {
     firmware::DeviceReport report;
@@ -137,7 +142,9 @@ void runCheck() {
         failUpdate("check-failed", error);
         return;
     }
+    letIdleRun();
     firmware::provenance::observeCurrent(report, decision);
+    letIdleRun();
     firmware::provenance::stageUpdate(report, decision);
 
     ESP_LOGW(UPDATE_TAG,
