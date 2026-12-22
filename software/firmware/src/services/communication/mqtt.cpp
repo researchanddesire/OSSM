@@ -18,6 +18,7 @@
 #include "services/feedbackTiming.h"
 #include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
+#include "pattern_sync.h"
 #include "tls_budget_logic.h"
 
 // Define the global variables here
@@ -462,6 +463,16 @@ void mqttPause() {
 
 bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
 
+bool mqttOwnSession() { return sessionUp.load() && activeOwn.load(); }
+
+int mqttPublishOwn(const char *suffix, const String &payload) {
+    // Keeps the client from being stopped or replaced meanwhile.
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (mqttClient == nullptr || !mqttOwnSession()) return -1;
+    const String topic = mqttTopic() + suffix;
+    return esp_mqtt_client_publish(mqttClient, topic.c_str(), payload.c_str(), payload.length(), 1, false);
+}
+
 void mqttResume() {
     std::lock_guard<std::mutex> lock(clientLock);
     if (pauseCount == 0) return;
@@ -524,6 +535,8 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    // After the handlers above: it reads which login the session has.
+    patternSyncRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
              activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);

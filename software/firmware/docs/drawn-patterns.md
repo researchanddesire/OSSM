@@ -56,6 +56,18 @@ When the pattern status advertises `libraryVersion: 1`, read `sensor.read` at `p
 
 The original commands still target the selected slot. The first boot after upgrade reads an existing one-slot record as slot zero with the name “Saved pattern”. A new save commits the waveform and catalog together. Selecting or saving a pattern never starts the motor.
 
+### Patterns the dashboard keeps up to date
+
+On the OSSM's page the owner can put a dashboard pattern in a slot, without a phone near the machine. From then on the OSSM gets each edit over the broker connection it already keeps, when it signs in there with its own login. Receiving a pattern never moves the machine. It is stored like a Bluetooth save, only in the main menu and only at standstill, and it starts nothing.
+
+1. After connecting, and after a slot has changed, the OSSM publishes what its slots hold on `<topic>/patterns`: `{"v":1,"slots":[…]}` with one entry per slot, `{}` for an empty one. `name`, `periodMs` and `fp` (a fingerprint of the content) describe the pattern. `rev` is the highest version the slot has held, and `linked` says that it still holds exactly that one. `refused` names the last version the OSSM did not take, and why: `format`, `signature`, `pattern`, `taken` or `storage`.
+2. The dashboard answers on `<topic>/patterns/<slot>` with a version the OSSM does not have: `v`, `rev`, `id`, `over`, `name`, `periodMs`, one of `samples`, `samples16` and `samples16Runs`, `effects` (the records of the marker transfer below, one after the other) and `sig`. A message has at most 2,048 bytes.
+3. The OSSM checks the signature, an HMAC-SHA256 over its MAC address, the slot and every field. The key is the hash of the secret it signs in with, so a message made for another OSSM or another slot is refused. The pattern then passes the same checks as a Bluetooth save, and the OSSM reports again.
+
+A version has to be higher than any the slot has held, so a repeated or an old message changes nothing. A pattern saved over Bluetooth is replaced only if `over` is its fingerprint: the owner has seen that very pattern and agreed to lose it. A message that arrives while a mode is open, or with less than 24 KB of internal RAM free, is dropped, and the next report from the menu asks for it again. When the broker does not let a login use these topics, the OSSM leaves them alone for half an hour and keeps its session.
+
+The rules are in `lib/OSSMLogic/src/pattern_link.h`, with native tests that share a signed example with the dashboard. `src/services/communication/pattern_sync.cpp` connects them to the broker session and the menu.
+
 ### Curve precision and firmware compatibility
 
 The pattern status field `interpolationVersion: 2` selects periodic quintic interpolation with shared velocity and acceleration at each knot. A missing field selects the original harmonic cubic interpolation. Both start at the first minimum, pass through the transferred positions, preserve holds and repeat around the seam. The Dashboard uses the connected firmware's interpolation for the dashed device preview.
