@@ -31,8 +31,24 @@
 #define FIRMWARE_TRACK "development"
 #endif
 
+// Bench build only: counters of nimble_ble_hs_flow.c.
+extern "C" int ble_hs_flow_bench_read(uint32_t *out, int count);
+
 namespace {
 TaskHandle_t identityTask = nullptr;
+
+[[gnu::noinline]] void announceBleFlow() {
+    static const char *const names[] = {"rx", "done", "late", "own", "told", "held", "drops", "peak", "resets",
+        "starts", "chip", "chipPeak", "pool", "size", "interval", "threshold", "atDrop"};
+    static uint32_t values[17];
+    static char frame[400];
+    ble_hs_flow_bench_read(values, 17);
+    int size = snprintf(frame, sizeof frame, "RAD_BLEFLOW {\"ms\":%lu", static_cast<unsigned long>(millis()));
+    for (int i = 0; i < 17; ++i)
+        size += snprintf(frame + size, sizeof frame - size, ",\"%s\":%lu", names[i], static_cast<unsigned long>(values[i]));
+    size += snprintf(frame + size, sizeof frame - size, "}\n");
+    Serial.write(reinterpret_cast<const uint8_t *>(frame), size);
+}
 // ESP-IDF task stack sizes and high-water marks are in bytes.
 #ifdef VERSIONDEV
 constexpr uint32_t consoleStackBytes = 6656; // Includes development screen encoding.
@@ -340,6 +356,7 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (strcmp(command, "bleflow") == 0) announceBleFlow();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
