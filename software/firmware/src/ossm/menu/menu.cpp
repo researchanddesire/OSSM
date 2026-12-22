@@ -27,6 +27,13 @@ using namespace sml;
 namespace menu {
 namespace {
 constexpr int clicksPerRow = 3;
+// The Drive Tuning Lab is offered only on development builds, beside Warm Up
+// Mode (both need an OSSM HAT).
+#ifdef OSSM_DRIVE_LAB
+constexpr bool driveLabBuild = true;
+#else
+constexpr bool driveLabBuild = false;
+#endif
 constexpr int back = -1;
 std::atomic<int> highlightedSlot{back};
 std::atomic<bool> writeFailed{false};
@@ -62,7 +69,7 @@ void drawMenuTask(void *context) {
     Menu options[Menu::NUM_OPTIONS]{};
     const char *optionRows[Menu::NUM_OPTIONS]{};
     bool warmUp = !chooser && forceLimit::available();
-    int count = visibleMenuOptions(warmUp, options, ble_pairing::required());
+    int count = visibleMenuOptions(warmUp, options, ble_pairing::required(), warmUp && driveLabBuild);
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
     // Written only when the highlighted entry is not shown (Warm Up Mode
     // without an OSSM HAT): writing the value back raced a remote's choice.
@@ -121,7 +128,7 @@ void drawMenuTask(void *context) {
             // The HAT answered (or stopped answering) while the menu is open.
             const Menu selected = options[row];
             warmUp = !warmUp;
-            count = visibleMenuOptions(warmUp, options, ble_pairing::required());
+            count = visibleMenuOptions(warmUp, options, ble_pairing::required(), warmUp && driveLabBuild);
             for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
             row = menuRowOf(selected, options, count);
             menuState.currentOption = options[row];
