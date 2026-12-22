@@ -17,8 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: thailand
-            sha: 209b727f6bd815a392eae171d5f40e19929f51d4
+          - name: patterns
+            sha: b2c1608ff368cd7d48d65ddd961d3cc30f2e264a
+            environment: staging-16mb
+            screen: disabled
+            target: ''
+          - name: thailand-staging
+            sha: 68e52aa6ed1fc72e66e170fec3147f78c9b4f132
             environment: production-16mb
             screen: disabled
             target: ''
