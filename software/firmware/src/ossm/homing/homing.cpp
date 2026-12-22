@@ -11,6 +11,7 @@
 #include "ossm/state/calibration.h"
 #include "ossm/state/error.h"
 #include "ossm/state/state.h"
+#include "services/driveTuning.h"
 #include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/led.h"
@@ -310,6 +311,14 @@ void runHomingPass(const HomingTaskContext &context) {
     }
     if (!motorHomingTicketCurrent(context.ticket)) return;
     if (context.useHat) {
+        // A drive tuning session may have left the servo's gains or output
+        // cap changed (a stop, an error, or a restart the motor stayed
+        // powered through). Homing runs on the drive's own values.
+        if (!driveTuning::restoreAndWait(1500)) {
+            failHoming(context, "Motor settings could not be reset. Turn the motor power off and on.");
+            return;
+        }
+        if (!motorHomingTicketCurrent(context.ticket)) return;
         // The Force Limit may have left the servo's output capped (a restart
         // during play, or a new home after it). Finding the end stops takes
         // the servo's whole output.
@@ -488,8 +497,7 @@ bool dropHomeIfReferenceLost(bool patternRunning) {
     if (!calibration.isHomed) return false;
     if (!home_reference::dropsHome(true, motorHomeReferenceLost(), patternRunning)) return false;
     calibration.isHomed = false;
-    ESP_LOGW("Homing", "The motor stopped answering after the last home, so its position "
-             "reference is gone. The next mode homes first.");
+    logHomeDropped("motor stopped answering after the last home (position reference lost)");
     return true;
 }
 

@@ -34,6 +34,11 @@
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
+#include "services/driveGuard.h"
+#include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
+#include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 #include "services/motorFeedback.h"
@@ -81,6 +86,14 @@ const radble::Resource RESOURCES[] = {
     {"motor_guard_control", "motor.guardControl", "motor", "object", "", RS, ""},
     {"motor_drive_safety", "motor.driveSafety", "motor", "object", "", RS, ""},
     {"motor_drive", "motor.drive", "motor", "object", "", RS, ""},
+    // Thermal and supply guard, alarm text (services/driveGuard.h).
+    {"motor_health", "motor.health", "motor", "object", "", RS, ""},
+    // Constant-pressure hold and grind (src/ossm/pressure_hold).
+    {"motion_pressure_hold", "motion.pressureHold", "motion", "object", "", RS, ""},
+    // Teach by hand (src/ossm/teach).
+    {"motion_teach", "motion.teach", "motion", "object", "", RS, ""},
+    // Find Depth (src/ossm/find_depth).
+    {"motion_find_depth", "motion.findDepth", "motion", "object", "", RS, ""},
     {"guard_reviewed_reset", "target.guardReset", "target", "event", "", RWS,
      "{\"requiresReviewed\":true}"},
     {"emergency_stop", "button.emergencyStop", "button", "bool", "", RS,
@@ -111,6 +124,10 @@ const radble::Resource RESOURCES[] = {
     // Force Limit: 100 is off. Takes effect only with an OSSM HAT.
     {"force_limit", "motion.forceLimit", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100,\"off\":100}"},
+    // Stiffness: 100 is the drive's own gains. Takes effect only with an
+    // OSSM HAT that owns the bus (services/stiffness.h).
+    {"stiffness", "motion.stiffness", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100,\"default\":100}"},
     {"pattern", "motion.pattern", "setting", "int", "index", RWT,
      "{\"min\":0,\"max\":6}"},
     {"speed_ble", "motion.speedBle", "setting", "float", "percent", RW,
@@ -231,6 +248,22 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
+    else if (path == "motion.stiffness") {
+        const auto st = stiffness::status();
+        document["value"] = st.percent;
+        document["available"] = st.available;
+        document["active"] = st.session;
+        document["pending"] = st.pending;
+        document["waitingForRest"] = st.waitingForRest;
+        document["failed"] = st.failed;
+        document["positionGain"] = st.applied.position;
+        document["speedGain"] = st.applied.speed;
+        document["integralMs"] = st.applied.integral;
+        document["ownPositionGain"] = st.own.position;
+        document["ownSpeedGain"] = st.own.speed;
+        document["ownIntegralMs"] = st.own.integral;
+        document["lagScale"] = st.lagScale;
+    }
     else if (path == "motion.forceLimit") {
         const auto force = forceLimit::status();
         document["value"] = force.percent;
@@ -250,6 +283,13 @@ radble::Result settingValue(const String& path) {
         document["holds"] = force.holds;
         document["capWrites"] = force.capWrites;
         document["capFailures"] = force.capFailures;
+        // The thermal guard's ceiling on the setting (100 = none;
+        // docs/drive-guard.md). `value` stays what the user set.
+        document["guardPercent"] = force.guardPercent;
+        // The force reading (docs/force-reading.md): the push it estimates
+        // and where it comes from ("blend" or "supply").
+        document["pushNewtons"] = force.pushNewtons;
+        document["forceSource"] = force_estimate::sourceName(force.source);
     }
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
@@ -507,6 +547,98 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["value"] = value;
             document["source"] = "rs485";
         }
+        else if (path == "motor.health") {
+            // The drive guard (docs/drive-guard.md): readings, what it does
+            // about them, and the alarm in plain words.
+            const auto health = driveGuard::status();
+            const auto alarm = drive_guard::describeAlarm(health.alarm);
+            document["available"] = health.available;
+            document["notice"] = drive_guard::noticeId(health.notice);
+            document["thermal"] = drive_guard::thermalName(health.thermal);
+            document["temperatureC"] = health.temperatureC;
+            document["peakC"] = health.peakC;
+            document["supplyVolts"] = health.settledVolts;
+            document["peakVolts"] = health.peakVolts;
+            document["maxPeakVolts"] = health.maxPeakVolts;
+            document["alarm"] = health.alarm;
+            document["alarmId"] = alarm.id;
+            if (health.alarm != 0) {
+                document["alarmTitle"] = alarm.title;
+                document["alarmMessage"] = alarm.message;
+                document["alarmRecovery"] = alarm.recovery;
+            }
+            document["alarms"] = health.alarms;
+            document["speedShare"] = health.thermalSpeedShare;
+            document["capPercent"] = health.capPercent;
+            document["supplyTopMmS"] = health.supplyTopMmS;
+            document["ceilingMmS"] = health.ceilingMmS;
+            document["accelShare"] = health.accelShare;
+            document["lowSupply"] = health.lowSupply;
+            document["playing"] = health.playing;
+        }
+        else if (path == "motion.pressureHold") {
+            // The constant-pressure hold (docs/pressure-hold.md): its phase,
+            // the cap it asks for and what the drive holds, the contact.
+            const auto hold = pressure_hold::status();
+            document["running"] = hold.running;
+            document["phase"] = pressure_hold::phaseName(hold.phase);
+            document["lastRetract"] = pressure_hold::retractName(hold.lastRetract);
+            document["keeper"] = pressure_hold::stallKeeperName(hold.keeper);
+            document["pressure"] = hold.pressure;
+            document["pastMm"] = hold.pastMm;
+            document["motion"] = pressure_hold::motionName(hold.motion.motion);
+            document["hz"] = hold.motion.hz;
+            document["swing"] = hold.swing;
+            if (std::isfinite(hold.capPercent)) document["capPercent"] = hold.capPercent;
+            document["capRegister"] = hold.capRegister;
+            document["capKnown"] = hold.capKnown;
+            document["capInForce"] = hold.capInForce;
+            if (std::isfinite(hold.contactMm)) document["contactMm"] = hold.contactMm;
+            document["force"] = hold.forcePercent;
+            document["halved"] = hold.halved;
+            document["holdMs"] = hold.holdMs;
+        }
+        else if (path == "motion.teach") {
+            // Teach by hand (docs/teach-by-hand.md): the phase, whether the
+            // drive's output is off, the recording and the taught pattern.
+            const auto t = teach::status();
+            document["running"] = t.running;
+            document["phase"] = teach::phaseName(t.phase);
+            document["method"] = teach::methodName(t.method);
+            document["enableOff"] = t.enableOff;
+            document["outputOff"] = t.outputOff;
+            document["outputOffRefused"] = t.outputOffRefused;
+            document["gainsSoft"] = t.gainsSoft;
+            document["capKnown"] = t.capKnown;
+            document["stopCause"] = teach::stopCauseName(t.stopCause);
+            document["outcome"] = teach::outcomeName(t.outcome);
+            document["recordedMs"] = t.recordedMs;
+            document["outOfRange"] = t.outOfRange;
+            if (std::isfinite(t.measuredMm)) document["measuredMm"] = t.measuredMm;
+            document["needsRehome"] = t.needsRehome;
+            document["periodMs"] = t.periodMs;
+            document["depth"] = t.depthPercent;
+            document["stroke"] = t.strokePercent;
+            document["rmsMm"] = t.rmsErrorMm;
+            document["maxMm"] = t.maxErrorMm;
+            document["savedSlot"] = t.savedSlot;
+        }
+        else if (path == "motion.findDepth") {
+            // Find Depth (docs/auto-depth.md): the phase, the last touch and
+            // the depth kept for the next session.
+            const auto f = find_depth::status();
+            document["running"] = f.running;
+            document["phase"] = auto_depth::phaseName(f.phase);
+            document["lastAbort"] = auto_depth::abortName(f.lastAbort);
+            document["contactCause"] = pressure_hold::contactCauseName(f.contactCause);
+            if (std::isfinite(f.contactMm)) document["contactMm"] = f.contactMm;
+            document["marginMm"] = f.marginMm;
+            document["found"] = std::isfinite(f.depthMm);
+            if (std::isfinite(f.depthMm)) document["depthMm"] = f.depthMm;
+            if (std::isfinite(f.strokeEnginePercent)) document["strokeEngineDepth"] = f.strokeEnginePercent;
+            if (std::isfinite(f.streamingPercent)) document["streamingDepth"] = f.streamingPercent;
+            document["touches"] = f.touches;
+        }
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();
             document["detected"] = motor::hasHat();
@@ -742,6 +874,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             }
             else if (path == "motion.buffer") command = "set:buffer:" + String(value);
             else if (path == "motion.forceLimit") command = "set:force:" + String(value);
+            else if (path == "motion.stiffness") command = "set:stiffness:" + String(value);
             else return radble::Result::failure("unknown_path", "Unknown setting path");
         }
         noteBleMotionCommand(radBleServer.currentRequestConnection(),

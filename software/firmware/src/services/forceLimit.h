@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "force_estimate_logic.h"
 #include "held_stroke_logic.h"
 
 // Force Limit ("Warm Up Mode") for machines with an OSSM HAT. The setting is
@@ -97,6 +98,97 @@ void restart();
 // nothing. 0 without a HAT.
 int loadPercent();
 
+// The Stiffness setting lowered the servo's position gain: a free carriage
+// trails its command by `scale` times the stock lag, and the hold detection's
+// allowance for speed grows to match (drive_cap::Controller::setLagScale).
+// 1 = the drive's own gains. Never blocks.
+void setLagScale(float scale);
+
+// The thermal guard (services/driveGuard.h) lowers the setting in force to
+// at most `percent` (100 = no limit from the guard) while the motor is hot:
+// the cap then comes down by the Force Limit's own rules (in the motor: never
+// raised while held, RAM only). settings.force, what the user set, is not
+// changed. Never blocks.
+void setGuardPercent(int percent);
+int guardPercent();
+
+// The Stiffness setting's gains in the drive now, as shares of the drive's
+// own: position gain 0x07 and speed gain 0x05 (1 = own). The force reading
+// scales the following error's push by them. Never blocks.
+void setLoopGainShares(float position, float speed);
+
+// The force reading (lib/OSSMLogic/src/force_estimate_logic.h). Every
+// reading above (the gauge, the play screen's trace, the ceiling of the
+// retract-early method) is the push the blend estimates, on the supply-current
+// scale those were measured on. Source::Supply goes back to the supply
+// current above free travel, for comparison on the bench.
+force_estimate::Source source();
+void setSource(force_estimate::Source source);
+// The estimate's constants (not measured yet; RAM only, back to the
+// defaults at restart). Development builds set them over USB serial.
+force_estimate::Constants constants();
+void setConstants(const force_estimate::Constants &constants);
+
+// The constant-pressure hold (src/ossm/pressure_hold, docs/pressure-hold.md)
+// sets the servo's output cap itself: `referencePercent` is a cap at the
+// reference supply (drive_cap::Model), scaled by the settled supply, never
+// above the servo's own and with units digit 0. NAN or 0 hands the cap back
+// to the Force Limit, which raises it only once the carriage is not held
+// (rest(), or the next play mode). Only after restart() armed the cap, on a
+// bus this board owns in STEP/DIR; homing's release still wins. Never blocks.
+void setPressureCapPercent(float referencePercent);
+// The register value the hold asks for now; 0 for none.
+uint16_t pressureCapRegister();
+// The drive confirmed the hold's cap: it holds what the hold asks for.
+// Nothing presses until this is true.
+bool pressureCapInForce();
+// Record the servo's own cap (NVS) and allow lowering it, as a play mode's
+// restart() does; false until the servo's cap has been read on a bus this
+// board may write. From a task (one flash write per machine).
+bool armPressureCap();
+// Write the hold's cap once more, before the servo's 3 s stall halving
+// (requestOssmHatOutputCapRewrite). Never blocks.
+void rewritePressureCap();
+
+struct ForceReading {
+    bool available = false;
+    force_estimate::Source source = force_estimate::Source::Blend;
+    uint32_t sequence = 0;     // telemetry reading it came from
+    uint32_t atMs = 0;
+    // What the drive reported.
+    float dutyPercent = 0;        // as the drive reported it
+    float dutyOffsetPercent = 0;  // what it reports at rest, taken off (DutyOffset)
+    bool dutyOffsetLearned = false;
+    float volts = 0;
+    float speedRpm = 0;
+    float supplyAmps = 0;
+    float accelMmS2 = 0;
+    bool followingErrorKnown = false;
+    int32_t followingErrorCounts = 0;
+    uint32_t followingErrorAgeMs = UINT32_MAX;
+    bool followingErrorWanted = false;  // the reads are widened for it
+    bool catchingUp = false;            // the error is lag being made up: not counted
+    float positionShare = 1;
+    float speedShare = 1;
+    force_estimate::Estimate estimate;
+    float supplyLoadAmps = 0;  // the supply current above free travel
+    float loadAmps = 0;        // what the readings use, by source
+    int percent = 0;           // loadAmps on the Force Limit's 0-100 scale
+    // Calibration from this reading alone; NAN when it does not qualify.
+    float fitOhms = NAN;
+    float fitKe = NAN;
+};
+ForceReading forceReading();
+
+// USB serial (services/serialIdentity.cpp): `force` prints RAD_FORCE {...};
+// `force stream <hz>` prints a FORCE,... line per new reading, at most that
+// often (0 stops); development builds also take `force blend|supply` and
+// `force <constant> <value>` (docs/force-reading.md). True when the command
+// was one of these.
+bool consoleCommand(const char *command);
+// From the console task, every pass: the stream's lines.
+void consolePoll();
+
 struct Status {
     bool available = false;
     int percent = 100;
@@ -115,6 +207,10 @@ struct Status {
     uint32_t holds = 0;      // strokes that waited at the cap
     uint32_t capWrites = 0;
     uint32_t capFailures = 0;
+    int guardPercent = 100;  // the thermal guard's ceiling on the setting
+    // The force reading (see ForceReading).
+    force_estimate::Source source = force_estimate::Source::Blend;
+    float pushNewtons = 0;
 };
 Status status();
 
