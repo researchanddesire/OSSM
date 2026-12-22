@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include <cmath>
+#include <esp_freertos_hooks.h>
 #include <esp_heap_caps.h>
 #include "ossm/streaming/drawn_pattern.h"
 #include "constants/Version.h"
@@ -31,8 +32,52 @@
 #define FIRMWARE_TRACK "development"
 #endif
 
+// Bench build only: counters of nimble_ble_hs_flow.c.
+extern "C" int ble_hs_flow_bench_read(uint32_t *out, int count);
+
 namespace {
 TaskHandle_t identityTask = nullptr;
+
+// Free time of each core: how many ticks found it in its idle task. `own` is
+// the core's own tick, `seen` the other core's, which comes at another moment.
+volatile uint32_t loadTicks[2] = {}, loadOwn[2] = {}, loadSeen[2] = {};
+TaskHandle_t idleTasks[2] = {};
+
+void IRAM_ATTR sampleLoad() {
+    const int core = xPortGetCoreID(), other = 1 - core;
+    loadTicks[core] = loadTicks[core] + 1;
+    if (xTaskGetCurrentTaskHandleForCPU(core) == idleTasks[core]) loadOwn[core] = loadOwn[core] + 1;
+    if (xTaskGetCurrentTaskHandleForCPU(other) == idleTasks[other]) loadSeen[other] = loadSeen[other] + 1;
+}
+
+[[gnu::noinline]] void announceLoad() {
+    static bool started = false;
+    if (!started) {
+        started = true;
+        for (int core = 0; core < 2; ++core) idleTasks[core] = xTaskGetIdleTaskHandleForCPU(core);
+        for (int core = 0; core < 2; ++core) esp_register_freertos_tick_hook_for_cpu(sampleLoad, core);
+    }
+    static char frame[200];
+    const int size = snprintf(frame, sizeof frame,
+        "RAD_BLELOAD {\"ms\":%lu,\"ticks\":[%lu,%lu],\"own\":[%lu,%lu],\"seen\":[%lu,%lu]}\n",
+        static_cast<unsigned long>(millis()), static_cast<unsigned long>(loadTicks[0]), static_cast<unsigned long>(loadTicks[1]),
+        static_cast<unsigned long>(loadOwn[0]), static_cast<unsigned long>(loadOwn[1]),
+        static_cast<unsigned long>(loadSeen[0]), static_cast<unsigned long>(loadSeen[1]));
+    Serial.write(reinterpret_cast<const uint8_t *>(frame), size);
+}
+
+[[gnu::noinline]] void announceBleFlow() {
+    static const char *const names[] = {"rx", "done", "late", "own", "told", "held", "drops", "peak", "resets",
+        "starts", "chip", "chipPeak", "pool", "size", "interval", "threshold", "atDrop"};
+    static uint32_t values[17];
+    static char frame[400];
+    ble_hs_flow_bench_read(values, 17);
+    int size = snprintf(frame, sizeof frame, "RAD_BLEFLOW {\"ms\":%lu", static_cast<unsigned long>(millis()));
+    for (int i = 0; i < 17; ++i)
+        size += snprintf(frame + size, sizeof frame - size, ",\"%s\":%lu", names[i], static_cast<unsigned long>(values[i]));
+    size += snprintf(frame + size, sizeof frame - size, "}\n");
+    Serial.write(reinterpret_cast<const uint8_t *>(frame), size);
+}
 // ESP-IDF task stack sizes and high-water marks are in bytes.
 #ifdef VERSIONDEV
 constexpr uint32_t consoleStackBytes = 6656; // Includes development screen encoding.
@@ -340,6 +385,8 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (strcmp(command, "bleflow") == 0) announceBleFlow();
+            else if (strcmp(command, "bleload") == 0) announceLoad();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
