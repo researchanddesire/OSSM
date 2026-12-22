@@ -328,21 +328,21 @@ void test_error_page_footer_stays_clear_of_every_long_error_message() {
     }
 }
 
-// Every text the motor guard can put on the Error page (#3462): each stored
-// fault, a value no fault has, and each refused homing step.
+// Every text the motor interlock can put on the Error page (#3462): each
+// fault, each state that refuses pulses, and a refusal with no reason left.
 void test_error_page_footer_stays_clear_of_every_motor_guard_text() {
-    for (int value = 0; value <= 18; ++value) {
-        const char *message =
-            motor_safety_text::forFault(static_cast<motor_guard::Fault>(value));
-        ui::TextPage page = ui::pages::errorPage;
-        page.body = message;
-        assertFooterStandsAlone(page, message);
-    }
-    using motor_safety_text::Refusal;
-    for (Refusal refusal : {Refusal::MonitorSilent, Refusal::DriveNotStepDir,
-                            Refusal::BusOwnedElsewhere, Refusal::SerialStopUnqualified,
-                            Refusal::FeedbackNotReady, Refusal::Unexplained}) {
-        const char *message = motor_safety_text::forRefusal(refusal);
+    using step_dir_interlock::Fault;
+    using step_dir_interlock::State;
+    const char *messages[] = {
+        motor_safety_text::forFault(Fault::TelemetryStale),
+        motor_safety_text::forFault(Fault::MonitorNotRunning),
+        motor_safety_text::forFault(Fault::DriveNotStepDir),
+        motor_safety_text::forState(State::MonitorSilent),
+        motor_safety_text::forState(State::DriveNotStepDir),
+        motor_safety_text::forState(State::HatMissing),
+        motor_safety_text::unexplained(),
+    };
+    for (const char *message : messages) {
         ui::TextPage page = ui::pages::errorPage;
         page.body = message;
         assertFooterStandsAlone(page, message);

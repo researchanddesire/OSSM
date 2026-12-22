@@ -19,6 +19,7 @@
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
+#include "services/stepper.h"
 #include <ArduinoJson.h>
 #include <serialIdentityBuild.h>
 #if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
@@ -82,11 +83,13 @@ void announce() {
 [[gnu::noinline]] void appendHatSafety(JsonDocument &doc) {
     const auto safety = getMotorSafetyStatus();
     doc["guardReady"] = safety.ready;
-    doc["guardArmed"] = safety.armed;
+    // Always false: the guard it named watched RS-485 motion, which is gone.
+    // The bench monitor refuses a record that lacks the field.
+    doc["guardArmed"] = false;
     doc["guardLatched"] = safety.latched;
-    doc["guardFault"] = safety.fault;
-    doc["outputDisabled"] = safety.outputDisableVerified;
-    doc["externalGuard"] = getMotorSerialSafetyStatus().externalGuard;
+    doc["guardFault"] = static_cast<uint8_t>(safety.fault);
+    doc["outputDisabled"] = !safety.outputsEnabled;
+    doc["externalGuard"] = safety.hatDetected && safety.receiveOnly;
     // The serial setting in effect for this boot.
     doc["mode"] = ossm_hat_mode::name(ossmHatBootMode());
 }
@@ -139,11 +142,13 @@ void announcePatternTime(uint32_t sequence) {
         Serial.printf("RAD_PATTERN_TIME unavailable %lu\n", static_cast<unsigned long>(sequence));
         return;
     }
-    Serial.printf("RAD_PATTERN_TIME %lu %lu %lu %lld %lld %lld %u %u %u %u\n",
+    // The ninth field was 1 for RS-485 motion. It stays, always 0, so that
+    // the one after it keeps its place.
+    Serial.printf("RAD_PATTERN_TIME %lu %lu %lu %lld %lld %lld %u %u 0 %u\n",
                   static_cast<unsigned long>(stamp.sequence), static_cast<unsigned long>(stamp.atMs),
                   static_cast<unsigned long>(stamp.periodMs), std::llround(stamp.phase * 1e9),
                   std::llround(stamp.rateHz * 1e6), std::llround(stamp.phaseAcceleration * 1e6),
-                  unsigned(stamp.leadBoundMs), unsigned(stamp.first), unsigned(stamp.serial), unsigned(stamp.leadKnown));
+                  unsigned(stamp.leadBoundMs), unsigned(stamp.first), unsigned(stamp.leadKnown));
 }
 
 void announcePatternFeel(uint32_t sequence) {
@@ -286,9 +291,9 @@ void announcePatternFeel(uint32_t sequence) {
 // `hat off` / `hat auto`: stored for the next boot, answered with one line.
 void setHatMode(ossm_hat_mode::Mode mode) {
     const char* error = nullptr;
-    // Flash writes stall the armed ESP32 motor guard's observer, so the
-    // setting is not stored while that guard is armed.
-    if (getMotorSafetyStatus().armed) error = "motor_armed";
+    // A flash write holds up both cores, so nothing is stored while the
+    // carriage moves.
+    if (stepper != nullptr && stepper->isRunning()) error = "motor_armed";
     else if (!storeOssmHatMode(mode)) error = "storage";
     char frame[96];
     const size_t size = ossm_hat_mode::formatReply(

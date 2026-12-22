@@ -79,8 +79,8 @@ inline Fault faultWhileEnabled(const Observation &seen, bool motorInUse) {
     return Fault::None;
 }
 
-// Shown on the error page, so each says what to do where there is something
-// to do.
+// For the serial log and the Bluetooth guard report. The Error page has texts
+// of its own (motor_safety_text.h).
 inline const char *reason(State state, bool sharedBus) {
     switch (state) {
         case State::NoHat: return "Board without an OSSM HAT";
