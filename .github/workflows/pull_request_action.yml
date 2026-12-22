@@ -10,17 +10,19 @@ permissions:
 
 jobs:
   compile:
-    name: Compile ${{ matrix.environment }}
+    name: Compile ${{ matrix.environment }} ${{ matrix.sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { sha: "55caebb57d1bbec7f9526fab86f0bf5489d6fdde", environment: staging-16mb }
-          - { sha: "55caebb57d1bbec7f9526fab86f0bf5489d6fdde", environment: production-4mb }
-          - { sha: "55caebb57d1bbec7f9526fab86f0bf5489d6fdde", environment: development-16mb }
-          - { sha: "55caebb57d1bbec7f9526fab86f0bf5489d6fdde", environment: ossm-alt }
+          - { sha: "209b727f6bd815a392eae171d5f40e19929f51d4", environment: production-4mb }
+          - { sha: "209b727f6bd815a392eae171d5f40e19929f51d4", environment: staging-16mb }
+          - { sha: "b0098013927e9d0328542da75174a773c813065b", environment: production-4mb }
+          - { sha: "b0098013927e9d0328542da75174a773c813065b", environment: staging-16mb }
+          - { sha: "167301b90f8396a7e71bda3ba85f8ac6ec8b7cda", environment: production-4mb }
+          - { sha: "167301b90f8396a7e71bda3ba85f8ac6ec8b7cda", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
