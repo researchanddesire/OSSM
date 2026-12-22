@@ -17,21 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: plain
-            sha: 209b727f6bd815a392eae171d5f40e19929f51d4
+          - name: patterns
+            sha: 7256da7271167f00f1ce7fbcc3c9c95bffba2ce7
             environment: staging-16mb
             screen: disabled
             target: ''
-          - name: bench
-            sha: a32c3892d6b5a760870a6bb1de71d6dacba8457f
-            environment: staging-16mb
-            screen: disabled
-            target: ''
-          - name: bench-screen
-            sha: a32c3892d6b5a760870a6bb1de71d6dacba8457f
-            environment: development-16mb
-            screen: enabled
-            target: -t buildprog
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
