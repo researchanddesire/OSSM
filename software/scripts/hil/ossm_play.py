@@ -43,6 +43,13 @@ SPEED_KNOB_AS_LIMIT = '522b443a-4f53-534d-1010-420badbabe69'
 STATE = '522b443a-4f53-534d-2000-420badbabe69'
 
 CONNECT_TIMEOUT_S = 45.0
+# About 1 connection in 30 from the rig PC drops 0.3 s after it opens, with any
+# firmware (rad-app#3533). The run connects this many times in all, but only
+# until the identity is confirmed: no command has been sent by then.
+LINK_ATTEMPTS = 3
+LINK_RETRY_S = 2.0
+# Windows can report the closed link a moment after the read it failed.
+LINK_CLOSED_WAIT_S = 1.0
 START_TIMEOUT_S = 30.0
 STOP_TIMEOUT_S = 20.0
 # The probe runs every 30 s once the menu is idle and no central is connected,
@@ -140,6 +147,13 @@ def security_mode(value):
 
 PAIRING_NEEDED = ('the OSSM requires Bluetooth pairing and refused this rig PC: pair the PC once from the '
                   'desktop session (ossm_ble_pair.py, README "Bluetooth pairing"); no command was sent')
+
+
+PAIR_AGAIN = '; if the OSSM no longer knows this rig PC, pair it again (README "Bluetooth pairing")'
+
+
+class LinkLost(Exception):
+    """The BLE link closed before the OSSM's identity was confirmed; no command was sent."""
 
 
 SETTINGS = ('pattern', 'depth', 'stroke', 'sensation')
@@ -290,7 +304,7 @@ class OssmPlay:
         self.look = look
         self.address = ble_address(device['device_id'])
         self.error = None
-        self.record = dict(address=self.address, security=None, identity=False, states=[], speed_seen=0,
+        self.record = dict(address=self.address, security=None, identity=False, lost_links=[], states=[], speed_seen=0,
                            travel_mm=None, rest_margin_mm=None, stop_margin_mm=None, stopped=False, moves=[])
         self._abort = threading.Event()
         self._thread = None
@@ -438,24 +452,39 @@ class OssmPlay:
         await client.write_gatt_char(COMMAND, text.encode('ascii'), response=True)
 
     async def _session(self):
-        from bleak import BleakClient, BleakScanner
         self.steps.begin('link', 'Bluetooth link and main menu')
+        lost = self.record['lost_links']
+        while True:
+            try:
+                await self._link()
+                return
+            except LinkLost as error:
+                lost.append(str(error))
+                self.event(self.device.get('variant', 'ossm'),
+                           f'BLE link {len(lost)} of {LINK_ATTEMPTS} lost before the identity was confirmed')
+                if len(lost) >= LINK_ATTEMPTS:
+                    # An OSSM that forgot this PC can also close the link instead of refusing the read.
+                    pair = PAIR_AGAIN if self.record['security'] == 'paired' else ''
+                    raise EvidenceError(f'the BLE link was lost {len(lost)} times before the identity was confirmed; '
+                                        f'no command was sent{pair} ({"; ".join(lost)})') from error
+            await asyncio.sleep(LINK_RETRY_S)
+            self._alive()
+
+    async def _link(self):
+        """One connection, with the whole play on it. LinkLost when it closes before the identity is confirmed."""
+        from bleak import BleakClient, BleakScanner
         found = await BleakScanner.find_device_by_address(self.address, timeout=CONNECT_TIMEOUT_S)
         if found is None:
             raise EvidenceError(f'the OSSM is not advertising over BLE at {self.address}')
-        async with BleakClient(found, timeout=CONNECT_TIMEOUT_S) as client:
-            try:
-                self.record['security'] = security_mode(await client.read_gatt_char(PROTOCOL_INFO))
-            except Exception:  # noqa: BLE001 - firmware without RAD BLE has no Protocol Info
-                self.record['security'] = 'open'
-            try:
-                identity = await client.read_gatt_char(PAIRING)
-            except Exception as error:  # noqa: BLE001
-                # A paired build refuses an unpaired link (insufficient
-                # authentication); Windows encrypts with a stored pairing.
-                if self.record['security'] == 'paired':
-                    raise EvidenceError(PAIRING_NEEDED) from error
-                raise
+        client = BleakClient(found, timeout=CONNECT_TIMEOUT_S)
+        try:
+            await client.connect()
+        except asyncio.TimeoutError:
+            raise  # never connected: not a link that dropped
+        except Exception as error:  # noqa: BLE001 - the link can drop while Windows still lists the services
+            raise LinkLost(f'while connecting: {self._reason(error)}') from error
+        try:
+            identity = await self._identity(client)
             if pairing_mac(identity) != self.device['device_id']:
                 raise EvidenceError('the BLE peer did not report the enrolled factory MAC; no command was sent')
             self.record['identity'] = True
@@ -475,7 +504,40 @@ class OssmPlay:
                     self.record['stopped'] = True
                 except Exception as error:  # noqa: BLE001
                     self._fail(EvidenceError(f'the OSSM did not return to its menu after play: {error}'))
+        finally:
+            await client.disconnect()
         self.event(self.device.get('variant', 'ossm'), 'BLE disconnected')
+
+    def _reason(self, error):
+        """An error for the step's detail, which the pull request shows: never with the OSSM's address."""
+        return f'{type(error).__name__}: {error}'.replace(self.address, 'the OSSM')
+
+    async def _identity(self, client):
+        """The pairing characteristic, with the security mode noted on the way."""
+        opened = time.monotonic()
+        try:
+            self.record['security'] = security_mode(await client.read_gatt_char(PROTOCOL_INFO))
+        except Exception as error:  # noqa: BLE001 - firmware without RAD BLE has no Protocol Info
+            await self._require_link(client, opened, error)
+            self.record['security'] = 'open'
+        try:
+            return await client.read_gatt_char(PAIRING)
+        except Exception as error:  # noqa: BLE001
+            # A paired build refuses an unpaired link (insufficient
+            # authentication); Windows encrypts with a stored pairing.
+            await self._require_link(client, opened, error)
+            if self.record['security'] == 'paired':
+                raise EvidenceError(PAIRING_NEEDED) from error
+            raise
+
+    async def _require_link(self, client, opened, error):
+        """Raise LinkLost when a read failed because the link closed, not because the OSSM refused it."""
+        failed = time.monotonic()
+        while client.is_connected:
+            if time.monotonic() - failed >= LINK_CLOSED_WAIT_S:
+                return
+            await asyncio.sleep(.1)
+        raise LinkLost(f'{failed - opened:.1f} s after connecting: {self._reason(error)}') from error
 
     async def _photograph(self, key, label):
         """The controller's page for the video; the carriage is at rest, the camera may leave the rail."""
@@ -604,7 +666,9 @@ class OssmPlay:
         await client.write_gatt_char(SPEED_KNOB_AS_LIMIT, b'false', response=True)
         self._sample_guard()  # where the carriage rests, before it moves
         await self._photograph('menu', 'Main menu')
-        self.steps.end('link', 'passed', f"identity matches; security {self.record['security']}; menu.idle")
+        lost = self.record['lost_links']
+        again = f'; connected on attempt {len(lost) + 1} (link lost {"; ".join(lost)})' if lost else ''
+        self.steps.end('link', 'passed', f"identity matches; security {self.record['security']}; menu.idle{again}")
         mode = None
         for move in self.sequence:
             if move.mode != mode:
