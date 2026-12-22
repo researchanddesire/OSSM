@@ -17,12 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { sha: "209b727f6bd815a392eae171d5f40e19929f51d4", environment: production-4mb }
-          - { sha: "209b727f6bd815a392eae171d5f40e19929f51d4", environment: staging-16mb }
-          - { sha: "b0098013927e9d0328542da75174a773c813065b", environment: production-4mb }
-          - { sha: "b0098013927e9d0328542da75174a773c813065b", environment: staging-16mb }
-          - { sha: "167301b90f8396a7e71bda3ba85f8ac6ec8b7cda", environment: production-4mb }
-          - { sha: "167301b90f8396a7e71bda3ba85f8ac6ec8b7cda", environment: staging-16mb }
+          - { sha: "ff6e67dcb188612eb4c30bfef4b15c7fd338f5f1", environment: ossm-alt }
+          - { sha: "ff6e67dcb188612eb4c30bfef4b15c7fd338f5f1", environment: development-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

@@ -394,7 +394,9 @@ void Mode::finishRecording(StopCause cause) {
     status_.followingErrorKnown = false;
     if (status_.outputOff) {
         const uint32_t asked = millis();
+#if OSSM_HAT_SERIAL_BACKEND
         requestOssmHatDriveConfigRead();
+#endif
         int32_t counts = 0;
         uint32_t readAt = 0;
         while (millis() - asked < 400) {

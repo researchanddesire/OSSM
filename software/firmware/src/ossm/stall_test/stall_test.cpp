@@ -105,7 +105,6 @@ class Run {
         if (stepper == nullptr) return "no motor";
         if (!forceLimit::available() || getOssmHatBusMode() != OssmHatBusMode::StepDir)
             return "needs an OSSM HAT as the bus's only master, drive on STEP/DIR";
-        if (getMotorSafetyStatus().required) return "serial guard active";
         if (!driveTuning::beginSession(4000, driveTuning::Owner::Lab,
                                        static_cast<uint8_t>(1u << (drive_tuning::registerCount - 1))))
             return "drive settings session refused (another owner, or the drive's values unread)";
