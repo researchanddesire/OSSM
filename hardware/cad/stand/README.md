@@ -17,10 +17,13 @@ M4 screw and nut that the kit does not include.
 The four pockets in its back hold the M5 nuts of the motor screws. They are
 8.2 mm across flats since December 2026 (8.0 mm before), so that the nuts go in
 by hand. Every wall of a pocket moved 0.1 mm out and nothing else changed, so
-rings with either pocket fit the same clamp and motor. The new fit still needs a
-test print.
+rings with either pocket fit the same clamp and motor. Print the ring as it lies
+in the file, pockets facing up.
 
-Print the ring as it lies in the file, pockets facing up.
+The new fit still needs a test print. The [nut pocket test](57aim-ring-nut-pocket-test.stl)
+is one corner of the ring five times, with pockets of 8.0, 8.1, 8.2, 8.3 and
+8.4 mm. The [dots in front](57aim-ring-nut-pocket-test.png) of each pocket count
+them from 1 to 5.
 
 ## Current actuator clamp
 
