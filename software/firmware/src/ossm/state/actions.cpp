@@ -9,6 +9,8 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "ossm/state/ble.h"
+#include "ossm/state/bluetooth.h"
+#include "ossm/state/guards.h"
 #include "ossm/state/network.h"
 #include "ossm/pages/wifi.h"
 #include "ossm/pattern_controls/pattern_controls.h"
@@ -116,6 +118,10 @@ void ossmResetSettingsStrokeEngine() {
 }
 
 void ossmArmWarmUp() { session.warmUp = true; }
+
+void ossmNoteModeHoming() {
+    menu::noteModeHoming(static_cast<int>(ossmGetMenuOption()), ossmPressedOnDevice());
+}
 
 bool ossmHasForceLimit() { return forceLimit::available(); }
 
