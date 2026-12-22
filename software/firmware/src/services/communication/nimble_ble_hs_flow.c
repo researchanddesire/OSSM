@@ -1,17 +1,27 @@
 /*
- * NimBLE-Arduino 2.4.0's nimble/nimble/host/src/ble_hs_flow.c (host flow control), built in
- * the project so it replaces the library's copy at link time: this file defines every
- * external symbol of that object, so the linker never pulls it from the library archive.
+ * NimBLE-Arduino's nimble/nimble/host/src/ble_hs_flow.c (host flow control; the same file in
+ * 2.4.0 to 2.6.1), built in the project so it replaces the library's copy at link time: this
+ * file defines every external symbol of that object, so the linker never pulls it from the
+ * library archive.
  *
- * The one change: the library reported every release of an ACL pool entry to the controller
- * as a finished packet, even entries the host had filled itself while sending a long
- * attribute value. Those reports let the controller believe the host had room it did not
- * have; it then sent more packets than the pool holds, and the host reset itself
- * (BLE_HS_ECONTROLLER), dropping every link. Here only entries that carried incoming data
- * are reported.
+ * Two changes:
  *
- * Delete this file once the pinned NimBLE-Arduino stops reporting the host's own pool
- * entries to the controller.
+ * 1. The library reported every release of an ACL pool entry to the controller as a finished
+ *    packet, even entries the host had filled itself while sending a long attribute value.
+ *    Those reports let the controller believe the host had room it did not have; it then sent
+ *    more packets than the pool holds, and the host reset itself (BLE_HS_ECONTROLLER),
+ *    dropping every link. Here only entries that carried incoming data are reported.
+ *
+ * 2. When a link drops, the packets of that link the host still holds (the first half of a
+ *    long write, a reply that was waiting to go out) are reported too. They are released only
+ *    after the link is gone, when the library could no longer tell whose they were, and the
+ *    ESP32's controller counts a packet as held until it is reported, also across links. The
+ *    reports too many of point 1 used to hide that; without them each lost packet would have
+ *    taken one of the 12 places away until the next restart. The count since the last report
+ *    starts at zero again as well, so a remote that is back at once does not add to it.
+ *
+ * Both faults are still in NimBLE-Arduino 2.6.1. Delete this file once the pinned version
+ * has them fixed (apache/mynewt-nimble#2480, espressif/esp-nimble#135).
  */
 /*
  * Licensed to the Apache Software Foundation (ASF) under one
@@ -32,8 +42,14 @@
  * under the License.
  */
 
+#include "NimBLECppVersion.h"
 #include "nimble/porting/nimble/include/syscfg/syscfg.h"
 #include "nimble/nimble/host/src/ble_hs_priv.h"
+
+/* A copy must not outlive its original unnoticed. */
+#if NIMBLE_CPP_VERSION != NIMBLE_CPP_VERSION_VAL(2, 6, 0)
+#error "NimBLE-Arduino changed: compare its ble_hs_flow.c with this copy, then name the new version here."
+#endif
 
 #if MYNEWT_VAL(BLE_HS_FLOW_CTRL)
 
@@ -61,7 +77,8 @@ static uint16_t ble_hs_flow_mbuf_conn_handle[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_
  * Set for a pool entry while it carries an incoming ACL packet the controller
  * has not yet been told about.  Entries the host fills with its own outgoing
  * data (a long attribute value appended to a reply) stay clear, and their
- * release is not reported.
+ * release is not reported.  Cleared under the host lock, so that a packet is
+ * counted once: when it is released or when its link drops.
  */
 static uint8_t ble_hs_flow_mbuf_rx_pending[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT) ];
 
@@ -190,34 +207,30 @@ ble_hs_flow_acl_free(struct os_mempool_ext *mpe, void *data, void *arg)
     om = data;
 
     idx = ble_hs_flow_mbuf_index(om);
-    conn_handle = ble_hs_flow_mbuf_conn_handle[idx];
-    rx_pending = ble_hs_flow_mbuf_rx_pending[idx];
-    ble_hs_flow_mbuf_rx_pending[idx] = 0;
-
-    /* Free the mbuf back to its pool. */
-    rc = os_memblock_put_from_cb(&mpe->mpe_mp, data);
-    if (rc != 0) {
-        return rc;
-    }
-
-    /* Host-owned entries go back to the pool unreported. */
-    if (!rx_pending) {
-        return 0;
-    }
 
     /* Allow nested locks - there are too many places where acl buffers can get
      * freed.
      */
     ble_hs_lock_nested();
 
-    conn = ble_hs_conn_find(conn_handle);
-    if (conn != NULL) {
-        ble_hs_flow_inc_completed_pkts(conn);
+    conn_handle = ble_hs_flow_mbuf_conn_handle[idx];
+    rx_pending = ble_hs_flow_mbuf_rx_pending[idx];
+    ble_hs_flow_mbuf_rx_pending[idx] = 0;
+
+    /* Free the mbuf back to its pool. */
+    rc = os_memblock_put_from_cb(&mpe->mpe_mp, data);
+
+    /* Host-owned entries go back to the pool unreported. */
+    if (rc == 0 && rx_pending) {
+        conn = ble_hs_conn_find(conn_handle);
+        if (conn != NULL) {
+            ble_hs_flow_inc_completed_pkts(conn);
+        }
     }
 
     ble_hs_unlock_nested();
 
-    return 0;
+    return rc;
 }
 #endif /* MYNEWT_VAL(BLE_HS_FLOW_CTRL) */
 
@@ -226,8 +239,31 @@ ble_hs_flow_connection_broken(uint16_t conn_handle)
 {
 #if MYNEWT_VAL(BLE_HS_FLOW_CTRL) &&                 \
     MYNEWT_VAL(BLE_HS_FLOW_CTRL_TX_ON_DISCONNECT)
+    struct ble_hs_conn *conn;
+    int i;
+
     ble_hs_lock();
-    ble_hs_flow_tx_num_comp_pkts();
+
+    /* Count what the host still holds of this link.  The controller sent all
+     * of it before it announced the disconnection, and it is released right
+     * after this, when the connection can no longer be found.
+     */
+    conn = ble_hs_conn_find(conn_handle);
+    if (conn != NULL) {
+        for (i = 0; i < MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT); i++) {
+            if (ble_hs_flow_mbuf_rx_pending[i] &&
+                ble_hs_flow_mbuf_conn_handle[i] == conn_handle) {
+                ble_hs_flow_mbuf_rx_pending[i] = 0;
+                conn->bhc_completed_pkts++;
+            }
+        }
+    }
+
+    /* This reports every connection: the count starts again. */
+    if (ble_hs_flow_tx_num_comp_pkts() == 0) {
+        ble_hs_flow_num_completed_pkts = 0;
+    }
+
     ble_hs_unlock();
 #endif
 }
