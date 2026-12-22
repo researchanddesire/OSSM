@@ -701,8 +701,27 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(11, Menu::ForgetBluetooth);
 }
 
+void test_readings_slow_down_at_rest_and_are_back_at_the_next_step() {
+    Pace pace;
+    TEST_ASSERT_TRUE(pace.due(false));
+    TEST_ASSERT_TRUE(pace.due(false));
+    // Nine steps of 5 ms are left out, the tenth works.
+    for (int round = 0; round < 3; ++round) {
+        for (int step = 1; step < Pace::restSteps; ++step) TEST_ASSERT_FALSE(pace.due(true));
+        TEST_ASSERT_TRUE(pace.due(true));
+    }
+    // Leaving rest never waits for the tenth step.
+    for (int left = 0; left < Pace::restSteps; ++left) {
+        for (int step = 0; step < left; ++step) pace.due(true);
+        TEST_ASSERT_TRUE(pace.due(false));
+    }
+    // Rest starts a full pause again.
+    TEST_ASSERT_FALSE(pace.due(true));
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_readings_slow_down_at_rest_and_are_back_at_the_next_step);
     RUN_TEST(test_setting_is_clamped_and_100_is_off);
     RUN_TEST(test_the_setting_rises_gently_at_the_low_end);
     RUN_TEST(test_ceiling_scales_between_the_two_currents);

@@ -7,6 +7,8 @@
 #include <cstring>
 #include <new>
 
+#include "fast_code.h"
+
 namespace {
 using namespace feedback_timing;
 
@@ -61,7 +63,7 @@ void feedbackTimingPoint(ReaderPoint point) { recorder.point(point); }
 void feedbackTimingDrained(uint32_t bytes) { recorder.drained(bytes); }
 void feedbackTimingMilestone(Milestone milestone) { recorder.milestone(milestone, millis()); }
 
-void feedbackTimingObserve(uint32_t nowMs, bool feedbackExpected, uint32_t sampleAtMs) {
+OSSM_FAST_CODE void feedbackTimingObserve(uint32_t nowMs, bool feedbackExpected, uint32_t sampleAtMs) {
     portENTER_CRITICAL(&recordMux);
     const bool open = recorder.observe(nowMs, feedbackExpected, sampleAtMs);
     portEXIT_CRITICAL(&recordMux);

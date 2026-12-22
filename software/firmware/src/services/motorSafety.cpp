@@ -12,6 +12,7 @@
 #include <soc/gpio_struct.h>
 
 #include "constants/Config.h"
+#include "fast_code.h"
 #include "motor_guard_logic.h"
 #include "motor_supply.h"
 #include "shared_bus_logic.h"
@@ -122,7 +123,7 @@ shared_bus::Observation sharedBusObservation() {
     return seen;
 }
 
-bool required() {
+OSSM_FAST_CODE bool required() {
 #ifdef OSSM_HAT_REQUIRE_SAFETY
     return true;
 #else
@@ -172,7 +173,7 @@ bool enforceCurrentFaultStop() {
     return fault;
 }
 
-bool controlsReady() {
+OSSM_FAST_CODE bool controlsReady() {
     OssmHatControlSnapshot control;
     if (!readOssmHatControlSnapshot(control)) return false;
     if (!ossmHatDetected()) return control.modbusEnable == 0;
@@ -513,7 +514,7 @@ bool stoppedForReview() {
     return stoppedForReview(owner);
 }
 
-void monitor(void *) {
+OSSM_FAST_CODE void monitor(void *) {
     uint32_t stationaryAt = 0;
     int32_t stationaryOrigin = 0;
     uint32_t stationaryEpoch = 0;
@@ -860,6 +861,7 @@ void monitor(void *) {
 void report(void *) {
     uint8_t reported = UINT8_MAX;
     for (;;) {
+        pollMotorMotionBackend();
         const auto state = getMotorSafetyStatus();
         if (state.latched) {
             enforceCurrentFaultStop();
@@ -1188,7 +1190,7 @@ bool motorHomingTicketCurrent(MotorHomingTicket ticket) {
     return current;
 }
 
-bool motorHomingSessionActive() {
+OSSM_FAST_CODE bool motorHomingSessionActive() {
     portENTER_CRITICAL(&guardMux);
     const bool active = homingSession.active();
     portEXIT_CRITICAL(&guardMux);

@@ -24,6 +24,7 @@
 #include "shared_bus_logic.h"
 #include "motor_supply.h"
 #include "drive_cap_logic.h"
+#include "fast_code.h"
 #include "hat_discovery_logic.h"
 #include <Preferences.h>
 
@@ -1075,7 +1076,7 @@ ossm_hat_presence::Report getOssmHatPresence() {
     return report;
 }
 
-OssmHatBusMode getOssmHatBusMode() {
+OSSM_FAST_CODE OssmHatBusMode getOssmHatBusMode() {
     portENTER_CRITICAL(&stateMux);
     const bool detected = publishedStatus.detected;
     const bool passive = publishedStatus.passive;
@@ -1086,7 +1087,7 @@ OssmHatBusMode getOssmHatBusMode() {
     return stepDir ? OssmHatBusMode::StepDir : OssmHatBusMode::Master;
 }
 
-shared_bus::Observation getOssmHatSharedBusObservation() {
+OSSM_FAST_CODE shared_bus::Observation getOssmHatSharedBusObservation() {
     shared_bus::Observation seen;
     portENTER_CRITICAL(&stateMux);
     seen.hatDetected = publishedStatus.detected;
@@ -1102,7 +1103,7 @@ shared_bus::Observation getOssmHatSharedBusObservation() {
     return seen;
 }
 
-bool readOssmHatTelemetry(OssmHatTelemetry &out) {
+OSSM_FAST_CODE bool readOssmHatTelemetry(OssmHatTelemetry &out) {
     portENTER_CRITICAL(&stateMux);
     out = publishedSample;
     portEXIT_CRITICAL(&stateMux);
@@ -1115,7 +1116,7 @@ OssmHatRxProgress getOssmHatRxProgress() {
             rxCrcSinceSample.load(std::memory_order_relaxed)};
 }
 
-OssmHatStatus getOssmHatStatus() {
+OSSM_FAST_CODE OssmHatStatus getOssmHatStatus() {
     portENTER_CRITICAL(&stateMux);
     OssmHatStatus status = publishedStatus;
     const OssmHatTelemetry sample = publishedSample;
@@ -1129,7 +1130,7 @@ OssmHatStatus getOssmHatStatus() {
     return status;
 }
 
-bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
+OSSM_FAST_CODE bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
     portENTER_CRITICAL(&stateMux);
     out = publishedControls;
     const OssmHatTelemetry sample = publishedSample;
@@ -1174,7 +1175,7 @@ void requestOssmHatEmergencyStop() {
     portEXIT_CRITICAL(&stateMux);
 }
 
-OssmHatStopStatus getOssmHatEmergencyStopStatus() {
+OSSM_FAST_CODE OssmHatStopStatus getOssmHatEmergencyStopStatus() {
     portENTER_CRITICAL(&stateMux);
     const OssmHatStopStatus status = publishedStop;
     portEXIT_CRITICAL(&stateMux);
@@ -1249,14 +1250,14 @@ void cancelOssmHatPositionControl() {
     requestOssmHatEmergencyStop();
 }
 
-OssmHatTxAudit getOssmHatTxAudit() {
+OSSM_FAST_CODE OssmHatTxAudit getOssmHatTxAudit() {
     portENTER_CRITICAL(&stateMux);
     const auto audit = txAudit.snapshot();
     portEXIT_CRITICAL(&stateMux);
     return audit;
 }
 
-OssmHatOutputCap getOssmHatOutputCap() {
+OSSM_FAST_CODE OssmHatOutputCap getOssmHatOutputCap() {
     portENTER_CRITICAL(&stateMux);
     const auto cap = publishedCap;
     portEXIT_CRITICAL(&stateMux);

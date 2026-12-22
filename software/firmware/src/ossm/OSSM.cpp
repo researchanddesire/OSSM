@@ -219,25 +219,21 @@ void OSSM::writeStateName(String &output) {
     }
 }
 
-void OSSM::writeStateFingerprint(String &output) {
-    // This buffer survives across BLE status polls. Appending each field in
-    // place keeps an unchanged connected device off the shared heap.
-    writeStateName(output);
-    for (int value : {static_cast<int>(settings.speed), static_cast<int>(settings.stroke),
-                      static_cast<int>(settings.sensation), static_cast<int>(settings.depth),
-                      static_cast<int>(settings.pattern), static_cast<int>(settings.force),
-                      forceLimit::available() ? 1 : 0}) {
-        output += ':';
-        output += value;
+bool OSSM::stateChanged(state_fingerprint::Watch<String> &watch) {
+    const char *name = "";
+    if (stateMachine != nullptr) {
+        stateMachine->visit_current_states(
+            [&name](auto state) { name = state.c_str(); });
     }
-    output += ':';
-    output += networkStatus.error;
-    output += ':';
-    output += networkStatus.pairingCode;
-    output += networkStatus.isPaired ? ":1:" : ":0:";
-    output += networkStatus.targetVersion;
-    output += ':';
-    output += sessionId;
+    return watch.changed({name,
+                          {static_cast<int>(settings.speed), static_cast<int>(settings.stroke),
+                           static_cast<int>(settings.sensation), static_cast<int>(settings.depth),
+                           static_cast<int>(settings.pattern), static_cast<int>(settings.force),
+                           forceLimit::available() ? 1 : 0, networkStatus.isPaired ? 1 : 0},
+                          networkStatus.error,
+                          networkStatus.pairingCode,
+                          networkStatus.targetVersion,
+                          sessionId});
 }
 
 // ┌──────────────────────────────────────────────────────────────────────┐

@@ -25,7 +25,8 @@ void begin();
 
 // An OSSM HAT answered, so the motor's load can be read. Without one the
 // setting does nothing and Warm Up Mode is not offered. The first true
-// answer starts the 5 ms readings (a timer callback, no task of its own).
+// answer starts the readings (a timer callback, no task of its own): every
+// 5 ms, and every 50 ms while no limit is set and nothing moves.
 bool available();
 
 // A HAT answered and the setting is not off: reaching the ceiling ends

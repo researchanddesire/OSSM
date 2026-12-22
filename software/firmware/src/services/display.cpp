@@ -6,6 +6,7 @@
 #include <esp_log.h>
 
 #include "display_diff.h"
+#include "panelBus.h"
 
 SemaphoreHandle_t displayMutex = nullptr;
 static auto TAG = "DISPLAY";
@@ -44,6 +45,8 @@ void initDisplay() {
     display.setI2CAddress(0x3C << 1);  // 0x3C is common for 128x64 OLEDs
     display.setPowerSave(0);
     display.setContrast(255);
+    // U8g2 has started the bus and set the panel up; pictures go this way.
+    panelBus::install(display.getU8x8());
     display.clearBuffer();
     display.sendBuffer();
     memset(shown, 0, sizeof(shown));

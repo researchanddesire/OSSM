@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "constants/Config.h"
+#include "fast_code.h"
 #include "home_reference_logic.h"
 #include "motor_feedback_logic.h"
 #include "services/ossmHat.h"
@@ -45,7 +46,7 @@ void loseHome() {
     portEXIT_CRITICAL(&referenceMux);
 }
 
-bool readFreshTelemetry(OssmHatTelemetry &sample) {
+OSSM_FAST_CODE bool readFreshTelemetry(OssmHatTelemetry &sample) {
     if (ossmHatDetected() && readOssmHatTelemetry(sample)) return true;
     // A disconnected/restarted motor may have a different encoder origin.
     // Never revive its previous home anchor merely because replies resume.
@@ -90,7 +91,7 @@ bool captureStoppedSample(OssmHatTelemetry &sample, int32_t &command,
     return false;
 }
 
-bool measuredPositionMm(float &position, OssmHatTelemetry *reading = nullptr) {
+OSSM_FAST_CODE bool measuredPositionMm(float &position, OssmHatTelemetry *reading = nullptr) {
     OssmHatTelemetry sample;
     if (!readFreshTelemetry(sample)) return false;
     if (reading != nullptr) *reading = sample;
@@ -137,7 +138,7 @@ bool motorHomeReferenceLost() {
     return lost;
 }
 
-bool readMotorPositionSample(MotorPositionSample &out) {
+OSSM_FAST_CODE bool readMotorPositionSample(MotorPositionSample &out) {
     OssmHatTelemetry sample;
     if (!measuredPositionMm(out.positionMm, &sample)) return false;
     out.voltageVolts = sample.voltageVolts;

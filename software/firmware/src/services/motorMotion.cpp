@@ -30,12 +30,12 @@ uint64_t authorizedSession() {
 
 class OssmMotionAxis final : public MotionAxis {
 public:
-    void begin(FastAccelStepper *pulse) {
-        pulse_ = pulse;
-#if OSSM_HAT_SERIAL_BACKEND
-        taskReady_ = xTaskCreatePinnedToCore(task, "serialMotion", 4096, this,
-            configMAX_PRIORITIES - 3, nullptr, 1) == pdPASS;
-#endif
+    void begin(FastAccelStepper *pulse) { pulse_ = pulse; }
+    // Selects the backend without waiting for the next use of the axis, and
+    // tries the motion task again if there was no memory for it.
+    void poll() {
+        if (pulse_ != nullptr && serialSelected() && selectionReady_.load() && !taskReady_.load())
+            startTask();
     }
     bool serialSelected() {
 #if !OSSM_HAT_SERIAL_BACKEND
@@ -59,6 +59,9 @@ public:
             portENTER_CRITICAL(&mux_);
             seedLogical_ = logical;
             portEXIT_CRITICAL(&mux_);
+            // Only this backend needs the task. Until it runs every move is
+            // refused.
+            startTask();
             selectionReady_.store(true);
         }
         return true;
@@ -421,6 +424,12 @@ private:
         pulseQueue_.reset();
         primingPulse_ = false;
     }
+    void startTask() {
+        const bool started = xTaskCreatePinnedToCore(task, "serialMotion", 4096, this,
+            configMAX_PRIORITIES - 3, nullptr, 1) == pdPASS;
+        if (!started) ESP_LOGE("MotorMotion", "No memory for the serial motion task");
+        taskReady_.store(started);
+    }
     static void task(void *context) {
         auto *axis = static_cast<OssmMotionAxis *>(context);
         TickType_t wake = xTaskGetTickCount();
@@ -525,7 +534,7 @@ private:
     FastAccelStepper *pulse_ = nullptr;
     std::atomic_bool serial_{false};
     std::atomic_bool selectionReady_{false};
-    bool taskReady_ = false;
+    std::atomic_bool taskReady_{false};
     bool directionHigh_ = false;
     drawn_pattern::PulseQueue pulseQueue_;
     drawn_pattern::PulsePrimeWait primeWait_;
@@ -561,6 +570,7 @@ void registerMotorSerialMotionAuthorization(uint64_t (*session)(), bool (*canMov
     sessionCallback.store(session);
 }
 bool motorMotionUsesSerial() { return axis.serialSelected(); }
+void pollMotorMotionBackend() { axis.poll(); }
 bool motorMotionSerialLatched() { return axis.serialLatched(); }
 int32_t motorMotionCommandedTarget() { return axis.commandedTarget(); }
 bool mirrorMotorMotionFrame(int32_t keepoutSteps) { return axis.mirror(keepoutSteps); }
