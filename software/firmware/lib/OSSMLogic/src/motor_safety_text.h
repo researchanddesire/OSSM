@@ -18,16 +18,18 @@ inline const char *unexplained() {
     return "Homing stopped. Restart the OSSM. If it happens again, contact support. Code H0";
 }
 
-// A fault stopped the motor. The code is the fault's number.
+// A fault stopped the motor. The code is the fault's number. No fault is
+// stored, so each text names the step that lets the customer go on.
 inline const char *forFault(step_dir_interlock::Fault fault) {
     using step_dir_interlock::Fault;
     switch (fault) {
         case Fault::TelemetryStale:
-            return "Motor safety stop: the motor stopped reporting. Contact support. Code G2";
+            return "The motor stopped answering. Turn the motor power off and on, then restart. Code G2";
         case Fault::MonitorNotRunning:
-            return "Motor safety stop: the safety check fell behind. Contact support. Code G4";
+            return "The motor safety check did not start. Restart the OSSM. If it happens again, "
+                   "contact support. Code G4";
         case Fault::DriveNotStepDir:
-            return "Motor safety stop: the stop could not be checked. Contact support. Code G16";
+            return "Another device took over the motor. Turn the motor power off and on, then restart. Code G16";
         case Fault::None:
             break;
     }

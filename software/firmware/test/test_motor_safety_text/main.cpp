@@ -59,6 +59,19 @@ void test_each_state_that_refuses_pulses_has_its_own_code() {
         motor_safety_text::unexplained());
 }
 
+// No fault survives a restart, so no text sends the customer straight to
+// support: each one names something to do first.
+void test_every_text_names_a_step_the_customer_can_take() {
+    for (const std::string &text : everyText()) {
+        const std::size_t step = text.find("restart") != std::string::npos
+            ? text.find("restart") : text.find("Restart");
+        TEST_ASSERT_TRUE_MESSAGE(step != std::string::npos, text.c_str());
+        const std::size_t support = text.find("contact support");
+        TEST_ASSERT_TRUE_MESSAGE(support == std::string::npos || step < support, text.c_str());
+        TEST_ASSERT_TRUE_MESSAGE(text.find("Contact support") == std::string::npos, text.c_str());
+    }
+}
+
 void test_no_page_text_is_an_engineering_reason() {
     std::set<std::string> reasons;
     for (bool sharedBus : {false, true}) {
@@ -77,6 +90,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_each_fault_names_its_number);
     RUN_TEST(test_each_state_that_refuses_pulses_has_its_own_code);
+    RUN_TEST(test_every_text_names_a_step_the_customer_can_take);
     RUN_TEST(test_no_page_text_is_an_engineering_reason);
     return UNITY_END();
 }
