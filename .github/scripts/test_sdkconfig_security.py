@@ -1,8 +1,9 @@
-"""Pins the TLS and platform options chosen for every OSSM build configuration.
+"""Pins the TLS, clock and platform options chosen for every OSSM build configuration.
 
 The full configurations (sdkconfig.production, .development, .staging) are used
 as they are; the generated ones start from sdkconfig.defaults. Both kinds must
-carry the same choices (rad-app#3160, rad-app#3161).
+carry the same choices (rad-app#3160, rad-app#3161,
+rad-app#3372).
 """
 
 import unittest
@@ -25,6 +26,8 @@ REQUIRED = (
     "CONFIG_MBEDTLS_SSL_PROTO_TLS1_2",
     "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE",
     "CONFIG_COMPILER_STACK_CHECK_MODE_NORM",
+    "CONFIG_ESP32_DEFAULT_CPU_FREQ_240",
+    "CONFIG_COMPILER_OPTIMIZATION_SIZE",
 )
 
 BASE_CONFIGURATIONS = (

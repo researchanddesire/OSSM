@@ -385,7 +385,7 @@ void nimbleLoop(void* pvParameters) {
     NimBLEServer* pServer = (NimBLEServer*)pvParameters;
     /** Loop here and send notifications to connected peers */
 
-    String lastState, fingerprint;
+    state_fingerprint::Watch<String> lastState;
     int lastConnCount = 0;
     uint32_t lastMessageTime = 0, lastStatusCheck = 0;
     uint32_t lastRampStepMs = 0;
@@ -432,13 +432,13 @@ void nimbleLoop(void* pvParameters) {
 
         // Clear last state when connection count changes
         if (currentConnCount != lastConnCount) {
-            lastState = "";
+            lastState.forget();
             lastConnCount = currentConnCount;
         }
 
         // Cached when the service is created, before this task is started.
         if (!pStateCharacteristic) {
-            lastState = "";
+            lastState.forget();
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
@@ -455,15 +455,13 @@ void nimbleLoop(void* pvParameters) {
         }
 
         const uint32_t currentTime = millis();
-        if (!handledCommand && lastState.length() && currentTime - lastStatusCheck < 20) {
+        if (!handledCommand && lastState.known() && currentTime - lastStatusCheck < 20) {
             vTaskDelay(1);
             continue;
         }
         lastStatusCheck = currentTime;
-        ossm->writeStateFingerprint(fingerprint);
-        const bool stateChanged = fingerprint != lastState;
+        const bool stateChanged = ossm->stateChanged(lastState);
         if (stateChanged) {
-            lastState = fingerprint;
             String currentState = ossm->getCurrentState();
             ESP_LOGD(NIMBLE_TAG, "State changed to: %s", currentState.c_str());
             radBleServer.publishStateNotification(currentState);

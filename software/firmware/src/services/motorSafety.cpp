@@ -860,6 +860,7 @@ void monitor(void *) {
 void report(void *) {
     uint8_t reported = UINT8_MAX;
     for (;;) {
+        pollMotorMotionBackend();
         const auto state = getMotorSafetyStatus();
         if (state.latched) {
             enforceCurrentFaultStop();

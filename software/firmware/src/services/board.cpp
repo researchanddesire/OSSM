@@ -7,6 +7,8 @@
 #include "services/motorSafety.h"
 #include "utils/analog.h"
 
+#include <driver/adc.h>
+
 #include <mutex>
 
 #include "knob_filter.h"
@@ -18,6 +20,15 @@ bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 float readSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
     return getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50});
+}
+
+// analogRead() sets the pin and its channel up again before every sample,
+// which takes longer than the sample. Once per window is enough.
+static uint16_t sampleSpeedKnob(bool setUpPin) {
+    const int channel = digitalPinToAnalogChannel(Pins::Remote::speedPotPin);
+    const bool onAdc1 = channel >= 0 && channel < ADC1_CHANNEL_MAX;
+    if (setUpPin || !onAdc1) return analogRead(Pins::Remote::speedPotPin);
+    return static_cast<uint16_t>(adc1_get_raw(static_cast<adc1_channel_t>(channel)));
 }
 
 float pollSpeedKnobPercent() {
@@ -34,7 +45,7 @@ float pollSpeedKnobPercent() {
     if (fresh) knob.reset();
     const int samples = fresh ? knob_filter::MovingAverage::capacity : 4;
     for (int sample = 0; sample < samples; ++sample)
-        knob.push(static_cast<uint16_t>(analogRead(Pins::Remote::speedPotPin)));
+        knob.push(sampleSpeedKnob(fresh && sample == 0));
     polledAtMs = now;
     return knob.percent();
 }

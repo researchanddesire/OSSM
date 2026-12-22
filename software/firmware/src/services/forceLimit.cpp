@@ -27,6 +27,9 @@ force_limit::Limiter limiter;
 // exactly 0 ms is stored as 1).
 std::atomic<uint32_t> yieldAtMs{0};
 std::atomic<bool> restartPending{false};
+// A play mode owns the motor: from restart() until the menu or an error page.
+std::atomic<bool> playing{false};
+force_limit::Pace pace;  // only the reading timer touches it
 std::atomic<float> scale{1.0f};
 std::atomic<float> lastAmps{0.0f};
 // Highest reading since the play screen last asked (see takePeakPercent).
@@ -215,10 +218,24 @@ int percentOnScale(float amps) {
                                       Config::Hat::forceLimitMaximumAmps);
 }
 
-// One reading every 5 ms, from the shared esp_timer task: no task or stack of
-// its own, because internal RAM is what this firmware runs short of. Nothing
-// here blocks or allocates.
+// Nothing depends on a reading within 5 ms: no limit is set, the servo has its
+// own cap back, and nothing moves or is about to. Only the gauge and the
+// screen still use the readings then.
+bool atRest() {
+    if (playing.load() || restartPending.load() || force_limit::enabled(settings.force)) return false;
+#if OSSM_HAT_SERIAL_BACKEND
+    if (capArmed.load() || capRestoreOwed.load() || capRelease.load() || capResting.load()) return false;
+#endif
+    if (motorMotionSerialLatched() || motorHomingSessionActive()) return false;
+    FastAccelStepper *pulse = getMotorPulseStepper();
+    return pulse == nullptr || !pulse->isRunning();
+}
+
+// One reading every 5 ms, every 50 ms at rest, from the shared esp_timer task:
+// no task or stack of its own, because internal RAM is what this firmware runs
+// short of. Nothing here blocks or allocates.
 void watch(void *) {
+    if (!pace.due(atRest())) return;
     if (!motor::hasHat()) {
         scale = 1.0f;
         yieldAtMs = 0;
@@ -480,12 +497,14 @@ int loadPercent() {
 }
 
 void rest() {
+    playing = false;
 #if OSSM_HAT_SERIAL_BACKEND
     if (capArmed.load()) capResting = true;
 #endif
 }
 
 void restart() {
+    playing = true;
 #if OSSM_HAT_SERIAL_BACKEND
     armCap();
 #endif

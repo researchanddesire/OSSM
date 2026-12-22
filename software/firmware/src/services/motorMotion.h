@@ -10,6 +10,11 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper);
 // this never selects it, so the safety observer may call it at any time.
 bool motorMotionSerialLatched();
 
+// Selects the serial backend soon after an OSSM HAT that owns its bus has
+// answered, even if nothing uses the motor then. For a task that runs anyway:
+// the serial motion task exists only once that backend is selected.
+void pollMotorMotionBackend();
+
 // Raw pulse engine for the ALT telemetry reader's PCNT observer.
 FastAccelStepper *getMotorPulseStepper();
 

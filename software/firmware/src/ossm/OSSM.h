@@ -9,6 +9,7 @@
 #include "ossm/state/menu.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
+#include "state_fingerprint.h"
 #include "structs/SettingPercents.h"
 
 /**
@@ -44,8 +45,10 @@ class OSSM {
     String getCurrentState(bool includePairingCode = true);
     static void writeStateName(String &output);
 
-    // Get state fingerprint without timestamp (for change detection)
-    void writeStateFingerprint(String &output);
+    // True when the state a Bluetooth client was last told about has changed
+    // since the last call with this watch (its timestamp and position do not
+    // count).
+    bool stateChanged(state_fingerprint::Watch<String> &watch);
 
     // Backward compatibility accessors (deprecated - use globals directly)
     int getSpeed() { return settings.speed; }

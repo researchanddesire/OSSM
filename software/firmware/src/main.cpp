@@ -9,6 +9,7 @@
 #include "ossm/OSSM.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/state/state.h"
+#include "press_pair.h"
 #include "services/board.h"
 #include "services/radHil.h"
 #include "services/communication/mqtt.h"
@@ -47,6 +48,24 @@ using namespace sml;
  */
 
 OneButton button(Pins::Remote::encoderSwitch, false);
+
+// Only the button task uses these two.
+static PressPair pressPair;
+// The page on show has a double click, so a press waits for a second one.
+static bool waitsForDoubleClick = false;
+
+static bool pageHasDoubleClick() {
+    return stateMachine->is("strokeEngine.idle"_s) ||
+           stateMachine->is("strokeEngine.pattern"_s) ||
+           stateMachine->is("streaming.idle"_s);
+}
+
+static void clickPage() {
+    if (stateMachine->is("savedPatterns.idle"_s))
+        stateMachine->process_event(menu::WiredPatternChoice{});
+    else
+        stateMachine->process_event(ButtonPress{});
+}
 
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
 // Keep Arduino core startup from accepting a pending image before OSSM has
@@ -169,13 +188,15 @@ void __attribute__((weak)) setup() {
     updateLEDForMachineStatus();  // Set initial LED state
 
     // // link functions to be called on events.
+    button.attachPress([]() { pressPair.down(millis()); });
     button.attachClick([]() {
-        if (stateMachine->is("savedPatterns.idle"_s))
-            stateMachine->process_event(menu::WiredPatternChoice{});
-        else
-            stateMachine->process_event(ButtonPress{});
+        if (pressPair.counts(millis(), waitsForDoubleClick)) clickPage();
     });
     button.attachDoubleClick([]() {
+        // One that began as the second press of a quick pair is left out.
+        if (!pressPair.counts(millis(), true)) return;
+        // Two presses too quick to tell apart, on a page without one.
+        if (!waitsForDoubleClick) return clickPage();
         // Only the physical switch may start a loop without a BLE lease.
         if (stateMachine->is("streaming.idle"_s)) {
             streaming::toggleWiredPattern();
@@ -183,12 +204,20 @@ void __attribute__((weak)) setup() {
             stateMachine->process_event(DoublePress{});
         }
     });
-    button.attachLongPressStart(
-        []() { stateMachine->process_event(LongPress{}); });
+    button.attachLongPressStart([]() {
+        // Holding stops the machine, always. Only where it erases something
+        // does it need a press of its own, not the second of a quick pair.
+        if (pressPair.second() && (stateMachine->is("wifi.idle"_s) ||
+                                   stateMachine->is("bleForget.idle"_s)))
+            return;
+        stateMachine->process_event(LongPress{});
+    });
 
     xTaskCreatePinnedToCore(
         [](void *pvParameters) {
             while (true) {
+                waitsForDoubleClick = pageHasDoubleClick();
+                button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
                 vTaskDelay(25 / portTICK_PERIOD_MS);

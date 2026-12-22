@@ -369,8 +369,12 @@ void drawPlayControls() {
     // Claimed here, in the state machine's own thread, so a page drawn after
     // this one always holds a later claim than this task.
     const uintptr_t screen = claimScreen();
-    xTaskCreate(drawPlayControlsTask, "drawPlayControlsTask", stackSize,
-                reinterpret_cast<void *>(screen), 1, &Tasks::drawPlayControlsTaskH);
+    // Core 1: the radio and the 5 ms safety checks fill core 0 in play, and a
+    // task without a core stays wherever it first uses the FPU. Everything
+    // that moves the motor runs at a higher priority than this.
+    xTaskCreatePinnedToCore(drawPlayControlsTask, "drawPlayControlsTask", stackSize,
+                            reinterpret_cast<void *>(screen), 1,
+                            &Tasks::drawPlayControlsTaskH, 1);
 }
 
 }  // namespace play_controls

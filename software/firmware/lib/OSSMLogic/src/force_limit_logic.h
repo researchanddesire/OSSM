@@ -327,6 +327,23 @@ class TravelDirection {
     uint32_t sampledAtMs_ = 0;
 };
 
+// How often the readings are worked through: at every 5 ms step while anything
+// depends on them, at every tenth at rest. Each step asks again, so the first
+// one after rest works.
+class Pace {
+  public:
+    static constexpr uint8_t restSteps = 10;
+
+    bool due(bool atRest) {
+        if (atRest && ++skipped_ < restSteps) return false;
+        skipped_ = 0;
+        return true;
+    }
+
+  private:
+    uint8_t skipped_ = 0;
+};
+
 struct Tuning {
     // Consecutive fresh readings above the ceiling before a yield.
     uint8_t tripSamples = 3;

@@ -673,7 +673,8 @@ reading" below all work on what is left, which is the load. A free stroke at
 any speed reads zero.
 
 `services/forceLimit` takes a reading every 5 ms (a timer callback; no task of
-its own) and enforces the ceiling in one of two ways.
+its own) and enforces the ceiling in one of two ways. At rest, with no mode
+playing, no limit set and the servo's own cap in place, it takes one every 50 ms.
 
 ### In the motor: the servo's output cap
 
