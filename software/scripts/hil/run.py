@@ -302,6 +302,10 @@ HEALTH_FIELDS = {
 }
 
 
+# The OSSM's own line when a Bluetooth client's link closes.
+BLE_CLOSED = re.compile(r'Client disconnected: \S+, reason: (-?\d{1,5})\b')
+
+
 def _safe_health(line, prefix, fields):
     patterns, numeric, boolean = fields
     try:
@@ -360,6 +364,10 @@ def safe_line(line):
     for prefix in PRODUCTION_PREFIXES:
         if prefix in line:
             return _safe_health(line, prefix, HEALTH_FIELDS['production'])
+    # Why a Bluetooth link closed: NimBLE's reason number, never the peer's address.
+    closed = BLE_CLOSED.search(line)
+    if closed:
+        return f'[device log redacted: BLE client disconnected, reason {closed[1]}]'
     categories = ['ESP-ROM:', 'rst:0x', 'Guru Meditation', 'panic', 'watchdog', 'Brownout', 'Rebooting']
     hits = [term for term in categories if term.lower() in line.lower()]
     return '[device log redacted'+(': '+', '.join(hits) if hits else '')+']'

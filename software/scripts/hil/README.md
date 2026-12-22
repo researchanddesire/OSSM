@@ -336,6 +336,12 @@ Each part below is a step of its own in the results and the comment.
    `menu.idle`, turn off the knob speed limit for this link only (it is not
    stored, and the next boot restores it). A board left in preflight (speed
    knob not at zero) fails.
+   About 1 connection in 30 from the rig PC drops about 0.3 s after it opens,
+   with old and new firmware alike. When the link is lost before the identity
+   is confirmed, so before any command, the run connects again, up to three
+   connections in all. The step then passes and names each lost link, because
+   a firmware that loses many is a finding. A link lost later fails the run.
+   The serial log keeps the reason number the OSSM gives for every closed link.
 2. **Menu to a mode.** A mode is opened only after the carriage has been still
    for 11 seconds, longer than the guard's idle limit, so the guard's homing
    session is closed. `go:<mode>` must then reach `<mode>.idle` without the OSSM
@@ -389,9 +395,10 @@ TLS connection to the broker) as the `internet` evidence and opens its HTTPS
 probe only while the broker is down: on a board without PSRAM a second TLS
 handshake beside the broker's did not reliably fit in internal RAM.
 
-`results/<variant>-result.json` keeps the play record: identity check, the
-states seen, each move's travel and reported speed, rest and stop margins, and
-the idle, play and after-play lows of each memory figure next to its floor.
+`results/<variant>-result.json` keeps the play record: identity check, links
+lost before it (`lost_links`), the states seen, each move's travel and reported
+speed, rest and stop margins, and the idle, play and after-play lows of each
+memory figure next to its floor.
 The sequence, its speeds, windows and budget are fixed in the installed
 harness; nothing in a pull request or bundle sets them. The harness
 venv needs `bleak`, which `install.ps1` installs from `requirements.txt`; BLE
