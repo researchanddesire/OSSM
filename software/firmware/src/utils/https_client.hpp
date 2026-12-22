@@ -8,12 +8,10 @@
 #include <utility>
 #include <vector>
 
-#if defined(FIRMWARE_USE_IDF_CRT_BUNDLE)
-#define OSSM_CRT_BUNDLE_ATTACH esp_crt_bundle_attach
-#else
-extern "C" esp_err_t arduino_esp_crt_bundle_attach(void *conf);
-#define OSSM_CRT_BUNDLE_ATTACH arduino_esp_crt_bundle_attach
-#endif
+#include "TlsGroups.h"
+
+// The certificate bundle, offering the fast key exchange groups first.
+#define OSSM_CRT_BUNDLE_ATTACH firmware::tls::attachBundleFastGroups
 
 /**
  * One JSON POST over HTTPS with the certificate bundle, using the same
