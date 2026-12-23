@@ -168,6 +168,11 @@ bool provenStopped(uint64_t revision) {
 }
 
 #if OSSM_HAT_SERIAL_BACKEND
+// The monitor calls little and never prints: about 0.8 KB at most. The report
+// opens the error page itself: about 2.3 KB at most.
+constexpr uint32_t monitorStackBytes = 2048;
+constexpr uint32_t reportStackBytes = 3584;
+
 // The HAT reader's progress when the servo's readings stopped (safetyMux).
 uint32_t rxTripAt = 0;
 OssmHatRxProgress rxAtTrip{};
@@ -258,14 +263,14 @@ void initMotorSafety() {
     disableNow();
     bool watching = commandMutex != nullptr;
 #if OSSM_HAT_SERIAL_BACKEND
-    if (xTaskCreatePinnedToCore(monitor, "motorSafety", 4096, nullptr,
+    if (xTaskCreatePinnedToCore(monitor, "motorSafety", monitorStackBytes, nullptr,
                                 configMAX_PRIORITIES - 1, nullptr, 0) != pdPASS) watching = false;
 #endif
     portENTER_CRITICAL(&safetyMux);
     if (watching) authority.monitorStarted();
     portEXIT_CRITICAL(&safetyMux);
 #if OSSM_HAT_SERIAL_BACKEND
-    if (xTaskCreatePinnedToCore(report, "motorSafetyReport", 4096, nullptr, 2, nullptr, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(report, "motorSafetyReport", reportStackBytes, nullptr, 2, nullptr, 0) != pdPASS) {
         // A fault that nobody can show is one that nobody can act on.
         portENTER_CRITICAL(&safetyMux);
         authority.trip(Fault::MonitorNotRunning);

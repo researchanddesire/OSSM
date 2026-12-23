@@ -91,6 +91,11 @@ static constexpr uint32_t bootWaitStackBytes = 3328;
 // (first start of a new image, hashing included); it logs what was left.
 static constexpr uint32_t commsStartStackBytes = 8192;
 
+// Stack of the task that watches the button. Whatever a press does runs on
+// it, up to the page or mode it opens. Playing a stored drawing with a double
+// press goes deepest: about 2.9 KB, too much for the 3 KB it had.
+static constexpr uint32_t buttonTaskStackBytes = 4096;
+
 static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
         const bool bootHomingPending =
@@ -230,7 +235,7 @@ void __attribute__((weak)) setup() {
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
-        "buttonTask", 4 * configMINIMAL_STACK_SIZE, nullptr,
+        "buttonTask", buttonTaskStackBytes, nullptr,
         configMAX_PRIORITIES - 1, &Tasks::buttonTaskH, 0);
 
     // Communication must remain available while homing and in motor-power
