@@ -17,29 +17,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: load-staging
-            sha: 3a6a0602493a485ec5a8723b0112016c6cac6322
-            environment: staging-16mb
-            screen: disabled
-            target: ''
           - name: load-branch
-            sha: 70049685e402168ff805f746be2db99a37402611
-            environment: staging-16mb
-            screen: disabled
-            target: ''
-          - name: patterns
-            sha: 38defe02d0c7732433f757ffeb6d6bc4d09b40e2
+            sha: 64c3e284d2915f0b67c2b31b1450edc9f6596e7b
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: final
-            sha: 3336ae24fcc25ec27011051a211ce2d7e6c96e68
+            sha: 3f39ca738b7fdf1dd952dbfda3515f6c712b6e27
             environment: staging-16mb
             screen: disabled
             target: ''
-          - name: heapdiag
-            sha: 3336ae24fcc25ec27011051a211ce2d7e6c96e68
-            environment: staging-heapdiag
+          - name: alt
+            sha: 3f39ca738b7fdf1dd952dbfda3515f6c712b6e27
+            environment: ossm-alt
             screen: disabled
             target: ''
     steps:
@@ -83,6 +73,7 @@ jobs:
           echo "$SHA $PIO_ENV" > image/commit.txt
           (cd image && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && cat SHA256SUMS)
           ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm -S --size-sort -C "$build/firmware.elf" | grep -E '^400[89]' > image/instruction-memory.txt || true
+          ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm -n -C "$build/firmware.elf" | gzip -9 > image/symbols.txt.gz || true
           ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-size -A "$build/firmware.elf" | grep -E "iram0|dram0|flash" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
