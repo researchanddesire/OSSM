@@ -252,8 +252,8 @@ The rules are in `lib/OSSMLogic/src/homing_contact_logic.h`; the homing itself i
 
 **Two sensors look for the stop.** The servo's own current (limit 1.2 A) arrives
 every 20 to 50 ms. The board's current sensor (limit 6 % above its level at
-rest) is read every 1 to 3 ms, and counts when two readings in a row are over.
-Whichever shows a push first ends the seek. The command then stops where it
+rest) is read every millisecond, and counts when three readings in a row are
+over. Whichever shows a push first ends the seek. The command then stops where it
 stands, without the ramp of a normal stop, which used to run 0.85 to 1.55 mm
 further into the stop (bench, 2026-12-13).
 
@@ -1155,7 +1155,9 @@ and the speed setting is never lowered:
    can stay a little shorter. The same goes for a limit that is switched off
    while the carriage waits.
 6. **Stop and Speed zero** end that way out as quickly as a hold begins, within
-   40 ms.
+   40 ms. The drawing's clock runs out more slowly, over about a quarter of a
+   second at 20 % speed. If the drawing turns round in that time, the carriage
+   goes back with it for the rest, away from the obstacle.
 
 Effects (vibration) fade out while the command waits and come back with the
 drawing. The way to the drawing's first point has no timing to keep: it waits
@@ -1185,21 +1187,40 @@ and it stays there until the drawing turns (calculated for a smooth drawing
 over 87 mm). A lower speed shortens that. So does an OSSM HAT, which puts the
 limit into the motor itself.
 
-Checked on a computer so far, with the real planner and hold detection and a
-simulated carriage (`test_drawn_hold`, `test_drawn_controller`); contact with a
-drawing has not been run on a machine.
+Checked on a computer at all speeds, with the real planner and hold detection
+and a simulated carriage (`test_drawn_hold`, `test_drawn_controller`), and on
+the Test Rig up to 20 % speed (2026-12-23, 23.3 V). There the wall was a
+pretended one: a bench build told the firmware that the carriage was held at a
+line in the middle of the rail, while the real carriage went on with the
+command. So the runs show how the command and the carriage move and that the
+beat is kept. They do not show a push: the carriage never pressed against
+anything. A smooth drawing over 87 mm, held as on an OSSM without a cap in the
+motor:
+
+| Speed | Top speed of the drawing | Held for | Waits past the wall | Farthest past the wall | Beat off by at most |
+| --- | --- | --- | --- | --- | --- |
+| 5 % | 40 mm/s | 1.5 s | 0.8 mm | 3.8 mm | 0.3 ms |
+| 10 % | 81 mm/s | 0.7 s | 2.6 mm | 7.9 mm | 1.2 ms |
+| 20 % | 162 mm/s | 0.3 s | 4.2 mm | 15.2 mm | 2.1 ms |
+
+With the cap in the motor (the same day, before rule 5 got its present form) the
+command waited 2.5 mm past the wall at 5 and 10 % and 1.2 mm at 20 %. When the
+wall went away or the limit was switched off, the carriage went on out, never
+faster than the drawing's own top speed. A Stop or Speed zero at that moment
+ended the way out after another 5 to 11 mm.
 
 Limits of this method. The cap bounds what the motor adds; a fast carriage
 also brings its own momentum to a contact. The floor is sized for a bare
 carriage: something heavy or stiff on the rod needs more than a setting of
 0 % gives at speed, and the carriage then falls behind and races as it did
-at every low setting before, until the setting is raised. A fast pattern
-holds a contact harder than a slow one at the same setting, because its floor
-is higher. Each cap write takes the bus for one telemetry slot. A cap write that the
-drive does not confirm three times in a row switches this method off until
-the next restart, and the method below takes over. `motion.forceLimit`
-(RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
-`lagMm`, `holds`, `capWrites` and `capFailures`.
+at every low setting before, until the setting is raised. In Stroke Engine,
+where a held stroke turns round with the pattern, the strokes get shorter
+instead. A fast pattern holds a contact harder than a slow one at the same
+setting, because its floor is higher. Each cap write takes the bus for one
+telemetry slot. A cap write that the drive does not confirm three times in a row
+switches this method off until the next restart, and the method below takes
+over. `motion.forceLimit` (RAD BLE) reports `inMotor`, `capPercent`,
+`ownCapPercent`, `pressing`, `lagMm`, `holds`, `capWrites` and `capFailures`.
 
 Hardware status on 2026-12-08: the register behaviour and the two formulas
 were measured with a PC as the bus master. The HAT writing the cap itself was

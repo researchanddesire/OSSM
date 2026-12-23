@@ -47,6 +47,7 @@ struct Ossm {
 
     // What happened, for the tests.
     double fastestArrivalMmS = 0;  // at a stop
+    long sensorReads = 0;          // conversions of the board's current sensor
 
     double pressMm() const;  // how far the target lies behind a stop
 };

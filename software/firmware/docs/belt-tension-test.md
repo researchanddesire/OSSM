@@ -312,11 +312,16 @@ it. **Neither has run on a slipping belt yet.**
 
 ### The trip
 
-The seek reads the board's current sensor every 1 to 3 ms: 16 conversions back
-to back, two readings in a row over the limit (6.0 over the level at rest).
-Before, a board without a HAT had one reading per 50 to 60 ms and one with a HAT
-one per 35 to 55 ms, which at 25 mm/s is the overrun above. With a HAT both
-sensors look and the first one stops the pass.
+The seek reads the board's current sensor every millisecond, and stops when
+three readings in a row are over the limit (6.0 over the level at rest). Before,
+a board without a HAT had one reading per 50 to 60 ms and one with a HAT one per
+35 to 55 ms, which at 25 mm/s is the overrun above. With a HAT both sensors look
+and the first one stops the pass.
+
+A reading is two conversions. The homing task runs above Bluetooth and Wi-Fi on
+the same core, so every conversion keeps those waiting. With 16 of them, back to
+back, one of some thirty homes printed a watchdog warning: the core had had no
+idle moment for five seconds (Test Rig, 2026-12-23).
 
 `stopMove()` ramps down behind the pulses already queued, so the command still
 went on for 35 to 60 ms, 0.85 to 1.55 mm. The trip now stops hard:
