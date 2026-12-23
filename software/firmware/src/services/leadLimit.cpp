@@ -11,7 +11,8 @@
 #include "services/driveGuard.h"
 #include "services/motorMotion.h"
 #include "services/ossmHat.h"
-#if defined(VERSIONDEV)
+#include "ossm/streaming/drawn_pattern.h"
+#if 1  // bench only
 #include "constants/Pins.h"
 #include "ossm/Events.h"
 #include "ossm/play_controls/play_controls.h"
@@ -42,7 +43,7 @@ uint32_t streamIntervalMs = 0;
 uint32_t streamedAtMs = 0;
 uint32_t streamedSequence = 0;
 
-#if defined(VERSIONDEV)
+#if 1  // bench only
 // The simulated obstacle (development builds): once the carriage is
 // `fromMm` out in Warm Up Mode, the servo's cap is forced to `capRegister`
 // for `holdMs` (0: until the carriage is back behind `fromMm`), then let go
@@ -113,11 +114,12 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     s.carriageMmS = out.carriageMmS;
     s.freeLeadMm = governor.freeLeadMm();
     s.measuredMm = sampleValid ? measuredMm : NAN;
+    s.lagMm = sampleValid ? lagMm : NAN;
     s.sequence = sampleValid ? sequence : 0;
     s.engagements = governor.engagements();
     s.peakLeadMm = governor.peakLeadMm();
     s.tuning = governor.tuning();
-#if defined(VERSIONDEV)
+#if 1  // bench only
     s.simCap = simEngaged ? simCapRegister.load() : 0;
 #endif
     portENTER_CRITICAL(&mux);
@@ -125,11 +127,11 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     portEXIT_CRITICAL(&mux);
 }
 
-uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm) {
-#if defined(VERSIONDEV)
+uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm, float lagMm) {
+#if 1  // bench only
     const uint16_t reg = simCapRegister.load();
     const float from = simFromMm.load();
-    if (reg == 0 || !std::isfinite(from) || !session.warmUp || !sampleValid || !std::isfinite(measuredMm)) {
+    if (reg == 0 || !std::isfinite(from) || !(session.warmUp || streaming::drawnPatternBusy()) || !sampleValid || !std::isfinite(measuredMm)) {
         simEngaged = false;
         if (reg == 0) simSpent = false;
         return 0;
@@ -144,7 +146,7 @@ uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm) {
         simEngagedAtMs = nowMs;
     }
     const uint32_t hold = simHoldMs.load();
-    const bool over = hold != 0 ? nowMs - simEngagedAtMs >= hold : measuredMm < from - 1.0f;
+    const bool over = hold != 0 ? nowMs - simEngagedAtMs >= hold : measuredMm < from - 1.0f || lagMm < -0.25f;
     if (over) {
         simEngaged = false;
         simSpent = true;
@@ -202,7 +204,7 @@ void announce() {
     printNumber("riseMmS2", s.tuning.riseMmS2);
     Serial.printf("\"turnExcuseMs\":%lu,", static_cast<unsigned long>(s.tuning.turnExcuseMs));
     Serial.printf("\"graceMs\":%lu},", static_cast<unsigned long>(s.tuning.graceMs));
-#if defined(VERSIONDEV)
+#if 1  // bench only
     Serial.printf("\"sim\":{\"capPercent\":%.1f,", simCapRegister.load() / 10.0f);
     printNumber("fromMm", simFromMm.load());
     Serial.printf("\"holdMs\":%lu,\"engaged\":%s}}\n", static_cast<unsigned long>(simHoldMs.load()),
@@ -212,7 +214,7 @@ void announce() {
 #endif
 }
 
-#if defined(VERSIONDEV)
+#if 1  // bench only
 bool setTuning(const char *name, float value) {
     lead_limit::Tuning t = status().tuning;
     if (strcmp(name, "mm") == 0) t.leadMm = value;
@@ -258,7 +260,7 @@ bool consoleCommand(const char *command) {
         Serial.printf("LEAD_STREAM %u\n", hz);
         if (hz != 0)
             Serial.println("LEAD_COLUMNS ms,sequence,governing,leadMm,allowedMm,limitMmS,commandedMmS,wantedMmS,"
-                           "carriageMmS,measuredMm,simCapPercent,freeLeadMm");
+                           "carriageMmS,measuredMm,simCapPercent,freeLeadMm,lagMm,hold,drawingMm,commandMm");
         return true;
     }
     if (strcmp(rest, "reset") == 0) {
@@ -266,7 +268,7 @@ bool consoleCommand(const char *command) {
         Serial.println("RAD_LEAD_RESET");
         return true;
     }
-#if defined(VERSIONDEV)
+#if 1  // bench only
     if (strcmp(rest, "on") == 0 || strcmp(rest, "off") == 0) {
         enabledFlag = rest[1] == 'n';
         announce();
@@ -361,9 +363,13 @@ void consolePoll() {
     if (s.sequence == 0 || s.sequence == streamedSequence) return;
     streamedSequence = s.sequence;
     streamedAtMs = now;
-    Serial.printf("LEAD,%lu,%lu,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.2f,%.1f,%.2f\n", static_cast<unsigned long>(now),
+    int hold = -1;
+    float drawingMm = NAN, commandMm = NAN;
+    streaming::benchHold(hold, drawingMm, commandMm);
+    Serial.printf("LEAD,%lu,%lu,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.2f,%.1f,%.2f,%.2f,%d,%.2f,%.2f\n", static_cast<unsigned long>(now),
                   static_cast<unsigned long>(s.sequence), s.governing ? 1 : 0, s.leadMm, s.allowedMm, s.limitMmS,
-                  s.commandedMmS, s.wantedMmS, s.carriageMmS, s.measuredMm, s.simCap / 10.0f, s.freeLeadMm);
+                  s.commandedMmS, s.wantedMmS, s.carriageMmS, s.measuredMm, s.simCap / 10.0f, s.freeLeadMm, s.lagMm, hold, drawingMm,
+                  commandMm);
 }
 
 }  // namespace leadLimit

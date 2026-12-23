@@ -27,7 +27,7 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
 // Development builds (`lead sim ...`): a simulated obstacle. Non-zero is the
 // output cap register the Force Limit's writer must request this pass
 // instead of its own. 0 in other builds and while no simulation runs.
-uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm);
+uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm, float lagMm);
 
 struct Status {
     bool enabled = true;     // `lead on|off`
@@ -41,6 +41,7 @@ struct Status {
     float carriageMmS = 0;   // measured, along the extension axis
     float freeLeadMm = 0;    // the free lead learned this session
     float measuredMm = 0;
+    float lagMm = 0;
     uint32_t sequence = 0;
     uint32_t engagements = 0;
     float peakLeadMm = 0;

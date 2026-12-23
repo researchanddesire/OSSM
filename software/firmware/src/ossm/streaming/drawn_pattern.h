@@ -54,6 +54,9 @@ void brakeDrawnPattern(const char *reason);
 // the caller returns to the menu only after it ends.
 bool cancelRemoteDrawnPattern();
 bool drawnPatternActive();
+// Bench only: the hold's mode, and where the drawing and the command are (mm
+// of extension). False while no drawing plays.
+bool benchHold(int &mode, float &drawingMm, float &commandMm);
 // Never blocks (for timer callbacks): true while a pattern plays or while the
 // controller is busy, for example starting a pattern's planner worker.
 bool drawnPatternBusy();
