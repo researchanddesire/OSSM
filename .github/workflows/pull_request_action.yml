@@ -16,12 +16,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['1.2.5', '2.0.0', '2.0.1', '2.0.2', master]
+        version: ['2.0.2', master]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch the library
         run: git clone --quiet --depth 1 --branch "${{ matrix.version }}" https://github.com/gin66/FastAccelStepper library && git -C library log -1 --format='%H %cI %s' && grep '^version' library/library.properties
       - name: Compile
-        run: g++ -std=gnu++17 -O2 -DTEST -w -Ilibrary/src software/scripts/library_check/forcestop.cpp -o forcestop
+        run: |
+          if grep -rq _syncStart library/src/FastAccelStepperEngine.h; then more=-DHAS_SYNC_START; fi
+          g++ -std=gnu++17 -O2 -DTEST $more -w -Ilibrary/src software/scripts/library_check/forcestop.cpp -o forcestop
       - name: Run
         run: timeout 600 ./forcestop

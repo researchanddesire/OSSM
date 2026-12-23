@@ -98,6 +98,9 @@ StepperQueue *StepperQueue::tryAllocateQueue(FastAccelStepperEngine *, uint8_t) 
     fas_queue[0]._initVars();
     return &fas_queue[0];
 }
+#ifdef HAS_SYNC_START        // the newest state splits the start of several motors, which this check never uses
+AqeResultCode FastAccelStepperEngine::_syncStart(FastAccelStepper **, uint8_t) { return AqeResultCode::OK; }
+#endif
 void StepperQueue::init(uint8_t, uint8_t) {}
 void StepperQueue::connect() {}
 void StepperQueue::disconnect() {}
