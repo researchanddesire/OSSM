@@ -26,6 +26,7 @@
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/communication/mqtt.h"
+#include "services/communication/bench_net.h"
 #include "services/communication/pattern_sync.h"
 #include "services/display.h"
 #include "ui.h"
@@ -407,7 +408,9 @@ static void runPairingStatusRound() {
         return;
     }
     String error;
+    benchRoundBegins();
     const int status = requestDeviceAuth(false, error);
+    benchRoundEnds(status);
     if (status != 200) {
         ESP_LOGW("PAIRING", "Pairing status check failed: HTTP %d %s", status,
                  error.c_str());
@@ -426,6 +429,29 @@ static void pairingStatusTask(void *pvParameters) {
     roundRunning = false;
     settleFirstRound();
     vTaskDelete(nullptr);
+}
+
+// Bench only: one more pairing check, at rest in the menu, while the broker's
+// connection is put aside.
+void benchPairingRound() {
+    const auto run = [](void *) {
+        radHilTlsJob(true);
+        {
+            TlsSession budget("bench-round", /*pauseMqtt=*/true);
+            String error;
+            if (budget.ok()) {
+                benchRoundBegins();
+                const int answered = requestDeviceAuth(false, error);
+                benchRoundEnds(answered);
+            } else {
+                Serial.printf("\nRAD_BENCH_NET {\"event\":\"refused\",\"why\":\"no room\"}\n");
+            }
+        }
+        radHilTlsJob(false);
+        vTaskDelete(nullptr);
+    };
+    if (xTaskCreatePinnedToCore(run, "pairingStatusTask", pairingStatusStackBytes, nullptr, 1, nullptr, 0) != pdPASS)
+        Serial.printf("\nRAD_BENCH_NET {\"event\":\"refused\",\"why\":\"no memory\"}\n");
 }
 
 bool isOssmPaired() { return paired; }

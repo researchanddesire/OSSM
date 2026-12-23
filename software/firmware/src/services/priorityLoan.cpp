@@ -6,6 +6,7 @@
 
 #include "fast_code.h"
 #include "priority_loan.h"
+#include "communication/bench_net.h"
 
 namespace {
 // Held for a whole look: once the watch has ended, nobody uses the handle and
@@ -44,12 +45,12 @@ PriorityLoans priorityLoanWatchEnd() {
 }
 
 OSSM_FAST_CODE_WHOLE void priorityLoanLook() {
-    if (watched.load(std::memory_order_relaxed) == nullptr) return;
+    if (watched.load(std::memory_order_relaxed) == nullptr || benchNetWatchOff) return;
     portENTER_CRITICAL(&loanMux);
     WatchedTask task{watched.load(std::memory_order_relaxed)};
     if (task.handle != nullptr) {
         const UBaseType_t lent = watch.look(task, ownPriority);
-        if (lent != 0) ++loans.takenBack;
+        if (lent != 0) { ++loans.takenBack; benchNetTakenBack(lent); }
         if (lent > loans.highest) loans.highest = lent;
     }
     portEXIT_CRITICAL(&loanMux);
