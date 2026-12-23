@@ -81,7 +81,7 @@ void drawSupplyBadge(u8g2_t *u8g2, float volts) {
     u8g2_DrawBox(u8g2, 0, 0, 40, ui::HEADER_HEIGHT);
     u8g2_SetDrawColor(u8g2, 1);
     u8g2_DrawXBM(u8g2, 0, 0, 8, 8, bolt);
-    char text[12];
+    char text[16];
     // Whole numbers: "%.1f" takes about 1 KB of this task's small stack.
     const int decivolts = static_cast<int>(std::lround(volts * 10.0f));
     snprintf(text, sizeof(text), "%d.%dV", decivolts / 10, decivolts % 10);
