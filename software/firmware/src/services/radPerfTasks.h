@@ -91,6 +91,7 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"bootWait", 3328},                                  // bootWaitStackBytes, main.cpp
     {"mqttInit", 4 * configMINIMAL_STACK_SIZE},          // communication/mqtt.cpp
     {"mqttRestart", 4 * configMINIMAL_STACK_SIZE},       // communication/mqtt.cpp
+    {"patternSync", 6144},                               // workerStack, communication/pattern_sync.cpp
     {"wifiRetry", 4 * configMINIMAL_STACK_SIZE},         // wm.cpp
     {"pairingTask", 12 * configMINIMAL_STACK_SIZE},      // OSSM_PAIRING_PAGE_STACK_BYTES, pages/pairing.cpp
     {"pairingStatusTa", 12 * configMINIMAL_STACK_SIZE},  // "pairingStatusTask", OSSM_PAIRING_STATUS_STACK_BYTES
