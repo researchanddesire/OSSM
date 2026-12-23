@@ -1,3 +1,4 @@
+#include "services/communication/bench_home.h"
 #include "homing.h"
 
 #include "Strings.h"
@@ -531,6 +532,7 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
     belt_scan::HomingSlipWatch slip(servo ? Config::Hat::homingCurrentAmps
                                           : Config::Driver::sensorlessCurrentLimit);
     homing_contact::FreeTravelPeak freeBoard, freeAmps;
+    benchHomeBegan();
     homing_contact::PushOnBoard onBoard;
     while (motorHomingTicketCurrent(pass.ticket)) {
         Load load;
@@ -557,6 +559,7 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
             return seen;
         }
         if (!stopOnContact(pass, seen.stoppedAt)) return seen;
+        benchHomeSeen();
         seen.freeBoard = freeBoard.value();
         seen.freeAmps = freeAmps.value();
         if (slipped) {
@@ -771,6 +774,7 @@ void runHomingPass(const HomingTaskContext &context) {
     const int32_t retreat = found.at - sign * Config::Driver::homingOffsetMn;
     if (!leaveStop(pass, retreat)) return;
     logApproach(pass, found.touch, found.touches, found.last);
+    benchHomeShow(pass.pass);
     if (found.touch == 2)
         Serial.printf("HOMING_RETOUCH pass=%u shiftMm=%.2f skip=%d\n", pass.pass, found.shiftMm,
                       found.skipped ? 1 : 0);
