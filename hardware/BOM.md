@@ -45,8 +45,9 @@ that way: change a quantity rather than add a size.
 
 ### Stand parts by build
 
-Quantities are for the stand alone. They leave out the PitClamp Mini that
-holds the actuator and the four T-nuts for the Mini and the PCB box.
+Quantities are for the stand, with the two screws and two T-nuts that hold the
+PCB box on the arm that carries the actuator. They leave out the
+PitClamp Mini that holds the actuator and its two T-nuts.
 
 | Part | 1-arm | 2-arm |
 | --- | --- | --- |
@@ -61,11 +62,11 @@ holds the actuator and the four T-nuts for the Mini and the PCB box.
 | Upper + handle, printed in place | 1 | 2 |
 | Dogbone links, hex and round | 1 + 1 | 2 + 2 |
 | Passive pivot | 1 | 2 |
-| M6 × 12 screw (brackets and feet) | 12 | 12 |
+| M6 × 12 screw (8 brackets, 4 feet, 2 PCB box) | 14 | 14 |
 | M6 × 25 screw (per clamp: 2 lower clamp base, 2 mounting ring) | 4 | 8 |
 | M6 × 16 screw (per passive pivot: 2 base bolts, 1 axle) | 3 | 6 |
-| M6 plain washer (one under every M6 screw) | 19 | 26 |
-| M6 T-nut | 19 | 26 |
+| M6 plain washer (one under every M6 screw but the box's) | 19 | 26 |
+| M6 T-nut (2 of them for the PCB box) | 21 | 28 |
 | M5 × 20 screw and M5 nut (hinge) | 1 + 1 | 2 + 2 |
 | M4 × 25 screw and M4 nut (dogbone links) | 2 + 2 | 4 + 4 |
 
