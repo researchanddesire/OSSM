@@ -34,7 +34,8 @@ static void drawPreflightTask(void *pvParameters) {
         return stateMachine->is("simplePenetration.preflight"_s) ||
                stateMachine->is("streaming.preflight"_s) ||
                stateMachine->is("strokeEngine.preflight"_s) ||
-               stateMachine->is("pressureHold.preflight"_s);
+               stateMachine->is("pressureHold.preflight"_s) ||
+               stateMachine->is("rampTest.preflight"_s);
     };
 
     showHeaderIcons = true;
