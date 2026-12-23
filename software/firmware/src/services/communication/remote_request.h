@@ -72,9 +72,12 @@ enum class ModeRequest {
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
     // The belt tension test is run from the wired remote; a remote's mode
-    // request would end it mid-press.
+    // request would end it mid-press. The belt slip alert follows a home that
+    // a remote's mode request has started: the remote asks again right after
+    // it, and nobody would have read the alert before the mode ran.
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || startsWith(state, "beltTension"))
+        startsWith(state, "restart") || startsWith(state, "beltTension") ||
+        startsWith(state, "beltSlipAlert"))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }

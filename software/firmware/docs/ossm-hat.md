@@ -277,6 +277,25 @@ it stands in two readings in a row (code A and the alarm's number,
 [drive-guard.md](drive-guard.md#alarms-0x0e)). The encoder battery's warning
 (0x10) does not.
 
+**The first pass counts from where it starts.** It sets the step count to zero
+once the carriage stands free, and after it has found the far stop it goes back
+to that place, fast and by that count alone. An older count need not fit the
+carriage: the motor lost its supply while the board ran on, or somebody moved
+the rod. The way back then ended in a stop at 250 mm/s.
+
+**A pass that finds no stop goes back before the error shows.** It ends after
+500 mm or 40 s. The carriage may then be pressing on a stop whose load stayed
+under both limits, with the servo's target far behind that stop. The servo
+would go on pressing on the Error page and after a restart
+([below](#a-servo-left-pressing-on-a-stop)), until somebody cuts its power. So
+the pass first takes the target back to where it began, at 100 mm/s. A stop, an
+alarm, lost readings and the motor guard end this way as they end a seek.
+
+`test_homing_rail` runs the real homing code on a simulated OSSM: both of these,
+and normal homes with and without a HAT. The simulated servo keeps its whole
+way in mind, as its manual says; on a machine a target was seen up to 21 mm
+behind a stop.
+
 **The supply is judged at rest only**, once in each pass before its seek: the
 servo has to read 18 V or more within a second, or the home ends with H1. While
 the carriage moves or presses nothing looks at it. Meeting a stop pulls a 19 V
@@ -442,7 +461,7 @@ final zero reference requires a new home.
 
 Feedback that stays lost stops pulses and disables output, including during
 retreat and final reposition. So does a fatal alarm (the AIM battery warning
-`0x10` is permitted). A pass that finds no stop ends after 40 s.
+`0x10` is permitted).
 
 ### A servo left pressing on a stop
 
@@ -709,7 +728,7 @@ helper for its existing numeric position field.
 Run native suites `test_step_dir_interlock`, `test_motor_authority`,
 `test_motor_safety_text`, `test_ossm_hat`, `test_hat_discovery`,
 `test_motor_feedback`, `test_homing_logic`, `test_homing_session`,
-`test_home_reference`, `test_drive_cap`, `test_force_limit`,
+`test_homing_rail`, `test_home_reference`, `test_drive_cap`, `test_force_limit`,
 `test_feedback_timing` and `test_state_json`. They cover the interlock in every
 state, who may use the motor, independent fixed protocol vectors, leading zeroes,
 CRC errors, incomplete and mismatched replies, other masters, noise recovery,

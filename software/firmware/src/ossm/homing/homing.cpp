@@ -49,6 +49,8 @@ constexpr uint32_t seekHz = 25_mm;
 constexpr uint32_t slowTouchHz = 5_mm;
 // Off a stop, and back to where the pass started.
 constexpr uint32_t returnHz = 250_mm;
+// The way back of a pass that found no stop.
+constexpr uint32_t slowReturnHz = 100_mm;
 // The second touch starts this far off the stop and ends, if nothing is
 // there, this far past the first.
 constexpr int32_t backOffSteps = 3_mm;
@@ -448,6 +450,7 @@ enum class SeekEnd : uint8_t {
     Stop,     // the carriage pushes on it
     Slip,     // the belt skips on it before the load gets that far
     Nothing,  // the whole way and no stop
+    TooLong,  // no stop in the time that a pass has
     Over,     // the pass has failed (reported) or is no longer wanted
 };
 
@@ -463,10 +466,13 @@ struct Approach {
     float slipPeak = NAN;
 };
 
-void logNoStop(const Pass &pass, const char *why, const Load &highest) {
-    ESP_LOGE("Homing", "Pass %u: no stop found %s. Highest load: board %.2f %% above rest (limit %.2f), "
-             "servo %.2f A (limit %.2f).", pass.pass, why, highest.board,
-             Config::Driver::sensorlessCurrentLimit, highest.amps, Config::Hat::homingCurrentAmps);
+// The step count starts at zero where the carriage stands now.
+bool countFromHere(const HomingTaskContext &context) {
+    return runMotorHomingCommand(context.ticket, [] {
+        stepper->forceStopAndNewPosition(0);
+        stepperFrame = StepperFrame::Native;
+        return true;
+    });
 }
 
 // Stops the command where it stands. stopMove() would ramp down behind the
@@ -527,12 +533,7 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
         if (result == SeekResult::TimedOut || result == SeekResult::TravelEnded) {
             seen.load.board = freeBoard.highest();
             seen.load.amps = freeAmps.highest();
-            if (result == SeekResult::TimedOut) {
-                logNoStop(pass, "in time", seen.load);
-                failHoming(pass, ui::strings::homingTookTooLong);
-            } else {
-                seen.end = SeekEnd::Nothing;
-            }
+            seen.end = result == SeekResult::TimedOut ? SeekEnd::TooLong : SeekEnd::Nothing;
             return seen;
         }
         if (!stopOnContact(pass, seen.stoppedAt)) return seen;
@@ -578,18 +579,38 @@ void logApproach(const Pass &pass, uint8_t touch, const homing_contact::Touches 
                       seen.slipPeak);
 }
 
+// Ends a pass that ran out of way or time. The carriage may be pressing on a
+// stop that no sensor showed, with the servo's target as much as the whole way
+// behind it. A 57AIM30 doesn't see the enable line, so it would go on pressing
+// on the Error page and after a restart. Take its target back to where the
+// pass began before the page comes up. Slowly: nothing has shown where the
+// stops are. A stop, lost readings or an alarm end this way too.
+void failWithoutStop(Pass &pass, const Approach &last, int32_t startedAt) {
+    const bool tooLong = last.end == SeekEnd::TooLong;
+    ESP_LOGE("Homing", "Pass %u: no stop found %s. Highest load: board %.2f %% above rest (limit %.2f), "
+             "servo %.2f A (limit %.2f).", pass.pass, tooLong ? "in time" : "on the whole way",
+             last.load.board, Config::Driver::sensorlessCurrentLimit, last.load.amps,
+             Config::Hat::homingCurrentAmps);
+    if (!runMotorHomingCommand(pass.ticket, [] {
+        stepper->setSpeedInHz(slowReturnHz);
+        return true;
+    })) return;
+    if (!moveAndWait(pass, startedAt)) return;
+    failHoming(pass, tooLong ? ui::strings::homingTookTooLong : ui::strings::homingNoContact);
+}
+
 // Finds the pass's stop. On true the carriage still pushes on it. False when
 // the pass is over.
 bool findStop(Pass &pass, int16_t sign, StopFound &found) {
+    const int32_t startedAt = stepper->getCurrentPosition();
     const int32_t target = round(sign * Config::Driver::maxStrokeSteps);
     pass.seekingSinceMs = millis();
     for (;;) {
         found = StopFound{};
         found.last = approachStop(pass, target, seekHz);
         if (found.last.end == SeekEnd::Over) return false;
-        if (found.last.end == SeekEnd::Nothing) {
-            logNoStop(pass, "on the whole way", found.last.load);
-            failHoming(pass, ui::strings::homingNoContact);
+        if (found.last.end == SeekEnd::Nothing || found.last.end == SeekEnd::TooLong) {
+            failWithoutStop(pass, found.last, startedAt);
             return false;
         }
         found.at = found.last.stoppedAt;
@@ -609,6 +630,10 @@ bool findStop(Pass &pass, int16_t sign, StopFound &found) {
         found.last = approachStop(pass, found.at + sign * slowTouchPastSteps, slowTouchHz);
         found.touch = 2;
         if (found.last.end == SeekEnd::Over) return false;
+        if (found.last.end == SeekEnd::TooLong) {
+            failWithoutStop(pass, found.last, startedAt);
+            return false;
+        }
         if (found.last.end == SeekEnd::Nothing) {
             // No stop there: something gave way, or the first reading was
             // wrong. The carriage stands free; look further on.
@@ -639,11 +664,7 @@ void runHomingPass(const HomingTaskContext &context) {
     }
     if (!motorHomingTicketCurrent(pass.ticket)) return;
 #ifdef AJ_DEVELOPMENT_HARDWARE
-    if (!runMotorHomingCommand(pass.ticket, [] {
-        stepper->forceStopAndNewPosition(0);
-        stepperFrame = StepperFrame::Native;
-        return true;
-    })) return;
+    if (!countFromHere(pass)) return;
     stateMachine->process_event(HomingPassDone{pass.ticket, pass.pass});
     return;
 #endif
@@ -679,17 +700,21 @@ void runHomingPass(const HomingTaskContext &context) {
         failHomingForSafety(pass);
         return;
     }
-    if (pass.useHat) {
-        // A servo that was left pressing on a stop is stepped off it first:
-        // the pass takes its start reading from a carriage that stands free.
-        // The supply is judged then too, because a press pulls it down.
-        if (!unloadRestingPress(pass) || !supplyAllows(pass)) return;
-        if (!beginMotorFeedbackHomingPass(pass.ticket)) {
-            failWithoutReadings(pass, "to start from");
-            return;
-        }
-    }
+    // A servo that was left pressing on a stop is stepped off it first: the
+    // pass takes its start reading from a carriage that stands free. The
+    // supply is judged then too, because a press pulls it down.
+    if (pass.useHat && (!unloadRestingPress(pass) || !supplyAllows(pass))) return;
     const bool backward = pass.pass == 2;
+    // The first pass goes back by its own count, fast, to where it starts now.
+    // An older count need not fit the carriage any more: the motor lost its
+    // supply while this board ran on, somebody moved the rod, or the press
+    // above had the command behind a stop. The way back would then end in a
+    // stop. The second pass measures the stroke with the first one's count.
+    if (!backward && !countFromHere(pass)) return;
+    if (pass.useHat && !beginMotorFeedbackHomingPass(pass.ticket)) {
+        failWithoutReadings(pass, "to start from");
+        return;
+    }
     const int16_t sign = backward ? 1 : -1;
     const float parkExtensionMm = UserConfig::afterHomingPositionMm.load();
     StopFound found;
@@ -711,11 +736,7 @@ void runHomingPass(const HomingTaskContext &context) {
         return true;
     })) return;
     if (pass.useHat) finishMotorFeedbackHomingPass(pass.ticket);
-    if (!runMotorHomingCommand(pass.ticket, [] {
-        stepper->forceStopAndNewPosition(0);
-        stepperFrame = StepperFrame::Native;
-        return true;
-    })) return;
+    if (!countFromHere(pass)) return;
     if (pass.useHat && !rebaseMotorFeedbackAtHome(pass.ticket) && backward) {
         failHoming(pass, motor_safety_text::Homing::NoReference);
         return;

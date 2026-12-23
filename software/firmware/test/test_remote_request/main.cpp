@@ -78,6 +78,14 @@ void test_mode_request_does_not_end_the_belt_tension_test() {
     TEST_ASSERT_TRUE(modeRequest("beltTension.idle") == ModeRequest::Ignore);
 }
 
+// A remote asks for its mode again as soon as homing ends. The page says that
+// the belt has slipped: only a person leaves it, at the machine or by going to
+// the menu on the remote.
+void test_mode_request_does_not_clear_the_belt_slip_alert() {
+    TEST_ASSERT_TRUE(modeRequest("beltSlipAlert") == ModeRequest::Ignore);
+    TEST_ASSERT_TRUE(menuRequest("beltSlipAlert") == MenuRequest::Leave);
+}
+
 void test_mode_request_ignored_while_restarting() {
     TEST_ASSERT_TRUE(modeRequest("restart") == ModeRequest::Ignore);
 }
@@ -135,6 +143,7 @@ int main(int, char **) {
     RUN_TEST(test_mode_request_never_presses_on_the_error_page);
     RUN_TEST(test_mode_request_waits_out_homing);
     RUN_TEST(test_mode_request_does_not_end_the_belt_tension_test);
+    RUN_TEST(test_mode_request_does_not_clear_the_belt_slip_alert);
     RUN_TEST(test_mode_request_is_not_a_press_in_a_play_mode);
     RUN_TEST(test_mode_request_leaves_info_pages_first);
     RUN_TEST(test_mode_request_ignored_while_restarting);
