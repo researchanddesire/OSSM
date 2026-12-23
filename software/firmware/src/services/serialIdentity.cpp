@@ -9,6 +9,7 @@
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
+#include "services/communication/bench_blocks.h"
 #include "services/communication/bench_net.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
@@ -374,6 +375,7 @@ void console(void*) {
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
             else if (benchNetCommand(command)) {}
+            else if (benchBlocksCommand(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
             else if (strcmp(command, "stiffness") == 0) announceStiffness();
