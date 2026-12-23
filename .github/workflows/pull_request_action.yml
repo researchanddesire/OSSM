@@ -18,27 +18,27 @@ jobs:
       matrix:
         include:
           - name: load-staging
-            sha: 9de8858b2f4cb53e0f3f9e147031367bd1373db3
+            sha: 3a6a0602493a485ec5a8723b0112016c6cac6322
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: load-branch
-            sha: c5df35f99dcb04a014dfac6727dd8c3eb0690012
+            sha: 70049685e402168ff805f746be2db99a37402611
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: patterns
-            sha: 76e2e0b543dd2b4fc00e4c47a8a8b60612dd2946
+            sha: 38defe02d0c7732433f757ffeb6d6bc4d09b40e2
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: final
-            sha: 5c11dd95a7ac8c19a693ebc4ef6367878dd444a9
+            sha: 3336ae24fcc25ec27011051a211ce2d7e6c96e68
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: heapdiag
-            sha: 5c11dd95a7ac8c19a693ebc4ef6367878dd444a9
+            sha: 3336ae24fcc25ec27011051a211ce2d7e6c96e68
             environment: staging-heapdiag
             screen: disabled
             target: ''
