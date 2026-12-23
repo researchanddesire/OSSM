@@ -17,6 +17,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "saved_pattern_library.h"
+#include "services/communication/bench_rig.h"
 #include "services/feedbackTiming.h"
 #include "services/led.h"
 #include "services/motorMotion.h"
@@ -54,6 +55,7 @@ bool hatRequired = false;
 step_dir_interlock::Observation observe() {
     auto seen = getOssmHatInterlockObservation();
     seen.hatRequired = hatRequired;
+    if (benchRigDeaf()) seen.telemetryFresh = false;   // bench only, never merged
     return seen;
 }
 
