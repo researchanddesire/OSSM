@@ -160,10 +160,9 @@ namespace ui {
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
+        // The hold erases the saved network and restarts the OSSM.
         static const char wifiConnected[] PROGMEM =
-            "You are now connected to Wi-Fi!";
-        static const char longPressReset[] PROGMEM =
-            "Long press to reset Wi-Fi";
+            "Connected to Wi-Fi.\nHold the button to\nforget it and restart.";
 
         // ============================================================
         // Pairing page

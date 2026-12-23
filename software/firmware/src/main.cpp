@@ -24,6 +24,7 @@
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/wm.h"
+#include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
 #include "utils/update.h"
 
@@ -129,6 +130,7 @@ void __attribute__((weak)) setup() {
 #ifdef OSSM_HEAP_DIAG_ACTIVE
     heapDiagStart();  // before anything else allocates
 #endif
+    watchFailedAllocations();
 
     /** Board setup */
     initBoard(false);  // the drive-disable hold is finished below

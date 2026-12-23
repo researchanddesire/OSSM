@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 
 #include "MenuItems.h"
@@ -287,8 +288,6 @@ void test_wifi_page_footers_fit() {
     // Beside the setup page's version 3 QR code at scale 2 (58 pixels).
     TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH - 58 - 4,
                               u8g2_GetUTF8Width(&display, ui::strings::wifiBottom));
-    TEST_ASSERT_LESS_OR_EQUAL(
-        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::longPressReset));
 }
 
 // The rows from just above the footer's text to the bottom of the screen hold
@@ -481,6 +480,26 @@ void test_pairing_and_update_setup_pages_say_they_need_wifi() {
     }
 }
 
+// With Wi-Fi up a click leaves Wi-Fi Setup and a hold erases the network and
+// restarts (#3454): the footer names the click, as on every other page, and
+// the body the hold, each line whole.
+void test_the_connected_wifi_page_names_its_click_and_its_hold() {
+    const ui::TextPage &page = ui::pages::wifiConnectedPage;
+    TEST_ASSERT_EQUAL_STRING(ui::strings::skip, page.bottomText);
+    assertFooterStandsAlone(page, "connected Wi-Fi page");
+
+    std::istringstream lines(page.body);
+    std::string line;
+    int count = 0;
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    while (std::getline(lines, line)) {
+        ++count;
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()), line.c_str());
+    }
+    TEST_ASSERT_EQUAL(3, count);
+}
+
 void test_bluetooth_pages_fit_above_their_footer() {
     ui::TextPage unavailable;
     unavailable.title = ui::strings::bluetoothPairing;
@@ -560,6 +579,7 @@ int main(int, char **) {
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
+    RUN_TEST(test_the_connected_wifi_page_names_its_click_and_its_hold);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
     return UNITY_END();
