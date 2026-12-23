@@ -214,6 +214,10 @@ class Session {
         if (journal_.lastPointMs() != newest_.atMs) journal_.keep(newest_);
     }
 
+    // A mode that was only opened and closed again, without a connection. The
+    // dashboard would list it as a session of 0 seconds.
+    bool empty() const { return !counter_.moved() && !journal_.reported(); }
+
     bool due(uint32_t nowMs) const { return ended_ || journal_.due(nowMs); }
 
     void take(uint32_t nowMs, Report &report) const {

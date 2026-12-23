@@ -73,9 +73,16 @@ Session *takeOldestLocked() {
     return oldest;
 }
 
-// The play that is being counted is over. Returns one that had to make room.
+// The play that is being counted is over. Returns one that is not reported any
+// more: this one, when there is nothing to tell of it, or an older one that had
+// to make room.
 Session *endLocked() {
     if (playing == nullptr) return nullptr;
+    if (playing->empty()) {
+        Session *none = playing;
+        playing = nullptr;
+        return none;
+    }
     playing->end();
     Session *pushedOut = ended[kMostEnded - 1] != nullptr ? takeOldestLocked() : nullptr;
     size_t place = 0;
@@ -245,11 +252,11 @@ void count(uint64_t revision) {
 
     portENTER_CRITICAL(&sessionMux);
     // The timer has not looked since the last play ended.
-    Session *pushedOut = endLocked();
+    Session *dropped = endLocked();
     playing = session;
     countedRevision = revision;
     portEXIT_CRITICAL(&sessionMux);
-    delete pushedOut;
+    delete dropped;
     // It may be asleep until the last play's report has a connection.
     esp_timer_stop(timer);
     lookAgainIn(kLookMs);
