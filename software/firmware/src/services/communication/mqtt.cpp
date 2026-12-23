@@ -19,6 +19,7 @@
 #include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
 #include "tls_budget_logic.h"
+#include "bench_net.h"
 
 // Define the global variables here
 bool mqttConnected = false;
@@ -524,6 +525,7 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    benchNetRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
              activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);
