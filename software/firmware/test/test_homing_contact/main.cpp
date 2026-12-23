@@ -5,6 +5,7 @@
 #include "homing_contact_logic.h"
 
 using homing_contact::FreeTravelPeak;
+using homing_contact::LevelAtRest;
 using homing_contact::Look;
 using homing_contact::ReadingWatch;
 using homing_contact::RestingSupply;
@@ -33,6 +34,43 @@ void expect(Verdict expected, Verdict actual, int line) {
 #define EXPECT(expected, actual) expect(expected, actual, __LINE__)
 
 }  // namespace
+
+// ------------------------------------------------- the board's own sensor
+
+void test_a_carriage_that_runs_free_leaves_the_level_alone() {
+    LevelAtRest rest(3.1f);
+    for (int i = 0; i < 5000; ++i) TEST_ASSERT_FALSE(rest.update(i % 2 ? 3.8f : 2.4f));
+    TEST_ASSERT_EQUAL_FLOAT(3.1f, rest.level());
+}
+
+// The level never goes up: a stop would hide behind it.
+void test_a_stop_leaves_the_level_alone() {
+    LevelAtRest rest(45.0f);
+    for (int i = 0; i < 5000; ++i) TEST_ASSERT_FALSE(rest.update(85.0f));
+    TEST_ASSERT_EQUAL_FLOAT(45.0f, rest.level());
+}
+
+void test_the_level_goes_down_with_a_carriage_that_gets_free() {
+    LevelAtRest rest(85.0f);
+    int first = 0, last = 0;
+    for (int i = 1; i <= 5000; ++i) {
+        if (!rest.update(45.0f)) continue;
+        if (first == 0) first = i;
+        last = i;
+    }
+    // The board reads its sensor every 1 to 3 ms.
+    TEST_ASSERT_LESS_THAN(10, first);
+    TEST_ASSERT_LESS_THAN(250, last);
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, 45.0f, rest.level());
+    TEST_ASSERT_GREATER_OR_EQUAL_FLOAT(45.0f, rest.level());
+}
+
+// One bad conversion is no carriage that got free.
+void test_a_single_low_reading_leaves_the_level_alone() {
+    LevelAtRest rest(46.0f);
+    for (int i = 0; i < 5000; ++i) TEST_ASSERT_FALSE(rest.update(i % 64 ? 46.0f : 0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(46.0f, rest.level());
+}
 
 // ------------------------------------------------- the servo's readings
 
@@ -192,6 +230,10 @@ void test_free_travel_is_unknown_after_a_few_millimetres() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_a_carriage_that_runs_free_leaves_the_level_alone);
+    RUN_TEST(test_a_stop_leaves_the_level_alone);
+    RUN_TEST(test_the_level_goes_down_with_a_carriage_that_gets_free);
+    RUN_TEST(test_a_single_low_reading_leaves_the_level_alone);
     RUN_TEST(test_a_fresh_reading_is_good);
     RUN_TEST(test_a_home_goes_on_for_300_ms_without_a_reading);
     RUN_TEST(test_one_reading_starts_the_wait_over);

@@ -126,7 +126,7 @@ const drawn_pattern::MarkerIndex unmarked{};
 drawn_hold::Part holdPart;
 uint32_t holdSequence = 0, holdLookedAt = 0;
 bool holdAtZero = false;
-double drawingPeak = 0, stepsPerMm = 0;
+double drawingPeak = 0, drawingPeakOut = 0, stepsPerMm = 0;
 
 drawn_pattern::MarkedPhase motionPhase;
 drawn_pattern::VibrationClock vibration;
@@ -290,7 +290,7 @@ void recordPlan(frame_plan::Frame &frame) {
 }
 
 drawn_hold::Machine holdMachine() {
-    return {double(upper) - lower, stepsPerMm, drawingPeak, lastSpeed, lastAcceleration};
+    return {double(upper) - lower, stepsPerMm, drawingPeak, drawingPeakOut, lastAcceleration};
 }
 
 // Where the drawing and the command are at a cursor of the plan in force.
@@ -306,19 +306,15 @@ drawn_hold::Start holdStart(const drawn_pattern::MarkedPhase &phase, const drawn
 }
 
 // The ready rows were thrown away before the motor reached a new hold. That
-// hold started from one of them, so the accepted row's own plan stands again;
-// if the carriage is still held, the next reading says so.
+// hold started from one of them, so the accepted row's own plan stands again.
+// A carriage that is still held is reported again (drive_cap::yieldRearmMs).
+// There is never a third plan: holdDrawing() makes none before the last one
+// is at the motor.
 void keepHold() {
-    auto &hold = rawPlanner->hold;
-    if (holdPart.plan() == hold.number || rawPlanner->retainedFront() || acceptedFrames == rawPlanner->holdFrom) return;
-    if (holdPart.plan() == rawPlanner->holdBefore.number) {
-        hold = rawPlanner->holdBefore;
-        return;
-    }
-    const double span = double(upper) - lower;
-    hold = drawn_hold::settle(++rawPlanner->holdCount, double(upper) - committedTarget,
-                              span * curve.position(motionPhase.phase), holdMachine());
-    rawPlanner->holdFrom = acceptedFrames;
+    auto &planner = *rawPlanner;
+    if (!planner.retainedFront() && acceptedFrames != planner.holdFrom &&
+        holdPart.plan() == planner.holdBefore.number)
+        planner.hold = planner.holdBefore;
 }
 
 // A new law from the shortest ready prefix on. False when the peripheral ran
@@ -393,12 +389,10 @@ void holdDrawing(const drawn_hold::Load &load, uint32_t now) {
     moment.held = planner.hold.held;
     const auto choice = planner.holdWatch.choose(moment, load, machine, turnWithin);
     if (!choice) return;
-    const double turnSeconds = choice.step == drawn_hold::Step::Join ? turnWithin(.25) : 0;
     // Only throw rows away for a plan that changes something.
     auto &next = planner.holdBefore;
     const auto plan = [&](const drawn_hold::Start &at, bool held) {
-        return drawn_hold::planFor(next, planner.holdCount + 1, choice, at, held, planner.hold.held, turnSeconds,
-                                   curve, machine);
+        return drawn_hold::planFor(next, planner.holdCount + 1, choice, at, held, planner.hold.held, curve, machine);
     };
     if (!plan(start, waiting)) return;
     const frame_plan::Cursor *from;
@@ -550,6 +544,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         effectivePeriod = speedStatus.periodMs = pace.periodMs;
         goalRate = speedStatus.phaseRateHz = pace.rate;
         drawingPeak = pace.peak;
+        drawingPeakOut = pace.peakOut;
         stepsPerMm = caps.stepsPerMm;
         speedStatus.plannedPeakMmS = pace.peak / caps.stepsPerMm;
         speedStatus.steadyJerkLimitMmS3 = pace.shapeJerkLimit / caps.stepsPerMm;

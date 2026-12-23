@@ -1414,6 +1414,33 @@ void test_the_way_out_and_the_way_back_match_a_walk_over_every_knot() {
     TEST_ASSERT_GREATER_THAN_UINT(10000, backs);
 }
 
+// How fast a drawing goes out and how fast it goes back at all, against a
+// close look at the whole curve.
+void test_the_top_speed_of_the_ways_out_is_known_on_its_own() {
+    std::srand(2894);
+    unsigned drawings = 0, slowerOut = 0;
+    for (unsigned round = 0; round < 600; ++round) {
+        Waveform curve;
+        std::vector<int> y;
+        if (!randomDrawing(curve, round, y)) continue;
+        const auto pace = curve.pace(1740, 20000, 1000000, .2, 2);
+        if (!pace.periodMs) continue;
+        ++drawings;
+        double out = 0, back = 0;
+        const size_t looks = 48 * y.size();
+        for (size_t i = 0; i < looks; ++i) {
+            const double speed = 1740 * pace.rate * curve.phaseDerivative((i + .5) / looks, 1);
+            out = std::max(out, speed);
+            back = std::max(back, -speed);
+        }
+        TEST_ASSERT_DOUBLE_WITHIN(.01 * out, out, pace.peakOut);
+        TEST_ASSERT_DOUBLE_WITHIN(.01 * pace.peak, std::max(out, back), pace.peak);
+        slowerOut += pace.peakOut < .9 * pace.peak;
+    }
+    TEST_ASSERT_GREATER_THAN_UINT(300, drawings);
+    TEST_ASSERT_GREATER_THAN_UINT(50, slowerOut);
+}
+
 // The estimate of when the drawing will be somewhere against the row by row
 // clock: speed changes under way, pause points on the way and at that place,
 // and Speed zero.
@@ -1523,5 +1550,6 @@ int main() {
     RUN_TEST(test_time_stretch_bounds_entire_curve_at_speed_and_acceleration_caps);
     RUN_TEST(test_step_frames_track_multiple_periods_without_waypoint_stops_or_drift);
     RUN_TEST(test_galloping_crossing_matches_bisection_for_every_edge_and_guess);
+    RUN_TEST(test_the_top_speed_of_the_ways_out_is_known_on_its_own);
     return UNITY_END();
 }

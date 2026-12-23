@@ -218,6 +218,7 @@ meaning for good; the missing numbers belonged to motion over RS-485.
 | H5 | No reading came to tie the finished home to. | A restart |
 | H6 | The servo pressed on something before the home and could not be taken off it. | Motor power off, free the rail, then a restart |
 | H7 | The board read a motor supply under 10 V. | The power supply, then a restart |
+| H8 | A pass saw no end stop on its whole way: the motor does not turn, a stop hardly raises its current, or it pressed on the front stop from the start ([below](#without-a-hat)). | Motor power off, the wiring checked, then a restart |
 | A and two digits | The servo stopped with this alarm of its own ([drive-guard.md](drive-guard.md#alarms-0x0e)). | Motor power off and on, then a restart |
 
 G codes come from a fault that stopped the motor, B codes from a refusal before
@@ -291,7 +292,10 @@ would go on pressing on the Error page and after a restart
 the pass first takes the target back to where it began, at 100 mm/s. A stop, an
 alarm, lost readings and the motor guard end this way as they end a seek.
 
-`test_homing_rail` runs the real homing code on a simulated OSSM: both of these,
+**Without a HAT the level at rest can hide a press.** See
+[below](#without-a-hat).
+
+`test_homing_rail` runs the real homing code on a simulated OSSM: all of these,
 and normal homes with and without a HAT. The simulated servo keeps its whole
 way in mind, as its manual says; on a machine a target was seen up to 21 mm
 behind a stop.
@@ -506,7 +510,7 @@ A pass with an OSSM HAT now frees the carriage first
   0.3 A with the target where the carriage is (a heavy load, a vertical
   machine) is not a press: the pass starts from where the carriage stood.
 - The pass's start reading for the encoder's direction is taken after this, and
-  the contact thresholds are unchanged. A board without a HAT homes as before.
+  the contact thresholds are unchanged.
 
 Don't go by the current to find the way out. The first version (OSSM#98)
 stepped away from the side the drive's output said it pushed and turned round
@@ -521,6 +525,30 @@ went 20 mm into the stop (at full output the reading is the same however deep
 the target lies), came back, and the pass was let through on the halved
 0.84 A, which is under the homing threshold. Both passes then met a stop at
 once and the run ended on the error page.
+
+#### Without a HAT
+
+Nothing shows such a press on a board without a HAT. The current of the press is
+part of the level that the board measures at rest, a stop has to stand out from
+that level, and none does. Three rules help (`homing_contact::LevelAtRest`,
+`leaveLastStop` in `homing.cpp`):
+
+- When the carriage gets free in a seek, the reading falls. As soon as its
+  average (64 readings) is more than 2 % under the level, it becomes the new
+  level. A carriage that runs free read up to 0.73 % over the level at rest in
+  27 homes (Test Rig, 2026-12-23), so 2 % under it is a press that has ended.
+- The way back of that pass ends where the carriage got free, not where the pass
+  began.
+- A home that was stopped on its way to a stop may have left the motor pressing
+  there. The next home first goes back the way the carriage came, 10 mm at most,
+  and measures the level again. It ends that move at once if a stop is in the
+  way, because somebody has moved the rod since.
+
+So a motor that presses on the rear stop homes again: the first pass goes away
+from it. **One that presses on the front stop doesn't.** The first pass goes
+further into that stop, nothing falls and nothing stands out, and the home ends
+with H8. Only the motor's power can end this press, so the page asks for that
+first. These rules have run on the simulated rail only.
 
 ### A servo that lost its reference
 
@@ -1120,9 +1148,14 @@ and the speed setting is never lowered:
    where the drawing next stands still below the carriage. From there on every
    2 ms row is the one a play without an obstacle has. A dip of the drawing
    that stays further out than the carriage does not move it.
-5. A carriage that is free again before the turn catches up on the way out, at
-   most a quarter faster than the drawing. Where that is not enough it goes on
-   from where it is and turns round with the drawing.
+5. **Free again before the turn.** The command sets out after the drawing from
+   where it waits, never faster than the drawing's own fastest way out. So
+   after an obstacle the carriage does not come faster than it was drawn. It
+   turns round with the drawing from wherever it is then, and that one stroke
+   can stay a little shorter. The same goes for a limit that is switched off
+   while the carriage waits.
+6. **Stop and Speed zero** end that way out as quickly as a hold begins, within
+   40 ms.
 
 Effects (vibration) fade out while the command waits and come back with the
 drawing. The way to the drawing's first point has no timing to keep: it waits
@@ -1140,9 +1173,17 @@ harder than by a slower drawing.
 
 Without a cap in the motor (OSSM ALT, a shared bus, no carriage position) the
 command goes back to where the ceiling was passed and waits there for the rest
-of that way out. Only the way to the first point still ends playback with
-`force_limit` there, because without the carriage's position nothing says when
-the way is free.
+of that way out. It comes back a little faster than it drew, up to 1.3 times
+the drawing's top speed for a few hundredths of a second, so that it does not
+press longer than it has to. Only the way to the first point still ends
+playback with `force_limit` there, because without the carriage's position
+nothing says when the way is free.
+
+For the same reason a fast drawing presses longer on such an OSSM: at 40 %
+speed the command waits 5 to 16 mm past the obstacle, at 20 % less than 6 mm,
+and it stays there until the drawing turns (calculated for a smooth drawing
+over 87 mm). A lower speed shortens that. So does an OSSM HAT, which puts the
+limit into the motor itself.
 
 Checked on a computer so far, with the real planner and hold detection and a
 simulated carriage (`test_drawn_hold`, `test_drawn_controller`); contact with a

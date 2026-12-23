@@ -17,9 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final, sha: "84ba4cd1f099d96bb1b8c49bf2bb7b4c9ca43738", environment: staging-16mb }
-          - { name: stophome, sha: "06e0345e740a8a03b05d861ef30e79f2d0c3e42a", environment: staging-16mb }
-          - { name: load-epic, sha: "46857178677aedf48d089fc8ccead79cdeac0b74", environment: staging-16mb }
+          - { name: pretended-wall, sha: "f8bb2d3a9fa5a1916c98eb3c7cbae6f9c1e0cfa2", environment: staging-16mb }
+          - { name: final, sha: "f33ebd0bfb7e2c23efeefe4008e3884bdb9dec6c", environment: staging-16mb }
+          - { name: stophome, sha: "4124299ee2ba952d6660b43dc49ac0c03e69c424", environment: staging-16mb }
+          - { name: load-epic, sha: "ebd8e2e0cbb6daab6a14608ba1fd8803c8751ba2", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

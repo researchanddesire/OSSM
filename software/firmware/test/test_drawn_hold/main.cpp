@@ -83,11 +83,11 @@ struct Play {
     }
     void setSpeed(double fraction) {
         zero = fraction == 0;
-        machine.speed = fullSpeed * fraction;
         if (zero) return;
         const auto pace = curve.pace(machine.span, fullSpeed, acceleration, fraction, 2);
         limits = {pace.rate, pace.phaseAcceleration, pace.phaseJerk};
         machine.peak = pace.peak;
+        machine.peakOut = pace.peakOut;
     }
     Row next(const Row &from) const {
         Row row = from;
@@ -154,15 +154,14 @@ struct Play {
         if (!ready.empty() || accepted.part.plan() != plan.number) return false;
         const auto choice = watch.choose(moment(), load, machine, [&](double horizon) { return turnWithin(horizon); });
         if (!choice) return false;
-        const double turnSeconds = choice.step == Step::Join ? turnWithin(.25) : 0;
         Row boundary = accepted;
         for (int i = 0; i < kept; ++i) {
             boundary = next(boundary);
             ready.push_back(boundary);
         }
         Plan changed;
-        if (!planFor(changed, count + 1, choice, start(boundary), boundary.part.mode() == Mode::Held, plan.held,
-                     turnSeconds, curve, machine)) {
+        if (!planFor(changed, count + 1, choice, start(boundary), boundary.part.mode() == Mode::Held, plan.held, curve,
+                     machine)) {
             ready.clear();
             return false;
         }
@@ -181,6 +180,10 @@ struct Rig {
     double obstacle = 1e9;         // mm; it gives way under the carriage by `soft` mm/s
     double soft = 0;
     bool limited = true;
+    // False: no cap in the motor. The current passes the ceiling with the
+    // command this far past the obstacle, and nothing else is known.
+    bool inMotor = true;
+    double pressMm = 3;
     std::vector<double> carriages;
     std::deque<int32_t> queued;    // what the motor has not run yet
     std::deque<double> history;
@@ -196,8 +199,6 @@ struct Rig {
         queued.push_back(play.commanded.back());
         if (queued.size() <= 7) return;
         const double command = queued.front() / stepsPerMm;
-        const double before = queued.size() > 1 ? command : 0;
-        (void)before;
         queued.pop_front();
         now += 2;
         const double free = carriage + (command - carriage) * (2.0 / 17.0);
@@ -230,14 +231,18 @@ struct Rig {
         last = controller.tick(in);
         Load load;
         load.limited = limited;
-        load.yield = load.waits = last.holdYield;
-        load.carriage.known = sequence > 0;
-        load.carriage.pressing = last.pressing;
-        load.carriage.steps = static_cast<float>(reading * stepsPerMm);
-        load.carriage.sequence = last.sequence;
-        load.carriage.lagSteps = static_cast<float>(last.lagMm * stepsPerMm);
-        load.carriage.stepsPerSecond = static_cast<float>(last.measuredMmS * stepsPerMm);
-        load.carriage.gainStepsPerSecond2 = static_cast<float>(last.gainMmS2 * stepsPerMm);
+        if (inMotor) {
+            load.yield = load.waits = last.holdYield;
+            load.carriage.known = limited && sequence > 0;
+            load.carriage.pressing = last.pressing;
+            load.carriage.steps = static_cast<float>(reading * stepsPerMm);
+            load.carriage.sequence = last.sequence;
+            load.carriage.lagSteps = static_cast<float>(last.lagMm * stepsPerMm);
+            load.carriage.stepsPerSecond = static_cast<float>(last.measuredMmS * stepsPerMm);
+            load.carriage.gainStepsPerSecond2 = static_cast<float>(last.gainMmS2 * stepsPerMm);
+        } else {
+            load.yield = limited && in.extending && command > obstacle + pressMm;
+        }
         if (load.yield) ++yields;
         if (load.yield || sequence != looked || now - lookedAt >= 25) {
             looked = sequence;
@@ -267,7 +272,7 @@ void checkSmooth(const std::vector<double> &heights, double span, double most, c
 }
 
 void test_a_glide_starts_at_the_commands_speed_and_ends_at_rest() {
-    const Pace pace{4000, .4 * acceleration};
+    const Pace pace{4000, 2500, .4 * acceleration};
     for (double from : {-900., -40., 0., 3., 250., 1800.})
         for (double speed : {-3000., 0., 200., 6000.}) {
             const Glide lead = glide(from, speed, .04, pace);
@@ -409,37 +414,66 @@ void test_the_command_stops_in_forty_milliseconds_and_never_past_the_top() {
     }
 }
 
-void test_a_carriage_that_is_free_again_reaches_the_top_with_the_drawing() {
-    Play play(simple, 100, .15);
+// Held at 30 of 100 mm, and nothing is in the way any more while the drawing
+// is at `share`. No cap in the motor says where the carriage is.
+void releaseAt(Play &play, double share) {
     playTo(play, .3);
+    Plan plan;
+    TEST_ASSERT_TRUE(wait(plan, 1, play.start(play.accepted), .3 * play.machine.span, .04, play.curve, play.machine));
+    play.plan = plan;
+    play.count = 1;
+    playTo(play, share);
+    TEST_ASSERT_TRUE(play.modes.back() == Mode::Held);
+}
+
+void test_a_command_on_its_way_out_again_stops_for_the_turn_and_for_speed_zero() {
+    const Load off;  // the limit was switched off
+    for (const bool zero : {false, true}) {
+        Play play(simple, 100, .15);
+        releaseAt(play, .85);
+        const double top = play.machine.peakOut;
+        double furthest = 0;
+        size_t since = 0;
+        for (int i = 0; i < 1500; ++i) {
+            play.take();
+            if (i % 12 == 0) play.look(off);
+            if (zero && i == 60) play.setSpeed(0);
+            const double before = play.heights[play.heights.size() - 2], now = play.heights.back();
+            TEST_ASSERT_TRUE((now - before) / rowSeconds <= top * 1.0001);
+            if (zero ? !play.zero : play.curve.wayOut(play.phases.back()).out) {
+                furthest = now;
+                since = play.heights.size();
+            } else {
+                // One look, the rows that are ready, and 40 ms to come to rest.
+                TEST_ASSERT_TRUE(now <= furthest + top * (zero ? .054 : .01) + 1);
+            }
+            if (since && play.heights.size() > since + 60 && zero) TEST_ASSERT_DOUBLE_WITHIN(1e-6, before, now);
+        }
+        TEST_ASSERT_TRUE(since > 0);
+        // It had set out.
+        TEST_ASSERT_TRUE(furthest > .32 * play.machine.span && furthest < .95 * play.machine.span);
+        checkSmooth(play.heights, play.machine.span, acceleration, zero ? "zero" : "turn");
+    }
+}
+
+void test_a_command_that_comes_back_is_at_rest_before_it_goes_out_again() {
+    Play play(simple, 100, .2);
+    playTo(play, .6);
     auto at = play.start(play.accepted);
     Plan plan;
-    TEST_ASSERT_TRUE(wait(plan, 1, at, at.height, .04, play.curve, play.machine));
-    play.plan = plan;
-    playTo(play, .42);
-    at = play.start(play.accepted);
-    TEST_ASSERT_TRUE(join(plan, 2, at, play.turnWithin(.5), play.curve, play.machine));
-    TEST_ASSERT_TRUE(plan.scale > 1 && plan.scale <= 1.25);
-    play.plan = plan;
-    const size_t from = play.heights.size() - 2;
-    while (play.curve.wayOut(play.phases.back()).turn > .004) {
-        play.take();
-        TEST_ASSERT_TRUE(play.heights.back() <= play.drawings.back() + 1e-6);
-    }
-    for (int i = 0; i < 400; ++i) play.take();
-    TEST_ASSERT_TRUE(play.modes.back() == Mode::Drawing);
-    checkSmooth({play.heights.begin() + from, play.heights.end()}, play.machine.span, acceleration, "join");
-
-    // Too far behind to catch up by the turn: it would have to run much
-    // faster than the drawing.
-    Play far(simple, 100, .15);
-    playTo(far, .1);
-    at = far.start(far.accepted);
-    TEST_ASSERT_TRUE(wait(plan, 1, at, at.height, .04, far.curve, far.machine));
-    far.plan = plan;
-    playTo(far, .7);
-    at = far.start(far.accepted);
-    TEST_ASSERT_FALSE(join(plan, 2, at, far.turnWithin(.5), far.curve, far.machine));
+    const Choice out{Step::Out, at.drawing, .04};
+    at.speed = -1;
+    TEST_ASSERT_FALSE(planFor(plan, 1, out, at, true, .5 * at.drawing, play.curve, play.machine));
+    at.speed = 0;
+    at.height = .5 * at.drawing;
+    TEST_ASSERT_TRUE(planFor(plan, 1, out, at, true, .5 * at.drawing, play.curve, play.machine));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, at.drawing, plan.held);
+    // Not where it waits already, and not once the drawing has turned.
+    TEST_ASSERT_FALSE(planFor(plan, 1, out, at, true, at.drawing - .5, play.curve, play.machine));
+    TEST_ASSERT_FALSE(planFor(plan, 1, out, at, false, .5 * at.drawing, play.curve, play.machine));
+    // Never past the drawing.
+    TEST_ASSERT_TRUE(planFor(plan, 1, {Step::Out, 1e9, .04}, at, true, .5 * at.drawing, play.curve, play.machine));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, at.drawing, plan.held);
 }
 
 void test_a_place_the_drawing_never_goes_below_is_not_waited_at() {
@@ -471,7 +505,7 @@ held_stroke::Carriage carriageAt(double mm, bool pressing, float mmPerSecond = 0
     carriage.gainStepsPerSecond2 = 0;
     return carriage;
 }
-const Machine machine{100 * stepsPerMm, stepsPerMm, 150 * stepsPerMm, 200 * stepsPerMm, acceleration};
+const Machine machine{100 * stepsPerMm, stepsPerMm, 150 * stepsPerMm, 150 * stepsPerMm, acceleration};
 double later(double horizon) { return horizon; }
 double soon(double) { return .03; }
 
@@ -547,21 +581,19 @@ void test_a_waiting_command_follows_a_carriage_that_gives_way() {
     TEST_ASSERT_FALSE(bool(watch.choose(now, load, machine, later)));
     load.carriage = carriageAt(33, true);
     auto choice = watch.choose(now, load, machine, later);
-    TEST_ASSERT_TRUE(choice.step == Step::Wait);
+    TEST_ASSERT_TRUE(choice.step == Step::Out);
     TEST_ASSERT_DOUBLE_WITHIN(1.01, 35.5 * stepsPerMm, choice.held);
-    // Never past the drawing.
-    now.drawing = 34.6 * stepsPerMm;
+    // Free: the same lead ahead of where the carriage will be.
+    load.carriage = carriageAt(33.5, false, 50);
     choice = watch.choose(now, load, machine, later);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 34.6 * stepsPerMm, choice.held);
-    now.drawing = 34 * stepsPerMm;
-    TEST_ASSERT_FALSE(bool(watch.choose(now, load, machine, later)));
-    // Free, or no limit any more: back to the drawing.
-    now.drawing = 60 * stepsPerMm;
-    load.carriage = carriageAt(33.5, false);
-    TEST_ASSERT_TRUE(watch.choose(now, load, machine, later).step == Step::Join);
+    TEST_ASSERT_TRUE(choice.step == Step::Out);
+    TEST_ASSERT_DOUBLE_WITHIN(1.01, (36 + 50 * .062) * stepsPerMm, choice.held);
+    // No limit any more: to the drawing.
     load.limited = false;
     load.carriage = {};
-    TEST_ASSERT_TRUE(watch.choose(now, load, machine, later).step == Step::Join);
+    choice = watch.choose(now, load, machine, later);
+    TEST_ASSERT_TRUE(choice.step == Step::Out);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, now.drawing, choice.held);
 }
 
 void test_a_command_that_ran_on_comes_back_to_a_short_lead() {
@@ -606,7 +638,7 @@ void test_the_lead_comes_out_before_the_turn_and_stays_out() {
     load.carriage = carriageAt(31, true);
     TEST_ASSERT_FALSE(bool(watch.choose(now, load, machine, [](double) { return .3; })));
     // The drawing pauses before its turn: there is time to press again.
-    TEST_ASSERT_TRUE(watch.choose(now, load, machine, [](double horizon) { return horizon; }).step == Step::Wait);
+    TEST_ASSERT_TRUE(watch.choose(now, load, machine, [](double horizon) { return horizon; }).step == Step::Out);
 }
 
 // --- all of it with a carriage -------------------------------------------------
@@ -714,6 +746,59 @@ void test_without_the_wall_the_command_is_the_drawing_again_within_a_cycle() {
     }
 }
 
+// Whatever is in the way, whenever it goes or the limit is switched off, with
+// a cap in the motor or without one: from its first row to its last the
+// command goes out no faster than the drawing does by itself, and not at all
+// while the drawing comes back.
+void test_the_command_never_goes_out_faster_than_the_drawing_or_against_it() {
+    const std::vector<int> slowOut{0, 10, 25, 45, 65, 85, 105, 125, 145, 165, 185, 205, 225, 245, 255, 120};
+    const std::vector<int> straight{0, 32, 64, 96, 128, 160, 192, 224, 255, 224, 192, 160, 128, 96, 64, 32};
+    const std::vector<int> pauses{0, 50, 100, 100, 100, 150, 180, 180, 180, 255, 255, 180, 120, 60, 20, 0};
+    std::mt19937 random(2894);
+    const auto between = [&](double low, double high) {
+        return std::uniform_real_distribution<double>(low, high)(random);
+    };
+    unsigned waited = 0, setOut = 0;
+    for (const auto &points : {simple, twoTops, slowOut, straight, pauses})
+        for (const double fraction : {.03, .1, .25, .6, 1.})
+            for (int round = 0; round < 16; ++round) {
+                const double window = between(50, 160);
+                Play free(points, window, fraction);
+                const double cycle = 1 / free.limits.rate;
+                double fastest = 0;
+                for (int i = 0; i < 2 * cycle / rowSeconds; ++i) {
+                    free.take();
+                    if (i) fastest = std::max(fastest, free.heights[i] - free.heights[i - 1]);
+                }
+                Rig rig(Play(points, window, fraction));
+                rig.inMotor = round % 2;
+                rig.pressMm = between(1, 8);
+                for (int part = 0; part < 14; ++part) {
+                    rig.obstacle = std::max(rig.carriage, between(0, 1) < .4 ? 1e9 : between(.05, 1) * window);
+                    rig.soft = between(0, 1) < .5 ? 0 : between(0, 80);
+                    rig.limited = between(0, 1) < .8;
+                    rig.run(between(.02, .5) * cycle);
+                }
+                const auto &play = rig.play;
+                char text[100];
+                double against = 0;
+                for (size_t i = 1; i < play.heights.size(); ++i) {
+                    const double moved = play.heights[i] - play.heights[i - 1];
+                    std::snprintf(text, sizeof(text), "speed %.0f %%, round %d, row %zu: %.3f of the drawing's way out",
+                                  fraction * 100, round, i, moved / fastest);
+                    TEST_ASSERT_TRUE_MESSAGE(moved <= fastest * 1.01, text);
+                    against = moved > 0 && play.drawings[i] < play.drawings[i - 1] ? against + moved : 0;
+                    TEST_ASSERT_TRUE_MESSAGE(against < 1, text);
+                    if (play.modes[i] != Mode::Held) continue;
+                    ++waited;
+                    setOut += moved > 0;
+                }
+                checkSmooth(play.heights, play.machine.span, 1.6 * acceleration, text);
+            }
+    TEST_ASSERT_GREATER_THAN_UINT(100000, waited);
+    TEST_ASSERT_GREATER_THAN_UINT(20000, setOut);
+}
+
 void test_any_drawing_against_anything_stays_smooth_and_inside_the_window() {
     std::mt19937 random(2970);
     const auto between = [&](double low, double high) {
@@ -736,6 +821,7 @@ void test_any_drawing_against_anything_stays_smooth_and_inside_the_window() {
             rig.obstacle = std::max(rig.obstacle, rig.carriage);
             rig.soft = between(0, 1) < .5 ? 0 : between(0, 80);
             rig.limited = between(0, 1) < .9;
+            rig.inMotor = round % 5 > 0;
             const double what = between(0, 1);
             if (what < .15) rig.play.setSpeed(0);
             else if (what < .5) rig.play.setSpeed(between(.03, 1));
@@ -755,7 +841,8 @@ int main() {
     RUN_TEST(test_a_dip_that_stays_further_out_does_not_move_the_carriage);
     RUN_TEST(test_a_hold_that_is_seen_after_the_turn_shortens_the_rest_of_the_way);
     RUN_TEST(test_the_command_stops_in_forty_milliseconds_and_never_past_the_top);
-    RUN_TEST(test_a_carriage_that_is_free_again_reaches_the_top_with_the_drawing);
+    RUN_TEST(test_a_command_on_its_way_out_again_stops_for_the_turn_and_for_speed_zero);
+    RUN_TEST(test_a_command_that_comes_back_is_at_rest_before_it_goes_out_again);
     RUN_TEST(test_a_place_the_drawing_never_goes_below_is_not_waited_at);
     RUN_TEST(test_a_held_carriage_stops_the_command_and_a_passed_ceiling_goes_back);
     RUN_TEST(test_a_free_carriage_changes_nothing);
@@ -769,6 +856,7 @@ int main() {
     RUN_TEST(test_the_way_back_starts_at_the_carriage_not_ahead_of_it);
     RUN_TEST(test_something_soft_is_followed_and_never_faster_than_the_drawing);
     RUN_TEST(test_without_the_wall_the_command_is_the_drawing_again_within_a_cycle);
+    RUN_TEST(test_the_command_never_goes_out_faster_than_the_drawing_or_against_it);
     RUN_TEST(test_any_drawing_against_anything_stays_smooth_and_inside_the_window);
     return UNITY_END();
 }

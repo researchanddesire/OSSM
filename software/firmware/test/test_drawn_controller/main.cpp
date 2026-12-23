@@ -2799,6 +2799,49 @@ void test_the_command_stays_close_to_a_held_carriage() {
     TEST_ASSERT_TRUE(drawnPatternActive());
 }
 
+// The limit is switched off while the carriage waits, so the command sets out
+// after the drawing. A Stop and Speed zero end that way within 40 ms, and
+// until then it is no faster than the drawing's own ways out.
+void test_a_stop_and_speed_zero_end_the_way_out_after_a_hold() {
+    for (const double percent : {5., 20., 45.})
+        for (const bool stop : {false, true}) {
+            setUp();
+            motor.speed = 200 * percent;
+            motor.acceleration = 500000;
+            playMarked(0);
+            CarriageRig rig;
+            rig.obstacle = 8;
+            rig.begin();
+            const auto shown = [] { return CarriageRig::extension(frames.back()); };
+            for (unsigned ms = 0; ms < 20000 && holdPart.mode() != drawn_hold::Mode::Held; ++ms) rig.millisecond();
+            for (unsigned ms = 0; ms < 20000 && curve.position(motionPhase.phase) < .7; ++ms) rig.millisecond();
+            TEST_ASSERT_TRUE(holdPart.mode() == drawn_hold::Mode::Held);
+            const size_t from = frames.size();
+            const double waited = shown();
+            rig.obstacle = 1e9;
+            rig.limited = false;
+            while (shown() < waited + 2) rig.millisecond();
+            const double pressed = shown();
+            const double top = drawingPeakOut / 20;  // mm/s
+            if (stop) requestDrawnPatternStop();
+            else motor.speed = 0;
+            const auto ended = [&] { return stop ? !drawnPatternActive() : std::string(drawnPatternStatus().speed.state) == "paused"; };
+            for (unsigned ms = 0; ms < 3000 && !ended(); ++ms) {
+                rig.millisecond();
+                reserveThrough = std::max(reserveThrough, clockMs + 1);
+            }
+            char text[80];
+            std::snprintf(text, sizeof(text), "%.0f %%, %s: %.2f mm further", percent, stop ? "stop" : "zero", shown() - pressed);
+            TEST_ASSERT_TRUE_MESSAGE(ended(), text);
+            // What is on its way to the motor already, and half of 40 ms.
+            TEST_ASSERT_TRUE_MESSAGE(shown() - pressed <= top * .06 + .1, text);
+            TEST_ASSERT_TRUE_MESSAGE(shown() < 45, text);
+            for (size_t i = from + 10; i < frames.size(); ++i)
+                TEST_ASSERT_TRUE_MESSAGE(frames[i - 10] - frames[i] <= drawingPeakOut * .02 * 1.01 + 1.5, text);
+            checkHeldRows(frames, 26000, text);
+        }
+}
+
 // Speed zero, a resume and a Stop work while the carriage is held.
 void test_a_held_drawing_pauses_resumes_and_stops() {
     motor.speed = 3000;
@@ -2889,6 +2932,44 @@ void test_a_hold_survives_live_edits_and_a_stalled_planner() {
     }
 }
 
+// The rows are thrown away (another acceleration) just after a hold was
+// planned and before the motor has one of its rows. The row that the motor
+// has goes on under its own plan, without a jump. The carriage is reported as
+// held again 150 ms later, and the command waits.
+void test_a_hold_whose_rows_are_thrown_away_starts_again() {
+    unsigned again = 0;
+    for (unsigned late = 0; late < 10; ++late)
+        for (const double percent : {8., 30.}) {
+            setUp();
+            motor.speed = 200 * percent;
+            motor.acceleration = 500000;
+            playMarked(0);
+            CarriageRig rig;
+            rig.obstacle = 15;
+            rig.begin();
+            unsigned ms = 0;
+            for (; ms < 20000 && holdPart.plan() == rawPlanner->hold.number; ++ms) rig.millisecond();
+            const uint32_t accepted = holdPart.plan(), planned = rawPlanner->hold.number;
+            rig.run(late);
+            if (holdPart.plan() != accepted) continue;
+            char text[60];
+            std::snprintf(text, sizeof(text), "%.0f %%, %u ms late", percent, late);
+            motor.acceleration = 420000;
+            rig.millisecond();
+            TEST_ASSERT_TRUE_MESSAGE(drawnPatternActive(), text);
+            // Unless the motor had just come to the first row of the new plan.
+            const bool thrownAway = rawPlanner->hold.number == accepted;
+            again += thrownAway;
+            for (ms = 0; ms < 220 && holdPart.mode() != drawn_hold::Mode::Held; ++ms) rig.millisecond();
+            TEST_ASSERT_TRUE_MESSAGE(holdPart.mode() == drawn_hold::Mode::Held, text);
+            TEST_ASSERT_EQUAL_UINT(planned + thrownAway, holdPart.plan());
+            rig.run(400);
+            checkHeldRows(frames, 26000, text);
+            cancelDrawnPattern();
+        }
+    TEST_ASSERT_GREATER_THAN_UINT(5, again);
+}
+
 // Without a cap in the motor (the current passed the ceiling) the command
 // goes back to where that was and waits there. Playback goes on.
 void test_a_passed_ceiling_makes_the_drawing_wait_without_ending_it() {
@@ -2960,7 +3041,9 @@ int main() {
     RUN_TEST(test_a_held_drawing_waits_rejoins_and_keeps_its_time);
     RUN_TEST(test_the_command_stays_close_to_a_held_carriage);
     RUN_TEST(test_a_held_drawing_pauses_resumes_and_stops);
+    RUN_TEST(test_a_stop_and_speed_zero_end_the_way_out_after_a_hold);
     RUN_TEST(test_a_hold_survives_live_edits_and_a_stalled_planner);
+    RUN_TEST(test_a_hold_whose_rows_are_thrown_away_starts_again);
     RUN_TEST(test_a_passed_ceiling_makes_the_drawing_wait_without_ending_it);
     RUN_TEST(test_a_held_approach_waits_until_the_way_is_free);
     RUN_TEST(test_approach_reaches_the_first_point_smoothly_then_plays);

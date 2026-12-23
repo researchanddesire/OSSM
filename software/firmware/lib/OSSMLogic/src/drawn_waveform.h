@@ -50,7 +50,7 @@ public:
         start_ = 0;
         cachedIndex_ = count_;
         periodMs_ = period;
-        slope_ = curvature_ = third_ = 0;
+        slope_ = outWitness_ = curvature_ = third_ = 0;
         double lowerPeaks[3]{};
         // Within each run the height is constant. Only its last cell can
         // move; validate the bounds and first-minimum entry in O(run count).
@@ -65,6 +65,12 @@ public:
                 double controls[6];
                 controlPoints(last, controls);
                 boundDerivatives(controls, lowerPeaks);
+                if (sample((last + 1) % count_) > height) {
+                    // A way out: between two samples the curve never turns.
+                    double speeds[5], bound = 0;
+                    for (size_t k = 0; k < 5; ++k) speeds[k] = 5 * (controls[k+1] - controls[k]);
+                    boundPeak(speeds, outWitness_, bound);
+                }
             }
             first = last + 1;
         }
@@ -142,6 +148,7 @@ public:
     struct Pace {
         uint32_t periodMs = 0;
         double rate = 0, peak = 0, phaseAcceleration = 0, phaseJerk = 0;
+        double peakOut = 0;  // the top speed on its ways out alone
         double shapeJerkLimit = 0, fullPathJerkLimit = 0;
         const char *limit = "flat";
     };
@@ -187,6 +194,7 @@ public:
         out.periodMs = static_cast<uint32_t>(std::min(milliseconds, double(UINT32_MAX)));
         out.rate = fraction / seconds;
         out.peak = slopeWitness_ * count_ / scale() * span * out.rate;
+        out.peakOut = outWitness_ * count_ / scale() * span * out.rate;
         const double stableSlope = std::max(1., slope);
         out.phaseAcceleration = .4 * acceleration / stableSlope;
         if (curvature > 0)
@@ -480,7 +488,7 @@ private:
     uint32_t periodMs_=0;
     SampleFormat format_=SampleFormat::Q8;
     uint8_t runs_=0;
-    double slope_=0, slopeWitness_=0, curvature_=0, third_=0;
+    double slope_=0, slopeWitness_=0, outWitness_=0, curvature_=0, third_=0;
     mutable size_t cachedIndex_=0;
     mutable double polynomial_[6]{};
 };

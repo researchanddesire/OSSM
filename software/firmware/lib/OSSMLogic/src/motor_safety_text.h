@@ -60,8 +60,8 @@ inline const char *forState(step_dir_interlock::State state) {
     return unexplained();
 }
 
-// A home that ended for a reason of its own, apart from the two that Strings.h
-// has a text for (no stop found, too slow).
+// A home that ended for a reason of its own, apart from one that was too slow
+// (Strings.h has that text). 7 is noPower().
 enum class Homing : uint8_t {
     SupplyTooWeak = 1,     // under 18 V with the carriage at rest
     SettingsNotReset = 2,  // the servo kept a changed gain or output cap
@@ -69,6 +69,7 @@ enum class Homing : uint8_t {
     HatAppeared = 4,       // while the home was being set up without one
     NoReference = 5,       // no reading to tie the home to
     Pressing = 6,          // on something it could not be freed from
+    NoStopFound = 8,       // on the whole way
 };
 
 inline const char *forHoming(Homing reason) {
@@ -86,6 +87,10 @@ inline const char *forHoming(Homing reason) {
         case Homing::Pressing:
             return "The motor is pressing on something. Turn the motor power off, free the rail, "
                    "then restart. Code H6";
+        case Homing::NoStopFound:
+            // The power goes off first: a motor that presses on the front stop
+            // since before the home lets go of it only then.
+            return "No end stop found. Turn the motor power off, check the wiring, then restart. Code H8";
     }
     return unexplained();
 }

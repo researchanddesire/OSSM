@@ -107,6 +107,19 @@ public:
         if (result == 0 && moves) needsPulseRamp_ = false;
         return result;
     }
+    // Asks for the owner under the lock that every stop takes: a stop that came
+    // first refuses this target, and one that comes later stops it.
+    int8_t moveToForOwner(int32_t logical, uint64_t revision, bool (*validator)(uint64_t),
+                          bool blocking = false) override {
+        if (validator == nullptr) return moveTo(logical, blocking);
+        int8_t result = -1;
+        runMotorPatternCommand(revision, [&] {
+            if (validator(revision)) result = moveTo(logical);
+            return result == 0;
+        });
+        while (blocking && result == 0 && pulse_->isRunning()) vTaskDelay(1);
+        return result;
+    }
     drawn_pattern::FrameResult patternFrame(int32_t logical, uint64_t owner, uint16_t crossing,
                                             unsigned followingHolds, bool appendSeparateTail) {
         using drawn_pattern::Frame;
@@ -173,7 +186,15 @@ public:
     void stopMove() override { pulse_->stopMove(); }
     void forceStop() override {
         if (pulseQueue_.owned() || primingPulse_) stopPulsesNow();
-        else { drawn_pattern::stopPulseRamp(*pulse_); needsPulseRamp_ = true; }
+        else drawn_pattern::stopPulseRamp(*pulse_);
+        // A look on the other core that is just taking over a target can drop
+        // this stop, put that target back, and with an empty queue never end.
+        // That moment lasts some 10 us, and no other target waits any more: a
+        // second stop holds, and in its plain form it ends the look at once.
+        delayMicroseconds(100);
+        drawn_pattern::stopPulseRamp(*pulse_);
+        pulse_->forceStop();
+        needsPulseRamp_ = true;
     }
     void forceStopAndNewPosition(int32_t logical) override {
         pulse_->forceStopAndNewPosition(logical);
@@ -223,6 +244,8 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper) {
 FastAccelStepper *getMotorPulseStepper() { return pulseEngine; }
 void setMotorLeadLimitHz(uint32_t hz) { axis.setLeadLimitHz(hz); }
 uint32_t motorGuardedSpeedHz() { return axis.guardedSpeedHz(); }
+
+bool motorPulsesPlanned() { return pulseEngine != nullptr && pulseEngine->isRampGeneratorActive(); }
 
 drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, uint16_t crossing,
                                            unsigned followingHolds, bool appendSeparateTail) {

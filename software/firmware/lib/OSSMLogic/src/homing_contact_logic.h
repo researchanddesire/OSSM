@@ -12,6 +12,36 @@
 
 namespace homing_contact {
 
+// ------------------------------------------------- the board's own sensor
+
+// What the board's current sensor reads while the motor presses on nothing, in
+// percent. It is measured at rest, before a pass. A 57AIM30 can press on a stop
+// at that moment and through a restart of the board, and nothing shows it on a
+// board without a HAT. As soon as the carriage gets free the motor draws
+// clearly less, and that lower level takes the place of the measured one.
+class LevelAtRest {
+  public:
+    explicit LevelAtRest(float measured = 0) : level_(measured), average_(measured) {}
+
+    float level() const { return level_; }
+
+    // Takes every reading of a seek. True when the level went down.
+    bool update(float percent) {
+        average_ += (percent - average_) / readings;
+        if (!(average_ < level_ - clearlyLess)) return false;
+        level_ = average_;
+        return true;
+    }
+
+  private:
+    static constexpr float readings = 64;  // some 0.1 s
+    // A carriage that runs free draws more than one at rest: up to 0.73 above
+    // it in 27 homes (Test Rig, 2026-12-23).
+    static constexpr float clearlyLess = 2.0f;
+    float level_;
+    float average_;
+};
+
 // ------------------------------------------------- the servo's readings
 
 // The servo's newest reading, as the homing task finds it.

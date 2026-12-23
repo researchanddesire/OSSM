@@ -27,8 +27,10 @@
 //      has to go (Rejoin): it starts when the drawing turns and ends when and
 //      where the drawing next stands still below the carriage. From there on
 //      the command is the drawing again.
-//   4. A carriage that is free again before the turn catches up with the
-//      drawing on the way out, so that both reach the turn together.
+//   4. A carriage that is free again before the turn goes on out after the
+//      drawing, never faster than the drawing's own ways out. It turns round
+//      with the drawing from wherever it is then, and is the drawing again
+//      where that next stands still.
 //
 // These are held_stroke_logic.h's rules, which the Stroke Engine follows
 // stroke by stroke, and they share its constants. The speed that is set is
@@ -76,14 +78,19 @@ struct Glide {
 
 // What a glide may ask of the motor (steps/s, steps/s2).
 struct Pace {
-    double speed = 0, acceleration = 0;
+    double back = 0, out = 0;  // top speeds: away from the obstacle and towards it
+    double acceleration = 0;
 };
 
+// From rest, or already on its way at up to the top speed, the cubic never
+// gets faster than that. One that has to swing round first is faster for a
+// moment: by 29 % when it comes the other way at the top speed.
 inline double glideSeconds(double from, double speed, double least, const Pace &pace) {
+    const double top = from < 0 ? pace.out : pace.back;
     from = std::abs(from);
     speed = std::abs(speed);
     double seconds = least;
-    if (pace.speed > 0) seconds = std::max(seconds, 1.5 * from / pace.speed);
+    if (top > 0) seconds = std::max(seconds, 1.5 * from / top);
     // The cubic's acceleration is at most (6 from + 4 speed seconds) / seconds2.
     if (pace.acceleration > 0)
         seconds = std::max(seconds, (2 * speed + std::sqrt(4 * speed * speed + 6 * pace.acceleration * from)) /
@@ -188,8 +195,6 @@ struct Tuning {
     // A drawing that turned before the hold was seen: from this lead on the
     // way back is scaled as well.
     float lateLeadMm = 1.0f;
-    // Catching up on the way out: at most this much faster than the drawing.
-    float catchUp = 1.25f;
     // Taking the lead out is not bound to the pace of a very slow drawing.
     float leastPaceMmS = 25.0f;
     // Shares of the acceleration a drawing may use: alone, and on top of a
@@ -211,11 +216,11 @@ struct Machine {
     double span = 0;          // of the window, steps
     double stepsPerMm = 0;
     double peak = 0;          // the drawing's own top speed at the speed that is set
-    double speed = 0;         // the speed that is set
+    double peakOut = 0;       // the same on its ways out alone
     double acceleration = 0;
 
     Pace pace(double share, const Tuning &tuning) const {
-        return {std::max(peak, double(tuning.leastPaceMmS) * stepsPerMm), share * acceleration};
+        return {std::max(peak, double(tuning.leastPaceMmS) * stepsPerMm), peakOut, share * acceleration};
     }
 };
 
@@ -266,41 +271,6 @@ inline bool brake(Plan &plan, uint32_t number, const Start &start, const drawn_p
     return true;
 }
 
-// Free again before the turn: the rest of the drawing's way out, stretched so
-// that it starts at the command and ends at the drawing's own top. False when
-// that would be too fast, or there is no time for it.
-inline bool join(Plan &plan, uint32_t number, const Start &start, double turnSeconds,
-                 const drawn_pattern::Waveform &curve, const Machine &machine, const Tuning &tuning = defaults) {
-    const auto way = curve.wayOut(start.phase);
-    const double top = way.top * machine.span;
-    if (!way.out || !(top - start.drawing > 0) || !(start.height <= start.drawing)) return false;
-    const double scale = (top - start.height) / (top - start.drawing);
-    double most = tuning.catchUp;
-    if (machine.peak > 0) most = std::min(most, machine.speed / machine.peak);
-    if (scale > std::max(1.0, most)) return false;
-    Glide lead = glide(0, start.speed - scale * start.drawingSpeed, tuning.leastGlideSeconds,
-                       machine.pace(tuning.addedShare, tuning));
-    if (!(lead.seconds < turnSeconds)) return false;
-    plan = {};
-    plan.number = number;
-    plan.mode = Mode::Rejoin;
-    plan.left = way.turn;
-    plan.meet = top;
-    plan.scale = scale;
-    plan.lead = lead;
-    return true;
-}
-
-// Rows were thrown away and nothing is known any more but where the command
-// is: back to the drawing from there, gently.
-inline Plan settle(uint32_t number, double height, double drawing, const Machine &machine, const Tuning &tuning = defaults) {
-    Plan plan;
-    plan.number = number;
-    plan.mode = Mode::Settle;
-    plan.lead = glide(height - drawing, 0, tuning.leastGlideSeconds, machine.pace(tuning.addedShare, tuning));
-    return plan;
-}
-
 // What the motor reports, once per turn of the task that plays the drawing.
 struct Load {
     bool limited = false;  // a Force Limit is set
@@ -324,7 +294,7 @@ enum class Step : uint8_t {
     None,
     Brake,  // stop here and wait
     Wait,   // go to `held` in at least `seconds` and wait there
-    Join,   // catch up with the drawing; if that is not possible, Wait
+    Out,    // the same further out, but never past the drawing
 };
 struct Choice {
     Step step = Step::None;
@@ -432,11 +402,14 @@ class Watch {
         if (now.zero || !now.out || turnWithin(needed) < needed) {
             eased_ = now.zero || now.out;
             if (known && now.held - toCarriage.held > tuning_.held.retargetMm * mm) return toCarriage;
+            // Still on its way out with more to go than it takes to stop.
+            if (now.held - now.height > std::max(0., now.speed) * tuning_.brakeSeconds / 2 + 1)
+                return {Step::Brake, 0, 0};
             return {};
         }
         eased_ = false;
         // The limit was switched off while the carriage waited.
-        if (!load.limited) return {Step::Join, now.drawing, tuning_.leastGlideSeconds};
+        if (!load.limited) return {Step::Out, now.drawing, tuning_.leastGlideSeconds};
         if (!known) return {};
         const double ahead = carriage.steps + creeping(carriage) * latency();
         const double lead = now.held - ahead;
@@ -446,31 +419,27 @@ class Watch {
                 return ease(now, carriage, machine, tuning_.held.followLeadMm);
             return {};
         }
-        // It gave way: on out with it. A carriage that is not held any more
-        // goes back to the drawing.
-        const double held = std::min(std::floor(ahead + tuning_.held.followLeadMm * mm + 0.5), now.drawing);
-        if (!carriage.pressing) return {Step::Join, held, tuning_.leastGlideSeconds};
-        if (!(held >= now.held + 1)) return {};
-        return {Step::Wait, held, tuning_.leastGlideSeconds};
+        // It gave way, or nothing is there any more: on out with it.
+        return {Step::Out, std::floor(ahead + tuning_.held.followLeadMm * mm + 0.5), tuning_.leastGlideSeconds};
     }
 };
 
-// The plan a choice leads to, from the row it takes effect at. False when
-// nothing has to change.
+// The plan a choice leads to, from the row it takes effect at. `held` and
+// `heldAt`: whether the command waits there, and where. False when nothing
+// has to change.
 inline bool planFor(Plan &plan, uint32_t number, const Choice &choice, const Start &start, bool held, double heldAt,
-                    double turnSeconds, const drawn_pattern::Waveform &curve, const Machine &machine,
-                    const Tuning &tuning = defaults) {
+                    const drawn_pattern::Waveform &curve, const Machine &machine, const Tuning &tuning = defaults) {
+    double to = choice.held;
     switch (choice.step) {
         case Step::Brake: return brake(plan, number, start, curve, machine, tuning);
-        case Step::Join:
-            if (join(plan, number, start, turnSeconds, curve, machine, tuning)) return true;
-            // Behind the drawing by too much to catch up: further out at the
-            // pace of the drawing, and never past it.
-            if (held && !(std::min(choice.held, start.drawing) >= heldAt + 1)) return false;
-            return wait(plan, number, start, std::min(choice.held, start.drawing), choice.seconds, curve, machine,
-                        tuning);
+        case Step::Out:
+            to = std::min(to, start.drawing);
+            // A command that is still coming back comes to rest first: from
+            // there its way out is no faster than the drawing's.
+            if (!held || start.speed < 0 || !(to >= heldAt + 1)) return false;
+            [[fallthrough]];
         case Step::Wait: {
-            if (!wait(plan, number, start, choice.held, choice.seconds, curve, machine, tuning)) return false;
+            if (!wait(plan, number, start, to, choice.seconds, curve, machine, tuning)) return false;
             // A turn that would lead past the drawing's own top is a stop first.
             const auto way = curve.wayOut(start.phase);
             const double limit = std::max(way.top * machine.span, start.height) + 0.5;
