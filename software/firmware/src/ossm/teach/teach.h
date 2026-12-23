@@ -11,15 +11,15 @@
 // owns the bus in STEP/DIR): docs/teach-by-hand.md, rules in
 // lib/OSSMLogic/src/teach_logic.h.
 //
-// Wired remote: turn the encoder (or double press) to pick Free (output off) or Guided (soft
-// gains, least cap); press to record, press again to stop. On the review
-// page a press saves the recording to a pattern slot and opens Streaming
-// (complete its preflight, then double press to play), a double press
-// records again. A long press or go:menu stops what is running, puts the
+// Wired remote: turn the encoder (or double press) to pick Free (motor
+// disabled) or Guided (soft gains, least cap); press to record, press again to
+// stop. On the review page a press saves the recording to a pattern slot and
+// opens Streaming (complete its preflight, then double press to play), a double
+// press records again. A long press or go:menu stops what is running, puts the
 // drive's own values back and leaves; a second long press while it does
 // stops at once. Every way out leaves the servo's cap at its least
-// (emergencyStop -> pressure_hold::slack) and puts the drive's own 0x01 and
-// gains back (driveTuning::restore).
+// (emergencyStop -> pressure_hold::slack) and puts the drive's own gains back
+// (driveTuning::restore).
 namespace teach {
 
 // State-machine actions; none of them block. start() runs the mode's task
@@ -38,10 +38,6 @@ struct Status {
     Method method = Method::Free;
     // Free: the motor is disabled on its enable line (ENA HIGH) while recording.
     bool enableOff = false;
-    // Free was asked for and the drive switched its output off (0x01 = 0).
-    bool outputOff = false;
-    // Free was asked for and the drive kept 0x01 (recorded Guided instead).
-    bool outputOffRefused = false;
     bool gainsSoft = false;
     uint16_t capKnown = 0;
     bool capInForce = false;

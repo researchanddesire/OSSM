@@ -31,12 +31,11 @@ the saved stroke plays, has its own.
    else happens. Then a drive tuning session (`Owner::Teach`) opens and
    writes the Stiffness table's softest row (0x07, 0x05, 0x06, keeping the
    parity of 0x05/0x07, softest-first). That is all **Guided** does.
-   **Free** also writes 0x01 = 0 (only bit 0 is the output enable; the
-   bits above it are status, so the bench drive reading 6 afterwards means
-   it took the write), stops the pulses and disables
-   the motor on its enable line (ENA HIGH, `TEACH,enable,off`): the shaft is
-   free. The soft gains and least cap are there for a drive that ignores
-   ENA, and for the moment it is enabled again.
+   **Free** also stops the pulses and disables the motor on its enable line
+   (ENA HIGH, `TEACH,enable,off`). The soft gains and least cap are there for
+   a drive that ignores ENA, and for the moment it is enabled again. The
+   servo's own output enable (0x01) is not used: in STEP/DIR control the
+   servo ignores a write to it (`docs/ossm-hat.md`).
 3. **Recording.** You move the rod by hand. Each new carriage reading
    (0x16/0x17) moves the STEP target to the carriage (the *follower*: 400 mm/s,
    0.15 mm deadband, never closer than 2 mm to either end). The servo never
@@ -46,11 +45,12 @@ the saved stroke plays, has its own.
    readings stop for 300 ms, if the carriage stays 15 mm from its target for
    250 ms (not counted while the rod is pushed past an end), or on a drive
    guard stop.
-4. **Finishing.** The target goes onto the carriage. In Free the motor is
+4. **Finishing.** The target goes onto the carriage. In Free the servo's
+   following error is read (`fe=` in `TEACH,stopped`), and the motor is
    enabled again while the cap is still at its least and the gains still
    soft, and where the carriage went in the next 300 ms is logged
    (`TEACH,enable,on,before=..,after=..`). Then the session ends: the drive's
-   own gains, then 0x01, go back and are read back. The cap stays at its
+   own gains go back and are read back. The cap stays at its
    least until the next mode or homing hands it back. A Free recording
    always leaves teach unhomed, so the next play homes first (the drive did
    not hold its target while disabled). After Guided the home is checked: if
@@ -81,16 +81,16 @@ the saved stroke plays, has its own.
 | press to stop, 60 s, lost readings, lag | the task enables the motor again (Free), then ends the session (`driveTuning::endSession`) |
 | long press, `go:menu` | `teach::leave` calls `driveTuning::restore()` at once, then the task ends the session |
 | second long press, emergency stop, home, drive alarm, cool-down, safety fault | `ossmEmergencyStop` (`driveTuning::restore()`, the cap to its least; ENA stays off until the next mode enables it) |
-| power loss or ESP reset while recording | the boot restore writes the NVS record (version 2, 0x01 included) back; the cap comes back at homing |
+| power loss or ESP reset while recording | the boot restore writes the NVS record back; the cap comes back at homing |
 
 ## RAD BLE and USB serial
 
-- RAD BLE `motion.teach`: running, phase, method, enableOff, outputOff,
-  outputOffRefused, gainsSoft, capKnown, stopCause, outcome, recordedMs,
+- RAD BLE `motion.teach`: running, phase, method, enableOff, gainsSoft,
+  capKnown, stopCause, outcome, recordedMs,
   outOfRange, measuredMm, needsRehome, periodMs, depth, stroke, rmsMm, maxMm,
   savedSlot.
 - USB serial, every build: `teach` (one `RAD_TEACH {...}` JSON line),
-  `teach stream <hz>` (`TEACH,<ms>,<phase>,<recordedMs>,<measured>,<commanded>,<lag>,<cap18>,<ticks>,<follows>,<outputOff>,<gainsSoft>`),
+  `teach stream <hz>` (`TEACH,<ms>,<phase>,<recordedMs>,<measured>,<commanded>,<lag>,<cap18>,<ticks>,<follows>,<enableOff>,<gainsSoft>`),
   `teach pattern` (`RAD_TEACH_PATTERN` with the 64 Q16 samples).
 - Development builds also: `teach enter`, `teach method free|guided`,
   `teach record|stop|save|again|leave`, `teach play` (menu: open Streaming;
@@ -98,17 +98,16 @@ the saved stroke plays, has its own.
   synthetic recording, nothing moves) and `teach set <name> <value>`
   (followDeadband, followMmS, followMmS2, maxLag, lagForMs, staleMs, keepout,
   still, rehome, maxRecordMs).
-- Event lines: `TEACH,session`, `TEACH,arm,...`, `TEACH,outputOff,<result>,0x01=<n>`,
-  `TEACH,gains,...`, `TEACH,recording,...`, `TEACH,stopped,...`,
+- Event lines: `TEACH,session`, `TEACH,arm,...`, `TEACH,gains,...`,
+  `TEACH,enable,...`, `TEACH,recording,...`, `TEACH,stopped,...`,
   `TEACH,review,...`, `TEACH,save,...`, `TEACH,unavailable,...`.
 
 ## Not measured yet
 
 Every constant in `teach::Config`; whether the 57AIM30 releases its shaft on
 ENA HIGH (`docs/ossm-hat.md` notes a servo holding its target with the enable
-pin off) and what it does on re-enable; whether it accepts 0x01 = 0 under
-STEP/DIR control; whether a drive with its output off keeps its own target
-following the pulses (the following error read in step 4 answers it); how far
+pin off) and what it does on re-enable; whether a disabled drive keeps its own
+target following the pulses (the following error read in step 4 answers it); how far
 the rod can be moved by hand at the least cap in Guided.
 
 ## Bench checklist
@@ -133,11 +132,11 @@ rod; the script prompts and waits for `TEACH,stopped`.
    Steps: `teach enter`, `teach method free`, `teach record`; once
    `TEACH,enable,off` prints, turn the pulley / slide the rod by hand through
    about 50 mm; `teach stop`; `driveconfig`.
-   Log: `TEACH,enable,off`, `TEACH,outputOff,<result>,0x01=<n>`,
-   `TEACH,enable,on,before=..,after=..`, the stream's `measured`.
+   Log: `TEACH,enable,off`, `TEACH,enable,on,before=..,after=..`,
+   `TEACH,stopped` `fe=`, the stream's `measured`.
    Pass: the rod moves with no felt holding torque (compare with the same
    test in Guided); `after` within 1 mm of `before` (no jump on re-enable);
-   `rehome=1`; after stop, `driveconfig` 0x01 and 0x05/0x06/0x07 equal the
+   `rehome=1`; after stop, `driveconfig` 0x05/0x06/0x07 equal the
    "before" reply. If the rod is still held, ENA does not free this drive:
    record it.
 
@@ -178,7 +177,7 @@ rod; the script prompts and waits for `TEACH,stopped`.
    or the wired remote's stop); e) `guard sim alarm` (drive alarm path);
    f) unplug the HAT's telemetry for 0.5 s (lost readings).
    After each: `driveconfig`.
-   Pass: every time, 0x01 and 0x05/0x06/0x07 equal the "before" reply within
+   Pass: every time, 0x05/0x06/0x07 equal the "before" reply within
    1 s of the exit, 0x18 reads register 50 until the next mode or homing,
    then the Force Limit's own value; no motion when the output came back (the
    stream's `measured` changes under 0.5 mm in the 500 ms after).
@@ -187,7 +186,7 @@ rod; the script prompts and waits for `TEACH,stopped`.
    Steps: start a Free recording; a) press the ESP reset button; b) on a
    later run, pull the controller's power (the drive's supply stays on).
    After boot: `driveconfig`, then home.
-   Pass: before homing, 0x01 and the gains equal the "before" reply (the boot
+   Pass: before homing, the gains equal the "before" reply (the boot
    restore), 0x18 is still at the least; homing completes; no move happens
    before homing.
 
