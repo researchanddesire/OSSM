@@ -427,8 +427,6 @@ struct PressTuning {
     // The stored move is bounded: beyond this the mode stops feeding steps
     // and waits for the pattern to return (a hold).
     float holdLagMm = 3.0f;
-    // A mode that cannot wait (a drawn pattern) is braked beyond this.
-    float brakeLagMm = 30.0f;
 };
 
 // Whether the carriage is held short of the commanded position while
@@ -490,7 +488,6 @@ class PressDetector {
     float lagMm() const { return lag_; }
     // The stored move has reached the bound: stop feeding steps and wait.
     bool holdDue() const { return pressing_ && lag_ > tuning_.holdLagMm; }
-    bool brakeDue() const { return pressing_ && lag_ > tuning_.brakeLagMm; }
     uint32_t presses() const { return presses_; }
 
   private:
@@ -795,7 +792,6 @@ class Controller {
         bool pressing = false;
         bool retracting = false;
         bool holdYield = false;       // stop feeding steps now and wait
-        bool brakeYield = false;      // a timed stream: brake now
         float lagMm = 0;
         // The carriage's own speed along the extension axis, between the
         // last two readings, and how fast that speed is rising; NAN when
@@ -839,7 +835,6 @@ class Controller {
         haveMeasured_ = false;
         haveMeasuredSpeed_ = false;
         holdYielded_ = false;
-        brakeYielded_ = false;
         wasRetracting_ = false;
         retractEndedAtMs_ = 0;
         haveRetractEnd_ = false;
@@ -945,20 +940,13 @@ class Controller {
         wasRetracting_ = retracting;
         if (haveRetractEnd_ && in.nowMs - retractEndedAtMs_ > urgentAfterRetractMs) haveRetractEnd_ = false;
 
-        if (!pressing) {
-            holdYielded_ = false;
-            brakeYielded_ = false;
-        }
+        if (!pressing) holdYielded_ = false;
         if (press_.holdDue() && in.extending &&
             (!holdYielded_ || in.nowMs - holdYieldAtMs_ > yieldRearmMs)) {
             if (!holdYielded_) ++holds_;
             holdYielded_ = true;
             holdYieldAtMs_ = in.nowMs;
             out.holdYield = true;
-        }
-        if (press_.brakeDue() && !brakeYielded_) {
-            brakeYielded_ = true;
-            out.brakeYield = true;
         }
 
         out.pressing = pressing;
@@ -1024,7 +1012,6 @@ class Controller {
     float measuredMmS_ = 0;
     float measuredGain_ = NAN;
     bool holdYielded_ = false;
-    bool brakeYielded_ = false;
     uint32_t holdYieldAtMs_ = 0;
     bool wasRetracting_ = false;
     bool haveRetractEnd_ = false;
