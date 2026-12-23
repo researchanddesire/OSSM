@@ -107,7 +107,28 @@ jobs:
       - name: Build the firmware, its flash image and the primed image
         env:
           REF_NAME: ${{ github.head_ref || inputs.ref || github.ref_name }}
-        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 2
+        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 4
+      - name: Say why the first boot ended
+        if: failure()
+        run: |
+          python - <<'PY'
+          import glob, json, os, re
+          for folder in glob.glob(os.path.expanduser('~/.cache/ossm-emulator/builds/*/prime')):
+              try:
+                  result = json.load(open(folder + '/result.json'))
+                  print({key: result.get(key) for key in ('outcome', 'phase', 'panic_bt', 'tick', 'restarts', 'contacts_ms')})
+              except OSError as error:
+                  print(error)
+              for name in ('serial.log', 'gdb.log', 'qemu.log'):
+                  try:
+                      lines = open(f'{folder}/{name}', errors='replace').read().splitlines()
+                  except OSError:
+                      continue
+                  print('==', name, len(lines), 'lines')
+                  for line in lines:
+                      if re.search(r'Guru|Backtrace|assert|abort|overflow|panic|xception|Prohibited|Divide|rst:|CORRUPT', line):
+                          print('  ', line[:300])
+          PY
       # The build (ELF and flash images) passes to the scenario jobs through the
       # cache, never through an artifact: it holds the build's settings.
       - name: Keep the build for the scenario jobs
