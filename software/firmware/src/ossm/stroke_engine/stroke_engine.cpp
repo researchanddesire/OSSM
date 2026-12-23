@@ -1,5 +1,11 @@
 #include "stroke_engine.h"
 
+#include <mqtt_client.h>
+#include <atomic>
+#include "ossm/pages/pairing.h"
+#include "services/bench_report.h"
+#include "services/communication/mqtt.h"
+
 #include <new>
 
 #include "ossm/OSSM.h"
@@ -19,6 +25,8 @@ namespace sml = boost::sml;
 using namespace sml;
 
 namespace stroke_engine {
+
+static void startStatePublisherWhenUseful();
 
 static void startStrokeEngineTask(void *pvParameters) {
     const uint64_t safetyRevision = *static_cast<uint64_t *>(pvParameters);
@@ -82,7 +90,8 @@ static void startStrokeEngineTask(void *pvParameters) {
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
         // Pairing may arrive during play.
-        session_reporter::count(safetyRevision);
+        if (bench_report::oldReports) startStatePublisherWhenUseful();
+        else session_reporter::count(safetyRevision);
         if (isChangeSignificant(lastSetting.speed, settings.speed) ||
             wasLastSpeedCommandFromBLE()) {
             // Speed is float, so give a little wiggle room here to assume 0
@@ -165,6 +174,73 @@ static void startStrokeEngineTask(void *pvParameters) {
     Stroker.stopMotionForOwner(safetyRevision);
 
     vTaskDelete(nullptr);
+}
+
+// Bench only: as on staging, behind `benchreport old`.
+// One publisher at a time, also when a new play starts while the last
+// one's publisher is still asleep (it then carries on).
+static std::atomic<bool> statePublisherRunning{false};
+
+static void publishStateTask(void *pvParameters) {
+    auto isInCorrectState = []() {
+        return stateMachine->is("strokeEngine"_s) ||
+               stateMachine->is("strokeEngine.idle"_s) ||
+               stateMachine->is("strokeEngine.pattern"_s);
+    };
+
+    const TickType_t publishInterval = pdMS_TO_TICKS(
+        (int)(1000.0f / 30.0f));
+
+    TickType_t lastWakeTime = xTaskGetTickCount();
+
+    while (isInCorrectState()) {
+        if (!mqttConnected || !pages::isOssmPaired()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            lastWakeTime = xTaskGetTickCount();
+            continue;
+        }
+
+        vTaskDelayUntil(&lastWakeTime, publishInterval);
+
+        String payload = ossm->getCurrentState(/*includePairingCode=*/false);
+        String topic = mqttTopic();
+
+        int result = esp_mqtt_client_publish(
+            mqttClient, topic.c_str(), payload.c_str(), payload.length(), 0,
+            false);
+
+        if (result < 0) {
+            ESP_LOGD("MQTT", "Publish failed: %d", result);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            lastWakeTime = xTaskGetTickCount();
+        }
+    }
+
+    statePublisherRunning = false;
+    vTaskDelete(nullptr);
+}
+
+// The publisher has nothing to do on an OSSM that is not paired to the
+// dashboard or has no MQTT connection, which is every Bluetooth-only OSSM.
+// Created with every play regardless, its 3.8 KB stack only split the free
+// internal RAM. Create it once there is something to publish to.
+static void startStatePublisherWhenUseful() {
+    static bool failureLogged = false;
+    if (!mqttConnected || !pages::isOssmPaired()) return;
+    if (statePublisherRunning.exchange(true)) return;
+    if (xTaskCreatePinnedToCore(publishStateTask, "publishStateTask",
+                                5 * configMINIMAL_STACK_SIZE, nullptr,
+                                tskIDLE_PRIORITY + 1, nullptr,
+                                Tasks::operationTaskCore) == pdPASS) {
+        failureLogged = false;
+        return;
+    }
+    statePublisherRunning = false;
+    // Asked again on the control task's next pass: report the first failure.
+    if (!failureLogged) {
+        failureLogged = true;
+        ESP_LOGE("StrokeEngine", "Could not create the state publishing task");
+    }
 }
 
 void startStrokeEngine() {

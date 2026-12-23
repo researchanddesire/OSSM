@@ -16,6 +16,7 @@
 #include "ossm/pages/pairing.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "services/feedbackTiming.h"
+#include "services/bench_report.h"
 #include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
@@ -127,7 +128,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     feedbackTimingMilestone(feedback_timing::Milestone::MqttConnected);
-    ossmHealthMqttConnected(MQTT_SERVER);
+    ossmHealthMqttConnected("bench");
     const auto token = firmware::provenance::currentToken();
     JsonDocument document;
     document["provenanceCapability"] = 1;
@@ -312,8 +313,8 @@ static const char lastWill[] = "{\"state\": \"disconnected\"}";
 static esp_mqtt_client_config_t clientConfig(const char *identity, const char *username,
                                              const char *password, const char *willTopic) {
     esp_mqtt_client_config_t mqtt_cfg = {
-        .uri = MQTT_SERVER,
-        .port = MQTT_PORT,
+        .uri = bench_report::server,
+        .port = bench_report::port,
         .client_id = identity,
         .username = username,
         .password = password,
@@ -326,7 +327,7 @@ static esp_mqtt_client_config_t clientConfig(const char *identity, const char *u
         .disable_auto_reconnect = true,
         .task_prio = Tasks::mqttClientPriority,
         .buffer_size = 1024,
-        .cert_pem = root_ca,
+        .cert_pem = bench_report::rootCa,
         // Only how often a waiting client looks up (half of this), so that
         // a stop does not wait 5 s for it.
         .reconnect_timeout_ms = 1000};
@@ -345,18 +346,17 @@ struct IdentityStep {
 
 static void configureForLogin(const BrokerLogin *login, void *context) {
     auto *step = static_cast<IdentityStep *>(context);
-    const bool own = broker_identity::useOwnLogin(login != nullptr, ownRefusals.load());
+    const bool own = false;  // bench
     if (!step->initialize && !(own && step->newLogin) && own == activeOwn.load()) {
         std::lock_guard<std::mutex> lock(topicLock);
         if (!own || strcmp(activeIdentity, login->username) == 0) return;  // as configured
     }
-    const String mac = own ? String() : getMacAddress();
+    const String mac = bench_report::identity;
     const char *identity = own ? login->username : mac.c_str();
     char willTopic[sizeof "ossm/" + broker_identity::kLoginChars];
     snprintf(willTopic, sizeof willTopic, "ossm/%s", identity);
     const esp_mqtt_client_config_t config =
-        clientConfig(identity, own ? login->username : MQTT_USERNAME,
-                     own ? login->password : MQTT_PASSWORD, willTopic);
+        clientConfig(identity, bench_report::identity, bench_report::identity, willTopic);
     step->changed = true;
     if (step->initialize) {
         step->client = esp_mqtt_client_init(&config);

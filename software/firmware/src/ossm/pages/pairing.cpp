@@ -22,6 +22,7 @@
 #include "ossm/Events.h"
 #include "ossm/pages/update.h"
 #include "ossm/session_reporter.h"
+#include "services/bench_report.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
@@ -441,7 +442,7 @@ static void pairingStatusTask(void *pvParameters) {
     vTaskDelete(nullptr);
 }
 
-bool isOssmPaired() { return paired; }
+bool isOssmPaired() { return paired || bench_report::paired; }
 
 bool pairingStatusFirstRoundSettled() { return firstRoundSettled.load(); }
 

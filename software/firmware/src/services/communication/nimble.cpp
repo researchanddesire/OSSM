@@ -1,3 +1,5 @@
+#include "services/bench_report.h"
+#include "services/bench_stop.h"
 #include "nimble.h"
 
 #include <ArduinoJson.h>
@@ -81,6 +83,8 @@ void noteBleMotionCommand(uint16_t connection, const std::string &command) {
 
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
     const bool isStop = command == "go:menu";
+    if (isStop) bench_stop::commandCame();
+    bench_report::commandCame(command.c_str());
     {
         std::lock_guard<std::mutex> guard(motionOwnerLock);
         // A rejected overflow does not take ownership or alter queued speed.
@@ -89,7 +93,8 @@ bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
         if (!command_loop::put(messageQueue, String(command.c_str()), isStop)) return false;
         noteCommandLocked(connection, command);
     }
-    if (const TaskHandle_t loop = loopTask.load()) xTaskNotifyGive(loop);
+    const TaskHandle_t loop = loopTask.load();
+    if (loop && !bench_report::oldLoop) xTaskNotifyGive(loop);
     return true;
 }
 
@@ -478,6 +483,24 @@ void nimbleLoop(void* pvParameters) {
             continue;
         }
 
+        if (bench_report::oldLoop) {
+            // As on staging.
+            bool handledCommand = false;
+            while (runNextLegacyCommand()) {
+                handledCommand = true;
+                pulseForCommunication();
+                vTaskDelay(1);
+            }
+            const uint32_t currentTime = millis();
+            if (!handledCommand && port.stateKnown() && currentTime - lastStatusCheck < 20) {
+                vTaskDelay(1);
+                continue;
+            }
+            lastStatusCheck = currentTime;
+            port.compareState(currentTime);
+            vTaskDelay(1);
+            continue;
+        }
         command_loop::pass(port, lastStatusCheck);
     }
 }

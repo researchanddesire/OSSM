@@ -17,6 +17,8 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "saved_pattern_library.h"
+#include "services/bench_report.h"
+#include "services/bench_stop.h"
 #include "services/feedbackTiming.h"
 #include "services/led.h"
 #include "services/motorMotion.h"
@@ -92,6 +94,7 @@ void disableNow() {
 // Stops the pulses and stays until they are off for certain. The caller holds
 // commandMutex, so no new target can come in between.
 void stopPulsesForCertain() {
+    if (bench_stop::today) { disableNow(); return; }
     if (!drawn_pattern::stopUntilIdle(disableNow, motorPulsesPlanned,
                                       [] { vTaskDelay(pdMS_TO_TICKS(1)); }))
         ESP_LOGE("Motor", "Pulses were still planned 10 ms after a stop");
@@ -133,12 +136,16 @@ void cancelAndFlush() {
     portEXIT_CRITICAL(&safetyMux);
     // This mutex never spans NVS, network shutdown, feedback waits or SML.
     if (commandMutex != nullptr) xSemaphoreTake(commandMutex, portMAX_DELAY);
+    bench_report::stopInHand();
+    bench_stop::stopBegins();
     stopPulsesForCertain();
     portENTER_CRITICAL(&safetyMux);
     authority.finishStop();
     cutOutput();
     portEXIT_CRITICAL(&safetyMux);
+    bench_stop::stopHolds();
     if (commandMutex != nullptr) xSemaphoreGive(commandMutex);
+    bench_stop::stopReturned();
 }
 
 // The HAT shows the motor standing still for 100 ms: outputs off, no current,
