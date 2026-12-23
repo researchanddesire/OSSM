@@ -263,6 +263,23 @@ void test_clamps_leave_moves_under_the_ceiling_alone() {
     TEST_ASSERT_EQUAL_INT32(500, scaleAcceleration(10000, 0.0f));  // never below 5 %
 }
 
+void test_a_running_move_keeps_the_brake_it_was_planned_with() {
+    // From rest: the softer one.
+    TEST_ASSERT_EQUAL_INT32(4000, accelerationForMove(10000, 0.4f, false, 10000));
+    // On the way: what the driver has, never less.
+    TEST_ASSERT_EQUAL_INT32(10000, accelerationForMove(10000, 0.4f, true, 10000));
+    TEST_ASSERT_EQUAL_INT32(7000, accelerationForMove(10000, 0.4f, true, 7000));
+    TEST_ASSERT_EQUAL_INT32(4000, accelerationForMove(10000, 0.4f, true, 3000));
+    // A target that asks for less gets what it asks for, and never more.
+    TEST_ASSERT_EQUAL_INT32(5000, accelerationForMove(5000, 0.4f, true, 10000));
+    // One that asks for more than the move had: at least the move's own.
+    TEST_ASSERT_EQUAL_INT32(10000, accelerationForMove(20000, 0.4f, true, 10000));
+    TEST_ASSERT_EQUAL_INT32(8000, accelerationForMove(20000, 0.4f, true, 5000));
+    // Nothing to soften: as if there were no protection.
+    TEST_ASSERT_EQUAL_INT32(5000, accelerationForMove(5000, 1.0f, true, 10000));
+    TEST_ASSERT_EQUAL_INT32(20000, accelerationForMove(20000, 1.0f, true, 10000));
+}
+
 // ------------------------------------------------------------- summary
 
 void test_notice_is_the_most_serious() {
@@ -322,6 +339,7 @@ int main(int, char **) {
     RUN_TEST(test_reach_fit_counts_only_saturated_fast_samples);
     RUN_TEST(test_ceiling_falls_at_once_and_rises_slowly);
     RUN_TEST(test_clamps_leave_moves_under_the_ceiling_alone);
+    RUN_TEST(test_a_running_move_keeps_the_brake_it_was_planned_with);
     RUN_TEST(test_notice_is_the_most_serious);
     RUN_TEST(test_header_text_fits_the_header);
     return UNITY_END();

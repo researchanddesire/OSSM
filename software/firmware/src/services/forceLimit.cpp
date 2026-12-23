@@ -679,8 +679,7 @@ int takePeakPercent() {
 void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
     if (stepper == nullptr) return;
     const uint32_t start = millis();
-    // The brake against a body is never softened by the drive guard; the
-    // stroke's own ramp goes back under the guard's limits afterwards.
+    // The lead limit leaves the pulses alone meanwhile.
     driveGuard::setBraking(true);
     force_limit::endStroke(*stepper,
         static_cast<uint32_t>(Config::Driver::maxAcceleration * (1_mm)), owner, validator, [&] {
@@ -688,8 +687,6 @@ void endStroke(uint64_t owner, bool (*validator)(uint64_t)) {
             return millis() - start < 400 && (validator == nullptr || validator(owner));
         });
     driveGuard::setBraking(false);
-    const uint32_t ramp = stepper->getAcceleration();
-    if (ramp > 0) stepper->setAcceleration(static_cast<int32_t>(ramp));
 }
 
 int loadPercent() {

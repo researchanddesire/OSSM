@@ -321,7 +321,19 @@ and the first one stops the pass.
 A reading is two conversions. The homing task runs above Bluetooth and Wi-Fi on
 the same core, so every conversion keeps those waiting. With 16 of them, back to
 back, one of some thirty homes printed a watchdog warning: the core had had no
-idle moment for five seconds (Test Rig, 2026-12-23).
+idle moment for five seconds. The Test Rig compared both on 2026-12-23, with a
+bench image that counts processor time:
+
+| During a home | 16 conversions, back to back | 2 every millisecond |
+| --- | --- | --- |
+| The homing task's share of core 0 | 83 to 87 % | 45 to 48 % |
+| Core 0 idle | 0 to 2 % | 19 to 44 % |
+| Longest time without an idle moment | 4.5 s | 0.5 s |
+| Slowest answer to an app over Bluetooth | 2.5 s | 0.4 s |
+| Rod at rest after a stop over Bluetooth | 0.53 s (one try) | 0.09 to 0.20 s (six tries) |
+
+So two conversions and the rest of the round still take almost half a
+millisecond. Anything more in this loop comes off Bluetooth's time.
 
 `stopMove()` ramps down behind the pulses already queued, so the command still
 went on for 35 to 60 ms, 0.85 to 1.55 mm. The trip now stops hard:
@@ -333,10 +345,10 @@ error, about 1 mm at 25 mm/s: it still runs the pulses it has received.
 freeAmps= restBoard=` records every touch: which sensor saw it (`by`), where the
 command stood then and where it stopped, the load at that moment, and the
 highest load of the free travel before it. `board` and `freeBoard` count from
-`restBoard`, what the board's sensor reads at rest: about 3 % on the bench's
-board, about 46 % on the boards of the published drawings from V2 on. It is
-printed once the carriage has left the stop, so that writing it does not
-lengthen the contact.
+`restBoard`, what the board's sensor reads at rest: 45.6 to 46.0 % on the Test
+Rig, which is what the published drawings of the boards from V2 on give, and
+about 3 % on the board of the bench runs above. The line is printed once the
+carriage has left the stop, so that writing it does not lengthen the contact.
 
 ## Power loss
 

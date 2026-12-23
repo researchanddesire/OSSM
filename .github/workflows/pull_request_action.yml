@@ -17,13 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final, sha: "5170d5a076f9d086b3221c80682bfe5a4fdf19ce", environment: staging-16mb }
-          - { name: load-blocks, sha: "402867302dd0a2dbfec46a6e0c5c937105fac9eb", environment: staging-16mb }
-          - { name: home-before, sha: "fa0e3a0a5cff9716954348fbbd02f0b422a81773", environment: staging-16mb }
-          - { name: thailand, sha: "5170d5a076f9d086b3221c80682bfe5a4fdf19ce", environment: production-16mb }
-          - { name: small, sha: "5170d5a076f9d086b3221c80682bfe5a4fdf19ce", environment: production-4mb }
-          - { name: small-staging, sha: "5170d5a076f9d086b3221c80682bfe5a4fdf19ce", environment: staging-4mb }
-          - { name: alt, sha: "5170d5a076f9d086b3221c80682bfe5a4fdf19ce", environment: ossm-alt }
+          - { name: final, sha: "a21b8c20d98d2a746c48a5c4b2a4aa1477a2623e", environment: staging-16mb }
+          - { name: brake, sha: "21ca3de67d57c7f173dd79ceb5781b1082a4051b", environment: staging-16mb }
+          - { name: thailand, sha: "a21b8c20d98d2a746c48a5c4b2a4aa1477a2623e", environment: production-16mb }
+          - { name: small, sha: "a21b8c20d98d2a746c48a5c4b2a4aa1477a2623e", environment: production-4mb }
+          - { name: small-staging, sha: "a21b8c20d98d2a746c48a5c4b2a4aa1477a2623e", environment: staging-4mb }
+          - { name: alt, sha: "a21b8c20d98d2a746c48a5c4b2a4aa1477a2623e", environment: ossm-alt }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

@@ -43,16 +43,27 @@ public:
     }
     int8_t setAcceleration(int32_t value) override {
         wantedAcceleration_ = value;
-        // The Force Limit's brake against a body is never softened.
-        return pulse_->setAcceleration(driveGuard::braking()
-            ? value : drive_guard::scaleAcceleration(value, driveGuard::accelShare()));
+        // A running move keeps at least the brake it was planned with; the
+        // softer one is then owed to the next move from rest.
+        const float share = driveGuard::accelShare();
+        const int32_t given = drive_guard::accelerationForMove(
+            value, share, pulse_->isRampGeneratorActive(), pulse_->getAcceleration());
+        softerOwed_ = given > drive_guard::scaleAcceleration(value, share);
+        return pulse_->setAcceleration(given);
+    }
+    // The Force Limit's brake against a body is never softened.
+    int8_t setBrakeAcceleration(int32_t value) override {
+        wantedAcceleration_ = value;
+        return pulse_->setAcceleration(value);
     }
     // A move about to start: if the guard's limits changed since the speed
     // and acceleration were put (Simple Penetration puts them only when the
-    // knob moves), put them again under the new limits.
+    // knob moves), or a running move kept them off, put them again under the
+    // limits of now.
     void applyGuardLimits() {
         const uint32_t generation = driveGuard::limitsGeneration();
-        if (generation == guardGeneration_) return;
+        const bool owed = softerOwed_ && !pulse_->isRampGeneratorActive();
+        if (generation == guardGeneration_ && !owed) return;
         guardGeneration_ = generation;
         if (wantedSpeedHz_ != 0) setSpeedInHz(wantedSpeedHz_);
         if (wantedAcceleration_ > 0) setAcceleration(wantedAcceleration_);
@@ -231,6 +242,7 @@ private:
     std::atomic<uint32_t> leadLimitHz_{0};
     std::atomic<uint32_t> appliedLeadHz_{0};
     uint32_t guardGeneration_ = 0;
+    std::atomic_bool softerOwed_{false};
 };
 OssmMotionAxis axis;
 }  // namespace

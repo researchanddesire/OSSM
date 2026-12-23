@@ -36,8 +36,8 @@ class LevelAtRest {
 
   private:
     static constexpr float readings = 64;  // one a millisecond
-    // A carriage that runs free draws more than one at rest: up to 0.73 above
-    // it in 27 homes (Test Rig, 2026-12-23).
+    // A carriage that runs free draws more than one at rest: up to 1.5 above
+    // it in 16 homes (Test Rig, 2026-12-23).
     static constexpr float clearlyLess = 2.0f;
     float level_;
     float average_;

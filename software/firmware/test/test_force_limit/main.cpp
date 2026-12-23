@@ -599,11 +599,12 @@ struct FakeAxis {
     bool running = true;
     uint32_t acceleration = 4000;
     uint32_t speedMilliHz = 2000000;
-    int applied = 0, stops = 0;
+    int applied = 0, stops = 0, brakes = 0, ramps = 0;
     uint32_t stopAcceleration = 0;
     bool isRunning() { return running; }
     uint32_t getAcceleration() { return acceleration; }
-    int8_t setAcceleration(int32_t value) { acceleration = value; return 0; }
+    int8_t setAcceleration(int32_t value) { ++ramps; acceleration = value; return 0; }
+    int8_t setBrakeAcceleration(int32_t value) { ++brakes; acceleration = value; return 0; }
     uint32_t getSpeedInMilliHz() { return speedMilliHz; }
     void applySpeedAcceleration() { ++applied; }
     void stopMoveForOwner(uint64_t, bool (*)(uint64_t)) { ++stops; stopAcceleration = acceleration; }
@@ -621,6 +622,9 @@ void test_end_stroke_brakes_then_restores_the_ramp() {
     TEST_ASSERT_EQUAL_UINT32(50000, axis.stopAcceleration);
     TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
     TEST_ASSERT_EQUAL(3, waits);
+    // The brake has a call of its own: the motor protection never softens it.
+    TEST_ASSERT_EQUAL(1, axis.brakes);
+    TEST_ASSERT_EQUAL(1, axis.ramps);
 }
 
 void test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told() {

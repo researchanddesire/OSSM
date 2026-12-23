@@ -16,8 +16,9 @@
 //   Moves. While a play mode runs, every move's top speed is held under a
 //   ceiling (heat's share of the machine's top speed, and what the settled
 //   supply reaches), and every acceleration is scaled down when turn-round
-//   pumps near the over-voltage alarm (services/motorMotion.cpp). The speed
-//   the user set (settings.speed, the knob, BLE) is not changed.
+//   pumps near the over-voltage alarm, from the next move on: one that is
+//   under way keeps its brake (services/motorMotion.cpp). The speed the user
+//   set (settings.speed, the knob, BLE) is not changed.
 //
 //   The output cap. Past the derating temperature the Force Limit's setting
 //   in force comes down (forceLimit::setGuardPercent); the cap follows by
@@ -42,8 +43,8 @@ void setPlaying(bool playing);
 // playing, or no HAT: none. Never blocks; safe anywhere.
 uint32_t speedCeilingHz();
 float accelShare();
-// The Force Limit is braking a stroke against a body: that deceleration is
-// never softened (forceLimit::endStroke sets it around its brake).
+// The Force Limit is braking a stroke against a body (forceLimit::endStroke
+// sets it around its brake): the lead limit leaves the pulses alone.
 void setBraking(bool braking);
 bool braking();
 // Changes whenever either of the above changes, so a move can tell whether
