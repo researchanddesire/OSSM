@@ -89,7 +89,7 @@ the saved stroke plays, has its own.
 
 ## RAD BLE and USB serial
 
-- RAD BLE `motion.teach`: running, phase, method, enableOff, gainsSoft,
+- RAD BLE `motion.teach`: running, phase, method, enableOff,
   capKnown, stopCause, outcome, recordedMs,
   outOfRange, measuredMm, needsRehome, periodMs, depth, stroke, rmsMm, maxMm,
   savedSlot.
