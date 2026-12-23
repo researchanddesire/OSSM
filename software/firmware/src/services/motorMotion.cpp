@@ -114,17 +114,15 @@ public:
     void stopMove() override { pulse_->stopMove(); }
     void forceStop() override {
         if (pulseQueue_.owned() || primingPulse_) stopPulsesNow();
-        else {
-            drawn_pattern::stopPulseRamp(*pulse_);
-            // A look on the other core that is just taking over a target drops
-            // this stop, and with an empty queue never ends. That moment lasts
-            // some 10 us and the target is gone now, so a second stop holds.
-            // On an idle ramp its flag stays until the next ramp, which
-            // needsPulseRamp_ puts before any raw pulse.
-            delayMicroseconds(100);
-            pulse_->forceStop();
-            needsPulseRamp_ = true;
-        }
+        else drawn_pattern::stopPulseRamp(*pulse_);
+        // A look on the other core that is just taking over a target can drop
+        // this stop, put that target back, and with an empty queue never end.
+        // That moment lasts some 10 us, and no other target waits any more: a
+        // second stop holds, and in its plain form it ends the look at once.
+        delayMicroseconds(100);
+        drawn_pattern::stopPulseRamp(*pulse_);
+        pulse_->forceStop();
+        needsPulseRamp_ = true;
     }
     void forceStopAndNewPosition(int32_t logical) override {
         pulse_->forceStopAndNewPosition(logical);

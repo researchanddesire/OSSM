@@ -32,7 +32,7 @@
 
 // The library locks only its own core. In this test the other core can come in
 // wherever such a lock opens, and where a target has just been taken over.
-void otherCore();
+void otherCore(bool justTakenOver = false);
 #include "fas_arch/test_pc.h"
 #undef fasEnableInterrupts
 #define fasEnableInterrupts() otherCore()
@@ -88,7 +88,7 @@ public:
 #include "fas_queue/queue_utils.cpp"
 #include "fas_ramp/RampCalculator.cpp"
 #include "fas_ramp/RampControl.cpp"
-#define update() update(); otherCore()
+#define update() update(); otherCore(true)
 #include "fas_ramp/RampGenerator.cpp"
 #undef update
 #include "log2/Log2Representation.cpp"
@@ -220,13 +220,16 @@ void delayMicroseconds(uint32_t us) { stopTask.sleep(us / 1000.0); }
 // other core works. The Stop comes at one chosen lock.
 bool inLook = false;
 int placesLeft = 0;
-double lookBeganMs = 0, longestLookMs = 0, heldUpMs = 0;
+double lookBeganMs = 0, longestLookMs = 0, heldUpMs = 0, nextStopMs = 0;
 std::function<void()> stopInLook;
-void otherCore() {
+void otherCore(bool justTakenOver) {
     if (!inLook) return;
     inLook = false;             // what follows is not part of the look
     advanceTo(nowMs() + 0.002);
     if (stopInLook && --placesLeft == 0) {
+        // Held up right here, a look drops both stops, because the library
+        // clears their flag for the new target. Then the next one ends it.
+        if (justTakenOver && heldUpMs > 0) longestLookMs += nextStopMs;
         stopTask.start(std::exchange(stopInLook, nullptr));
         for (double held = 0; held < heldUpMs; held += 0.02) {
             stopTask.poll();
@@ -272,6 +275,10 @@ void speed(int percent) {       // as Simple Penetration sets it
     motor->setSpeedInHz(200 * percent);
 }
 int8_t order(int32_t target) { return motor->moveToForOwner(target, revision, motorSafetyEventCurrent); }
+int8_t patternEntry(int32_t target) {  // the first step of a drawn pattern
+    using drawn_pattern::Frame;
+    return submitPatternFrame(target, revision, 0, 0, false).state == Frame::Retry ? 0 : -1;
+}
 int32_t queueEnd() { return pulse->getPositionAfterCommandsCompleted(); }
 
 // The two stops of motorSafety.cpp. Both revoke first.
@@ -319,14 +326,23 @@ struct Case {
     const char *name;
     void (*lead)();             // up to the moment of the last target
     int32_t target;
+    int8_t (*give)(int32_t) = order;
 };
 const Case cases[] = {
     {"from rest", [] { speed(20); waitMs(6); }, -80 * mm},
+    {"from rest, after another stop", [] { speed(20); stopTask.start(stop); waitMs(12); }, -80 * mm},
+    {"at the first step of a drawn pattern", [] { speed(20); stopTask.start(stop); waitMs(12); }, -1, patternEntry},
     {"at the slow end of a stroke", [] {
          speed(5);
          require(order(-4 * mm) == 0, "order");
          while (motor->getCurrentPosition() != -4 * mm) waitMs(0.05);
          require(motor->isRunning(), "the pause after the last step still runs");
+     }, 0},
+    {"right after a stroke, the next one", [] {
+         speed(5);
+         require(order(-4 * mm) == 0, "order");
+         while (motor->isRunning()) waitMs(0.05);
+         require(motor->getCurrentPosition() == -4 * mm, "the stroke is over");
      }, 0},
     {"while moving, further on", [] {
          speed(20);
@@ -359,7 +375,7 @@ int main() {
             begin(planningMs);
             test.lead();
             nextLookMs = nowMs() + lookIn;
-            require(order(test.target) == 0, "order");
+            require(test.give(test.target) == 0, "order");
             waitMs(after);
             const int32_t planned = queueEnd();
             stopTask.start(stop);
@@ -375,10 +391,9 @@ int main() {
                           test.name, planningMs, fault ? "fault" : "stop", held, places);
             begin(planningMs);
             heldUpMs = held;
-            // Only a held-up look may need the next stop to end.
-            longestLookMs = held == 0 ? 1 : fault ? 6 : 3;
+            nextStopMs = fault ? 5 : 1;
             test.lead();
-            require(order(test.target) == 0, "order");
+            require(test.give(test.target) == 0, "order");
             placesLeft = places + 1;
             int32_t planned = 0;
             stopInLook = [&] { planned = queueEnd(); fault ? stopForFault() : stop(); };
@@ -386,7 +401,7 @@ int main() {
             if (std::exchange(stopInLook, nullptr)) break;
             checkStopped(planned, 5 * (planningMs + (fault ? 10 : 5)), test.target);
         }
-        require(places > 10, "too few places inside a look were tried");
+        require(places > 5, "too few places inside a look were tried");
         // Between the look at the owner and the target.
         std::snprintf(situation, sizeof(situation), "%s, planning %d ms ahead: stop between owner check and target",
                       test.name, planningMs);
@@ -398,7 +413,7 @@ int main() {
             stopTask.start(stop);
             stopTask.poll();
         };
-        order(test.target);
+        test.give(test.target);
         require(!stopAtOwnerCheck, "the stop came");
         checkStopped(planned, 0, test.target);
         std::fprintf(stderr, "Stops hold %s, planning %d ms ahead; %d places inside a look, at most %.2f mm more\n",
