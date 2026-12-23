@@ -305,8 +305,10 @@ millimetre; neither counts. A skip below 60 % of the limit is still not caught.
 
 Either way the pass homes on the furthest position the command reached (Alex,
 2026-12-13), and homing ends on the "Belt Slipping" page instead of the menu. A
-click opens Tension Test Simple; a hold goes to the menu. **Neither has run on a
-slipping belt yet.**
+click opens Tension Test Simple; a hold goes to the menu, and so does going to the
+menu on a remote. A remote's request for a mode does not leave the page: a remote
+asks again right after homing, and the mode would start before anybody had read
+it. **Neither has run on a slipping belt yet.**
 
 ### The trip
 
