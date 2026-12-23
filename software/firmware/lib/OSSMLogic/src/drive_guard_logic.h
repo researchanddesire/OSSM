@@ -397,6 +397,20 @@ inline int32_t scaleAcceleration(int32_t requested, float share) {
     return scaled < 1.0f ? 1 : static_cast<int32_t>(scaled);
 }
 
+// The same for the pulse driver, which may be in the middle of a move. It
+// brakes with this value too, and it planned where to begin when the move got
+// its target: a move that is given a softer one on the way, together with the
+// same target, runs past it (80 mm in 300 ms at a share of 0.4: by up to
+// 55 mm). So while it plans a move, the share takes nothing away from
+// `planned`, what the driver has now. The softer share is for the next move
+// from rest.
+inline int32_t accelerationForMove(int32_t requested, float share, bool moving, uint32_t planned) {
+    const int32_t softer = scaleAcceleration(requested, share);
+    if (!moving || softer >= requested) return softer;
+    if (planned >= static_cast<uint32_t>(requested)) return requested;
+    return std::max(softer, static_cast<int32_t>(planned));
+}
+
 // ------------------------------------------------------------- summary
 
 // What the guard is doing, most serious first, for the play screen's header

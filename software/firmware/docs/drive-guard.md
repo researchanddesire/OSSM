@@ -11,7 +11,8 @@ no bus time), and acts through what the firmware already controls:
 
 - **The moves.** While a play mode runs (Simple Penetration, Stroke Engine,
   Streaming), every move the firmware sends is held under a speed ceiling and
-  its acceleration can be scaled down (`services/motorMotion.cpp`). The speed
+  its acceleration can be scaled down (`services/motorMotion.cpp`). A move that
+  is under way never gets a softer brake than it was planned with. The speed
   the user set is not touched: `settings.speed`, the knob and the BLE speed
   stay what they were, and the play screen shows them. A ceiling that lifts
   rises by at most 100 mm/s per second, so the carriage never jumps to a
@@ -66,6 +67,16 @@ on a machine yet**: see the bench checklist.
   over-voltage alarm's level is not in the manual (it gives 24-36 V as the
   supply range); the serial guard calls more than 36 V unhealthy
   (`motor_supply.h`). On a 19 V supply nothing softens.
+- **Only from the next move on.** The pulse driver has one value for speeding
+  up and for braking, and it planned where to brake when the move got its
+  target. A softer value on the way would carry the carriage past that point:
+  80 mm in 300 ms at 40 %, by up to 55 mm. So a move that is under way keeps at
+  least the braking it has (`drive_guard::accelerationForMove`), and the softer
+  one is for the next move from rest. `test/test_guarded_moves` runs the real
+  pulse driver and the real Stroke Engine for this.
+- **With the Force Limit on,** a fast stroke that the guard slows can turn round
+  up to 5 mm before its end. The carriage trails it and still gets to within
+  1 mm of the end (simulated).
 - **Low supply.** A settled supply under 18.5 V (`low`) shows "Low supply
   18V" (the serial guard stops at 18 V).
 
@@ -213,7 +224,8 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    `accelShare` 1. Second runs: `accelShare` falls to 0.4-0.7 within a
    stroke of the first peak, the turn-round deceleration (`accel` column)
    scales with it, and `maxPeakVolts` is lower than in the first runs.
-   No `RAD_DRIVE_ALARM`. Restart to put the thresholds back.
+   No move ends past its target. No `RAD_DRIVE_ALARM`. Restart to put the
+   thresholds back.
 
 7. **Real heating.**
    Setup: Warm Up Mode, depth set past a padded stop, Force Limit 100,

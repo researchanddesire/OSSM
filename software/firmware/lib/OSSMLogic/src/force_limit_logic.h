@@ -229,7 +229,7 @@ void endStroke(Axis &axis, uint32_t maximumAcceleration, uint64_t owner,
                bool (*validator)(uint64_t), KeepWaiting keepWaiting) {
     if (!axis.isRunning()) return;
     const uint32_t ramp = axis.getAcceleration();
-    axis.setAcceleration(static_cast<int32_t>(brakeAcceleration(
+    axis.setBrakeAcceleration(static_cast<int32_t>(brakeAcceleration(
         axis.getSpeedInMilliHz() / 1000, ramp, brakeMs, maximumAcceleration)));
     axis.applySpeedAcceleration();
     axis.stopMoveForOwner(owner, validator);
