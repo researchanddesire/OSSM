@@ -8,21 +8,21 @@
  * shown on the display and reported over the BLE state characteristic.
  *
  * error codes: "wifi" | "low-memory" | "check-failed" | "install-failed" |
- *              "pairing-failed"
+ *              "pairing-failed" | "rate-limited" | "replaced" | "refused" |
+ *              "storage" | "expired"
+ * lib/ui/src/NetworkErrorText.h has their texts.
+ *
+ * The code of a pairing window is in ossm/pages/pairing.h.
  */
 struct NetworkStatus {
     String error;
-    String pairingCode;
     bool isPaired = false;
     // Version the resolver offered; set while waiting in update.available.
     String targetVersion;
 
     void clearError() { error = ""; }
     void clearUpdate() { targetVersion = ""; }
-    void clearPairing() {
-        pairingCode = "";
-        isPaired = false;
-    }
+    void clearPairing() { isPaired = false; }
 };
 
 extern NetworkStatus networkStatus;

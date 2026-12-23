@@ -19,7 +19,7 @@
 #define OSSM_TLS_MIN_LARGEST_BLOCK (8 * 1024)
 #endif
 
-// Free internal RAM a background HTTPS job (the pairing-status check) must
+// Free internal RAM a background HTTPS job (the sign-in after a start) must
 // see before it starts its handshake, measured inside its worker. The request
 // takes 35.1 to 37.0 KB at its peak (six boots on the Test Rig, 2026-12-09),
 // and the rest of the firmware (Bluetooth, the RAD BLE snapshots, MQTT)
@@ -31,11 +31,10 @@
 #define OSSM_TLS_MIN_FREE_BACKGROUND (43 * 1024)
 #endif
 // What the worker itself must still find. 1 KB less than what it was let in
-// for: between the two looks free RAM moves by a couple of KB, and a round
+// for: between the two looks free RAM moves by a couple of KB, and a sign-in
 // that had 46.1 KB after its worker was created found 43,980 bytes inside it
-// and was skipped for 52 bytes (Test Rig, 2026-12-09). The boot's first round
-// is the only one that fits beside nothing else, so a skip there costs the
-// whole boot's check. Leaves at least 6 KB.
+// and was skipped for 52 bytes (Test Rig, 2026-12-09). After a skip MQTT
+// starts, and beside MQTT a sign-in rarely fits. Leaves at least 6 KB.
 #ifndef OSSM_TLS_MIN_FREE_IN_WORKER
 #define OSSM_TLS_MIN_FREE_IN_WORKER (OSSM_TLS_MIN_FREE_BACKGROUND - 1024)
 #endif

@@ -4,6 +4,8 @@
 #include <atomic>
 #include <string>
 
+#include "pairing_session.h"
+
 // What a request from a Bluetooth remote (a RADR, the RAD App, the
 // dashboard) may do in each state of the machine. No hardware dependencies,
 // so it is tested natively.
@@ -82,11 +84,6 @@ inline ModeRequest modeRequest(const std::string &state) {
     return ModeRequest::LeaveThenPress;
 }
 
-/// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
-/// `state`. Getting there means leaving the current page first: that would
-/// cancel homing, and on the error page the presses that leave it restart
-/// the processor. Restart itself is a recovery action and stays available
-/// everywhere.
 /// True when a requested restart has to stop a homing run first: the state
 /// machine has no menu transition out of homing, so the presses that reach
 /// the Restart entry would go nowhere and the remote, already told the
@@ -117,10 +114,34 @@ class RemotePick {
     std::atomic<int> pick_{none};
 };
 
-
+/// True when a remote may open a menu page (update, Wi-Fi, help) in `state`.
+/// Getting there means leaving the current page first: that would cancel
+/// homing, and on the error page the presses that leave it restart the
+/// processor. Restart itself is a recovery action and stays available
+/// everywhere. Pairing has a stricter rule of its own, below.
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return true;
     return !isHoming(state) && !startsWith(state, "error");
+}
+
+/// Where the machine is when an app or a remote asks it to pair. Pairing
+/// never interrupts what the machine does: not a play mode, not homing, not
+/// an update that is being looked for or installed. The Wi-Fi setup page
+/// under Pairing's own title is a page like any other.
+///
+/// `bluetoothUpdate`: an app is sending an update over Bluetooth, and the
+/// machine waits for the end of it in its menu.
+inline pairing_session::Place pairingPlace(const std::string &state, bool bluetoothUpdate) {
+    using pairing_session::Place;
+    if (bluetoothUpdate) return Place::Busy;
+    if (state == "pairing" || state == "pairing.idle" || state == "pairing.failed" ||
+        startsWith(state, "pairing.success"))
+        return Place::Window;
+    if (state.empty() || isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
+        startsWith(state, "restart") || state == "update" || state == "update.checking" ||
+        state == "update.installing")
+        return Place::Busy;
+    return Place::Free;
 }
 
 }  // namespace remote_request
