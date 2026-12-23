@@ -1,3 +1,4 @@
+#include "bench2393.h"
 #include "serialIdentity.h"
 #if defined(ARDUINO) && !defined(PIO_UNIT_TESTING)
 #include <Arduino.h>
@@ -39,7 +40,7 @@ constexpr uint32_t consoleStackBytes = 6656; // Includes development screen enco
 std::atomic<void (*)(const char*)> developmentCommand{nullptr};
 std::atomic<void (*)()> developmentPoll{nullptr};
 #else
-constexpr uint32_t consoleStackBytes = 3584;
+constexpr uint32_t consoleStackBytes = 4352;  // bench: longer lines
 #endif
 
 void announce() {
@@ -343,6 +344,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
+            else if (bench2393::command(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
 #endif

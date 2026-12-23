@@ -20,6 +20,9 @@
 #include "services/motorSafety.h"
 #include "utils/firmware_md5.h"
 #include "utils/tls_session.hpp"
+#include "services/bench2393.h"
+#undef RAD_SERVER
+#define RAD_SERVER bench2393::dashboard  // nothing leaves the board
 
 #ifndef FIRMWARE_BUILD_SHA
 #define FIRMWARE_BUILD_SHA "unknown"

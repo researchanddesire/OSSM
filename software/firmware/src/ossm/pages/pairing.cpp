@@ -32,6 +32,9 @@
 #include "utils/firmware_md5.h"
 #include "utils/https_client.hpp"
 #include "utils/tls_session.hpp"
+#include "services/bench2393.h"
+#undef RAD_SERVER
+#define RAD_SERVER bench2393::dashboard  // nothing leaves the board
 
 namespace sml = boost::sml;
 using namespace sml;
