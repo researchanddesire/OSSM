@@ -1,9 +1,10 @@
 #include "services/serialIdentity.h"
 #include "board.h"
-#include "bench2298.h"
 
 #include "services/forceLimit.h"
+#include "services/bench_stop.h"
 #include "services/motor.h"
+#include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "services/motorSafety.h"
 #include "utils/analog.h"
@@ -82,9 +83,9 @@ void initBoard(bool waitForDisableHold) {
     pollSpeedKnobPercent();
     analogRead(Pins::Driver::currentSensorPin);
     initStepper();
-    bench2298::begin();
     motor::begin();
     initMotorSafety();
+    bench_stop::begin(getMotorPulseStepper());
     forceLimit::begin();
     // A HAT owns IO2/IO22/IO33; otherwise the expansion pins are outputs.
     const int expansionPins[] = {Pins::GPIO::pin1, Pins::GPIO::pin2,

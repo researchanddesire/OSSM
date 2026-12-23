@@ -1,4 +1,3 @@
-#include "bench2298.h"
 #include "serialIdentity.h"
 #if defined(ARDUINO) && !defined(PIO_UNIT_TESTING)
 #include <Arduino.h>
@@ -9,6 +8,7 @@
 #include "constants/Version.h"
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
+#include "services/bench_stop.h"
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
@@ -344,7 +344,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
-            else if (bench2298::command(command)) {}
+            else if (bench_stop::command(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
 #endif

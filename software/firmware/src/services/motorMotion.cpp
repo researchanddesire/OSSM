@@ -1,11 +1,11 @@
 #include "motorMotion.h"
-#include "bench2298.h"
 
 #include <Arduino.h>
 #include <atomic>
 
 #include "drawn_waveform.h"
 #include "ossm/state/calibration.h"
+#include "services/bench_stop.h"
 #include "services/motorSafety.h"
 
 namespace {
@@ -34,6 +34,26 @@ public:
         const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
         const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
         if (result == 0 && moves) needsPulseRamp_ = false;
+        return result;
+    }
+    // Asks for the owner under the lock that every stop takes: a stop that came
+    // first refuses this target, and one that comes later stops it.
+    int8_t moveToForOwner(int32_t logical, uint64_t revision, bool (*validator)(uint64_t),
+                          bool blocking = false) override {
+        if (validator == nullptr) return moveTo(logical, blocking);
+        const bool fresh = pulse_->isQueueRunning() && pulse_->targetPos() != logical;
+        if (bench_stop::today) {
+            const int8_t given = validator(revision) ? moveTo(logical, blocking) : -1;
+            if (given == 0) bench_stop::targetGiven(logical, fresh);
+            return given;
+        }
+        int8_t result = -1;
+        runMotorPatternCommand(revision, [&] {
+            if (validator(revision)) result = moveTo(logical);
+            return result == 0;
+        });
+        if (result == 0) bench_stop::targetGiven(logical, fresh);
+        while (blocking && result == 0 && pulse_->isRunning()) vTaskDelay(1);
         return result;
     }
     drawn_pattern::FrameResult patternFrame(int32_t logical, uint64_t owner, uint16_t crossing,
@@ -99,10 +119,24 @@ public:
     bool isRunning() override { return pulse_->isRunning(); }
     int32_t getCurrentPosition() override { return pulse_->getCurrentPosition(); }
     void setCurrentPosition(int32_t logical) override { pulse_->setCurrentPosition(logical); }
-    void stopMove() override { bench2298::stopRequested(); pulse_->stopMove(); }
+    void stopMove() override { pulse_->stopMove(); }
     void forceStop() override {
         if (pulseQueue_.owned() || primingPulse_) stopPulsesNow();
-        else { drawn_pattern::stopPulseRamp(*pulse_); needsPulseRamp_ = true; }
+        else if (bench_stop::today) {
+            if (pulse_->isQueueRunning() || !pulse_->isQueueEmpty()) pulse_->forceStop();
+            else pulse_->forceStopAndNewPosition(pulse_->getCurrentPosition());
+            needsPulseRamp_ = true;
+        } else {
+            drawn_pattern::stopPulseRamp(*pulse_);
+            // A look on the other core that is just taking over a target drops
+            // this stop, and with an empty queue never ends. That moment lasts
+            // some 10 us and the target is gone now, so a second stop holds.
+            // On an idle ramp its flag stays until the next ramp, which
+            // needsPulseRamp_ puts before any raw pulse.
+            delayMicroseconds(100);
+            pulse_->forceStop();
+            needsPulseRamp_ = true;
+        }
     }
     void forceStopAndNewPosition(int32_t logical) override {
         pulse_->forceStopAndNewPosition(logical);
@@ -138,6 +172,8 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper) {
 }
 
 FastAccelStepper *getMotorPulseStepper() { return pulseEngine; }
+
+bool motorPulsesPlanned() { return pulseEngine != nullptr && pulseEngine->isRampGeneratorActive(); }
 
 drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, uint16_t crossing,
                                            unsigned followingHolds, bool appendSeparateTail) {

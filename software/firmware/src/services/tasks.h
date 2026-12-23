@@ -29,10 +29,13 @@ namespace Tasks {
     // (legacy commands, state notifications, the lost-link ramp) use the time
     // the refill leaves: each of them, when it ran above the refill, starved
     // the 16 ms STEP queue after live Speed edits. The HAT's 512-byte receive
-    // buffer covers the refill's longest turn.
+    // buffer covers the refill's longest turn. The MQTT client's task has no
+    // core of its own and computes for up to 0.3 s at a stretch when it
+    // connects, so it has to stay below all of them (services/priorityLoan.h).
     constexpr UBaseType_t streamingPriority = configMAX_PRIORITIES - 4;
     constexpr UBaseType_t hatReaderPriority = streamingPriority - 1;
     constexpr UBaseType_t bleLoopPriority = streamingPriority - 2;
+    constexpr UBaseType_t mqttClientPriority = 5;
 
     // Start a motion mode's task. Internal RAM fragments while TLS sessions
     // come and go, so retry briefly before giving up; logs and returns false

@@ -17,10 +17,13 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "saved_pattern_library.h"
+#include "services/bench_stop.h"
 #include "services/feedbackTiming.h"
 #include "services/led.h"
+#include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/priorityLoan.h"
 #include "services/stepper.h"
 
 namespace {
@@ -87,6 +90,15 @@ void disableNow() {
     cutOutput();
 }
 
+// Stops the pulses and stays until they are off for certain. The caller holds
+// commandMutex, so no new target can come in between.
+void stopPulsesForCertain() {
+    if (bench_stop::today) { disableNow(); return; }
+    if (!drawn_pattern::stopUntilIdle(disableNow, motorPulsesPlanned,
+                                      [] { vTaskDelay(pdMS_TO_TICKS(1)); }))
+        ESP_LOGE("Motor", "Pulses were still planned 10 ms after a stop");
+}
+
 // ENA is already HIGH. Flushes the pulses as soon as no command is being
 // given, without ever waiting for one: the monitor calls this every 5 ms. A
 // reset clears the fault under the same mutex, so a late call cannot stop what
@@ -123,12 +135,15 @@ void cancelAndFlush() {
     portEXIT_CRITICAL(&safetyMux);
     // This mutex never spans NVS, network shutdown, feedback waits or SML.
     if (commandMutex != nullptr) xSemaphoreTake(commandMutex, portMAX_DELAY);
-    disableNow();
+    bench_stop::stopBegins();
+    stopPulsesForCertain();
     portENTER_CRITICAL(&safetyMux);
     authority.finishStop();
     cutOutput();
     portEXIT_CRITICAL(&safetyMux);
+    bench_stop::stopHolds();
     if (commandMutex != nullptr) xSemaphoreGive(commandMutex);
+    bench_stop::stopReturned();
 }
 
 // The HAT shows the motor standing still for 100 ms: outputs off, no current,
@@ -183,6 +198,8 @@ OSSM_FAST_CODE_WHOLE void monitor(void *) {
         feedbackTimingObserve(now, seen.hatDetected, sample.sequence != 0 ? sample.updatedAtMs : 0);
         if (found != Fault::None) feedbackTimingRefused(now, static_cast<uint8_t>(found));
         if (faulted) flushLatchedStop();
+        // A connecting MQTT client must not keep the readings waiting.
+        priorityLoanLook();
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
     }
 }
@@ -339,7 +356,7 @@ MotorHomingTicket beginMotorHomingSession() {
     setHomingActive(true, false);
     cutOutput();
     portEXIT_CRITICAL(&safetyMux);
-    runMotorHomingCommand(ticket, [] { disableNow(); return true; });
+    runMotorHomingCommand(ticket, [] { stopPulsesForCertain(); return true; });
     return ticket;
 }
 
@@ -406,8 +423,8 @@ bool resetMotorSafetyAfterReview() {
     return cleared;
 }
 
-// Serialize pattern submissions with the stop flush. A concurrent stop
-// revokes first, cuts output, then takes this same mutex.
+// Serialize pattern submissions and the modes' targets with the stop flush. A
+// concurrent stop revokes first, cuts output, then takes this same mutex.
 bool runMotorPatternCommand(uint64_t owner, MotorHomingAction action, void *context) {
     if (commandMutex == nullptr || xSemaphoreTake(commandMutex, portMAX_DELAY) != pdTRUE) return false;
     const bool allowed = motorSafetyEventCurrent(owner) && motorSafetyCanEnableOutputs() &&

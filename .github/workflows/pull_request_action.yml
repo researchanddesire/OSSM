@@ -17,18 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: load-branch
-            sha: 68ec907a0160005914ca91e3a666dcafef4e61ee
-            environment: staging-16mb
-            screen: disabled
-            target: ''
-          - name: final
-            sha: 3f39ca738b7fdf1dd952dbfda3515f6c712b6e27
+          - name: stop
+            sha: fd79868c90e510ae7425c986a277f88c8c516cdf
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: alt
-            sha: 3f39ca738b7fdf1dd952dbfda3515f6c712b6e27
+            sha: 632688c9655fd6558a7b609709beb4e3312d33d7
             environment: ossm-alt
             screen: disabled
             target: ''
@@ -54,6 +49,17 @@ jobs:
           PIO_ENV: ${{ matrix.environment }}
           SCREEN: ${{ matrix.screen }}
         run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect "$SCREEN"
+      - name: Check with GCC that a stop holds with the installed stepper driver
+        if: matrix.name == 'alt'
+        working-directory: software/firmware
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-arduino"
+          touch "$RUNNER_TEMP/no-arduino/Arduino.h"
+          c++ --version | head -1
+          c++ -std=c++17 -O1 -DTEST -pthread -I"$RUNNER_TEMP/no-arduino" -I.pio/libdeps/ossm-alt/FastAccelStepper/src -Ilib/OSSMLogic/src -Isrc -Isrc/services ../scripts/verify_fas_stop.cpp -o "$RUNNER_TEMP/verify-fas-stop"
+          time "$RUNNER_TEMP/verify-fas-stop"
+          c++ -std=c++17 -DTEST -I.pio/libdeps/ossm-alt/FastAccelStepper/src -Ilib/OSSMLogic/src ../scripts/verify_fas_restart.cpp -o "$RUNNER_TEMP/verify-fas-restart"
+          "$RUNNER_TEMP/verify-fas-restart" >/dev/null
       - name: Package the images and their checksums
         env:
           PIO_ENV: ${{ matrix.environment }}
