@@ -17,8 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { sha: "926478fa34eacc554652f82fc78c97c1ba259706", environment: production-4mb }
-          - { sha: "0aae655d52b1caf5e5a209486c57c2fe52b1f0ee", environment: production-4mb }
+          - { sha: "ff6e67dcb188612eb4c30bfef4b15c7fd338f5f1", environment: production-4mb }
+          - { sha: "68e52aa6ed1fc72e66e170fec3147f78c9b4f132", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -42,10 +42,21 @@ jobs:
           build="software/firmware/.pio/build/$PIO_ENV"
           ls -l "$build/firmware.bin"
           sha256sum "$build/firmware.bin"
-      - name: Keep the linker's map
+      - name: Collect the linker's map
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+        run: |
+          mkdir maps
+          build="software/firmware/.pio/build/$PIO_ENV"
+          find "$build" -maxdepth 2 -name '*.map' -print -exec cp {} maps/ \;
+          nm=$(find ~/.platformio/packages -name 'xtensa-esp32-elf-nm' | head -1)
+          "$nm" -S -C --size-sort "$build/firmware.elf" > maps/symbols.txt
+          size=$(find ~/.platformio/packages -name 'xtensa-esp32-elf-size' | head -1)
+          "$size" -A "$build/firmware.elf" > maps/sections.txt
+          ls -l maps
+      - name: Keep it for a day
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: map-${{ matrix.environment }}-${{ matrix.sha }}
-          path: software/firmware/.pio/build/${{ matrix.environment }}/firmware.map
-          if-no-files-found: warn
+          path: maps
           retention-days: 1
