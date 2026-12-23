@@ -16,6 +16,10 @@
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/Events.h"
+#include "ossm/state/actions.h"
+#include "ossm/state/calibration.h"
+#include "ossm/state/state.h"
 #include "ossm/teach/teach.h"
 #include "ossm/find_depth/find_depth.h"
 #include "services/registerScan.h"
@@ -326,6 +330,24 @@ void setHatMode(ossm_hat_mode::Mode mode) {
     if (size) Serial.write(reinterpret_cast<const uint8_t*>(frame), size);
 }
 
+// Bench only, never part of a pull request: Home and Stop as the remote sends
+// them (rad_ble.cpp, target.home and target.emergencyStop), without Bluetooth.
+void benchHome(bool start) {
+    xTaskCreate([](void* start) {
+        bool handled = true;
+        if (start != nullptr) {
+            handled = stateMachine->process_event(Home{});
+        } else {
+            ossmEmergencyStop();
+            disarmMotorSafety();
+            calibration.isHomed = false;
+            stateMachine->process_event(EmergencyStop{});
+        }
+        Serial.printf("RAD_BENCH_HOME %s %s\n", start != nullptr ? "start" : "stop", handled ? "ok" : "refused");
+        vTaskDelete(nullptr);
+    }, "bench-home", 6144, start ? &identityTask : nullptr, 1, nullptr);
+}
+
 void console(void*) {
     // Never wait for a USB host or block application setup on a serial cable.
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -372,6 +394,8 @@ void console(void*) {
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
+            else if (strcmp(command, "homeagain") == 0) benchHome(true);
+            else if (strcmp(command, "homestop") == 0) benchHome(false);
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
             else if (strcmp(command, "stiffness") == 0) announceStiffness();
