@@ -39,11 +39,12 @@
 namespace sml = boost::sml;
 using namespace sml;
 
-// Task stacks: the deepest use measured on the Test Rig plus a quarter,
-// rounded up. A page that reached its code or failed its handshake used up to
-// 5,260 bytes, a sign-in up to 4,764 (2026-12-09). Every byte here is missing
-// for the handshake: with 9,216 bytes each, a machine with an OSSM HAT had no
-// room for a sign-in and rarely for the page. Both log what they had left.
+// Task stacks: the deepest use measured on the Test Rig plus about a quarter.
+// The page used up to 5,196 bytes and a sign-in 4,948 with a P-384 certificate
+// chain, 3,736 and 3,512 with the dashboard's own (2026-12-24). Every byte here
+// is missing for the handshake: with 9,216 bytes each, a machine with an OSSM
+// HAT had no room for a sign-in and rarely for the page. Both log what they had
+// left.
 #ifndef OSSM_PAIRING_PAGE_STACK_BYTES
 #define OSSM_PAIRING_PAGE_STACK_BYTES (9 * configMINIMAL_STACK_SIZE)
 #endif

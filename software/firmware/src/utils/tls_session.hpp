@@ -20,12 +20,12 @@
 
 // Free internal RAM a background HTTPS job (the sign-in after a start) must
 // see before it starts its handshake, measured inside its worker. The request
-// takes 35.1 to 37.0 KB at its peak (six boots on the Test Rig, 2026-12-09),
-// and the rest of the firmware (Bluetooth, the RAD BLE snapshots, MQTT)
-// keeps allocating while it runs, so this leaves it at least 7 KB. With the
-// first value, 38 KB, rounds ran internal RAM down to 2.0 to 4.9 KB. Below
-// this the job is skipped, never attempted: see tls_budget_logic.h for what
-// an attempt cost.
+// takes 32.6 KB at its peak (Test Rig, 2026-12-24), and took 35.1 to 37.0 KB
+// with a 4 KB receive buffer (six boots, 2026-12-09). The rest of the firmware
+// (Bluetooth, the RAD BLE snapshots, MQTT) keeps allocating while it runs, so
+// this left it at least 7 KB then and about 10 KB now. With the first value,
+// 38 KB, rounds ran internal RAM down to 2.0 to 4.9 KB. Below this the job is
+// skipped, never attempted: see tls_budget_logic.h for what an attempt cost.
 #ifndef OSSM_TLS_MIN_FREE_BACKGROUND
 #define OSSM_TLS_MIN_FREE_BACKGROUND (43 * 1024)
 #endif
