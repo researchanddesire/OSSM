@@ -9,6 +9,8 @@
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
+#include "services/communication/bench_net.h"
+#include "services/communication/bench_rig.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/stiffness.h"
@@ -372,6 +374,8 @@ void console(void*) {
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
+            else if (benchNetCommand(command)) {}
+            else if (benchRigCommand(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
             else if (strcmp(command, "stiffness") == 0) announceStiffness();
@@ -438,6 +442,7 @@ void console(void*) {
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         telemetryStream::poll();
+        benchRigPoll();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
         heapDiagPoll();
