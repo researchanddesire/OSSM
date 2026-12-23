@@ -5,6 +5,7 @@
 
 #include "drawn_waveform.h"
 #include "ossm/state/calibration.h"
+#include "services/benchBrake.h"
 #include "services/driveGuard.h"
 #include "services/motorSafety.h"
 
@@ -43,6 +44,10 @@ public:
     }
     int8_t setAcceleration(int32_t value) override {
         wantedAcceleration_ = value;
+        if (bench_brake::oldRule()) {
+            softerOwed_ = false;
+            return pulse_->setAcceleration(drive_guard::scaleAcceleration(value, driveGuard::accelShare()));
+        }
         // A running move keeps at least the brake it was planned with; the
         // softer one is then owed to the next move from rest.
         const float share = driveGuard::accelShare();
@@ -113,6 +118,7 @@ public:
     uint32_t guardedSpeedHz() const { return guardedSpeedHz_.load(); }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         applyGuardLimits();
+        bench_brake::asked(logical);
         const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
         const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
         if (result == 0 && moves) needsPulseRamp_ = false;
