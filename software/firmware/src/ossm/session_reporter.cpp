@@ -39,8 +39,8 @@ constexpr uint32_t kDueLookMs = 100;
 constexpr uint32_t kRetryMs = 1000;
 constexpr uint32_t kConfirmMs = 10000;
 // Plays that are over and wait for a connection. One more pushes the oldest
-// out. An OSSM with a HAT and a remote has no room for the broker's handshake
-// during play, so there every play waits here until it is back in the menu.
+// out. With a HAT and a remote there may be no room for the broker's handshake
+// during play: a connection that got lost then comes back in the menu only.
 constexpr size_t kMostEnded = 3;
 
 // Held for a few copies at a time, never while allocating or publishing.
