@@ -18,8 +18,38 @@ jobs:
       matrix:
         include:
           - name: reports
-            sha: cfcb22161eb859c5b0582f95bccbf30b1954f7cc
+            sha: 0c039d0b6d963e166d23bd04f3771f4a9554e59d
             environment: staging-16mb
+            screen: disabled
+            target: ''
+          - name: loop-161
+            sha: 58e25e489c8566727960b27056eff6371990a133
+            environment: staging-16mb
+            screen: disabled
+            target: ''
+          - name: loop-counts
+            sha: 345bbf314df60aa9567b5475253c92ccd00d535f
+            environment: staging-16mb
+            screen: disabled
+            target: ''
+          - name: loop-wake
+            sha: 56ab5a91255ca10e120274ee0b71f008745b1aab
+            environment: staging-16mb
+            screen: disabled
+            target: ''
+          - name: loop-161-production
+            sha: 58e25e489c8566727960b27056eff6371990a133
+            environment: production-16mb
+            screen: disabled
+            target: ''
+          - name: loop-counts-production
+            sha: 345bbf314df60aa9567b5475253c92ccd00d535f
+            environment: production-16mb
+            screen: disabled
+            target: ''
+          - name: loop-wake-production
+            sha: 56ab5a91255ca10e120274ee0b71f008745b1aab
+            environment: production-16mb
             screen: disabled
             target: ''
     steps:
@@ -61,6 +91,7 @@ jobs:
               --variant 16mb --build-dir "$build" --output image/bundle
           fi
           echo "$SHA $PIO_ENV" > image/commit.txt
+          gzip -c "$build/firmware.elf" > image/firmware.elf.gz
           (cd image && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && cat SHA256SUMS)
           ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm -S --size-sort -C "$build/firmware.elf" | grep -E '^400[89]' > image/instruction-memory.txt || true
           ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm -n -C "$build/firmware.elf" | gzip -9 > image/symbols.txt.gz || true
