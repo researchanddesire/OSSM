@@ -325,10 +325,13 @@ keeps the count of those already sent. What is left is the servo's own following
 error, about 1 mm at 25 mm/s: it still runs the pulses it has received.
 
 `HOMING_CONTACT pass= touch= why= by= cmdMm= stopMm= board= amps= freeBoard=
-freeAmps=` records every touch: which sensor saw it (`by`), where the command
-stood then and where it stopped, the load at that moment, and the highest load
-of the free travel before it. It is printed once the carriage has left the stop,
-so that writing it does not lengthen the contact.
+freeAmps= restBoard=` records every touch: which sensor saw it (`by`), where the
+command stood then and where it stopped, the load at that moment, and the
+highest load of the free travel before it. `board` and `freeBoard` count from
+`restBoard`, what the board's sensor reads at rest: about 3 % on the bench's
+board, about 46 % on the boards of the published drawings from V2 on. It is
+printed once the carriage has left the stop, so that writing it does not
+lengthen the contact.
 
 ## Power loss
 

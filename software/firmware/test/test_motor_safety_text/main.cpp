@@ -19,7 +19,8 @@ const Fault FAULTS[] = {Fault::TelemetryStale, Fault::MonitorNotRunning, Fault::
 const State STATES[] = {State::NoHat, State::HatMissing, State::Ready, State::MonitorSilent,
                         State::DriveNotStepDir};
 const Homing HOMING[] = {Homing::SupplyTooWeak, Homing::SettingsNotReset, Homing::ForceCapNotReset,
-                         Homing::HatAppeared, Homing::NoReference, Homing::Pressing};
+                         Homing::HatAppeared, Homing::NoReference, Homing::Pressing,
+                         Homing::NoStopFound};
 // The alarms the servo's manual names that stop it, and one it does not.
 const uint16_t ALARMS[] = {0x12, 0x14, 0x15, 0x2A};
 

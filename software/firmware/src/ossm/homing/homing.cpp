@@ -76,9 +76,15 @@ struct HomingTaskContext {
 struct Pass : HomingTaskContext {
     explicit Pass(const HomingTaskContext &context) : HomingTaskContext(context) {}
     homing_contact::ReadingWatch readings;  // the servo's, through the HAT
-    float boardAtRest = 0;                  // percent, see boardPercent()
+    homing_contact::LevelAtRest boardAtRest;  // see boardPercent()
     uint32_t seekingSinceMs = 0;
+    int32_t startedAt = 0;  // where its way back ends: the carriage is free here
 };
+
+// Where an approach to a stop began, until the carriage has left that stop
+// again. If a new home finds one, the last home was stopped in between.
+constexpr int32_t noApproach = INT32_MIN;
+std::atomic<int32_t> openApproach{noApproach};
 
 bool mqttPausedForHoming = false;
 SemaphoreHandle_t mqttMutex = nullptr;
@@ -295,6 +301,10 @@ float boardPercentAtRest() {
     return sum / static_cast<float>(readings);
 }
 
+float boardPercentOverOneSecond() {
+    return getAnalogAveragePercent(SampleOnPin{Pins::Driver::currentSensorPin, 1000});
+}
+
 // A servo left pressing on a stop (it keeps its STEP target through a
 // processor restart) would be read as an end stop on the pass's first sample.
 // Take its target back to where the carriage stands, by the drive's own
@@ -327,7 +337,7 @@ bool unloadRestingPress(Pass &pass) {
                          "past the carriage); now %.2f A with the target moved %.2f mm.",
                          pass.pass, restAmps, restErrorMm, sample.currentAmps, step.offsetMm);
                 // That press was in the board's reading at rest as well.
-                pass.boardAtRest = boardPercentAtRest();
+                pass.boardAtRest = homing_contact::LevelAtRest(boardPercentAtRest());
             }
             return motorHomingTicketCurrent(pass.ticket);
         }
@@ -395,17 +405,23 @@ bool prepareHoming(Pass &pass) {
         return true;
     })) return false;
     // Without a HAT this level is also what play modes measure from.
-    pass.boardAtRest = pass.useHat
-        ? boardPercentAtRest()
-        : getAnalogAveragePercent(SampleOnPin{Pins::Driver::currentSensorPin, 1000});
+    pass.boardAtRest = homing_contact::LevelAtRest(
+        pass.useHat ? boardPercentAtRest() : boardPercentOverOneSecond());
     return commitMotorHomingState(pass.ticket, [&] {
         setHomingActive(true, false);
         calibration.isHomed = false;
         calibration.isForward = true;  // preserve the legacy next-stroke direction
         calibration.measuredStrokeSteps = 0;
-        if (!pass.useHat) calibration.currentSensorOffset = pass.boardAtRest;
+        if (!pass.useHat) calibration.currentSensorOffset = pass.boardAtRest.level();
         return true;
     });
+}
+
+// Moves off a stop, or back from where one should have been.
+bool leaveStop(Pass &pass, int32_t target) {
+    if (!moveAndWait(pass, target)) return false;
+    openApproach = noApproach;
+    return true;
 }
 
 // One look at how hard the carriage pushes.
@@ -435,7 +451,12 @@ bool lookAtLoad(Pass &pass, float &lastBoard, Load &load) {
         load.amps = motor::getCurrent();
         return true;
     }
-    const float board = boardPercent() - pass.boardAtRest;
+    const float percent = boardPercent();
+    // The motor pressed on a stop when the pass began and gets free only now.
+    // Nothing may go back there.
+    if (!pass.useHat && pass.boardAtRest.update(percent))
+        openApproach = pass.startedAt = stepper->getCurrentPosition();
+    const float board = percent - pass.boardAtRest.level();
     load.board = std::min(board, lastBoard);
     lastBoard = board;
     if (!pass.useHat) return true;
@@ -502,6 +523,7 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
         stepper->setSpeedInHz(speedHz);
         return true;
     })) return seen;
+    if (openApproach == noApproach) openApproach = stepper->getCurrentPosition();
     if (!submitMove(pass, target)) {
         if (motorHomingTicketCurrent(pass.ticket)) failHomingForSafety(pass);
         return seen;
@@ -560,6 +582,30 @@ struct StopFound {
     bool skipped = false;
 };
 
+// If the last home was stopped on its way to a stop, maybe just as the carriage
+// touched it, a 57AIM30 has pressed on it ever since. Nothing shows that on a
+// board without a HAT, and a first pass that goes the same way would only press
+// harder. So go back a little first, the way the carriage came.
+bool leaveLastStop(Pass &pass) {
+    const int32_t cameFrom = openApproach;
+    if (cameFrom == noApproach) return true;
+    constexpr int32_t farthest = Config::Driver::homingOffsetMn;
+    const int32_t here = stepper->getCurrentPosition();
+    pass.seekingSinceMs = millis();
+    const Approach back =
+        approachStop(pass, here + std::clamp(cameFrom - here, -farthest, farthest), seekHz);
+    if (back.end == SeekEnd::Over) return false;
+    // There is a stop on this side: somebody has moved the rod since.
+    if (back.end != SeekEnd::Nothing && !moveAndWait(pass, here)) return false;
+    openApproach = noApproach;
+    const float before = pass.boardAtRest.level();
+    pass.boardAtRest = homing_contact::LevelAtRest(boardPercentOverOneSecond());
+    ESP_LOGW("Homing", "The last home was stopped on its way to a stop, so this one went back %.2f mm "
+             "first. Board at rest: %.2f %%, before that %.2f %%.",
+             std::fabs(inMm(stepper->getCurrentPosition() - here)), pass.boardAtRest.level(), before);
+    return motorHomingTicketCurrent(pass.ticket);
+}
+
 // How a pass has to treat its stops now. Asked at the stop: a HAT that hears
 // another master on its bus stays receive-only from then on.
 homing_contact::Touches touchesNow() {
@@ -570,10 +616,10 @@ homing_contact::Touches touchesNow() {
 void logApproach(const Pass &pass, uint8_t touch, const homing_contact::Touches &touches,
                  const Approach &seen) {
     Serial.printf("HOMING_CONTACT pass=%u touch=%u/%u why=%s by=%s cmdMm=%.2f stopMm=%.2f board=%.2f "
-                  "amps=%.2f freeBoard=%.2f freeAmps=%.2f\n", pass.pass, touch, touches.perStop, touches.why,
+                  "amps=%.2f freeBoard=%.2f freeAmps=%.2f restBoard=%.2f\n", pass.pass, touch, touches.perStop, touches.why,
                   seen.end == SeekEnd::Slip ? "slip" : seen.load.onBoard() ? "board" : "servo",
                   inMm(seen.seenAt), inMm(seen.stoppedAt), seen.load.board, seen.load.amps,
-                  seen.freeBoard, seen.freeAmps);
+                  seen.freeBoard, seen.freeAmps, pass.boardAtRest.level());
     if (seen.end == SeekEnd::Slip)
         Serial.printf("HOMING_SLIP pass=%u why=drops fromMm=%.2f peak=%.2f\n", pass.pass, seen.slipFromMm,
                       seen.slipPeak);
@@ -585,7 +631,7 @@ void logApproach(const Pass &pass, uint8_t touch, const homing_contact::Touches 
 // on the Error page and after a restart. Take its target back to where the
 // pass began before the page comes up. Slowly: nothing has shown where the
 // stops are. A stop, lost readings or an alarm end this way too.
-void failWithoutStop(Pass &pass, const Approach &last, int32_t startedAt) {
+void failWithoutStop(Pass &pass, const Approach &last) {
     const bool tooLong = last.end == SeekEnd::TooLong;
     ESP_LOGE("Homing", "Pass %u: no stop found %s. Highest load: board %.2f %% above rest (limit %.2f), "
              "servo %.2f A (limit %.2f).", pass.pass, tooLong ? "in time" : "on the whole way",
@@ -595,14 +641,15 @@ void failWithoutStop(Pass &pass, const Approach &last, int32_t startedAt) {
         stepper->setSpeedInHz(slowReturnHz);
         return true;
     })) return;
-    if (!moveAndWait(pass, startedAt)) return;
-    failHoming(pass, tooLong ? ui::strings::homingTookTooLong : ui::strings::homingNoContact);
+    if (!leaveStop(pass, pass.startedAt)) return;
+    failHoming(pass, tooLong ? ui::strings::homingTookTooLong
+                             : motor_safety_text::forHoming(motor_safety_text::Homing::NoStopFound));
 }
 
 // Finds the pass's stop. On true the carriage still pushes on it. False when
 // the pass is over.
 bool findStop(Pass &pass, int16_t sign, StopFound &found) {
-    const int32_t startedAt = stepper->getCurrentPosition();
+    pass.startedAt = stepper->getCurrentPosition();
     const int32_t target = round(sign * Config::Driver::maxStrokeSteps);
     pass.seekingSinceMs = millis();
     for (;;) {
@@ -610,7 +657,7 @@ bool findStop(Pass &pass, int16_t sign, StopFound &found) {
         found.last = approachStop(pass, target, seekHz);
         if (found.last.end == SeekEnd::Over) return false;
         if (found.last.end == SeekEnd::Nothing || found.last.end == SeekEnd::TooLong) {
-            failWithoutStop(pass, found.last, startedAt);
+            failWithoutStop(pass, found.last);
             return false;
         }
         found.at = found.last.stoppedAt;
@@ -624,14 +671,14 @@ bool findStop(Pass &pass, int16_t sign, StopFound &found) {
         // a loose belt holds, and trips its limit even where the belt skips.
         // Touch again slowly: a tooth that skipped has moved the stop.
         const Approach first = found.last;
-        if (!moveAndWait(pass, found.at - sign * backOffSteps)) return false;
+        if (!leaveStop(pass, found.at - sign * backOffSteps)) return false;
         logApproach(pass, 1, found.touches, first);
         vTaskDelay(pdMS_TO_TICKS(150));
         found.last = approachStop(pass, found.at + sign * slowTouchPastSteps, slowTouchHz);
         found.touch = 2;
         if (found.last.end == SeekEnd::Over) return false;
         if (found.last.end == SeekEnd::TooLong) {
-            failWithoutStop(pass, found.last, startedAt);
+            failWithoutStop(pass, found.last);
             return false;
         }
         if (found.last.end == SeekEnd::Nothing) {
@@ -704,6 +751,7 @@ void runHomingPass(const HomingTaskContext &context) {
     // pass takes its start reading from a carriage that stands free. The
     // supply is judged then too, because a press pulls it down.
     if (pass.useHat && (!unloadRestingPress(pass) || !supplyAllows(pass))) return;
+    if (!pass.useHat && !leaveLastStop(pass)) return;
     const bool backward = pass.pass == 2;
     // The first pass goes back by its own count, fast, to where it starts now.
     // An older count need not fit the carriage any more: the motor lost its
@@ -723,13 +771,14 @@ void runHomingPass(const HomingTaskContext &context) {
     // Off the stop at once: an external guard on the servo's bus allows a
     // contact 200 ms.
     const int32_t retreat = found.at - sign * Config::Driver::homingOffsetMn;
-    if (!moveAndWait(pass, retreat)) return;
+    if (!leaveStop(pass, retreat)) return;
     logApproach(pass, found.touch, found.touches, found.last);
     if (found.touch == 2)
         Serial.printf("HOMING_RETOUCH pass=%u shiftMm=%.2f skip=%d\n", pass.pass, found.shiftMm,
                       found.skipped ? 1 : 0);
-    // Reading the count takes a lock of its own: not inside the commit's.
-    const int32_t stoppedPosition = stepper->getCurrentPosition();
+    // Reading the count takes a lock of its own: not inside the commit's. The
+    // first pass measures its way back, the second the stroke.
+    const int32_t stoppedPosition = stepper->getCurrentPosition() - (backward ? 0 : pass.startedAt);
     if (!commitMotorHomingState(pass.ticket, [&] {
         calibration.measuredStrokeSteps = homing_logic::calculateMeasuredStroke(
             stoppedPosition, Config::Driver::maxStrokeSteps);

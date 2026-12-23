@@ -31,6 +31,9 @@ struct Ossm {
     Stop home{8.4}, far{-172.4};
     double carriageMm = 0;
     double targetMm = 0;  // the servo's
+    // How soon a servo that can't get to its target pushes with all it has,
+    // however near that is. 0: only a target far enough behind a stop does.
+    double windUpMs = 0;
 
     bool motorPowered = true;
     // A spot this often along the rail that brakes a carriage at seek speed

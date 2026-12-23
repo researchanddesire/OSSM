@@ -112,10 +112,18 @@ class Axis : public MotionAxis {
 double speedMmS = 0;  // over the last 10 ms or so
 uint32_t atMs = 0, sequence = 0, continuity = 0;  // of the servo's last reading
 double servoAmps = 0;
+double pressingMs = 0;
+
+// How hard the carriage pushes on a stop, of all the motor has.
+double push() {
+    const auto &ossm = rail::ossm;
+    const double windUp = ossm.windUpMs > 0 ? pressingMs / ossm.windUpMs : 0;
+    return std::min(1.0, std::max(ossm.pressMm() / 1.5, windUp));
+}
 
 double rise() {
     const auto &ossm = rail::ossm;
-    const double share = std::min(1.0, ossm.pressMm() / 1.5);
+    const double share = push();
     const double pressing = share * (ossm.targetMm < ossm.carriageMm ? ossm.far : ossm.home).boardPercent;
     const bool rough = ossm.roughEveryMm > 0 && std::fabs(speedMmS) > 20 &&
                        std::fabs(std::remainder(ossm.carriageMm, ossm.roughEveryMm)) < 0.2;
@@ -134,14 +142,14 @@ void tick() {
         ossm.targetMm = ossm.carriageMm;  // forgotten
     }
     speedMmS += ((ossm.motorPowered ? movedMm : 0) / tickS - speedMmS) / 10;
+    pressingMs = ossm.pressMm() > 0 ? pressingMs + 1 : 0;
     if (ossm.pressMm() > 0 && !wasPressing)
         ossm.fastestArrivalMmS = std::max(ossm.fastestArrivalMmS, std::fabs(speedMmS));
     if (!ossm.hat || !ossm.servoAnswers || !ossm.motorPowered || std::fmod(now, 20) != 0) return;
     if (millis() - atMs > ossmHatFreshnessMs) ++continuity;
     atMs = millis();
     ++sequence;
-    const double share = std::min(1.0, ossm.pressMm() / 1.5);
-    servoAmps = share * (ossm.targetMm < ossm.carriageMm ? ossm.far : ossm.home).servoAmps;
+    servoAmps = push() * (ossm.targetMm < ossm.carriageMm ? ossm.far : ossm.home).servoAmps;
 }
 
 struct Task {

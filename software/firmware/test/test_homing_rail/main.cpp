@@ -52,10 +52,20 @@ void expectHomed() {
     TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(27, ossm.fastestArrivalMmS);  // the seek's 25 mm/s
 }
 
+// Somebody stops the home. Nothing moves after that.
+void stopHome() {
+    cancelMotorHomingSession();
+    rail::state = "menu";
+}
+
 void expectError(const char *text) {
     TEST_ASSERT_EQUAL_STRING("error", rail::state.c_str());
     TEST_ASSERT_EQUAL_STRING(text, errorState.message.c_str());
     TEST_ASSERT_FALSE(calibration.isHomed);
+}
+
+void expectNoStopFound() {
+    expectError(motor_safety_text::forHoming(motor_safety_text::Homing::NoStopFound));
 }
 
 // The carriage stands there and the servo wants nothing else.
@@ -163,20 +173,99 @@ void test_a_home_of_a_motor_that_presses_from_the_start() {
     expectHomed();
 }
 
+// Without a HAT that press is part of the level that the board measures at
+// rest, and no stop stands out from it.
+void test_a_home_without_a_hat_of_a_motor_that_presses_from_the_start() {
+    ossm.windUpMs = 200;
+    for (const double pressMm : {0.2, 1.0, 3.0, 20.0}) {
+        ossm.carriageMm = ossm.home.atMm;
+        ossm.targetMm = ossm.home.atMm + pressMm;
+        waitMs(1000);
+        goHome();
+        expectHomed();
+    }
+}
+
+// The first pass goes further into this stop, so nothing shows the press.
+void test_a_motor_that_presses_on_the_far_stop_has_to_be_switched_off() {
+    ossm.carriageMm = ossm.far.atMm;
+    ossm.targetMm = ossm.far.atMm - 5;
+    goHome();
+    expectNoStopFound();
+    TEST_ASSERT_DOUBLE_WITHIN(0.1, 5, ossm.pressMm());  // no harder than before
+    ossm.motorPowered = false;
+    waitMs(1000);
+    ossm.motorPowered = true;
+    goHome();
+    expectHomed();
+}
+
+// ------------------------------------------------- after a home that was stopped
+
+// The stop comes while the carriage touches an end stop, and the motor presses
+// on it until the next home.
+void test_a_home_after_one_that_was_stopped_on_an_end_stop() {
+    ossm.windUpMs = 200;
+    for (const bool far : {true, false}) {
+        startHome();
+        waitFor([far] { return ossm.pressMm() > 0 && (ossm.targetMm < -100) == far; }, "no touch");
+        stopHome();
+        waitMs(5000);
+        TEST_ASSERT_GREATER_THAN_DOUBLE(0, ossm.pressMm());
+        goHome();
+        expectHomed();
+    }
+}
+
+// The home began with the motor pressing, and the stop comes about when the
+// carriage gets free.
+void test_a_home_after_one_that_was_stopped_while_the_motor_got_free() {
+    ossm.windUpMs = 200;
+    for (int ms = 1000; ms <= 2000; ms += 50) {
+        ossm.carriageMm = ossm.home.atMm;
+        ossm.targetMm = ossm.home.atMm + 10;
+        waitMs(1000);
+        startHome();
+        waitMs(ms);
+        stopHome();
+        waitMs(500);
+        goHome();
+        expectHomed();
+    }
+}
+
+// Since the stop the motor lost its supply and somebody pushed the rod in or
+// out. The next home goes back a little first and meets an end stop there.
+void test_a_home_after_one_that_was_stopped_and_a_rod_moved_since() {
+    ossm.windUpMs = 200;
+    for (const bool out : {false, true}) {
+        startHome();
+        // On its way out in the first pass, in again in the second.
+        waitFor([out] { return out ? ossm.targetMm > 5 : ossm.targetMm < -50; }, "no way");
+        stopHome();
+        ossm.motorPowered = false;
+        ossm.carriageMm = (out ? ossm.far : ossm.home).atMm;
+        waitMs(1000);
+        ossm.motorPowered = true;
+        goHome();
+        expectHomed();
+    }
+}
+
 // ------------------------------------------------- a pass without a stop
 
 // The stops raise the current, but by too little (4 percent of 6).
 void test_a_first_pass_without_a_stop_leaves_the_motor_free() {
     ossm.far.boardPercent = 4;
     goHome();
-    expectError(ui::strings::homingNoContact);
+    expectNoStopFound();
     expectFreeAt(0);
 }
 
 void test_a_second_pass_without_a_stop_leaves_the_motor_free() {
     ossm.home.boardPercent = 4;
     goHome();
-    expectError(ui::strings::homingNoContact);
+    expectNoStopFound();
     expectFreeAt(0);
 }
 
@@ -184,8 +273,21 @@ void test_a_pass_without_a_stop_leaves_the_motor_free_with_a_hat() {
     ossm.hat = true;
     ossm.far = {ossm.far.atMm, 4.0, 1.0};
     goHome();
-    expectError(ui::strings::homingNoContact);
+    expectNoStopFound();
     expectFreeAt(0);
+}
+
+// It doesn't go back to where the motor pressed at the start.
+void test_the_way_back_ends_where_the_motor_got_free() {
+    ossm.windUpMs = 200;
+    ossm.carriageMm = ossm.home.atMm;
+    ossm.targetMm = ossm.home.atMm + 10;
+    ossm.far.boardPercent = 4;
+    waitMs(1000);
+    goHome();
+    expectNoStopFound();
+    TEST_ASSERT_DOUBLE_WITHIN(0.001, 0, ossm.pressMm());
+    TEST_ASSERT_LESS_THAN_DOUBLE(ossm.home.atMm, ossm.carriageMm);
 }
 
 // The pass takes a rough spot for a stop again and again, and its time runs
@@ -202,8 +304,7 @@ void test_a_pass_that_takes_too_long_goes_back() {
 void test_a_stop_ends_the_way_back() {
     startWayBack();
     const double at = ossm.carriageMm;
-    cancelMotorHomingSession();
-    rail::state = "menu";
+    stopHome();
     waitMs(5000);
     TEST_ASSERT_DOUBLE_WITHIN(1.0, at, ossm.carriageMm);
     TEST_ASSERT_EQUAL_STRING("menu", rail::state.c_str());
@@ -245,9 +346,15 @@ int main(int argc, char **argv) {
         RUN_TEST(test_a_home_after_the_motor_lost_its_supply_in_a_stroke);
         RUN_TEST(test_a_home_after_somebody_moved_the_rod);
         RUN_TEST(test_a_home_of_a_motor_that_presses_from_the_start);
+        RUN_TEST(test_a_home_without_a_hat_of_a_motor_that_presses_from_the_start);
+        RUN_TEST(test_a_motor_that_presses_on_the_far_stop_has_to_be_switched_off);
+        RUN_TEST(test_a_home_after_one_that_was_stopped_on_an_end_stop);
+        RUN_TEST(test_a_home_after_one_that_was_stopped_while_the_motor_got_free);
+        RUN_TEST(test_a_home_after_one_that_was_stopped_and_a_rod_moved_since);
         RUN_TEST(test_a_first_pass_without_a_stop_leaves_the_motor_free);
         RUN_TEST(test_a_second_pass_without_a_stop_leaves_the_motor_free);
         RUN_TEST(test_a_pass_without_a_stop_leaves_the_motor_free_with_a_hat);
+        RUN_TEST(test_the_way_back_ends_where_the_motor_got_free);
         RUN_TEST(test_a_pass_that_takes_too_long_goes_back);
         RUN_TEST(test_a_stop_ends_the_way_back);
         RUN_TEST(test_an_alarm_ends_the_way_back);

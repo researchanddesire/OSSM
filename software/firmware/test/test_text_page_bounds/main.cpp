@@ -315,7 +315,6 @@ void assertFooterStandsAlone(const ui::TextPage &page, const char *label) {
 void test_error_page_footer_stays_clear_of_every_long_error_message() {
     const char *messages[] = {
         ui::strings::homingTookTooLong,
-        ui::strings::homingNoContact,
         ui::strings::strokeTooShort,
     };
     for (const char *message : messages) {
@@ -350,7 +349,8 @@ void test_error_page_footer_stays_clear_of_every_motor_guard_text() {
 void test_error_page_footer_stays_clear_of_every_failed_home() {
     using motor_safety_text::Homing;
     for (Homing reason : {Homing::SupplyTooWeak, Homing::SettingsNotReset, Homing::ForceCapNotReset,
-                          Homing::HatAppeared, Homing::NoReference, Homing::Pressing}) {
+                          Homing::HatAppeared, Homing::NoReference, Homing::Pressing,
+                          Homing::NoStopFound}) {
         ui::TextPage page = ui::pages::errorPage;
         page.body = motor_safety_text::forHoming(reason);
         assertFooterStandsAlone(page, page.body);
