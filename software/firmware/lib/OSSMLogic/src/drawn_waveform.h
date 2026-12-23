@@ -441,8 +441,11 @@ private:
     // Bernstein coefficients enclose the full polynomial. Bisect only
     // intervals whose upper bound can exceed an observed endpoint peak.
     // At the depth limit the enclosing bound remains conservative.
+    // Never inlined: the saved halves take up to 576 bytes of stack. Built
+    // into decode() they came on top of those of the next call, and a press
+    // that checks a stored drawing no longer fitted into the button's task.
     template <size_t N>
-    static void boundPeak(const double (&values)[N], double &lower, double &upper) {
+    __attribute__((noinline)) static void boundPeak(const double (&values)[N], double &lower, double &upper) {
         constexpr unsigned maximumDepth = 12;
         struct Branch { double b[N]; unsigned depth; };
         Branch saved[maximumDepth];
