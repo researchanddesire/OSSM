@@ -23,6 +23,7 @@
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/motorFeedback.h"
+#include "services/motorMotion.h"
 #include "services/motorSafety.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
@@ -64,7 +65,8 @@ class Axis : public MotionAxis {
     int8_t move(int32_t delta, bool blocking) override {
         return moveTo(static_cast<int32_t>(target_) + delta, blocking);
     }
-    bool isRunning() override { return moving_ || !ahead_.empty(); }
+    bool isRunning() override { return planning() || !ahead_.empty(); }
+    bool planning() const { return moving_; }
     int32_t getCurrentPosition() override { return count_; }
     void setCurrentPosition(int32_t position) override { forceStopAndNewPosition(position); }
     void stopMove() override { forceStop(); }
@@ -242,6 +244,7 @@ void railLog(const char *format, ...) {
 MotionAxis *stepper = &axis;
 StepperFrame stepperFrame = StepperFrame::Native;
 void stepperTranslateFrame(StepperFrame to) { stepperFrame = to; }
+bool motorPulsesPlanned() { return axis.planning(); }
 
 // ------------------------------------------------- the servo, through a HAT
 
