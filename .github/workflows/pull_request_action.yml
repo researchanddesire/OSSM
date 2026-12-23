@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: obstacle, sha: "4509dfbd65a4fa6ba8d73375c9490858990da9ef", environment: staging-16mb }
+          - { name: obstacle, sha: "78c90da2772e1d9eaa5461bc6beb67270fbbc212", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
