@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstring>
 
+#include "ossm/pages/pairing.h"
 #include "ossm/session_reporter.h"
 #include "services/serialIdentityProtocol.h"
 
@@ -183,6 +184,7 @@ bool command(const char *line) {
     else if (strcmp(line, "benchtook") == 0) { tellTook(); return true; }
     else if (strcmp(line, "benchmemory") == 0) { memory(false); return true; }
     else if (strcmp(line, "benchlow") == 0) { memory(true); return true; }
+    else if (strcmp(line, "benchcheck") == 0) { pages::benchPairingRound(); return true; }
     else if (strcmp(line, "benchip") == 0) {
         Serial.printf("RAD_BENCH_IP %s\n", WiFi.localIP().toString().c_str());
         return true;

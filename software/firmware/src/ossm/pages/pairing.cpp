@@ -442,6 +442,26 @@ static void pairingStatusTask(void *pvParameters) {
     vTaskDelete(nullptr);
 }
 
+// Bench only: one more pairing check, at rest in the menu, while the broker's
+// connection is put aside.
+void benchPairingRound() {
+    const auto run = [](void *) {
+        const uint32_t since = millis();
+        int answered = -1;
+        radHilTlsJob(true);
+        {
+            TlsSession budget("bench-round", /*pauseMqtt=*/true);
+            String error;
+            if (budget.ok()) answered = requestDeviceAuth(false, error);
+        }
+        radHilTlsJob(false);
+        Serial.printf("\nRAD_BENCH_CHECK {\"answer\":%d,\"ms\":%lu}\n", answered, static_cast<unsigned long>(millis() - since));
+        vTaskDelete(nullptr);
+    };
+    if (xTaskCreatePinnedToCore(run, "pairingStatusTask", pairingStatusStackBytes, nullptr, 1, nullptr, 0) != pdPASS)
+        Serial.print("\nRAD_BENCH_CHECK {\"answer\":-2,\"ms\":0}\n");
+}
+
 bool isOssmPaired() { return paired || bench_report::paired; }
 
 bool pairingStatusFirstRoundSettled() { return firstRoundSettled.load(); }

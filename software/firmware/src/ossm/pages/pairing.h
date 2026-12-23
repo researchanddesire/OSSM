@@ -6,6 +6,7 @@ namespace pages {
 void checkPairing();
 void drawPairingSuccess();
 bool isOssmPaired();
+void benchPairingRound();  // bench only
 // Schedules the background pairing-status check and, after its first round,
 // MQTT. Call once the boot homing run is over.
 void startPairingStatusCheck();
