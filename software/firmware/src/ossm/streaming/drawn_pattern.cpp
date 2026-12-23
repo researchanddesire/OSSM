@@ -1086,6 +1086,21 @@ void loadDrawnPattern(const drawn_hold::Load &load) {
     if (approachProgress < 1) holdApproach(here, now);
     else holdDrawing(here, now);
 }
+bool benchHold(int &mode, float &drawingMm, float &commandMm) {
+    double phase = 0, span = 0, top = 0, scale = 0;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        if (stage != Stage::Playing || !(stepsPerMm > 0)) return false;
+        mode = approachProgress < 1 ? (rawPlanner && rawPlanner->approachHeld ? 5 : 4) : static_cast<int>(holdPart.mode());
+        phase = motionPhase.phase;
+        span = double(upper) - lower;
+        top = upper;
+        scale = stepsPerMm;
+        commandMm = static_cast<float>(-committedTarget / scale);
+    }
+    drawingMm = static_cast<float>((span * curve.position(phase) - top) / scale);
+    return true;
+}
 bool drawnPatternActive() {
     std::lock_guard<std::mutex> guard(lock);
     return stage != Stage::Idle;
