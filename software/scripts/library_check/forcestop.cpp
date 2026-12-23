@@ -68,6 +68,10 @@ public:
 #include "pd_test/dir_change_pause.h"
 #endif
 
+// Under TEST the library ends the program where it gives up a ramp. On a board it goes on, so it does here, counted.
+int givenUp = 0;
+#undef assert
+#define assert(x) ((void)((x) || ++givenUp))
 #include "FastAccelStepper.cpp"
 #include "FastAccelStepperEngine.cpp"
 #include "fas_queue/queue_add_entry.cpp"
@@ -79,6 +83,7 @@ public:
 #include "fas_ramp/RampGenerator.cpp"
 #undef update
 #include "log2/Log2Representation.cpp"
+#include <cassert>
 #undef printf
 #undef puts
 #undef abs
@@ -153,10 +158,12 @@ void judge(Result &all, uint32_t speed, int planMs, int32_t before, int32_t targ
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     enum { Alone, AfterTarget, OtherCore, MoveZeroFirst };
     const char *names[] = {"stop alone", "stop after a new target", "stop from the other core during the takeover", "move(0), then stop"};
     for (int how : {Alone, AfterTarget, OtherCore, MoveZeroFirst}) {
         Result all;
+        givenUp = 0;
         for (int planMs : {8, 20}) {
             for (uint32_t speed : {1000u, 5000u, 20000u}) {
                 for (int place = 0; place < 40; ++place) {                          // of the 4 ms between two looks
@@ -186,6 +193,7 @@ int main() {
                 }
             }
         }
-        std::printf("%-46s %5d stops, %5d lost, farthest %6d steps\n", names[how], all.stops, all.lost, all.farthest);
+        std::printf("%-46s %5d stops, %5d lost, farthest %6d steps, ramp given up by the library %d times\n", names[how], all.stops, all.lost,
+                    all.farthest, givenUp);
     }
 }
