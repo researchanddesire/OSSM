@@ -283,8 +283,18 @@ to that place, fast and by that count alone. An older count need not fit the
 carriage: the motor lost its supply while the board ran on, or somebody moved
 the rod. The way back then ended in a stop at 250 mm/s.
 
-`test_homing_rail` runs the real homing code on a simulated OSSM: this, and
-normal homes with and without a HAT.
+**A pass that finds no stop goes back before the error shows.** It ends after
+500 mm or 40 s. The carriage may then be pressing on a stop whose load stayed
+under both limits, with the servo's target far behind that stop. The servo
+would go on pressing on the Error page and after a restart
+([below](#a-servo-left-pressing-on-a-stop)), until somebody cuts its power. So
+the pass first takes the target back to where it began, at 100 mm/s. A stop, an
+alarm, lost readings and the motor guard end this way as they end a seek.
+
+`test_homing_rail` runs the real homing code on a simulated OSSM: both of these,
+and normal homes with and without a HAT. The simulated servo keeps its whole
+way in mind, as its manual says; on a machine a target was seen up to 21 mm
+behind a stop.
 
 **The supply is judged at rest only**, once in each pass before its seek: the
 servo has to read 18 V or more within a second, or the home ends with H1. While
@@ -451,7 +461,7 @@ final zero reference requires a new home.
 
 Feedback that stays lost stops pulses and disables output, including during
 retreat and final reposition. So does a fatal alarm (the AIM battery warning
-`0x10` is permitted). A pass that finds no stop ends after 40 s.
+`0x10` is permitted).
 
 ### A servo left pressing on a stop
 
