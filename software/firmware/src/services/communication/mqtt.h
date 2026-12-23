@@ -28,9 +28,6 @@ void mqttResume();
 // yet, connecting, reconnecting, or paused. Its TLS handshake can take the
 // heap at any moment, so background TLS work waits for the session first.
 bool mqttStartingUp();
-// True when the client's task runs and is not fixed to CPU0, where its TLS
-// handshake cannot hold up the motor's readings or the STEP refill.
-bool mqttTaskMisplaced();
 // Told by the Bluetooth server whenever its number of links changes: the
 // broker's start budget is higher while a central is linked.
 void mqttCentralLinked(bool linked);

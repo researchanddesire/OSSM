@@ -21,6 +21,7 @@
 #include "services/led.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/priorityLoan.h"
 #include "services/stepper.h"
 
 namespace {
@@ -183,6 +184,8 @@ OSSM_FAST_CODE_WHOLE void monitor(void *) {
         feedbackTimingObserve(now, seen.hatDetected, sample.sequence != 0 ? sample.updatedAtMs : 0);
         if (found != Fault::None) feedbackTimingRefused(now, static_cast<uint8_t>(found));
         if (faulted) flushLatchedStop();
+        // A connecting MQTT client must not keep the readings waiting.
+        priorityLoanLook();
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
     }
 }
