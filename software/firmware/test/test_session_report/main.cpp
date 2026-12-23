@@ -1,16 +1,19 @@
+#include <ArduinoFake.h>
+#include <ArduinoJson.h>
 #include <math.h>
 #include <unity.h>
 
 #include <vector>
 
-#include "../../src/ossm/session_report.h"
+#include "ossm/session_report.h"
+#include "ossm/state_json.hpp"
 
 // What an OSSM counts of its own session and when it reports it
 // (researchanddesire/rad-app#3688).
 
 using session_report::Counter;
-using session_report::Journal;
 using session_report::Point;
+using session_report::Session;
 
 void setUp() {}
 void tearDown() {}
@@ -136,25 +139,36 @@ static void test_a_long_session_keeps_short_moves() {
     TEST_ASSERT_TRUE(counter.counts().pathHundredths - before == 1000);
 }
 
-// Runs the journal as the reporting task does, once a second, and tells when
-// it reported and with how many points.
+// A play as the OSSM runs it: a look every 10 ms, and the reporting task, which
+// looks every 100 ms whether a report is due. `online` says whether one goes
+// out at that moment.
 struct Sent {
     uint32_t at;
-    int points;
+    session_report::Report report;
 };
-static std::vector<Sent> reports(Journal &journal, uint32_t from, uint32_t to,
-                                 bool (*moving)(uint32_t), bool (*online)(uint32_t)) {
+static constexpr const char *kId = "0f1e2d3c-0000-4000-8000-000000000001";
+
+static Point pointAt(uint32_t now, float mm) {
+    Point point;
+    point.atMs = now;
+    point.positionMm = mm;
+    point.speed = 40;
+    return point;
+}
+
+static float sine(uint32_t now) { return 40 * (1 - cosf(now / 1000.0f * 2 * static_cast<float>(M_PI))); }
+
+static std::vector<Sent> run(Session &session, uint32_t from, uint32_t to, float (*at)(uint32_t),
+                             bool (*online)(uint32_t)) {
     std::vector<Sent> sent;
-    for (uint32_t now = from; now <= to; now += 1000) {
-        const Journal::Due due = journal.look(now, moving(now));
-        Point point;
-        point.atMs = now;
-        if (due == Journal::Due::Report && online(now)) {
-            sent.push_back({now, journal.waiting() + 1});
-            journal.sent(now);
-        } else if (due != Journal::Due::Nothing && moving(now)) {
-            journal.keep(point);
-        }
+    for (uint32_t now = from; now != to; now += 10) {
+        session.look(pointAt(now, at(now)));
+        if (now % 100 != 0 || !session.due(now) || !online(now)) continue;
+        Sent one;
+        one.at = now;
+        session.take(now, one.report);
+        session.sent(one.report, now);
+        sent.push_back(one);
     }
     return sent;
 }
@@ -162,25 +176,35 @@ static bool always(uint32_t) { return true; }
 static bool never(uint32_t) { return false; }
 
 static void test_a_report_every_two_seconds_with_a_point_a_second() {
-    Journal journal;
-    journal.begin(session_report::intervalMs(2));
-    const auto sent = reports(journal, 5000, 65000, always, always);
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(5000, sine(5000)));
+    const auto sent = run(session, 5000, 65010, sine, always);
     TEST_ASSERT_EQUAL(31, sent.size());
     TEST_ASSERT_EQUAL_UINT32(5000, sent[0].at);  // at once, so the session exists
-    TEST_ASSERT_EQUAL(1, sent[0].points);
+    TEST_ASSERT_EQUAL(1, sent[0].report.points);
+    TEST_ASSERT_EQUAL_STRING(kId, sent[0].report.id);
     for (size_t n = 1; n < sent.size(); n++) {
         TEST_ASSERT_EQUAL_UINT32(2000, sent[n].at - sent[n - 1].at);
-        TEST_ASSERT_EQUAL(2, sent[n].points);
+        TEST_ASSERT_EQUAL(2, sent[n].report.points);
+        TEST_ASSERT_EQUAL_UINT32(sent[n].at - 5000, sent[n].report.ageMs);
+        TEST_ASSERT_FALSE(sent[n].report.last);
     }
+    // 60 s with a stroke out and one in every second, 80 mm each.
+    TEST_ASSERT_UINT32_WITHIN(2, 119, sent.back().report.counts.strokes);
+    TEST_ASSERT_FLOAT_WITHIN(20, 9600, sent.back().report.counts.pathHundredths / 100.0f);
 }
 
 static void test_fewer_reports_keep_every_point() {
     for (uint32_t seconds = 1; seconds <= 10; seconds++) {
-        Journal journal;
-        journal.begin(session_report::intervalMs(seconds));
-        const auto sent = reports(journal, 0, 60000, always, always);
+        Session session;
+        session.begin(kId, session_report::intervalMs(seconds), pointAt(0, 0));
+        const auto sent = run(session, 0, 60010, sine, always);
         TEST_ASSERT_EQUAL(60 / seconds + 1, sent.size());
-        for (size_t n = 1; n < sent.size(); n++) TEST_ASSERT_EQUAL(seconds, sent[n].points);
+        uint32_t next = 0;
+        for (const Sent &one : sent)
+            for (uint8_t n = 0; n < one.report.points; n++, next += 1000)
+                TEST_ASSERT_EQUAL_UINT32(next, one.report.point[n].atMs);
+        TEST_ASSERT_EQUAL_UINT32(sent.back().at + 1000, next);
     }
 }
 
@@ -192,48 +216,161 @@ static void test_an_interval_nobody_should_ask_for_is_two_seconds() {
 }
 
 static void test_at_rest_it_reports_every_twelve_seconds() {
-    Journal journal;
-    journal.begin(session_report::intervalMs(2));
-    const auto sent = reports(journal, 0, 60000, never, always);
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 30));
+    const auto sent = run(session, 0, 60010, [](uint32_t) { return 30.0f; }, always);
     TEST_ASSERT_EQUAL(6, sent.size());
-    for (const Sent &report : sent) TEST_ASSERT_EQUAL(1, report.points);
+    for (const Sent &one : sent) TEST_ASSERT_EQUAL(1, one.report.points);
     TEST_ASSERT_EQUAL_UINT32(12000, sent[1].at);
 }
 
 static void test_a_point_before_a_pause_is_not_held_back() {
-    Journal journal;
-    journal.begin(session_report::intervalMs(5));
-    // Two seconds of play, then rest.
-    const auto sent = reports(journal, 0, 6000, [](uint32_t now) { return now <= 2000; }, always);
+    Session session;
+    session.begin(kId, session_report::intervalMs(5), pointAt(0, 0));
+    // Two and a half seconds of play, then rest.
+    const auto sent = run(session, 0, 8000, [](uint32_t now) { return sine(now < 2500 ? now : 2500); }, always);
     TEST_ASSERT_EQUAL(2, sent.size());
     TEST_ASSERT_EQUAL_UINT32(5000, sent[1].at);
-    TEST_ASSERT_EQUAL(3, sent[1].points);
+    TEST_ASSERT_EQUAL(3, sent[1].report.points);
+    TEST_ASSERT_EQUAL_UINT32(3000, sent[1].report.point[2].atMs);
 }
 
-static void test_offline_the_newest_points_stay() {
-    Journal journal;
-    journal.begin(session_report::intervalMs(2));
-    const auto sent = reports(journal, 0, 40000, always,
-                              [](uint32_t now) { return now < 10000 || now >= 30000; });
+// 20 s without a connection cost ten points of the curve, and no count.
+static void test_a_lost_connection_costs_only_points() {
+    Session away, steady;
+    away.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    steady.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    const auto sent = run(away, 0, 40010, sine, [](uint32_t now) { return now < 10000 || now >= 30000; });
+    const auto all = run(steady, 0, 40010, sine, always);
     size_t after = 0;
     while (sent[after].at < 10000) after++;
     TEST_ASSERT_EQUAL_UINT32(30000, sent[after].at);
-    TEST_ASSERT_EQUAL(session_report::kMostPoints, sent[after].points);
-    TEST_ASSERT_EQUAL(2, sent[after + 1].points);
+    TEST_ASSERT_EQUAL(session_report::kMostPoints, sent[after].report.points);
+    for (uint8_t n = 0; n < session_report::kMostPoints; n++)
+        TEST_ASSERT_EQUAL_UINT32(21000 + n * 1000, sent[after].report.point[n].atMs);
+    TEST_ASSERT_EQUAL(2, sent[after + 1].report.points);
+    TEST_ASSERT_EQUAL_UINT32(all.back().report.counts.playingMs, sent.back().report.counts.playingMs);
+    TEST_ASSERT_EQUAL_UINT32(all.back().report.counts.strokes, sent.back().report.counts.strokes);
+    TEST_ASSERT_TRUE(all.back().report.counts.pathHundredths == sent.back().report.counts.pathHundredths);
 }
 
-static void test_waiting_points_come_oldest_first() {
-    Journal journal;
-    journal.begin(1000);
-    journal.sent(0);
-    for (uint32_t n = 1; n <= 25; n++) {
-        Point point;
-        point.atMs = n * 1000;
-        journal.keep(point);
+static void test_a_slow_message_loses_no_point() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    session_report::Report first, second;
+    session.take(0, first);
+    // It takes three and a half seconds to go out.
+    for (uint32_t now = 10; now <= 3500; now += 10) session.look(pointAt(now, sine(now)));
+    session.sent(first, 0);
+    TEST_ASSERT_TRUE(session.due(3500));
+    session.take(3500, second);
+    TEST_ASSERT_EQUAL(3, second.points);
+    TEST_ASSERT_EQUAL_UINT32(1000, second.point[0].atMs);
+}
+
+static void test_the_last_report_carries_everything_up_to_the_end() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(10), pointAt(0, 0));
+    TEST_ASSERT_EQUAL(1, run(session, 0, 7340, sine, always).size());
+    TEST_ASSERT_FALSE(session.due(7340));
+    const uint32_t last = 7330;
+    session.end();
+    TEST_ASSERT_TRUE(session.due(7340));
+    session_report::Report report;
+    session.take(9000, report);
+    TEST_ASSERT_TRUE(report.last);
+    TEST_ASSERT_EQUAL(8, report.points);  // 1 to 7 s, and the end
+    TEST_ASSERT_EQUAL_UINT32(last, report.point[7].atMs);
+    TEST_ASSERT_UINT32_WITHIN(200, last, report.counts.playingMs);
+    TEST_ASSERT_EQUAL_UINT32(9000, report.ageMs);
+}
+
+static void test_the_last_report_has_a_point_even_right_after_another() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    session_report::Report report;
+    session.take(0, report);
+    session.sent(report, 0);
+    session.end();
+    session.take(5, report);
+    TEST_ASSERT_TRUE(report.last);
+    TEST_ASSERT_EQUAL(1, report.points);
+    TEST_ASSERT_EQUAL_UINT32(0, report.point[0].atMs);
+}
+
+// A play without any connection is reported when it is over: all its counts,
+// and no curve made of its last seconds.
+static void test_a_play_without_a_connection_is_reported_at_its_end() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    TEST_ASSERT_EQUAL(0, run(session, 0, 600000, sine, never).size());
+    session.end();
+    session_report::Report report;
+    session.take(640000, report);
+    TEST_ASSERT_TRUE(report.last);
+    TEST_ASSERT_EQUAL(1, report.points);
+    TEST_ASSERT_EQUAL_UINT32(599990, report.point[0].atMs);
+    TEST_ASSERT_UINT32_WITHIN(300, 600000, report.counts.playingMs);
+    TEST_ASSERT_UINT32_WITHIN(2, 1199, report.counts.strokes);
+    TEST_ASSERT_EQUAL_UINT32(640000, report.ageMs);
+}
+
+// The message as the dashboard's function reads it.
+static void test_the_message_is_the_state_with_counts_and_points() {
+    StateJsonInput input;
+    input.timestamp = 4294967295u;
+    input.state = "strokeEngine.idle";
+    input.speed = input.stroke = input.sensation = input.depth = input.buffer = 100;
+    input.pattern = 6;
+    input.position = -163.3f;
+    input.sessionId = kId;
+    input.firmwareProvenanceId = "0123456789012345678901234567890123456789012";
+    input.isPaired = true;
+    input.targetVersion = "1.0.255";
+    input.hat = true;
+    const String state = buildStateJson(input, false);
+
+    session_report::Report report;
+    report.ageMs = 4294967295u;
+    report.counts.playingMs = 4294967295u;
+    report.counts.strokes = 4294967295u;
+    report.counts.pathHundredths = 8640000000ull;  // a day at full speed: 86.4 km
+    report.points = session_report::kMostPoints;
+    for (uint8_t n = 0; n < report.points; n++) {
+        report.point[n] = pointAt(4294966295u + n * 100, n % 2 ? -163.3f : 0.05f);
+        report.point[n].speed = report.point[n].stroke = 100;
+        report.point[n].sensation = report.point[n].depth = 100;
+        report.point[n].pattern = 6;
     }
-    TEST_ASSERT_EQUAL(session_report::kMostPoints - 1, journal.waiting());
-    for (uint8_t n = 0; n < journal.waiting(); n++)
-        TEST_ASSERT_EQUAL_UINT32((17 + n) * 1000, journal.point(n).atMs);
+    std::vector<char> out(state.length() + session_report::kReportRoom);
+    const size_t length = session_report::addToState(out.data(), out.size(), state.c_str(), report);
+    TEST_ASSERT_TRUE(length > 0);
+    // With its topic it goes out in one piece of the message buffer.
+    TEST_ASSERT_TRUE(length < 900);
+
+    JsonDocument read;
+    TEST_ASSERT_TRUE(deserializeJson(read, out.data(), length) == DeserializationError::Ok);
+    TEST_ASSERT_EQUAL_STRING(kId, read["sessionId"].as<const char *>());
+    TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["ageMs"].as<uint32_t>());
+    TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["playingMs"].as<uint32_t>());
+    TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["strokes"].as<uint32_t>());
+    TEST_ASSERT_TRUE(read["counts"]["pathMm"].as<double>() == 86400000.0);
+    const JsonArrayConst earlier = read["earlier"].as<JsonArrayConst>();
+    TEST_ASSERT_EQUAL(session_report::kMostPoints - 1, earlier.size());
+    TEST_ASSERT_EQUAL_UINT32(4294966295u, earlier[0][0].as<uint32_t>());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.05f, earlier[0][1].as<float>());
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -163.3f, earlier[1][1].as<float>());
+    for (int field = 2; field < 6; field++) TEST_ASSERT_EQUAL(100, earlier[1][field].as<int>());
+    TEST_ASSERT_EQUAL(6, earlier[1][6].as<int>());
+
+    // One point needs no list, and a message that does not fit is none.
+    report.points = 1;
+    const size_t shorter = session_report::addToState(out.data(), out.size(), state.c_str(), report);
+    TEST_ASSERT_TRUE(shorter > 0 && shorter < length);
+    TEST_ASSERT_TRUE(deserializeJson(read, out.data(), shorter) == DeserializationError::Ok);
+    TEST_ASSERT_TRUE(read["earlier"].isNull());
+    TEST_ASSERT_EQUAL(0, session_report::addToState(out.data(), shorter, state.c_str(), report));
+    TEST_ASSERT_EQUAL(0, session_report::addToState(out.data(), 10, state.c_str(), report));
 }
 
 int main() {
@@ -253,7 +390,11 @@ int main() {
     RUN_TEST(test_an_interval_nobody_should_ask_for_is_two_seconds);
     RUN_TEST(test_at_rest_it_reports_every_twelve_seconds);
     RUN_TEST(test_a_point_before_a_pause_is_not_held_back);
-    RUN_TEST(test_offline_the_newest_points_stay);
-    RUN_TEST(test_waiting_points_come_oldest_first);
+    RUN_TEST(test_a_lost_connection_costs_only_points);
+    RUN_TEST(test_a_slow_message_loses_no_point);
+    RUN_TEST(test_the_last_report_carries_everything_up_to_the_end);
+    RUN_TEST(test_the_last_report_has_a_point_even_right_after_another);
+    RUN_TEST(test_a_play_without_a_connection_is_reported_at_its_end);
+    RUN_TEST(test_the_message_is_the_state_with_counts_and_points);
     return UNITY_END();
 }

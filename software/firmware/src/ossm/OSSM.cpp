@@ -236,35 +236,27 @@ bool OSSM::stateChanged(state_fingerprint::Watch<String> &watch) {
                           sessionId});
 }
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ MQTT TELEMETRY PAYLOAD — SHARED CONTRACT WITH RAD DASHBOARD        │
-// │                                                                    │
-// │ This payload is published via MQTT to `ossm/{macAddress}` and      │
-// │ received by the Dashboard at:                                      │
-// │   rad-app/src/app/api/lockbox/event/ossm/[mac]/route.ts            │
-// │                                                                    │
-// │ The Dashboard validates it with a Zod schema (payloadSchema).      │
-// │ ANY change here MUST be mirrored in that Zod schema, and vice      │
-// │ versa, or telemetry ingestion will silently fail (400 Bad Request). │
-// │                                                                    │
-// │ Required fields (all must be present):                             │
-// │   timestamp  : number   — millis() uptime                         │
-// │   state      : string   — Boost.SML state name                    │
-// │   speed      : integer  — cast from float                         │
-// │   stroke     : integer  — cast from float                         │
-// │   sensation  : integer  — cast from float                         │
-// │   depth      : integer  — cast from float                         │
-// │   pattern    : integer  — StrokePatterns enum ordinal             │
-// │   position   : number   — stepper position in mm (float)          │
-// │   sessionId  : UUID     — regenerated each time a play mode starts  │
-// │                                                                    │
-// │ Optional fields:                                                   │
-// │   meta       : string   — JSON-encoded metadata (optional)         │
-// │                                                                    │
-// │ This is also sent over BLE via NimBLE notifications.               │
-// │ See: test/test_mqtt_payload/ for contract tests.                   │
-// └──────────────────────────────────────────────────────────────────────┘
-String OSSM::getCurrentState(bool includePairingCode) {
+// The OSSM's state: what a Bluetooth remote reads, and the body of every
+// message on `ossm/<login or MAC>` (session_reporter.cpp).
+//
+// SHARED CONTRACT WITH THE DASHBOARD. It receives the messages in rad-app,
+// packages/supabase/functions/ossm-mqtt-telemetry, and refuses one that does
+// not fit its schema. Change both together, the dashboard first.
+//
+// Always there:
+//   timestamp  : number   millis() when the point was taken
+//   state      : string   Boost.SML state name
+//   speed, stroke, sensation, depth : integers, 0 to 100
+//   pattern    : integer  StrokePatterns ordinal
+//   position   : number   mm
+//   sessionId  : UUID     a new one each time a play mode starts
+// Only in a message (session_report::addToState):
+//   counts     : {ageMs, playingMs, strokes, pathMm} since the session began
+//   earlier    : [[timestamp, position, speed, stroke, sensation, depth,
+//                pattern], ...], the points before this one, oldest first
+//
+// See test/test_mqtt_payload and test/test_session_report.
+StateJsonInput OSSM::stateInput() {
     StateJsonInput input;
     writeStateName(input.state);
 
@@ -289,5 +281,9 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.isPaired = networkStatus.isPaired;
     input.targetVersion = networkStatus.targetVersion;
     input.firmwareProvenanceId = provenanceId;
-    return buildStateJson(input, includePairingCode);
+    return input;
+}
+
+String OSSM::getCurrentState(bool includePairingCode) {
+    return buildStateJson(stateInput(), includePairingCode);
 }

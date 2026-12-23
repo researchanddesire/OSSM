@@ -2,7 +2,11 @@
 #define OSSM_SESSION_REPORT_H
 
 #include <math.h>
+#include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 // What an OSSM counts of its own session, and when it reports to the dashboard
 // (researchanddesire/rad-app#3688). It used to send its position 30 times a
@@ -113,62 +117,175 @@ constexpr uint32_t intervalMs(uint32_t askedSeconds) {
                                                                         : kDefaultSeconds);
 }
 
-// Which points wait for the next report, and when that is due.
+// The points that wait for the next report, and when that is due.
 class Journal {
    public:
-    enum class Due : uint8_t { Nothing, Point, Report };
-
     void begin(uint32_t interval) {
+        *this = Journal{};
         interval_ = interval;
-        waiting_ = 0;
-        first_ = 0;
-        reported_ = false;
     }
 
-    // Asked at least once a second. `moved`: the carriage has moved since the
-    // last point. Point means keep() one, Report means send one, with the
-    // point of this moment as its newest.
-    Due look(uint32_t nowMs, bool moved) const {
-        if (!reported_) return Due::Report;
-        if (nowMs - lastPointMs_ < kPointEveryMs) return Due::Nothing;
-        const uint32_t since = nowMs - lastReportMs_;
-        if (moved || waiting_ > 0) {
-            if (since >= interval_) return Due::Report;
-            return moved ? Due::Point : Due::Nothing;
-        }
-        return since >= kAtRestMs ? Due::Report : Due::Nothing;
+    // Whether the curve needs the point of this moment. `moved`: the carriage
+    // has moved since the last one.
+    bool wants(uint32_t nowMs, bool moved) const {
+        return !kept_ || nowMs - lastPointMs_ >= (moved ? kPointEveryMs : kAtRestMs);
     }
 
     // While nothing can be sent the oldest points make room: the curve gets a
     // gap there, the counts do not.
     void keep(const Point &point) {
-        points_[(first_ + waiting_) % kRoom] = point;
-        if (waiting_ < kRoom) waiting_++;
-        else first_ = (first_ + 1) % kRoom;
+        points_[(first_ + waiting_) % kMostPoints] = point;
+        if (waiting_ < kMostPoints) waiting_++;
+        else first_ = (first_ + 1) % kMostPoints;
+        kept_ = true;
         lastPointMs_ = point.atMs;
     }
 
-    void sent(uint32_t nowMs) {
+    // The first report goes out at once, so that the session exists.
+    bool due(uint32_t nowMs) const {
+        return waiting_ > 0 && (!reported_ || nowMs - lastReportMs_ >= interval_);
+    }
+
+    // A report begun at `nowMs` has gone out, with every point up to the one
+    // of `newestMs`. Points kept while it was on its way stay.
+    void sent(uint32_t newestMs, uint32_t nowMs) {
+        while (waiting_ > 0 && static_cast<int32_t>(points_[first_].atMs - newestMs) <= 0) {
+            first_ = (first_ + 1) % kMostPoints;
+            waiting_--;
+        }
         reported_ = true;
-        waiting_ = 0;
-        first_ = 0;
-        lastPointMs_ = lastReportMs_ = nowMs;
+        lastReportMs_ = nowMs;
     }
 
     uint8_t waiting() const { return waiting_; }
     // 0 is the oldest.
-    const Point &point(uint8_t index) const { return points_[(first_ + index) % kRoom]; }
+    const Point &point(uint8_t index) const { return points_[(first_ + index) % kMostPoints]; }
+    uint32_t lastPointMs() const { return lastPointMs_; }
+    // Whether any report of this session has gone out.
+    bool reported() const { return reported_; }
 
    private:
-    static constexpr uint8_t kRoom = kMostPoints - 1;
-    Point points_[kRoom];
+    Point points_[kMostPoints];
     uint8_t first_ = 0;
     uint8_t waiting_ = 0;
+    bool kept_ = false;
     bool reported_ = false;
     uint32_t interval_ = 1000 * kDefaultSeconds;
     uint32_t lastPointMs_ = 0;
     uint32_t lastReportMs_ = 0;
 };
+
+// What goes into one message.
+struct Report {
+    char id[37] = "";
+    bool last = false;  // the play is over
+    uint32_t ageMs = 0;  // since the session began
+    Counts counts;
+    uint8_t points = 0;
+    Point point[kMostPoints];  // the oldest first
+};
+
+// One play, from its first moment to its last report.
+class Session {
+   public:
+    void begin(const char *id, uint32_t interval, const Point &point) {
+        strncpy(id_, id, sizeof id_ - 1);
+        beganMs_ = point.atMs;
+        newest_ = point;
+        counter_.begin(point.positionMm);
+        journal_.begin(interval);
+        journal_.keep(point);
+    }
+
+    // Every 10 ms.
+    void look(const Point &point) {
+        newest_ = point;
+        counter_.look(point.atMs, point.positionMm);
+        const bool moved = counter_.moved() &&
+                           static_cast<int32_t>(counter_.movedAtMs() - journal_.lastPointMs()) > 0;
+        if (journal_.wants(point.atMs, moved)) journal_.keep(point);
+    }
+
+    // Nothing is counted from here on. The last report ends with the moment of
+    // the last look.
+    void end() {
+        ended_ = true;
+        if (journal_.lastPointMs() != newest_.atMs) journal_.keep(newest_);
+    }
+
+    bool due(uint32_t nowMs) const { return ended_ || journal_.due(nowMs); }
+
+    void take(uint32_t nowMs, Report &report) const {
+        memcpy(report.id, id_, sizeof report.id);
+        report.last = ended_;
+        report.ageMs = nowMs - beganMs_;
+        report.counts = counter_.counts();
+        report.points = 0;
+        // A play that had no connection at all is reported when it is over.
+        // Its last ten seconds are no curve of it.
+        if (!ended_ || journal_.reported()) {
+            for (uint8_t n = 0; n < journal_.waiting(); n++)
+                report.point[report.points++] = journal_.point(n);
+        }
+        if (report.points == 0) report.point[report.points++] = newest_;
+    }
+
+    void sent(const Report &report, uint32_t nowMs) {
+        journal_.sent(report.point[report.points - 1].atMs, nowMs);
+    }
+
+    bool is(const Report &report) const { return strcmp(id_, report.id) == 0; }
+
+   private:
+    char id_[37] = "";
+    bool ended_ = false;
+    uint32_t beganMs_ = 0;
+    Counter counter_;
+    Journal journal_;
+    Point newest_;
+};
+
+// Room for what addToState puts behind the state.
+constexpr size_t kReportRoom = 112 + kMostPoints * 48;
+
+// Adds to `out`. Once something does not fit, `length` stays at `room`.
+inline void __attribute__((format(printf, 4, 5))) append(char *out, size_t room, size_t &length,
+                                                         const char *format, ...) {
+    if (length >= room) return;
+    va_list values;
+    va_start(values, format);
+    const int written = vsnprintf(out + length, room - length, format, values);
+    va_end(values);
+    length = written < 0 || length + written >= room ? room : length + written;
+}
+
+// The state's JSON already holds the newest point. This puts the counts and
+// the earlier points behind it, in the form the dashboard's function reads
+// (rad-app, packages/supabase/functions/ossm-mqtt-telemetry). Returns the
+// length, or 0 when it does not fit. Without floats: printing one takes more
+// stack than the whole report.
+inline size_t addToState(char *out, size_t room, const char *state, const Report &report) {
+    size_t length = strlen(state);
+    if (length == 0 || length >= room) return 0;
+    memcpy(out, state, length);
+    length--;  // the closing brace
+    const Counts &counts = report.counts;
+    append(out, room, length, ",\"counts\":{\"ageMs\":%lu,\"playingMs\":%lu,\"strokes\":%lu,\"pathMm\":%lu.%02u}",
+           static_cast<unsigned long>(report.ageMs), static_cast<unsigned long>(counts.playingMs),
+           static_cast<unsigned long>(counts.strokes), static_cast<unsigned long>(counts.pathHundredths / 100),
+           static_cast<unsigned>(counts.pathHundredths % 100));
+    for (uint8_t n = 0; n + 1 < report.points; n++) {
+        const Point &point = report.point[n];
+        const long at = lroundf(point.positionMm * kPerMm);
+        const unsigned long size = at < 0 ? -at : at;
+        append(out, room, length, "%s[%lu,%s%lu.%02lu,%u,%u,%u,%u,%u]", n == 0 ? ",\"earlier\":[" : ",",
+               static_cast<unsigned long>(point.atMs), at < 0 ? "-" : "", size / 100, size % 100,
+               unsigned{point.speed}, unsigned{point.stroke}, unsigned{point.sensation}, unsigned{point.depth},
+               unsigned{point.pattern});
+    }
+    append(out, room, length, report.points > 1 ? "]}" : "}");
+    return length < room ? length : 0;
+}
 
 }  // namespace session_report
 

@@ -21,6 +21,7 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/pages/update.h"
+#include "ossm/session_reporter.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
@@ -82,6 +83,16 @@ static volatile bool paired = false;
 // The dashboard answered on this boot (a round or the pairing page).
 static std::atomic<bool> pairedConfirmed{false};
 
+// Seconds between two session reports, as the dashboard last answered
+// (session_reporter::setSeconds). Kept across restarts for the same reason.
+static void rememberReportSeconds(uint8_t seconds) {
+    session_reporter::setSeconds(seconds);
+    Preferences prefs;
+    if (!prefs.begin("pairing", false)) return;
+    if (prefs.getUChar("reportSeconds", 0) != seconds) prefs.putUChar("reportSeconds", seconds);
+    prefs.end();
+}
+
 static void rememberPaired(bool value) {
     // The dashboard forgot what the slots hold when the last owner unpaired.
     if (value && !paired) patternSyncSlotsChanged();
@@ -98,6 +109,7 @@ static void loadStoredPaired() {
     Preferences prefs;
     if (!prefs.begin("pairing", false)) return;
     const bool stored = prefs.getBool("paired", false);
+    session_reporter::setSeconds(prefs.getUChar("reportSeconds", 0));
     prefs.end();
     if (!stored) return;
     paired = true;
@@ -157,6 +169,7 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
         return 0;
     }
     rememberPaired(response["isPaired"].as<bool>());
+    rememberReportSeconds(response["sessionReportSeconds"] | uint8_t{0});
     const JsonObjectConst login = response["mqtt"].as<JsonObjectConst>();
     if (!login.isNull()) {
         offerBrokerLogin(login["username"] | "", login["password"] | "");
