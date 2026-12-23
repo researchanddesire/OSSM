@@ -17,6 +17,7 @@
 #include "services/communication/ble_pairing.h"
 #endif
 #include "services/ossmHealth.h"
+#include "services/serialKnob.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include <ArduinoJson.h>
@@ -340,6 +341,7 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (serial_knob::consoleCommand(command)) {}  // BENCH ONLY
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -363,6 +365,7 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
+        serial_knob::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
