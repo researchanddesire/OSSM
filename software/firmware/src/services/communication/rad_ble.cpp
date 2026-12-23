@@ -19,6 +19,7 @@
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
 #include "guard_logic.h"
+#include "hat_answers_json.h"
 #include "hat_features.h"
 #include "ossm/state/actions.h"
 #include "ossm/state/ble.h"
@@ -267,49 +268,10 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
-    else if (hat_features::image.stiffness && path == "motion.stiffness") {
-        const auto st = stiffness::status();
-        document["value"] = st.percent;
-        document["available"] = st.available;
-        document["active"] = st.session;
-        document["pending"] = st.pending;
-        document["waitingForRest"] = st.waitingForRest;
-        document["failed"] = st.failed;
-        document["positionGain"] = st.applied.position;
-        document["speedGain"] = st.applied.speed;
-        document["integralMs"] = st.applied.integral;
-        document["ownPositionGain"] = st.own.position;
-        document["ownSpeedGain"] = st.own.speed;
-        document["ownIntegralMs"] = st.own.integral;
-        document["lagScale"] = st.lagScale;
-    }
-    else if (path == "motion.forceLimit") {
-        const auto force = forceLimit::status();
-        document["value"] = force.percent;
-        document["available"] = force.available;
-        document["load"] = forceLimit::loadPercent();
-        document["ceilingAmps"] = force.ceilingAmps;
-        document["motorAmps"] = force.amps;
-        document["speedScale"] = force.speedScale;
-        document["yields"] = force.yields;
-        // Enforced by the servo's own output cap (services/forceLimit.h).
-        document["inMotor"] = force.inMotor;
-        document["capPercent"] = force.capPercent;
-        document["ownCapPercent"] = force.ownCapPercent;
-        document["floorPercent"] = force.floorPercent;
-        document["pressing"] = force.pressing;
-        document["lagMm"] = force.lagMm;
-        document["holds"] = force.holds;
-        document["capWrites"] = force.capWrites;
-        document["capFailures"] = force.capFailures;
-        // The thermal guard's ceiling on the setting (100 = none;
-        // docs/drive-guard.md). `value` stays what the user set.
-        document["guardPercent"] = force.guardPercent;
-        // The force reading (docs/force-reading.md): the push it estimates
-        // and where it comes from ("blend" or "supply").
-        document["pushNewtons"] = force.pushNewtons;
-        document["forceSource"] = force_estimate::sourceName(force.source);
-    }
+    else if (hat_features::image.stiffness && path == "motion.stiffness")
+        hat_answers::stiffness(document, stiffness::status());
+    else if (path == "motion.forceLimit")
+        hat_answers::forceLimit(document, forceLimit::status(), forceLimit::loadPercent());
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
     else if (path == "motion.speedBle") {
@@ -566,96 +528,14 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["value"] = value;
             document["source"] = "rs485";
         }
-        else if (path == "motor.health") {
-            // The drive guard (docs/drive-guard.md): readings, what it does
-            // about them, and the alarm in plain words.
-            const auto health = driveGuard::status();
-            const auto alarm = drive_guard::describeAlarm(health.alarm);
-            document["available"] = health.available;
-            document["notice"] = drive_guard::noticeId(health.notice);
-            document["thermal"] = drive_guard::thermalName(health.thermal);
-            document["temperatureC"] = health.temperatureC;
-            document["peakC"] = health.peakC;
-            document["supplyVolts"] = health.settledVolts;
-            document["peakVolts"] = health.peakVolts;
-            document["maxPeakVolts"] = health.maxPeakVolts;
-            document["alarm"] = health.alarm;
-            document["alarmId"] = alarm.id;
-            if (health.alarm != 0) {
-                document["alarmTitle"] = alarm.title;
-                document["alarmMessage"] = alarm.message;
-                document["alarmRecovery"] = alarm.recovery;
-            }
-            document["alarms"] = health.alarms;
-            document["speedShare"] = health.thermalSpeedShare;
-            document["capPercent"] = health.capPercent;
-            document["supplyTopMmS"] = health.supplyTopMmS;
-            document["ceilingMmS"] = health.ceilingMmS;
-            document["accelShare"] = health.accelShare;
-            document["lowSupply"] = health.lowSupply;
-            document["playing"] = health.playing;
-        }
-        else if (hat_features::image.pressureHold && path == "motion.pressureHold") {
-            // The constant-pressure hold (docs/pressure-hold.md): its phase,
-            // the cap it asks for and what the drive holds, the contact.
-            const auto hold = pressure_hold::status();
-            document["running"] = hold.running;
-            document["phase"] = pressure_hold::phaseName(hold.phase);
-            document["lastRetract"] = pressure_hold::retractName(hold.lastRetract);
-            document["keeper"] = pressure_hold::stallKeeperName(hold.keeper);
-            document["pressure"] = hold.pressure;
-            document["pastMm"] = hold.pastMm;
-            document["motion"] = pressure_hold::motionName(hold.motion.motion);
-            document["hz"] = hold.motion.hz;
-            document["swing"] = hold.swing;
-            if (std::isfinite(hold.capPercent)) document["capPercent"] = hold.capPercent;
-            document["capRegister"] = hold.capRegister;
-            document["capKnown"] = hold.capKnown;
-            document["capInForce"] = hold.capInForce;
-            if (std::isfinite(hold.contactMm)) document["contactMm"] = hold.contactMm;
-            document["force"] = hold.forcePercent;
-            document["halved"] = hold.halved;
-            document["holdMs"] = hold.holdMs;
-        }
-        else if (hat_features::image.teachByHand && path == "motion.teach") {
-            // Teach by hand (docs/teach-by-hand.md): the phase, whether the
-            // motor is disabled, the recording and the taught pattern.
-            const auto t = teach::status();
-            document["running"] = t.running;
-            document["phase"] = teach::phaseName(t.phase);
-            document["method"] = teach::methodName(t.method);
-            document["enableOff"] = t.enableOff;
-            document["gainsSoft"] = t.gainsSoft;
-            document["capKnown"] = t.capKnown;
-            document["stopCause"] = teach::stopCauseName(t.stopCause);
-            document["outcome"] = teach::outcomeName(t.outcome);
-            document["recordedMs"] = t.recordedMs;
-            document["outOfRange"] = t.outOfRange;
-            if (std::isfinite(t.measuredMm)) document["measuredMm"] = t.measuredMm;
-            document["needsRehome"] = t.needsRehome;
-            document["periodMs"] = t.periodMs;
-            document["depth"] = t.depthPercent;
-            document["stroke"] = t.strokePercent;
-            document["rmsMm"] = t.rmsErrorMm;
-            document["maxMm"] = t.maxErrorMm;
-            document["savedSlot"] = t.savedSlot;
-        }
-        else if (hat_features::image.findDepth && path == "motion.findDepth") {
-            // Find Depth (docs/auto-depth.md): the phase, the last touch and
-            // the depth kept for the next session.
-            const auto f = find_depth::status();
-            document["running"] = f.running;
-            document["phase"] = auto_depth::phaseName(f.phase);
-            document["lastAbort"] = auto_depth::abortName(f.lastAbort);
-            document["contactCause"] = pressure_hold::contactCauseName(f.contactCause);
-            if (std::isfinite(f.contactMm)) document["contactMm"] = f.contactMm;
-            document["marginMm"] = f.marginMm;
-            document["found"] = std::isfinite(f.depthMm);
-            if (std::isfinite(f.depthMm)) document["depthMm"] = f.depthMm;
-            if (std::isfinite(f.strokeEnginePercent)) document["strokeEngineDepth"] = f.strokeEnginePercent;
-            if (std::isfinite(f.streamingPercent)) document["streamingDepth"] = f.streamingPercent;
-            document["touches"] = f.touches;
-        }
+        else if (path == "motor.health")
+            hat_answers::motorHealth(document, driveGuard::status());
+        else if (hat_features::image.pressureHold && path == "motion.pressureHold")
+            hat_answers::pressureHold(document, pressure_hold::status());
+        else if (hat_features::image.teachByHand && path == "motion.teach")
+            hat_answers::teachByHand(document, teach::status());
+        else if (hat_features::image.findDepth && path == "motion.findDepth")
+            hat_answers::findDepth(document, find_depth::status());
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();
             document["detected"] = motor::hasHat();

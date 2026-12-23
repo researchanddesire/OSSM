@@ -127,7 +127,7 @@ Development builds only (RAM only, back to the defaults on restart):
 - `force <name> <value>`: set one constant (names in the table above).
 - `force defaults`: all constants back.
 
-Bluetooth: RAD BLE `motion.forceLimit` adds `pushNewtons` and `forceSource`.
+Bluetooth: RAD BLE `motion.forceLimit` adds `pushNewtons`.
 The wired remote shows the reading where it did: the play screen's force
 trace and the Force Limit's ceiling line.
 

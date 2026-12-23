@@ -22,8 +22,8 @@ no bus time), and acts through what the firmware already controls:
   force is lowered (`forceLimit::setGuardPercent`): the cap comes down by the
   Force Limit's own rules (in the motor: RAM only, units digit 0, never raised
   while the carriage is held; elsewhere: retract early). `settings.force` and
-  the Force page keep what the user set; RAD BLE `motion.forceLimit` reports
-  the guard's ceiling as `guardPercent`.
+  the Force page keep what the user set; RAD BLE `motor.health` reports the
+  guard's ceiling as `capPercent`.
 - **Stops.** Too hot, or a halting alarm: the play screen ends play (a cool-down
   page, or the Error page with the alarm's code). The tension tests end the same
   way. While the motor is too
@@ -102,11 +102,13 @@ second one in a row. Elsewhere it is shown on Motor Health and in BLE.
   share, and the alarm. During play the header shows the guard's message
   while it has one (except on the Force page). The cool-down page says when
   play can go on ("Wait until it is below 60 C. Now 82 C.").
-- **Bluetooth.** RAD BLE sensor `motor.health` (all of the above, with the
-  alarm's id, title, message and recovery); `motion.forceLimit.guardPercent`;
-  the state characteristic (and MQTT state) adds `tempC`, `guard` (when not
-  "ok": `alarm`, `hot`, `derating`, `softDecel`, `lowSupply`, `warm`,
-  `topSpeed`) and `alarm` (when not 0), only with a HAT.
+- **Bluetooth.** RAD BLE sensor `motor.health`: all of the above, with the
+  alarm's `alarmId`. An alarm that stops the motor comes with its title,
+  message and recovery in place of the guard's own figures, because one answer
+  holds 509 bytes (`lib/OSSMLogic/src/hat_answers_json.h`). The state
+  characteristic (and MQTT state) adds `tempC`, `guard` (when not "ok":
+  `alarm`, `hot`, `derating`, `softDecel`, `lowSupply`, `warm`, `topSpeed`)
+  and `alarm` (when not 0), only with a HAT.
 - **USB serial.** `guard` prints one `RAD_DRIVE_GUARD {...}` line (readings,
   limits, the reach fit, thresholds). `guard stream <hz>` prints
   `DRIVE_GUARD,ms,playing,tempC,thermal,volts,peakVolts,alarm,ceilingMmS,supplyTopMmS,accelShare,capPercent,notice,simulated`
@@ -158,8 +160,8 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    `68`, `75`, each for 8 s; `guard` and BLE `motion.forceLimit` after each.
    Log: `DRIVE_GUARD,`, `FORCE,` (`force stream 20`), `motion.forceLimit`.
    Pass: 62: `thermal:"warm"`, speed and cap untouched. 68: `speedShare`
-   0.83-0.87, `capPercent` 83-87, `forceGuardPercent` the same,
-   `motion.forceLimit.guardPercent` the same with `value` still what was set
+   0.83-0.87, `capPercent` 83-87 (in `motor.health` too),
+   `forceGuardPercent` the same, `motion.forceLimit.value` still what was set
    (100), and with the cap in the motor (`inMotor:true`) `capPercent` lower
    than before. 75: `speedShare` 0.50, cap 50. The carriage's top speed
    (from `rpm` in `FORCE,`: mm/s = rpm x 40 / 60) never above `ceilingMmS`
