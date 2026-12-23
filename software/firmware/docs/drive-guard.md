@@ -25,7 +25,8 @@ no bus time), and acts through what the firmware already controls:
   the Force page keep what the user set; RAD BLE `motion.forceLimit` reports
   the guard's ceiling as `guardPercent`.
 - **Stops.** Too hot, or a halting alarm: the play screen ends play (a cool-down
-  page, or the error page with the alarm's message). While the motor is too
+  page, or the Error page with the alarm's code). The tension tests end the same
+  way. While the motor is too
   hot a remote's mode request (BLE `go:` or `target.*`) is refused and prints
   `RAD_DRIVE_GUARD_REFUSED`, so the cool-down page stays up.
 
@@ -38,7 +39,7 @@ It works on every bus mode and on the ALT board, because it only reads.
 | below 60 C | nothing |
 | 60 C (`warn`) | play header "Motor warm 62C" |
 | 65 C (`derate`) to 75 C (`full`) | top speed from 100 % down to 50 % (`minspeed`) of the machine's 1000 mm/s, and the Force Limit setting in force from 100 (off) down to 50 % (`mincap`), in proportion; header "Hot 68C: slowed" |
-| 80 C (`stop`) | play ends on the cool-down page ("Motor cooling down"); a remote's mode request is refused; a play start from the wired remote (after a press leaves the page) stops again at once |
+| 80 C (`stop`) | play ends on the cool-down page ("Motor too hot"); a remote's mode request is refused; a play start from the wired remote (after a press leaves the page) stops again at once |
 | back to 60 C (`resume`) | the cool-down page goes back to the menu by itself (a press leaves it earlier) |
 
 The register reads whole degrees; the guard smooths it over 2 s (a time
@@ -70,17 +71,22 @@ on a machine yet**: see the bench checklist.
 
 ## Alarms (0x0E)
 
-| Code | Shown as | Recovery step |
-| --- | --- | --- |
-| 0x10 battery | Motor Health and BLE only | none: the motor keeps running; homing finds the position |
-| 0x12 overflow | error page: "Motor fell too far behind its target and stopped (alarm 0x12)." | press to restart and re-home; power-cycle the motor if it stays |
-| 0x14 stall | error page: "Motor stopped on a stall alarm (0x14). Stall alarms should be off." | press to restart; report it (the firmware writes 0x18 with units digit 0, so this should never appear) |
-| 0x15 over-voltage | error page: "Supply voltage went too high while braking and the motor stopped (0x15)." | a bigger power supply or a brake resistor, then restart |
-| anything else | error page: "Motor alarm 0xNN." | press to restart; power-cycle the motor if it stays |
+| Alarm | What it means | What the Error page says | Code |
+| --- | --- | --- | --- |
+| 0x10 battery | The encoder's battery is empty. The motor keeps running; homing finds the position. | nothing (Motor Health and BLE only) | |
+| 0x12 overflow | The motor fell too far behind its target. | "The motor stopped with an alarm. Turn its power off and on, then restart." | A12 |
+| 0x14 stall | A stall alarm. The firmware writes 0x18 with units digit 0, so this should never appear. | the same | A14 |
+| 0x15 over-voltage | The supply went too high while braking. A bigger supply or a brake resistor helps. | "The motor's power went too high. Restart, then play slower or with a bigger power supply." | A15 |
+| anything else | See the servo's manual. | the same as 0x12 | A and the number |
 
-A halting alarm during play ends play once on the error page (the error page
-leads to a restart, which re-homes). An alarm already there when play starts
-ends it at once. Elsewhere it is shown on Motor Health and in BLE.
+The Error page follows the rule for customer texts: one sentence, one step and a
+code (`motor_safety_text::forAlarm`). Motor Health, BLE `motor.health` and the
+serial log keep the alarm's own message.
+
+A halting alarm during play ends play once on the Error page (which leads to a
+restart, and that homes again). An alarm already there when play starts ends it
+at once. Homing looks at the alarm itself, in every reading, and ends at its
+second one in a row. Elsewhere it is shown on Motor Health and in BLE.
 
 ## Where to see it
 
@@ -88,8 +94,8 @@ ends it at once. Elsewhere it is shown on Motor Health and in BLE.
   temperature and peak, the derate and stop temperatures, settled supply and
   its highest turn-round peak, the top speed a move may use and the braking
   share, and the alarm. During play the header shows the guard's message
-  while it has one (except on the Force page). The cool-down page is the same
-  readout.
+  while it has one (except on the Force page). The cool-down page says when
+  play can go on ("Wait until it is below 60 C. Now 82 C.").
 - **Bluetooth.** RAD BLE sensor `motor.health` (all of the above, with the
   alarm's id, title, message and recovery); `motion.forceLimit.guardPercent`;
   the state characteristic (and MQTT state) adds `tempC`, `guard` (when not
@@ -173,7 +179,7 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    `state` and `motor.health`; screen capture of the error page (`screen`).
    Pass: within 1 s the state is `error.idle` (0.4-0.5 s measured with
    BLE state polling), the page shows the table's
-   message and recovery step, `motor.health.alarmId` matches; the reset
+   text and code, `motor.health.alarmId` matches; the reset
    brings the machine back to homing. Then `guard sim alarm 0x10` in play:
    no stop, `alarmId:"battery"`, `notice` unchanged.
 

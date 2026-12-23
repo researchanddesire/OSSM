@@ -10,6 +10,7 @@ void ossmDrawMenu();
 void ossmStartHoming();
 void ossmStartSecondHoming(const HomingPassDone &event);
 void ossmSetHomingError(const HomingFailed &event);
+void ossmDismissLowSupply();
 bool ossmHomingStartupFailed();
 bool ossmHomingTicketCurrent(homing_session::Ticket ticket);
 void ossmDrawPlayControls();
@@ -21,6 +22,16 @@ void ossmResetSettingsSimplePen();
 void ossmArmWarmUp();
 void ossmNoteModeHoming();
 bool ossmHasForceLimit();
+void ossmStartBeltTension();
+void ossmSelectBeltTension(bool simpleTest);
+bool ossmBeltSlipSeen();
+void ossmClearBeltSlip();
+void ossmDrawBeltSlipAlert();
+void ossmBeltTensionPress();
+void ossmSetBeltTensionAfterHoming(bool resume);
+bool ossmBeltTensionAfterHoming();
+bool ossmBeltTensionSlipped();
+void ossmNoteRehomeAfterSlip();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -75,6 +86,8 @@ void ossmFindDepthForget();
 void ossmFindDepthLeave();
 bool ossmFindDepthLeaving();
 bool ossmFindDepthLeftCurrent(const FindDepthLeft &event);
+bool ossmWithoutHatOffered();
+void ossmRestartWithoutHat();
 
 namespace actions {
 
@@ -82,6 +95,7 @@ namespace actions {
     // Every homing run after boot shows its own page: without it the menu or
     // play screen stayed up, looking frozen, while the machine homed.
     constexpr auto drawHoming = []() { ossmDrawHoming(); };
+    constexpr auto dismissLowSupply = []() { ossmDismissLowSupply(); };
 
     constexpr auto drawMenu = []() { ossmDrawMenu(); };
 
@@ -99,6 +113,23 @@ namespace actions {
     // mode when it was chosen on the OSSM's own button (#3456).
     constexpr auto noteModeHoming = []() { ossmNoteModeHoming(); };
     constexpr auto hasForceLimit = []() { return ossmHasForceLimit(); };
+
+    // Belt tension test (src/ossm/belt_tension).
+    constexpr auto startBeltTension = []() { ossmStartBeltTension(); };
+    constexpr auto beltTensionPress = []() { ossmBeltTensionPress(); };
+    constexpr auto selectBeltTension = []() { ossmSelectBeltTension(false); };
+    constexpr auto selectTensionTestSimple = []() { ossmSelectBeltTension(true); };
+    // Homing stopped on a skipping belt (homing::beltSlipSeen).
+    constexpr auto beltSlipSeen = [](const HomingPassDone &) { return ossmBeltSlipSeen(); };
+    constexpr auto clearBeltSlip = []() { ossmClearBeltSlip(); };
+    constexpr auto drawBeltSlipAlert = []() { ossmDrawBeltSlipAlert(); };
+    // A tension test that had to home first goes on into the test.
+    constexpr auto markBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(true); };
+    constexpr auto clearBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(false); };
+    constexpr auto beltTensionAfterHoming = [](const HomingPassDone &) { return ossmBeltTensionAfterHoming(); };
+    // Leaving a tension session: re-home only when the belt slipped in it.
+    constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
+    constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 
@@ -174,6 +205,8 @@ namespace actions {
     constexpr auto setNotHomed = []() { ossmSetNotHomed(); };
 
     constexpr auto restart = []() { ossmRestart(); };
+    constexpr auto restartWithoutHat = []() { ossmRestartWithoutHat(); };
+    constexpr auto withoutHatOffered = []() { return ossmWithoutHatOffered(); };
 
     // Drive Tuning Lab (OSSM_DRIVE_LAB builds): the bench tests of the
     // servo's loop settings (src/ossm/drive_lab/drive_lab.h).

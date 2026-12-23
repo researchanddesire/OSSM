@@ -4,6 +4,7 @@
 #include "ossm/pressure_hold/pressure_hold.h"
 #include "ossm/teach/teach.h"
 #include "ossm/find_depth/find_depth.h"
+#include "ossm/belt_tension/belt_tension.h"
 #include "ossm/homing/homing.h"
 #include "ossm/menu/menu.h"
 #include "ossm/pages/error.h"
@@ -14,6 +15,8 @@
 #include "ossm/pages/help.h"
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
+#include "services/boardSupply.h"
+#include "services/ossmHatMode.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/bluetooth.h"
 #include "ossm/state/guards.h"
@@ -50,6 +53,20 @@ void ossmDrawHello() {
 }
 
 void ossmDrawHoming() {
+    if (belt_tension_test::takeRehomeNotice()) {
+        pages::drawBeltRehoming();
+        return;
+    }
+    if (boardSupply::warningShown()) {
+        pages::drawLowSupply();
+        return;
+    }
+    pages::drawHoming();
+}
+
+void ossmDismissLowSupply() {
+    if (!boardSupply::warningShown()) return;
+    boardSupply::dismiss();
     pages::drawHoming();
 }
 
@@ -72,7 +89,8 @@ void ossmStartSecondHoming(const HomingPassDone &event) {
 }
 
 void ossmSetHomingError(const HomingFailed &event) {
-    if (motorHomingTicketCurrent(event.ticket)) errorState.message = event.message;
+    if (!motorHomingTicketCurrent(event.ticket)) return;
+    errorState.set(event.message, event.motorSilent);
 }
 
 bool ossmHomingStartupFailed() { return homing::hasTaskCreationFailed(); }
@@ -155,6 +173,30 @@ void ossmNoteModeHoming() {
 }
 
 bool ossmHasForceLimit() { return forceLimit::available(); }
+
+void ossmStartBeltTension() {
+    // An alarm of the servo or a hot motor ends the test as it ends play.
+    driveGuard::setPlaying(true);
+    belt_tension_test::start();
+}
+
+void ossmSelectBeltTension(bool simpleTest) { belt_tension_test::select(simpleTest); }
+
+bool ossmBeltSlipSeen() { return homing::beltSlipSeen(); }
+
+void ossmClearBeltSlip() { homing::clearBeltSlip(); }
+
+void ossmDrawBeltSlipAlert() { pages::drawBeltSlipAlert(); }
+
+void ossmBeltTensionPress() { belt_tension_test::press(); }
+
+void ossmSetBeltTensionAfterHoming(bool resume) { belt_tension_test::setResumeAfterHoming(resume); }
+
+bool ossmBeltTensionAfterHoming() { return belt_tension_test::resumeAfterHoming(); }
+
+bool ossmBeltTensionSlipped() { return belt_tension_test::beltSlippedThisSession(); }
+
+void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
@@ -385,6 +427,10 @@ void ossmSetNotHomed() {
 void ossmResetWiFi() {
     wm.resetSettings();
 }
+
+bool ossmWithoutHatOffered() { return pages::withoutHatOffered(); }
+
+void ossmRestartWithoutHat() { restartWithoutOssmHat(errorState.message.c_str()); }
 
 void ossmRestart() {
     ESP.restart();

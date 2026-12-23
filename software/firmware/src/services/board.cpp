@@ -4,6 +4,7 @@
 #include "services/driveTuning.h"
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
+#include "services/boardSupply.h"
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
@@ -83,6 +84,7 @@ void initBoard(bool waitForDisableHold) {
     // largest free block of internal RAM for good. Take them now.
     pollSpeedKnobPercent();
     analogRead(Pins::Driver::currentSensorPin);
+    boardSupply::begin();
     initStepper();
     motor::begin();
     initMotorSafety();

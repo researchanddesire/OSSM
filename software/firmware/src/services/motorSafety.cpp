@@ -67,8 +67,10 @@ bool outputEnabled() {
 
 MotorSafetyTexts textsFor(Fault fault, step_dir_interlock::State state, bool sharedBus) {
     if (fault != Fault::None)
-        return {step_dir_interlock::reason(fault, sharedBus), motor_safety_text::forFault(fault)};
-    return {step_dir_interlock::reason(state, sharedBus), motor_safety_text::forState(state)};
+        return {step_dir_interlock::reason(fault, sharedBus), motor_safety_text::forFault(fault),
+                fault == Fault::TelemetryStale};
+    return {step_dir_interlock::reason(state, sharedBus), motor_safety_text::forState(state),
+            state == step_dir_interlock::State::MonitorSilent};
 }
 
 Fault latchedFault() {
@@ -198,7 +200,7 @@ bool announceFault(const MotorSafetyStatus &status) {
     }
     settings.speed = 0;
     settings.speedBLE = 0;
-    errorState.message = texts.customer;
+    errorState.set(texts.customer, texts.motorSilent);
     setHomingActive(false, false);
     setLEDStatusError();
     Serial.printf("RAD_GUARD fault=%u reason=%s; pulses stopped and ENA high, motor power remains connected\n",
@@ -390,7 +392,7 @@ bool motorSafetyBeginNormalOperation(uint64_t expectedRevision) {
         const MotorSafetyTexts texts =
             textsFor(fault, step_dir_interlock::evaluate(seen), seen.receiveOnly);
         ESP_LOGE("Motor", "The mode may not use the motor: %s", texts.reason);
-        errorState.message = texts.customer;
+        errorState.set(texts.customer, texts.motorSilent);
     }
     return begun;
 }

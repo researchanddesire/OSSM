@@ -93,14 +93,14 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     if (!stateMachine->is("menu.idle"_s)) {
         stateMachine->process_event(ReturnToMenu{});
     }
+    // On the error page a press opens help, or goes on without the servo's
+    // readings (pages::withoutHatOffered). A requested restart is neither.
+    if (isRestart && (stateMachine->is("error.idle"_s) || stateMachine->is("error.help"_s))) {
+        ossmRestart();
+        return true;
+    }
     if (!stateMachine->is("menu.idle"_s)) {
         stateMachine->process_event(ButtonPress{});
-    }
-    // A requested restart on the error page: the first press opened help,
-    // the next one is the restart the remote asked for.
-    if (isRestart && stateMachine->is("error.help"_s)) {
-        stateMachine->process_event(ButtonPress{});
-        return true;
     }
     if (!stateMachine->is("menu.idle"_s)) {
         ESP_LOGW("OSSM", "BLE menu action %d refused: not in a menu", (int)option);

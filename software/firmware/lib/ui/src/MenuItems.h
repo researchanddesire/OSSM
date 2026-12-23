@@ -40,6 +40,12 @@ enum Menu {
     // Tuning-test builds only (-D OSSM_TUNING_TESTS), with an OSSM HAT:
     // src/ossm/ramp_test. Shown under Warm Up Mode.
     RampTest,
+    // Offered with Warm Up Mode (an OSSM HAT answers), under Get Help: the
+    // belt tension test (src/ossm/belt_tension).
+    BeltTension,
+    // Every board, under Get Help (after Belt Tension when that is shown):
+    // full-torque step scan past the rear stop (src/ossm/belt_tension).
+    TensionTestSimple,
     NUM_OPTIONS
 };
 
@@ -53,7 +59,8 @@ static const char* menuStrings[Menu::NUM_OPTIONS] = {
     ui::strings::driveLab,          ui::strings::stiffness,
     ui::strings::motorHealth,       ui::strings::pressureHold,
     ui::strings::teach,             ui::strings::findDepth,
-    ui::strings::rampTest,
+    ui::strings::rampTest,          ui::strings::beltTension,
+    ui::strings::tensionTestSimple,
 };
 
 // The main menu's rows, top to bottom. Warm Up Mode sits under Stroke Engine
@@ -65,7 +72,9 @@ static const char* menuStrings[Menu::NUM_OPTIONS] = {
 // on a machine with an OSSM HAT; Teach by Hand sits under Pressure Hold, on
 // a machine with an OSSM HAT; Find Depth sits under Teach by Hand, on a
 // machine with an OSSM HAT; Ramp Test follows Warm Up Mode only on
-// tuning-test builds. Returns the row count.
+// tuning-test builds. The belt tension test sits under Help, on the same
+// machines as Warm Up Mode, followed on every board by the simple tension
+// test. Returns the row count.
 inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
                               bool bluetooth = false, bool driveLab = false,
                               bool stiffness = false, bool health = false,
@@ -77,7 +86,8 @@ inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
             option == Menu::ForgetBluetooth || option == Menu::DriveLab ||
             option == Menu::Stiffness || option == Menu::MotorHealth ||
             option == Menu::PressureHold || option == Menu::Teach ||
-            option == Menu::FindDepth || option == Menu::RampTest)
+            option == Menu::FindDepth || option == Menu::RampTest ||
+            option == Menu::BeltTension || option == Menu::TensionTestSimple)
             continue;
         out[count++] = static_cast<Menu>(option);
         if (option == Menu::Help && health) out[count++] = Menu::MotorHealth;
@@ -88,6 +98,8 @@ inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
         if (option == Menu::StrokeEngine && pressure) out[count++] = Menu::PressureHold;
         if (option == Menu::StrokeEngine && teach) out[count++] = Menu::Teach;
         if (option == Menu::StrokeEngine && findDepth) out[count++] = Menu::FindDepth;
+        if (option == Menu::Help && warmUp) out[count++] = Menu::BeltTension;
+        if (option == Menu::Help) out[count++] = Menu::TensionTestSimple;
         if (option == Menu::WiFiSetup && bluetooth) {
             out[count++] = Menu::BluetoothPairing;
             out[count++] = Menu::ForgetBluetooth;

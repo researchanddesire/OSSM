@@ -30,7 +30,7 @@ constexpr uintptr_t backToMenu = 0x10;
 void postTask(void *parameter) {
     const uintptr_t what = reinterpret_cast<uintptr_t>(parameter);
     if (what == static_cast<uintptr_t>(driveGuard::Stop::Alarm)) {
-        errorState.message = driveGuard::alarmText();
+        errorState.set(driveGuard::alarmText());
         stateMachine->process_event(DriveAlarm{});
     } else if (what == static_cast<uintptr_t>(driveGuard::Stop::CoolDown)) {
         stateMachine->process_event(ThermalStop{});
@@ -76,8 +76,19 @@ void draw(const Shown &s, const driveGuard::Status &status, bool coolDown) {
     u8g2_SetDrawColor(u8g2, 1);
     u8g2_SetFont(u8g2, u8g2_font_helvB08_tf);
     char line[48];
-    if (coolDown) u8g2_DrawUTF8(u8g2, 0, 10, "Motor cooling down");
-    else u8g2_DrawUTF8(u8g2, 0, 10, "Motor Health");
+    if (coolDown) {
+        // What a person at the machine needs; the readings are on Motor Health.
+        ui::TextPage page;
+        page.title = ui::strings::coolDownTitle;
+        if (s.available) {
+            snprintf(line, sizeof(line), ui::strings::coolDownBody, rounded(status.resumeC), s.tempC);
+            page.body = line;
+        }
+        page.bottomText = ui::strings::skip;
+        ui::drawTextPage(u8g2, page);
+        return;
+    }
+    u8g2_DrawUTF8(u8g2, 0, 10, "Motor Health");
     u8g2_SetFont(u8g2, u8g2_font_6x10_tf);
     if (!s.available) {
         u8g2_DrawStr(u8g2, 0, 24, "No OSSM HAT readings");
@@ -85,11 +96,8 @@ void draw(const Shown &s, const driveGuard::Status &status, bool coolDown) {
     }
     snprintf(line, sizeof(line), "Temp %dC (peak %dC)", s.tempC, s.peakC);
     u8g2_DrawStr(u8g2, 0, 22, line);
-    if (coolDown)
-        snprintf(line, sizeof(line), "Resumes at %dC", rounded(status.resumeC));
-    else
-        snprintf(line, sizeof(line), "%s: slow %dC stop %dC", drive_guard::thermalName(s.thermal),
-                 rounded(status.derateFromC), rounded(status.stopC));
+    snprintf(line, sizeof(line), "%s: slow %dC stop %dC", drive_guard::thermalName(s.thermal),
+             rounded(status.derateFromC), rounded(status.stopC));
     u8g2_DrawStr(u8g2, 0, 32, line);
     snprintf(line, sizeof(line), "Supply %d.%dV peak %d.%dV", s.decivolts / 10, s.decivolts % 10,
              s.peakDecivolts / 10, s.peakDecivolts % 10);
