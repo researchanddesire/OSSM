@@ -114,7 +114,15 @@ namespace ui {
         static const char reasonCheckFailed[] PROGMEM = "Could not reach server";
         static const char reasonInstallFailed[] PROGMEM = "Install failed";
         static const char reasonPairingFailed[] PROGMEM = "Could not reach server";
+        static const char reasonRateLimited[] PROGMEM = "Too many tries";
+        static const char reasonReplaced[] PROGMEM = "A newer code exists";
+        static const char reasonRefused[] PROGMEM = "Linked to an account";
         static const char reasonUnknown[] PROGMEM = "Unknown error";
+        // What to do about it, under the reason, where that is not plain.
+        static const char hintRateLimited[] PROGMEM =
+            "Wait a few minutes,\nthen try again.";
+        static const char hintRefused[] PROGMEM =
+            "Unpair it on the\ndashboard, then retry.";
 
         // ============================================================
         // WiFi pages
@@ -141,10 +149,22 @@ namespace ui {
         static const char pairingTitle[] PROGMEM = "Pair OSSM";
         static const char pairingBody[] PROGMEM =
             "Enter code\nor scan QR";
-        static const char pairingConnecting[] PROGMEM = "Connecting...";
+        static const char pairingConnecting[] PROGMEM = "Getting a code...";
+        // The footer while a code shows: how long it still works, "4:59 left".
+        static const char pairingTimeLeft[] PROGMEM = "%s left";
         static const char pairedTitle[] PROGMEM = "Paired!";
         static const char pairedBody[] PROGMEM =
             "Your OSSM is now\nlinked to your\naccount.";
+        static const char alreadyPairedTitle[] PROGMEM = "Already Paired";
+        // The last line is the ID that support finds this OSSM by.
+        static const char alreadyPairedBody[] PROGMEM =
+            "This OSSM is linked\nto an account.\nID %s";
+        static const char alreadyPairedNoId[] PROGMEM =
+            "This OSSM is linked\nto an account.";
+        static const char pairingExpiredTitle[] PROGMEM = "Code Expired";
+        static const char pairingExpiredBody[] PROGMEM =
+            "Nobody used the\ncode in time.";
+        static const char pairingRetry[] PROGMEM = "Click: retry  Hold: exit";
 
         // ============================================================
         // Bluetooth pairing pages
