@@ -110,6 +110,8 @@ frame, print two of each hinge part.
 
 Both frames use one **495.3 mm base rail** and two **304.8 mm crossfeet**.
 Each arm is **457.2 mm** long: one for the single hinge, two for the double hinge.
+The crossfeet are bought **298 mm (11.75 in)** long, 6 mm shorter than the CAD
+draws them, so the base rail sits 134 mm from each end of a crossfoot.
 
 ## CAD source
 
