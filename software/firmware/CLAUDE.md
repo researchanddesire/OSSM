@@ -42,7 +42,7 @@ in a tracked file (`README.md`).
 | `development`, `development-4mb`, `development-16mb` | Local services (`http://localhost:3000`, `mqtt://localhost`; `pre_build_script.py` swaps `localhost` for this machine's LAN address), `CORE_DEBUG_LEVEL=4`, the USB `screen` command |
 | `staging`, `staging-4mb`, `staging-16mb` | Staging dashboard, `CORE_DEBUG_LEVEL=3`, the `RAD_HEALTH` rig observer (`firmware_build_metadata.py`). The Test Rig runs `staging-4mb` (V1) and `staging-16mb` (V2) |
 | `production`, `production-4mb`, `production-16mb` | Production dashboard, `CORE_DEBUG_LEVEL=2`. Releases build V2 from `production` and V1 from `production-4mb`, which must fit the 4 MB OTA slot |
-| `ossm-alt` | OSSM ALT Edition v3.4 (ESP32-S3, 8 MB), staging track |
+| `ossm-alt` | OSSM ALT Edition v3.4 (ESP32-S3, 8 MB), staging track. The pull request checks build it, the Test Rig does not run it |
 | `staging-heapdiag` | `staging-16mb` plus internal-RAM diagnostics (`OSSM_HEAP_DIAG`, `src/services/heapDiag.cpp`): block maps, heap traces and task stacks on the USB console. Never released; read its log with `software/scripts/heapdiag/` (README there) |
 | `tuning-tests-16mb`, `tuning-tests-4mb` | Staging plus the wired-remote Ramp Test (`OSSM_TUNING_TESTS`, `docs/ramp-test.md`): Stroke Engine patterns at a list of drive register 0x03 (internal acceleration ramp) values, written in RAM and put back, with commanded against encoder position logged on USB. Never released; CI does not build them |
 | `hw_test` | On-device suites `test/test_hw_*` (extends `development`) |
