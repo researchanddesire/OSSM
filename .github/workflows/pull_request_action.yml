@@ -18,12 +18,12 @@ jobs:
       matrix:
         include:
           - name: stop
-            sha: fd79868c90e510ae7425c986a277f88c8c516cdf
+            sha: 63491c05dd6e5bbcb801993e230830c72b2e1c78
             environment: staging-16mb
             screen: disabled
             target: ''
           - name: alt
-            sha: 632688c9655fd6558a7b609709beb4e3312d33d7
+            sha: 58e25e489c8566727960b27056eff6371990a133
             environment: ossm-alt
             screen: disabled
             target: ''
