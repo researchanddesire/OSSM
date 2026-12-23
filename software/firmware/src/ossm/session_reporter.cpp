@@ -39,8 +39,8 @@ constexpr uint32_t kDueLookMs = 100;
 constexpr uint32_t kRetryMs = 1000;
 constexpr uint32_t kConfirmMs = 10000;
 // Plays that are over and wait for a connection. One more pushes the oldest
-// out. An OSSM with a HAT and a remote has no room for the broker's handshake
-// during play, so there every play waits here until it is back in the menu.
+// out. With a HAT and a remote there may be no room for the broker's handshake
+// during play: a connection that got lost then comes back in the menu only.
 constexpr size_t kMostEnded = 3;
 
 // Held for a few copies at a time, never while allocating or publishing.
@@ -65,19 +65,26 @@ bool readPoint(Point &point) {
 
 void lookAgainIn(uint32_t ms) { esp_timer_start_once(timer, static_cast<uint64_t>(ms) * 1000); }
 
-// The oldest play that waits is done. The caller deletes it.
-Session *takeOldestLocked() {
-    Session *oldest = ended[0];
-    for (size_t n = 0; n + 1 < kMostEnded; n++) ended[n] = ended[n + 1];
+// Takes a play out of the ones that wait. The caller deletes it.
+Session *takeLocked(size_t place) {
+    Session *taken = ended[place];
+    for (size_t n = place; n + 1 < kMostEnded; n++) ended[n] = ended[n + 1];
     ended[kMostEnded - 1] = nullptr;
-    return oldest;
+    return taken;
 }
 
-// The play that is being counted is over. Returns one that had to make room.
+// The play that is being counted is over. Returns one that is not reported any
+// more: this one, when there is nothing to tell of it, or an older one that had
+// to make room.
 Session *endLocked() {
     if (playing == nullptr) return nullptr;
+    if (playing->empty()) {
+        Session *none = playing;
+        playing = nullptr;
+        return none;
+    }
     playing->end();
-    Session *pushedOut = ended[kMostEnded - 1] != nullptr ? takeOldestLocked() : nullptr;
+    Session *pushedOut = ended[kMostEnded - 1] != nullptr ? takeLocked(0) : nullptr;
     size_t place = 0;
     while (ended[place] != nullptr) place++;
     ended[place] = playing;
@@ -85,27 +92,32 @@ Session *endLocked() {
     return pushedOut;
 }
 
-// What to send now. `more`: something is still being counted or waits.
+// What to send now, the play that goes on first. `more`: something is still
+// being counted or waits.
 bool nextReport(Report &report, uint32_t now, bool &more) {
     portENTER_CRITICAL(&sessionMux);
-    const Session *from = ended[0] != nullptr ? ended[0] : playing;
-    more = from != nullptr;
-    const bool due = more && from->due(now);
-    if (due) from->take(now, report);
+    const Session *from = playing != nullptr && playing->due(now) ? playing : nullptr;
+    for (const Session *one : ended) {
+        if (from == nullptr && one != nullptr && one->due(now)) from = one;
+    }
+    more = playing != nullptr || ended[0] != nullptr;
+    if (from != nullptr) from->take(now, report);
     portEXIT_CRITICAL(&sessionMux);
-    return due;
+    return from != nullptr;
 }
 
 void reportSent(const Report &report, uint32_t now) {
     Session *done = nullptr;
     portENTER_CRITICAL(&sessionMux);
     if (playing != nullptr && playing->is(report)) playing->sent(report, now);
-    for (Session *one : ended) {
+    for (size_t place = 0; place < kMostEnded; place++) {
         // Its play may have ended while this report was on its way: then the
         // last one is still to come.
-        if (one != nullptr && one->is(report)) one->sent(report, now);
+        if (ended[place] == nullptr || !ended[place]->is(report)) continue;
+        ended[place]->sent(report, now);
+        if (ended[place]->done()) done = takeLocked(place);
+        break;
     }
-    if (report.last && ended[0] != nullptr && ended[0]->is(report)) done = takeOldestLocked();
     portEXIT_CRITICAL(&sessionMux);
     delete done;
 }
@@ -199,7 +211,7 @@ void look(void *) {
     if (!paired) {
         dropped[0] = playing;
         playing = nullptr;
-        for (size_t n = 0; n < kMostEnded; n++) dropped[1 + n] = takeOldestLocked();
+        for (size_t n = 0; n < kMostEnded; n++) dropped[1 + n] = takeLocked(0);
     } else if (playing != nullptr && countedRevision == revision) {
         if (over) dropped[0] = endLocked();
         else if (readable) playing->look(now);
@@ -245,11 +257,11 @@ void count(uint64_t revision) {
 
     portENTER_CRITICAL(&sessionMux);
     // The timer has not looked since the last play ended.
-    Session *pushedOut = endLocked();
+    Session *dropped = endLocked();
     playing = session;
     countedRevision = revision;
     portEXIT_CRITICAL(&sessionMux);
-    delete pushedOut;
+    delete dropped;
     // It may be asleep until the last play's report has a connection.
     esp_timer_stop(timer);
     lookAgainIn(kLookMs);

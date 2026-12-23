@@ -111,6 +111,11 @@ constexpr uint32_t kLongestSeconds = 10;
 // pause that still counts as playing, so the curve leaves the pause out, and
 // short enough for a stream overlay, which calls an OSSM gone after 30 s.
 constexpr uint32_t kAtRestMs = 12000;
+// The broker confirms that it has the last report, not that the dashboard got
+// it: a message can still get lost between the two. For every other report the
+// next one makes up. So the last one goes out again for this long, one interval
+// apart. The dashboard takes it once.
+constexpr uint32_t kRepeatForMs = 60000;
 
 constexpr uint32_t intervalMs(uint32_t askedSeconds) {
     return 1000 * (askedSeconds >= 1 && askedSeconds <= kLongestSeconds ? askedSeconds
@@ -157,6 +162,7 @@ class Journal {
         lastReportMs_ = nowMs;
     }
 
+    uint32_t interval() const { return interval_; }
     uint8_t waiting() const { return waiting_; }
     // 0 is the oldest.
     const Point &point(uint8_t index) const { return points_[(first_ + index) % kMostPoints]; }
@@ -214,7 +220,14 @@ class Session {
         if (journal_.lastPointMs() != newest_.atMs) journal_.keep(newest_);
     }
 
-    bool due(uint32_t nowMs) const { return ended_ || journal_.due(nowMs); }
+    // A mode that was only opened and closed again, without a connection. The
+    // dashboard would list it as a session of 0 seconds.
+    bool empty() const { return !counter_.moved() && !journal_.reported(); }
+
+    bool due(uint32_t nowMs) const {
+        if (!ended_) return journal_.due(nowMs);
+        return !told_ || nowMs - toldMs_ >= journal_.interval();
+    }
 
     void take(uint32_t nowMs, Report &report) const {
         memcpy(report.id, id_, sizeof report.id);
@@ -233,14 +246,29 @@ class Session {
     }
 
     void sent(const Report &report, uint32_t nowMs) {
-        journal_.sent(report.point[report.points - 1].atMs, nowMs);
+        if (!report.last) {
+            journal_.sent(report.point[report.points - 1].atMs, nowMs);
+            return;
+        }
+        // The points stay: it goes out again as it is.
+        if (!told_) firstToldMs_ = nowMs;
+        told_ = true;
+        toldMs_ = nowMs;
     }
 
-    bool is(const Report &report) const { return strcmp(id_, report.id) == 0; }
+    // The last report has gone out often enough.
+    bool done() const { return told_ && toldMs_ - firstToldMs_ >= kRepeatForMs; }
+
+    bool is(const Report &report) const {
+        return beganMs_ == report.beganMs && strcmp(id_, report.id) == 0;
+    }
 
    private:
     char id_[37] = "";
     bool ended_ = false;
+    bool told_ = false;  // the last report has gone out
+    uint32_t firstToldMs_ = 0;
+    uint32_t toldMs_ = 0;
     uint32_t beganMs_ = 0;
     Counter counter_;
     Journal journal_;

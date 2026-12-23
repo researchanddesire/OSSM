@@ -317,6 +317,90 @@ static void test_a_play_without_a_connection_is_reported_at_its_end() {
     TEST_ASSERT_EQUAL_UINT32(640000, report.sentMs);
 }
 
+// Sends the last report whenever it is due, and says how often that was. Every
+// one has to tell the same.
+static size_t lastReports(Session &session, uint32_t &now, uint32_t until) {
+    size_t times = 0;
+    session_report::Report first, again;
+    for (; now < until && !session.done(); now += 100) {
+        if (!session.due(now)) continue;
+        session.take(now, again);
+        if (times++ == 0) first = again;
+        TEST_ASSERT_TRUE(again.last);
+        TEST_ASSERT_TRUE(session.is(again));
+        TEST_ASSERT_EQUAL_UINT32(now, again.sentMs);
+        TEST_ASSERT_EQUAL_UINT32(first.counts.playingMs, again.counts.playingMs);
+        TEST_ASSERT_EQUAL_UINT32(first.counts.strokes, again.counts.strokes);
+        TEST_ASSERT_TRUE(first.counts.pathHundredths == again.counts.pathHundredths);
+        TEST_ASSERT_EQUAL(first.points, again.points);
+        for (uint8_t n = 0; n < first.points; n++)
+            TEST_ASSERT_EQUAL_UINT32(first.point[n].atMs, again.point[n].atMs);
+        session.sent(again, now);
+        TEST_ASSERT_FALSE(session.due(now + 100));
+    }
+    return times;
+}
+
+// The broker has the last report, but it can still get lost on the way to the
+// dashboard, and no later one makes up for it.
+static void test_the_last_report_goes_out_again_for_a_minute() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    run(session, 0, 21500, sine, always);
+    TEST_ASSERT_FALSE(session.done());
+    session.end();
+    uint32_t now = 21500;
+    TEST_ASSERT_EQUAL(31, lastReports(session, now, 600000));
+    TEST_ASSERT_TRUE(session.done());
+    TEST_ASSERT_EQUAL_UINT32(21500 + 60100, now);
+}
+
+// The dashboard asks for fewer reports when it has too much to do.
+static void test_a_slower_rate_holds_for_the_last_report_too() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(10), pointAt(0, 0));
+    run(session, 0, 21500, sine, always);
+    session.end();
+    uint32_t now = 21500;
+    TEST_ASSERT_EQUAL(7, lastReports(session, now, 600000));
+    TEST_ASSERT_TRUE(session.done());
+}
+
+static void test_the_only_report_of_a_play_goes_out_again_after_a_cut() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    run(session, 0, 60000, sine, never);
+    session.end();
+    // Told twice, then five minutes without a connection.
+    uint32_t now = 60000;
+    TEST_ASSERT_EQUAL(2, lastReports(session, now, 63000));
+    TEST_ASSERT_FALSE(session.done());
+    now = 363000;
+    TEST_ASSERT_EQUAL(1, lastReports(session, now, 600000));
+    TEST_ASSERT_TRUE(session.done());
+}
+
+// A mode somebody opened and closed again is no session to look back at. With a
+// connection the dashboard knows of it from the first moment, and then it gets
+// its end, too.
+static float still(uint32_t) { return 12.0f; }
+static void test_a_mode_that_was_only_opened_is_left_out() {
+    Session unheard;
+    unheard.begin(kId, session_report::intervalMs(2), pointAt(0, 12));
+    run(unheard, 0, 60000, still, never);
+    TEST_ASSERT_TRUE(unheard.empty());
+
+    Session heard;
+    heard.begin(kId, session_report::intervalMs(2), pointAt(0, 12));
+    TEST_ASSERT_TRUE(run(heard, 0, 60000, still, always).size() > 0);
+    TEST_ASSERT_FALSE(heard.empty());
+
+    Session played;
+    played.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    run(played, 0, 1000, sine, never);
+    TEST_ASSERT_FALSE(played.empty());
+}
+
 // The message as the dashboard's function reads it.
 static void test_the_message_is_the_state_with_counts_and_points() {
     StateJsonInput input;
@@ -400,7 +484,11 @@ int main() {
     RUN_TEST(test_a_slow_message_loses_no_point);
     RUN_TEST(test_the_last_report_carries_everything_up_to_the_end);
     RUN_TEST(test_the_last_report_has_a_point_even_right_after_another);
+    RUN_TEST(test_the_last_report_goes_out_again_for_a_minute);
+    RUN_TEST(test_a_slower_rate_holds_for_the_last_report_too);
+    RUN_TEST(test_the_only_report_of_a_play_goes_out_again_after_a_cut);
     RUN_TEST(test_a_play_without_a_connection_is_reported_at_its_end);
+    RUN_TEST(test_a_mode_that_was_only_opened_is_left_out);
     RUN_TEST(test_the_message_is_the_state_with_counts_and_points);
     return UNITY_END();
 }
