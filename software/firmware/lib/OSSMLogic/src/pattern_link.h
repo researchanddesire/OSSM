@@ -26,6 +26,15 @@ using streaming::patternSlotCount;
 constexpr size_t maxMessageBytes = 2048;
 constexpr size_t signatureChars = 64;
 
+// A message is worked on only with this much internal RAM free: its text, the
+// parsed message, the pattern, the saved patterns while one is written, and the
+// worker's own stack.
+constexpr size_t minFree = 24 * 1024;
+constexpr size_t minLargestBlock = 8 * 1024;
+inline bool roomForWork(size_t free, size_t largestBlock) {
+    return free >= minFree && largestBlock >= minLargestBlock;
+}
+
 // The slot a topic names, "<base>/patterns/<0..3>", or -1.
 inline int slotOfTopic(const char *topic, size_t length, const char *base) {
     static constexpr char middle[] = "/patterns/";
@@ -300,6 +309,17 @@ public:
         menuAt_ = now;
     }
     bool inMenu(uint32_t now) const { return menuSeen_ && now - menuAt_ < menuFreshMs; }
+
+    // Whether to keep a message that begins to arrive while `busy` says that an
+    // earlier one still waits. One that is not kept is gone: the next report
+    // makes the dashboard send it again. `room` is asked only when it matters.
+    template <typename Room>
+    bool takeMessage(bool busy, uint32_t now, Room room) {
+        if (!inMenu(now) || busy) reportSoon(now);
+        else if (!room()) reportLater(now);
+        else return true;
+        return false;
+    }
 
     void reportSoon(uint32_t now) { reportAt(now + settleMs); }
     void reportLater(uint32_t now) { reportAt(now + retryMs); }

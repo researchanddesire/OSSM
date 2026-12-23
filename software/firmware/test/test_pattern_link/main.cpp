@@ -498,6 +498,39 @@ void test_the_clock_may_wrap() {
     TEST_ASSERT_FALSE(exchange.inMenu(now + Exchange::menuFreshMs));
 }
 
+void test_a_message_that_cannot_be_kept_is_asked_for_again() {
+    const auto fits = [] { return roomForWork(minFree, minLargestBlock); };
+    const auto tooLittle = [] { return roomForWork(minFree - 1, minFree - 1); };
+    const auto inPieces = [] { return roomForWork(2 * minFree, minLargestBlock - 1); };
+    const auto notAsked = [] {
+        TEST_FAIL_MESSAGE("the memory is looked at only when the message could be kept");
+        return true;
+    };
+    Exchange exchange;
+    exchange.connected(true, 0);
+    exchange.subscribed(true, 0);
+    TEST_ASSERT_TRUE(exchange.takeReport(Exchange::settleMs));
+
+    // In the menu and with room it is kept, and nothing is asked.
+    exchange.menu(10000);
+    TEST_ASSERT_TRUE(exchange.takeMessage(false, 10000, fits));
+    TEST_ASSERT_FALSE(exchange.reportDue(10000 + 2 * Exchange::retryMs));
+
+    // Without room the OSSM waits a while before it asks.
+    for (const bool pieces : {false, true}) {
+        TEST_ASSERT_FALSE(pieces ? exchange.takeMessage(false, 10000, inPieces)
+                                 : exchange.takeMessage(false, 10000, tooLittle));
+        TEST_ASSERT_FALSE(exchange.takeReport(10000 + Exchange::retryMs - 1));
+        TEST_ASSERT_TRUE(exchange.takeReport(10000 + Exchange::retryMs));
+    }
+
+    // While another one waits, or while a mode plays, it asks right after.
+    TEST_ASSERT_FALSE(exchange.takeMessage(true, 10000, notAsked));
+    TEST_ASSERT_TRUE(exchange.takeReport(10000 + Exchange::settleMs));
+    TEST_ASSERT_FALSE(exchange.takeMessage(false, 10000 + Exchange::menuFreshMs, notAsked));
+    TEST_ASSERT_TRUE(exchange.takeReport(10000 + Exchange::menuFreshMs + Exchange::settleMs));
+}
+
 void test_a_broker_without_the_rule_keeps_its_session() {
     Exchange exchange;
     TEST_ASSERT_TRUE(exchange.connected(true, 0));
@@ -567,6 +600,7 @@ int main() {
     RUN_TEST(test_the_report_lists_every_slot_and_fits_one_packet);
     RUN_TEST(test_the_ossm_reports_once_after_it_may_receive);
     RUN_TEST(test_the_clock_may_wrap);
+    RUN_TEST(test_a_message_that_cannot_be_kept_is_asked_for_again);
     RUN_TEST(test_a_broker_without_the_rule_keeps_its_session);
     return UNITY_END();
 }

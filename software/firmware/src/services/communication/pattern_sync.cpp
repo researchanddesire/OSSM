@@ -22,11 +22,6 @@
 namespace {
 using namespace pattern_link;
 
-// A message is worked on only with this much internal RAM free: its text, the
-// parsed message, the pattern, the saved patterns while one is written, and the
-// worker's own stack. Otherwise the OSSM asks for it again later.
-constexpr size_t minFree = 24 * 1024;
-constexpr size_t minLargestBlock = 8 * 1024;
 constexpr uint32_t workerStack = 6144;
 
 struct Text {
@@ -51,10 +46,9 @@ int confirmedId = 0;                // syncLock: the last message it confirmed
 Text arriving;
 size_t arrived = 0;
 
-bool roomForWork() {
+bool roomNow() {
     constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    return heap_caps_get_free_size(internal) >= minFree &&
-           heap_caps_get_largest_free_block(internal) >= minLargestBlock;
+    return roomForWork(heap_caps_get_free_size(internal), heap_caps_get_largest_free_block(internal));
 }
 
 // The dashboard signs with the hash of the secret this OSSM signs in with.
@@ -237,16 +231,7 @@ void beginMessage(const esp_mqtt_event_t &event) {
     }
     {
         std::lock_guard<std::mutex> lock(syncLock);
-        const uint32_t now = millis();
-        // The next report asks for it again.
-        if (!exchange.inMenu(now) || queued.data) {
-            exchange.reportSoon(now);
-            return;
-        }
-        if (!roomForWork()) {
-            exchange.reportLater(now);
-            return;
-        }
+        if (!exchange.takeMessage(queued.data != nullptr, millis(), roomNow)) return;
     }
     arriving.data.reset(new (std::nothrow) char[length]);
     arriving.length = length;
@@ -297,7 +282,7 @@ void patternSyncMenuProgress() {
     std::lock_guard<std::mutex> lock(syncLock);
     exchange.menu(now);
     if (working || !exchange.reportDue(now) || !mqttOwnSession()) return;
-    if (!roomForWork() || !startWorkerLocked()) exchange.reportLater(now);
+    if (!roomNow() || !startWorkerLocked()) exchange.reportLater(now);
 }
 
 void patternSyncSlotsChanged() {
