@@ -4,6 +4,7 @@
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
+#include "services/serialKnob.h"
 #include "services/motorSafety.h"
 #include "utils/analog.h"
 
@@ -19,12 +20,16 @@ bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 
 float readSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
+    const int turned = serial_knob::raw();  // BENCH ONLY
+    if (turned >= 0) return turned * 100.0f / 4096.0f;
     return getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50});
 }
 
 // analogRead() sets the pin and its channel up again before every sample,
 // which takes longer than the sample. Once per window is enough.
 static uint16_t sampleSpeedKnob(bool setUpPin) {
+    const int turned = serial_knob::raw();  // BENCH ONLY
+    if (turned >= 0) return static_cast<uint16_t>(turned);
     const int channel = digitalPinToAnalogChannel(Pins::Remote::speedPotPin);
     const bool onAdc1 = channel >= 0 && channel < ADC1_CHANNEL_MAX;
     if (setUpPin || !onAdc1) return analogRead(Pins::Remote::speedPotPin);
