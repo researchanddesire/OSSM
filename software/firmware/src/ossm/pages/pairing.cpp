@@ -33,6 +33,7 @@
 #include "sign_in_schedule.h"
 #include "tls_budget_logic.h"
 #include "ui.h"
+#include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
 #include "utils/https_client.hpp"
 #include "utils/tls_session.hpp"
@@ -404,7 +405,11 @@ class WindowRun {
             reply.error = "no room for a handshake";
             return Sent::NoRoom;
         }
-        return https_.post(request, reply) ? Sent::Answered : Sent::Failed;
+        // The handshake can run out of memory after it was let in. Then that is
+        // the reason, not the dashboard.
+        const uint32_t failedBefore = failedAllocations();
+        if (https_.post(request, reply)) return Sent::Answered;
+        return failedAllocations() == failedBefore ? Sent::Failed : Sent::NoRoom;
     }
 
     // Called while an answer is awaited. Keeps the countdown going. MQTT
