@@ -17,10 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { sha: "b6359581ed81d4c58fee03db3ded8c8b1e82e0ee", environment: production-4mb }
-          - { sha: "b6359581ed81d4c58fee03db3ded8c8b1e82e0ee", environment: staging-16mb }
-          - { sha: "b6359581ed81d4c58fee03db3ded8c8b1e82e0ee", environment: development }
-          - { sha: "b6359581ed81d4c58fee03db3ded8c8b1e82e0ee", environment: ossm-alt }
+          - { sha: "88626df41f00bb85d0dbef0395a7a34e5c35fe14", environment: production }
+          - { sha: "88626df41f00bb85d0dbef0395a7a34e5c35fe14", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -51,9 +49,9 @@ jobs:
           mkdir maps
           build="software/firmware/.pio/build/$PIO_ENV"
           find "$build" -maxdepth 2 -name '*.map' -print -exec cp {} maps/ \;
-          nm=$(find ~/.platformio/packages -name 'xtensa-esp32-elf-nm' | head -1)
+          nm=$(find ~/.platformio/packages -name 'xtensa-esp32*-elf-nm' | head -1)
           "$nm" -S -C --size-sort "$build/firmware.elf" > maps/symbols.txt
-          size=$(find ~/.platformio/packages -name 'xtensa-esp32-elf-size' | head -1)
+          size=$(find ~/.platformio/packages -name 'xtensa-esp32*-elf-size' | head -1)
           "$size" -A "$build/firmware.elf" > maps/sections.txt
           ls -l maps
       - name: Keep it for a day
