@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pretended-wall, sha: "d1f09391d7554e16cbc593ac2d94bde4196e8521", environment: staging-16mb }
+          - { name: turn, sha: "2be2528defba0041145bc6313a9264e7b44ac43a", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
