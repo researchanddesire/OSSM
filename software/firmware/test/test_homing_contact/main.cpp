@@ -1,0 +1,213 @@
+#include <unity.h>
+
+#include <cmath>
+
+#include "homing_contact_logic.h"
+
+using homing_contact::FreeTravelPeak;
+using homing_contact::Look;
+using homing_contact::ReadingWatch;
+using homing_contact::RestingSupply;
+using homing_contact::Supply;
+using homing_contact::Verdict;
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+
+Look reading(uint32_t sequence, uint16_t alarm = 0, uint32_t ageMs = 5) {
+    Look look;
+    look.available = true;
+    look.sequence = sequence;
+    look.alarm = alarm;
+    look.ageMs = ageMs;
+    return look;
+}
+
+Look none() { return Look{}; }
+
+void expect(Verdict expected, Verdict actual, int line) {
+    UNITY_TEST_ASSERT_EQUAL_INT(static_cast<int>(expected), static_cast<int>(actual), line, nullptr);
+}
+#define EXPECT(expected, actual) expect(expected, actual, __LINE__)
+
+}  // namespace
+
+// ------------------------------------------------- the servo's readings
+
+void test_a_fresh_reading_is_good() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Good, watch.look(reading(1), 1000));
+    EXPECT(Verdict::Good, watch.look(reading(1, 0, 100), 1095));
+}
+
+void test_a_home_goes_on_for_300_ms_without_a_reading() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Good, watch.look(reading(1), 1000));
+    // Too old says as little as none at all.
+    EXPECT(Verdict::Wait, watch.look(reading(1, 0, 101), 1101));
+    EXPECT(Verdict::Wait, watch.look(none(), 1250));
+    EXPECT(Verdict::Wait, watch.look(reading(1, 0, 400), 1400));
+    EXPECT(Verdict::Lost, watch.look(reading(1, 0, 401), 1401));
+}
+
+void test_one_reading_starts_the_wait_over() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Wait, watch.look(none(), 0));
+    EXPECT(Verdict::Wait, watch.look(none(), 299));
+    EXPECT(Verdict::Good, watch.look(reading(7), 299));
+    EXPECT(Verdict::Wait, watch.look(none(), 310));
+    EXPECT(Verdict::Wait, watch.look(none(), 609));
+    EXPECT(Verdict::Lost, watch.look(none(), 610));
+}
+
+void test_the_wait_survives_the_clock_running_over() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Wait, watch.look(none(), 0xFFFFFFF0U));
+    EXPECT(Verdict::Wait, watch.look(none(), 0x00000010U));
+    EXPECT(Verdict::Lost, watch.look(none(), 0xFFFFFFF0U + 300U));
+}
+
+void test_an_alarm_ends_the_home_at_its_second_reading() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Good, watch.look(reading(1), 0));
+    EXPECT(Verdict::Good, watch.look(reading(2, 0x12), 20));
+    // The same reading, seen again a millisecond later, is still the first.
+    EXPECT(Verdict::Good, watch.look(reading(2, 0x12), 21));
+    EXPECT(Verdict::Good, watch.look(reading(2, 0x12), 39));
+    EXPECT(Verdict::Alarm, watch.look(reading(3, 0x12), 40));
+    TEST_ASSERT_EQUAL_HEX16(0x12, watch.alarm());
+}
+
+void test_a_single_alarm_word_does_not_end_the_home() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Good, watch.look(reading(1, 0x15), 0));
+    EXPECT(Verdict::Good, watch.look(reading(2), 20));
+    EXPECT(Verdict::Good, watch.look(reading(3, 0x15), 40));
+    EXPECT(Verdict::Good, watch.look(reading(4), 60));
+}
+
+void test_a_lost_reply_between_two_alarms_does_not_hide_them() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Good, watch.look(reading(1, 0x12), 0));
+    EXPECT(Verdict::Wait, watch.look(none(), 150));
+    EXPECT(Verdict::Alarm, watch.look(reading(3, 0x12), 200));
+}
+
+void test_two_different_alarms_in_a_row_count_as_well() {
+    ReadingWatch watch;
+    EXPECT(Verdict::Good, watch.look(reading(1, 0x15), 0));
+    EXPECT(Verdict::Alarm, watch.look(reading(2, 0x12), 20));
+    TEST_ASSERT_EQUAL_HEX16(0x12, watch.alarm());
+}
+
+void test_the_battery_warning_is_no_alarm() {
+    ReadingWatch watch;
+    for (uint32_t i = 1; i < 10; ++i)
+        EXPECT(Verdict::Good, watch.look(reading(i, homing_contact::batteryWarning), 20 * i));
+}
+
+// ------------------------------------------------- touches
+
+void test_a_customers_machine_touches_twice() {
+    TEST_ASSERT_EQUAL(2, homing_contact::touches(false, false, false).perStop);
+    // One restart without the HAT, from the Error page: still a customer's.
+    TEST_ASSERT_EQUAL(2, homing_contact::touches(false, true, true).perStop);
+}
+
+void test_a_bench_touches_once() {
+    TEST_ASSERT_EQUAL(1, homing_contact::touches(true, false, false).perStop);
+    TEST_ASSERT_EQUAL(1, homing_contact::touches(false, true, false).perStop);
+    TEST_ASSERT_EQUAL(1, homing_contact::touches(true, true, true).perStop);
+    TEST_ASSERT_EQUAL_STRING("shared-bus", homing_contact::touches(true, true, false).why);
+    TEST_ASSERT_EQUAL_STRING("hat-off", homing_contact::touches(false, true, false).why);
+}
+
+// ------------------------------------------------- supply
+
+void expectSupply(Supply expected, Supply actual, int line) {
+    UNITY_TEST_ASSERT_EQUAL_INT(static_cast<int>(expected), static_cast<int>(actual), line, nullptr);
+}
+#define EXPECT_SUPPLY(expected, actual) expectSupply(expected, actual, __LINE__)
+
+void test_a_supply_that_sagged_for_a_moment_is_good_again() {
+    RestingSupply supply;
+    EXPECT_SUPPLY(Supply::Wait, supply.look(15.6f, 5000));
+    EXPECT_SUPPLY(Supply::Wait, supply.look(17.9f, 5400));
+    EXPECT_SUPPLY(Supply::Good, supply.look(18.0f, 5450));
+    // The next dip gets the whole time again.
+    EXPECT_SUPPLY(Supply::Wait, supply.look(16.0f, 6900));
+    EXPECT_SUPPLY(Supply::Wait, supply.look(16.0f, 7899));
+    EXPECT_SUPPLY(Supply::TooWeak, supply.look(16.0f, 7900));
+}
+
+void test_a_12_volt_supply_is_refused() {
+    RestingSupply supply;
+    EXPECT_SUPPLY(Supply::Wait, supply.look(12.1f, 0));
+    EXPECT_SUPPLY(Supply::TooWeak, supply.look(12.1f, 1000));
+}
+
+void test_a_supply_that_cannot_be_read_is_not_good() {
+    RestingSupply supply;
+    EXPECT_SUPPLY(Supply::Wait, supply.look(NAN, 0));
+    EXPECT_SUPPLY(Supply::TooWeak, supply.look(NAN, 1000));
+}
+
+// The board's own reading of the supply, 40 times what its pin sees.
+void test_only_a_divider_on_a_supply_reads_a_supply() {
+    using motor_supply::boardReading;
+    TEST_ASSERT_EQUAL_FLOAT(24.1f, boardReading(24.1f));
+    TEST_ASSERT_EQUAL_FLOAT(4.6f, boardReading(4.6f));    // a USB port alone
+    TEST_ASSERT_EQUAL_FLOAT(36.0f, boardReading(36.0f));
+    // Rev 1 has the servo's alarm line on that pin: 3.3 V, or nothing.
+    TEST_ASSERT_TRUE(std::isnan(boardReading(40 * 3.1f)));
+    TEST_ASSERT_TRUE(std::isnan(boardReading(0.0f)));
+    TEST_ASSERT_TRUE(std::isnan(boardReading(40 * 0.05f)));
+}
+
+// ------------------------------------------------- free travel
+
+void test_free_travel_leaves_the_contact_out() {
+    FreeTravelPeak peak;
+    TEST_ASSERT_TRUE(std::isnan(peak.value()));
+    // 100 mm of free travel with one spike, then the climb on the stop over
+    // the last millimetre.
+    for (float mm = 0; mm < 100; mm += 0.05f)
+        peak.update(-mm, mm > 40 && mm < 40.1f ? 1.7f : 0.4f);
+    for (float mm = 100; mm < 101; mm += 0.05f) peak.update(-mm, (mm - 100) * 8.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.7f, peak.value());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 8.0f, peak.highest());
+}
+
+void test_free_travel_is_unknown_after_a_few_millimetres() {
+    FreeTravelPeak peak;
+    for (float mm = 0; mm < 3.9f; mm += 0.05f) peak.update(mm, 0.4f);
+    TEST_ASSERT_TRUE(std::isnan(peak.value()));
+    peak.update(4.5f, NAN);
+    TEST_ASSERT_TRUE(std::isnan(peak.value()));
+    for (float mm = 4; mm < 7; mm += 0.05f) peak.update(mm, 0.4f);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.4f, peak.value());
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_a_fresh_reading_is_good);
+    RUN_TEST(test_a_home_goes_on_for_300_ms_without_a_reading);
+    RUN_TEST(test_one_reading_starts_the_wait_over);
+    RUN_TEST(test_the_wait_survives_the_clock_running_over);
+    RUN_TEST(test_an_alarm_ends_the_home_at_its_second_reading);
+    RUN_TEST(test_a_single_alarm_word_does_not_end_the_home);
+    RUN_TEST(test_a_lost_reply_between_two_alarms_does_not_hide_them);
+    RUN_TEST(test_two_different_alarms_in_a_row_count_as_well);
+    RUN_TEST(test_the_battery_warning_is_no_alarm);
+    RUN_TEST(test_a_customers_machine_touches_twice);
+    RUN_TEST(test_a_bench_touches_once);
+    RUN_TEST(test_a_supply_that_sagged_for_a_moment_is_good_again);
+    RUN_TEST(test_a_12_volt_supply_is_refused);
+    RUN_TEST(test_a_supply_that_cannot_be_read_is_not_good);
+    RUN_TEST(test_only_a_divider_on_a_supply_reads_a_supply);
+    RUN_TEST(test_free_travel_leaves_the_contact_out);
+    RUN_TEST(test_free_travel_is_unknown_after_a_few_millimetres);
+    return UNITY_END();
+}

@@ -684,7 +684,10 @@ void initOssmHat() {
         publishedStatus.discoveryComplete = true;
         lookupSkipped = true;
         portEXIT_CRITICAL(&stateMux);
-        ESP_LOGW(tag, "HAT off (serial setting): RS485 unused; send hat auto to restore");
+        if (ossmHatOffForThisBootOnly())
+            Serial.printf("OSSM HAT: off for this boot after an acknowledged RS485 error; next restart uses it again\n");
+        else
+            ESP_LOGW(tag, "HAT off (serial setting): RS485 unused; send hat auto to restore");
         return;
     }
     if (Pins::Hat::tx == Pins::Remote::displayClock ||

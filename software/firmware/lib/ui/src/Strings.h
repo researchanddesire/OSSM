@@ -38,6 +38,25 @@ namespace ui {
         static const char strokeEngine[] PROGMEM = "Stroke Engine";
         static const char warmUp[] PROGMEM = "Warm Up Mode";
         static const char rampTest[] PROGMEM = "Ramp Test";
+        static const char beltTension[] PROGMEM = "Tension Check RS485";
+        static const char tensionTestSimple[] PROGMEM = "Tension Check analog";
+        static const char beltSlipTitle[] PROGMEM = "Belt Slipping";
+        static const char beltSlipBody[] PROGMEM =
+            "The belt skipped teeth while homing. Check its tension.";
+        static const char beltSlipPress[] PROGMEM = "Click to test it";
+        static const char beltRehomeTitle[] PROGMEM = "Belt Slipped";
+        static const char beltRehomeBody[] PROGMEM = "Re-homing: the belt skipped during the tension test.";
+        // While homing, with the voltage the board reads. The Error page has
+        // its own text (motor_safety_text::noPower).
+        static const char lowSupplyTitle[] PROGMEM = "Low Power";
+        static const char lowSupplyBody[] PROGMEM =
+            "The motor gets only %.1f V. Plug in the OSSM's power supply.";
+        static const char lowSupplyDismiss[] PROGMEM = "Click to hide";
+        // The Error page where the OSSM can go on without the servo's
+        // readings (motor_safety_text::withOffer).
+        static const char withoutHatBottom[] PROGMEM = "Click to go on";
+        static const char powerGoodTitle[] PROGMEM = "Power Good";
+        static const char powerGoodBody[] PROGMEM = "Homing continues.";
         static const char streaming[] PROGMEM = "Streaming (beta)";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
@@ -47,6 +66,10 @@ namespace ui {
         static const char driveLab[] PROGMEM = "Drive Tuning Lab";
         static const char stiffness[] PROGMEM = "Stiffness";
         static const char motorHealth[] PROGMEM = "Motor Health";
+        // Play ended because the motor is too hot; back to the menu by itself.
+        static const char coolDownTitle[] PROGMEM = "Motor too hot";
+        static const char coolDownBody[] PROGMEM =
+            "Wait until it is below %d C. Now %d C.";
         static const char pressureHold[] PROGMEM = "Pressure Hold";
         static const char teach[] PROGMEM = "Teach by Hand";
         static const char findDepth[] PROGMEM = "Find Depth";

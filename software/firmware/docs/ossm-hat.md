@@ -142,7 +142,8 @@ the pulses and latches a fault, which stays until a restart or a reviewed reset.
 What the task does not watch while a mode runs: the servo's alarm, its current
 and supply voltage, and the distance between the step count and the encoder. The
 Force Limit reads the current for the user's own setting, and the servo has
-limits of its own. Homing looks at alarm and supply on every reading.
+limits of its own. Homing looks at the alarm in every reading, and at the supply
+before each pass ([Homing with the readings](#homing-with-the-readings)).
 
 What ends a move is that no more pulses come. ENA (GPIO26) is the servo's enable
 line, not a motor-power switch, and it cannot be relied on alone: a servo may go
@@ -211,9 +212,16 @@ meaning for good; the missing numbers belonged to motion over RS-485.
 | B2 | Refused: the servo is in RS-485 control (`DriveNotStepDir`). | Motor power off and on, then a restart |
 | B5 | Refused: this board remembers a HAT and none answers (`HatMissing`). | Motor power on, then a restart; `hat off` if the HAT was removed for good |
 | H0 | A step of homing failed, and nothing was wrong any more when the reason was looked up. | A restart |
+| H1 | The servo read less than 18 V with the carriage at rest. | A 24 V supply, then a restart |
+| H2, H3 | The servo did not take back its own gains (H2) or its own output cap (H3) before the home. | Motor power off and on, then a restart |
+| H4 | A HAT answered for the first time while the home was being set up without one. | A restart |
+| H5 | No reading came to tie the finished home to. | A restart |
+| H6 | The servo pressed on something before the home and could not be taken off it. | Motor power off, free the rail, then a restart |
+| H7 | The board read a motor supply under 10 V. | The power supply, then a restart |
+| A and two digits | The servo stopped with this alarm of its own ([drive-guard.md](drive-guard.md#alarms-0x0e)). | Motor power off and on, then a restart |
 
 G codes come from a fault that stopped the motor, B codes from a refusal before
-anything moved.
+anything moved, H codes from homing and A codes from the servo.
 
 **No fault is stored in flash.** A restart starts over, and the board homes
 again only if the servo answers and follows STEP/DIR at that moment. Earlier
@@ -235,6 +243,76 @@ read and its most recent snapshot publication, in milliseconds.
 since the most recent accepted telemetry frame. The counters are sampled during
 draining and at publication. Physical byte arrival and UART hardware overruns
 require separate measurements.
+
+### Homing with the readings
+
+The rules are in `lib/OSSMLogic/src/homing_contact_logic.h`; the homing itself is
+`src/ossm/homing/homing.cpp`.
+
+**Two sensors look for the stop.** The servo's own current (limit 1.2 A) arrives
+every 20 to 50 ms. The board's current sensor (limit 6 % above its level at
+rest) is read every 1 to 3 ms, and counts when two readings in a row are over.
+Whichever shows a push first ends the seek. The command then stops where it
+stands, without the ramp of a normal stop, which used to run 0.85 to 1.55 mm
+further into the stop (bench, 2026-12-13).
+
+**One or two touches.** The first touch comes at 25 mm/s, harder than a loose
+belt holds. The pass then backs off 3 mm and touches the stop again at 5 mm/s.
+A belt that skipped a tooth on the first touch has moved the stop by 2 mm
+([belt-tension-test.md](belt-tension-test.md#belt-slip-during-homing)). When
+nothing is there on the second touch, the first one was no stop, and the pass
+seeks on. On a bench it touches once, because a guard with an eye on the servo
+may allow one short contact per stop:
+
+| `HOMING_CONTACT ... why=` | When | Touches |
+| --- | --- | --- |
+| `normal` | a HAT that is the bus's one master, or no HAT | 2 |
+| `shared-bus` | another master is on the servo's bus, as on the Test Rig | 1 |
+| `hat-off` | switched off with `hat off` over USB; not when only one restart ran without the HAT | 1 |
+
+**A missing reading does not end a home.** For up to 300 ms the board's sensor
+looks alone. In a move the motor interlock is usually first: it stops the pulses
+once the telemetry is 250 ms old (G2). An alarm of the servo ends the home once
+it stands in two readings in a row (code A and the alarm's number,
+[drive-guard.md](drive-guard.md#alarms-0x0e)). The encoder battery's warning
+(0x10) does not.
+
+**The supply is judged at rest only**, once in each pass before its seek: the
+servo has to read 18 V or more within a second, or the home ends with H1. While
+the carriage moves or presses nothing looks at it. Meeting a stop pulls a 19 V
+supply down to 15 to 16 V for a moment (bench, 2026-12-15), which homing used to
+report as lost feedback.
+
+### The board's own supply reading
+
+From rev 2 on the board reads the motor supply itself, through a 1:40 divider on
+IO39 (`src/services/boardSupply.*`), at boot and every 5 s. Rev 1 has the
+servo's alarm line on that pin; its readings are outside 3 to 60 V and count as
+none (`motor_supply::boardReading`). The menu shows the reading at the top left.
+
+Under 10 V the DC supply is most likely unplugged, or a USB-C adapter did not
+agree a PD voltage:
+
+- The serial log prints `BOARD_SUPPLY low volts=...`.
+- While homing, a "Low Power" page takes the place of the homing page. Homing
+  goes on. A click hides the page until the supply has been good again.
+- Every Error page and every stop of a belt test says that the motor has no
+  power (H7), in place of its own reason. That one goes to the log as
+  `BOARD_SUPPLY ... was="..."`. A supply that cuts out under load silences the
+  HAT and drops the motor current, which otherwise reads as lost feedback or as
+  a slipping belt (bench, 2026-12-15).
+
+### Going on without the HAT
+
+After G2 or B1, a servo that stopped answering, the Error page offers to go on
+without the readings, and says that the Force Limit goes with them. The click
+restarts the board once as `hat off` (`requestOssmHatOffForNextBoot()`, a flag
+in RTC memory). It homes on the board's current sensor and opens the menu. The
+next restart, or switching the power off and on, uses the HAT again.
+
+The page does not offer it after any other fault, while the board reads its
+supply low, with `hat off`, or when another master guards the bus. A restart
+that a remote asks for is a plain one, on this page too.
 
 ### A board that remembers its HAT
 
@@ -268,7 +346,9 @@ homing with "OSSM HAT feedback lost". On a 19 V machine replies are lost now and
 then, often in the first seconds after boot, and where they land depends on the
 build: released 1.0.76 lost one before homing began in 2 of 16 boots; a build
 whose boot timing differed lost one during the homing move in 6 of 17. With the
-shorter wait that same build homed in 15 of 15 boots (2026-12-08).
+shorter wait that same build homed in 15 of 15 boots (2026-12-08). Since
+2026-12-23 homing also waits for a missing reading
+([Homing with the readings](#homing-with-the-readings)).
 
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
