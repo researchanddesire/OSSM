@@ -139,6 +139,9 @@ namespace ui {
 
     // --- Page Render Functions ---
 
+    // The baseline of a text page's bottom text.
+    static constexpr int TEXT_PAGE_BOTTOM_BASELINE = 62;
+
     void drawTextPage(u8g2_t* u8g2, const TextPage& page) {
         clearPage(u8g2, true, true);
         u8g2_SetMaxClipWindow(u8g2);
@@ -222,11 +225,26 @@ namespace ui {
 
         if (page.bottomText) {
             u8g2_SetFont(u8g2, Font::base);
-            u8g2_DrawUTF8(u8g2, 0, 62, page.bottomText);
+            u8g2_DrawUTF8(u8g2, 0, TEXT_PAGE_BOTTOM_BASELINE, page.bottomText);
         }
 
         if (page.scrollPercent >= 0) {
             drawShape::scroll(u8g2, page.scrollPercent);
+        }
+    }
+
+    void drawTextPageBottom(u8g2_t* u8g2, const TextPage& page) {
+        u8g2_SetMaxClipWindow(u8g2);
+        u8g2_SetFont(u8g2, Font::base);
+        const bool hasQr = page.qrUrl && qr::fitsLow(page.qrUrl, page.qrVersion);
+        const int width =
+            hasQr ? SCREEN_WIDTH - (17 + 4 * page.qrVersion) * page.qrScale : SCREEN_WIDTH;
+        const int top = TEXT_PAGE_BOTTOM_BASELINE - u8g2_GetAscent(u8g2);
+        u8g2_SetDrawColor(u8g2, 0);
+        u8g2_DrawBox(u8g2, 0, top, width, SCREEN_HEIGHT - top);
+        u8g2_SetDrawColor(u8g2, 1);
+        if (page.bottomText) {
+            u8g2_DrawUTF8(u8g2, 0, TEXT_PAGE_BOTTOM_BASELINE, page.bottomText);
         }
     }
 

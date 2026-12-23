@@ -23,6 +23,7 @@
 #include "services/tasks.h"
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
+#include "services/priorityLoan.h"
 #include "services/wm.h"
 #include "utils/firmware_md5.h"
 #include "utils/update.h"
@@ -74,9 +75,10 @@ extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
 // The MQTT TLS session competes with homing for internal RAM and can leave
-// the backward homing pass unable to start. Bring MQTT and the pairing check
-// up once the boot homing run is over (capped so comms still come up if
-// something else stalls). Later re-homes pause and resume MQTT themselves.
+// the backward homing pass unable to start. The sign-in with the dashboard
+// and MQTT start once the boot homing run is over (capped so comms still come
+// up if something else stalls). Later re-homes pause and resume MQTT
+// themselves.
 // It used 2,112 of 4,608 B (Test Rig, 2026-12-12) and logs what was left.
 static constexpr uint32_t bootWaitStackBytes = 3328;
 
@@ -114,13 +116,13 @@ static void hashNewImageAfterBootHoming() {
     ossmHealthBoot();
 }
 
-static void startPairingAfterBootHoming() {
+static void signInAfterBootHoming() {
     waitForBootHoming();
-    // Only schedules the pairing-status check: a timer starts each round,
-    // and retries if it cannot. MQTT's client is created when the first
-    // round is over; internal RAM cannot hold both at once (see
-    // ossm/pages/pairing.cpp).
-    pages::startPairingStatusCheck();
+    // Only schedules the sign-in with the dashboard: a timer starts it when
+    // there is room, and tries again if there is none. MQTT's client is
+    // created when it is over; internal RAM cannot hold both at once (see
+    // lib/OSSMLogic/src/sign_in_schedule.h).
+    pages::startSignIn();
 }
 
 void __attribute__((weak)) setup() {
@@ -220,6 +222,10 @@ void __attribute__((weak)) setup() {
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
+#if !OSSM_HAT_SERIAL_BACKEND
+                // The OSSM ALT has no motor safety monitor to do it.
+                priorityLoanLook();
+#endif
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
@@ -244,7 +250,7 @@ void __attribute__((weak)) setup() {
             // not create its task.
             if (xTaskCreatePinnedToCore(
                     [](void *) {
-                        startPairingAfterBootHoming();
+                        signInAfterBootHoming();
                         ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
                                  (unsigned)uxTaskGetStackHighWaterMark(nullptr),
                                  (unsigned)bootWaitStackBytes);
@@ -252,7 +258,7 @@ void __attribute__((weak)) setup() {
                     },
                     "bootWait", bootWaitStackBytes, nullptr, 1, nullptr, 0) != pdPASS) {
                 ESP_LOGW("MAIN", "Boot wait task did not start; waiting here");
-                startPairingAfterBootHoming();
+                signInAfterBootHoming();
             }
             ESP_LOGW("MAIN", "Communication start task: stack left=%u of %u",
                      (unsigned)uxTaskGetStackHighWaterMark(nullptr),

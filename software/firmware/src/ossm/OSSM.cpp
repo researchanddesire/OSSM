@@ -5,6 +5,7 @@
 #include "FirmwareProvenance.h"
 
 #include "command/commands.hpp"
+#include "ossm/pages/pairing.h"
 #include "ossm/play_controls/play_controls.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/calibration.h"
@@ -20,6 +21,7 @@
 #include "services/forceLimit.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
+#include "services/communication/rad_ble.h"
 #include "services/communication/remote_request.h"
 #include "services/motor.h"
 #include "services/stepper.h"
@@ -108,6 +110,27 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     return true;
 }
 
+pairing_session::OpenAction OSSM::requestPairing() {
+    using pairing_session::OpenAction;
+    if (stateMachine == nullptr) return OpenAction::RefuseBusy;
+    String stateName;
+    writeStateName(stateName);
+    const OpenAction action = pairing_session::decideOpen(
+        remote_request::pairingPlace(stateName.c_str(), bluetoothUpdateRunning()),
+        pages::pairingPhase());
+    if (action == OpenAction::RefuseBusy) {
+        ESP_LOGW("OSSM", "Pairing request refused in %s", stateName.c_str());
+    }
+    if (action != OpenAction::Open) return action;
+    // Not out of the menu: a mode that somebody has started there since must
+    // go on.
+    if (stateName != "menu.idle") stateMachine->process_event(ReturnToMenu{});
+    if (!stateMachine->is("menu.idle"_s)) return OpenAction::RefuseBusy;
+    // Set in the menu, not before: entering it clears the flag.
+    bleState.remoteMenuAction = true;
+    return pressMenuEntryForRemote(Menu::Pairing) ? OpenAction::Open : OpenAction::RefuseBusy;
+}
+
 // A remote's mode request is a press on that mode's menu entry, so it is only
 // made from the menu (remote_request::modeRequest). During homing it is
 // dropped: homing ends in the menu and the remote asks again.
@@ -175,7 +198,7 @@ void OSSM::ble_click(String commandString) {
             triggerMenuActionFromBle(Menu::UpdateOSSM);
             break;
         case Commands::goToPairing:
-            triggerMenuActionFromBle(Menu::Pairing);
+            requestPairing();
             break;
         case Commands::setSpeed:
             writeBleSpeed(command.value, true);
@@ -231,7 +254,7 @@ bool OSSM::stateChanged(state_fingerprint::Watch<String> &watch) {
                            static_cast<int>(settings.pattern), static_cast<int>(settings.force),
                            forceLimit::available() ? 1 : 0, networkStatus.isPaired ? 1 : 0},
                           networkStatus.error,
-                          networkStatus.pairingCode,
+                          pages::pairingCodeOnScreen(),
                           networkStatus.targetVersion,
                           sessionId});
 }
@@ -285,7 +308,7 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;
-    input.pairingCode = networkStatus.pairingCode;
+    input.pairingCode = pages::pairingCodeOnScreen();
     input.isPaired = networkStatus.isPaired;
     input.targetVersion = networkStatus.targetVersion;
     input.firmwareProvenanceId = provenanceId;

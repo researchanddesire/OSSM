@@ -30,10 +30,13 @@ struct HomingFailed { homing_session::Ticket ticket; const char *message; };
 
 struct Error {};
 struct EmergencyStop {};
+// The pairing window with this number has ended, with an owner or without
+// one. It never moves another page: a Done that came late would start a play
+// mode whose preflight page had opened meanwhile.
+struct PairingEnded { uint32_t window; bool paired; };
 struct Home {};
 struct MotorSafetyFault { uint64_t revision; };
 struct MotorSafetyReviewed {};
-struct InspectBoot {};
 
 struct BleClick {};
 struct ReturnToMenu {};

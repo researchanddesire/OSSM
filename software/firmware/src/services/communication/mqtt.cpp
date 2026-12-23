@@ -18,6 +18,9 @@
 #include "services/feedbackTiming.h"
 #include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
+#include "services/priorityLoan.h"
+#include "services/tasks.h"
+#include "pattern_sync.h"
 #include "tls_budget_logic.h"
 
 // Define the global variables here
@@ -96,6 +99,23 @@ String mqttTopic() {
     return String("ossm/") + activeIdentity;
 }
 
+// The client holds its lock from here to the end of the attempt, about 1.3 s,
+// and FreeRTOS ends the loan of a priority only when a task holds no lock at
+// all. Any higher task that waits a moment for something the client holds, the
+// network stack's own lock for instance, therefore used to raise it until the
+// session was up. Computing the TLS handshake at such a priority on the stepper
+// core, it kept the OSSM HAT's reader waiting for 306 ms: the motor safety check
+// found the readings too old and stopped the machine (Test Rig, 2026-12-23, the
+// first connection after a start). The motor monitor takes such a loan back.
+static void attemptBegins() { priorityLoanWatchBegin(Tasks::mqttClientPriority); }
+
+static void attemptEnds() {
+    const PriorityLoans loans = priorityLoanWatchEnd();
+    if (loans.takenBack == 0) return;
+    ESP_LOGW("MQTT", "Lent priority taken back %u times while connecting (up to %u)",
+             (unsigned)loans.takenBack, (unsigned)loans.highest);
+}
+
 void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
     ESP_LOGD("MQTT", "Connected to MQTT broker");
@@ -130,6 +150,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
         ESP_LOGW("MQTT", "MQTT session signed in with %s",
                  own ? "this OSSM's own broker login" : "the build's broker login");
     }
+    attemptEnds();
 }
 
 // A broker that answers CONNECT with a refusal. Only refusals of the login
@@ -166,6 +187,7 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
     sessionUp = false;
     reconnectDue = true;
     lookAtReconnectSoon();
+    attemptEnds();
 }
 
 // The client's task has a 6 KB stack in internal RAM. When a remote connects
@@ -297,6 +319,7 @@ static esp_mqtt_client_config_t clientConfig(const char *identity, const char *u
         .keepalive = 15,
         // A lost session is restarted by mqttService, when the handshake fits.
         .disable_auto_reconnect = true,
+        .task_prio = Tasks::mqttClientPriority,
         .buffer_size = 1024,
         .cert_pem = root_ca,
         // Only how often a waiting client looks up (half of this), so that
@@ -462,6 +485,16 @@ void mqttPause() {
 
 bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
 
+bool mqttOwnSession() { return sessionUp.load() && activeOwn.load(); }
+
+int mqttPublishOwn(const char *suffix, const String &payload) {
+    // Keeps the client from being stopped or replaced meanwhile.
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (mqttClient == nullptr || !mqttOwnSession()) return -1;
+    const String topic = mqttTopic() + suffix;
+    return esp_mqtt_client_publish(mqttClient, topic.c_str(), payload.c_str(), payload.length(), 1, false);
+}
+
 void mqttResume() {
     std::lock_guard<std::mutex> lock(clientLock);
     if (pauseCount == 0) return;
@@ -479,10 +512,10 @@ void mqttResume() {
 // homing and OTA end playback before they stop MQTT.
 void event_before_connect_handler(void* handler_args, esp_event_base_t base,
                                   int32_t event_id, void* event_data) {
-    // The client is created only after the boot's first pairing-status round
+    // The client is created only after the sign-in that follows a start
     // (requestMqttStart, called from ossm/pages/pairing.cpp): internal RAM
-    // cannot hold that round's worker and handshake beside this client. The
-    // round's worker stack is returned by the idle task after it exits.
+    // cannot hold the sign-in's task and handshake beside this client. The
+    // idle task returns that task's stack after it has ended.
     reconnectDue = false;
     static bool firstConnection = true;
     if (firstConnection) {
@@ -497,6 +530,7 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
     const uint32_t now = millis();
     attemptBeganMs = now == 0 ? 1 : now;
     attemptHeld = false;
+    attemptBegins();
 }
 
 bool initMQTT() {
@@ -524,6 +558,8 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    // After the handlers above: it reads which login the session has.
+    patternSyncRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
              activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);
