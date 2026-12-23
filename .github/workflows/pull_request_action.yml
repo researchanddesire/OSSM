@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - name: reports
-            sha: a713f85fb552cafb056a2476d5a8fb74314b09d5
+            sha: 10edc5b3aa90c9775cfdd85cd51389a7a9aec75c
             environment: staging-16mb
             screen: disabled
             target: ''
