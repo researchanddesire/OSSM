@@ -28,6 +28,7 @@ namespace stall_test {
 namespace {
 
 constexpr int maxCaps = 8;
+constexpr int highestCap = 50;  // at 60 the carriage went 3.4 mm past the stop (bench, 2026-12-11)
 constexpr uint32_t maxHoldMs = 2500;
 constexpr float approachMm = 3.0f;      // depth to start each press from
 constexpr float travelMmS = 10.0f;
@@ -230,14 +231,14 @@ bool consoleCommand(const char *command) {
     auto *job = new (std::nothrow) Job{};
     if (!job) return true;
     job->holdMs = 2000;
-    const int defaults[] = {20, 40, 60};
+    constexpr int defaults[] = {20, 35, highestCap};
     if (*rest == '\0') {
         for (int c : defaults) job->caps[job->count++] = c;
     } else {
         char *at = const_cast<char *>(rest);
         while (job->count < maxCaps) {
             const long cap = strtol(at, &at, 10);
-            if (cap < 5 || cap > 50) {
+            if (cap < 5 || cap > highestCap) {
                 Serial.println("RAD_STALL_ERROR caps are whole percents, 5 to 50 (bench, 2026-12-11: at 60 the carriage went 3.4 mm past the stop)");
                 delete job;
                 return true;
