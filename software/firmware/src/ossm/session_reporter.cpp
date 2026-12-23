@@ -23,8 +23,8 @@
 // Three parts, so that a slow connection never costs a count: a timer looks at
 // the carriage, a task sends what it found, and the control loop of the mode
 // says when a play has begun. The task exists only while there is a session
-// with the broker and something to report. Without a connection its stack is
-// free, which the next TLS handshake needs.
+// with the broker, during play and for each last report. Without a connection
+// its stack is free, which the next TLS handshake needs.
 namespace session_reporter {
 namespace {
 
@@ -92,16 +92,21 @@ Session *endLocked() {
     return pushedOut;
 }
 
-// What to send now, the play that goes on first. `more`: something is still
-// being counted or waits.
-bool nextReport(Report &report, uint32_t now, bool &more) {
-    portENTER_CRITICAL(&sessionMux);
-    const Session *from = playing != nullptr && playing->due(now) ? playing : nullptr;
+// The play to report on now. The one that goes on comes first.
+const Session *dueLocked(uint32_t now) {
+    if (playing != nullptr && playing->due(now)) return playing;
     for (const Session *one : ended) {
-        if (from == nullptr && one != nullptr && one->due(now)) from = one;
+        if (one != nullptr && one->due(now)) return one;
     }
-    more = playing != nullptr || ended[0] != nullptr;
+    return nullptr;
+}
+
+// What to send now. `goesOn`: a play is being counted, so more comes soon.
+bool nextReport(Report &report, uint32_t now, bool &goesOn) {
+    portENTER_CRITICAL(&sessionMux);
+    const Session *from = dueLocked(now);
     if (from != nullptr) from->take(now, report);
+    goesOn = playing != nullptr;
     portEXIT_CRITICAL(&sessionMux);
     return from != nullptr;
 }
@@ -161,15 +166,15 @@ void reportTask(void *) {
     // when there is a new one.
     while (mqttSessionUp() && pages::isOssmPaired()) {
         Report report;
-        bool more = false;
+        bool goesOn = false;
         const uint32_t now = millis();
-        if (nextReport(report, now, more)) {
+        if (nextReport(report, now, goesOn)) {
             const int id = publish(report);
             if (id >= 0 && (!report.last || delivered(id))) reportSent(report, now);
             else vTaskDelay(pdMS_TO_TICKS(kRetryMs));
             continue;
         }
-        if (!more) break;
+        if (!goesOn) break;
         vTaskDelay(pdMS_TO_TICKS(kDueLookMs));
     }
     taskRunning = false;
@@ -206,7 +211,7 @@ void look(void *) {
     const bool paired = pages::isOssmPaired();
 
     Session *dropped[1 + kMostEnded] = {};
-    bool counting, waiting;
+    bool counting, waiting, wanted;
     portENTER_CRITICAL(&sessionMux);
     if (!paired) {
         dropped[0] = playing;
@@ -218,11 +223,11 @@ void look(void *) {
     }
     counting = playing != nullptr;
     waiting = ended[0] != nullptr;
+    wanted = counting || dueLocked(now.atMs) != nullptr;
     portEXIT_CRITICAL(&sessionMux);
 
     for (Session *one : dropped) delete one;
-    if ((counting || waiting) && mqttSessionUp() && !taskRunning.exchange(true) && !startTask(now.atMs))
-        taskRunning = false;
+    if (wanted && mqttSessionUp() && !taskRunning.exchange(true) && !startTask(now.atMs)) taskRunning = false;
     if (counting) lookAgainIn(kLookMs);
     else if (waiting) lookAgainIn(kWaitMs);
 }
