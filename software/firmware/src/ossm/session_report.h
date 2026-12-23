@@ -114,10 +114,10 @@ constexpr uint32_t kAtRestMs = 12000;
 // The broker confirms that it has the last report, not that the dashboard got
 // it. Where the line between the two is full, everything gets lost for minutes
 // at a time. The next report makes up for any other one, and nothing for the
-// last. So it goes out again, this far apart and for this long. The dashboard
-// takes it once.
+// last. So it goes out this many times, this far apart: for 16 minutes, and
+// time without a connection does not count. The dashboard takes it once.
+constexpr uint8_t kTimesTold = 33;
 constexpr uint32_t kRepeatEveryMs = 30000;
-constexpr uint32_t kRepeatForMs = 16 * 60000;
 
 constexpr uint32_t intervalMs(uint32_t askedSeconds) {
     return 1000 * (askedSeconds >= 1 && askedSeconds <= kLongestSeconds ? askedSeconds
@@ -227,7 +227,7 @@ class Session {
 
     bool due(uint32_t nowMs) const {
         if (!ended_) return journal_.due(nowMs);
-        return !told_ || nowMs - toldMs_ >= kRepeatEveryMs;
+        return told_ == 0 || nowMs - toldMs_ >= kRepeatEveryMs;
     }
 
     void take(uint32_t nowMs, Report &report) const {
@@ -252,13 +252,12 @@ class Session {
             return;
         }
         // The points stay: it goes out again as it is.
-        if (!told_) firstToldMs_ = nowMs;
-        told_ = true;
+        told_++;
         toldMs_ = nowMs;
     }
 
     // The last report has gone out often enough.
-    bool done() const { return told_ && toldMs_ - firstToldMs_ >= kRepeatForMs; }
+    bool done() const { return told_ >= kTimesTold; }
 
     bool is(const Report &report) const {
         return beganMs_ == report.beganMs && strcmp(id_, report.id) == 0;
@@ -267,8 +266,7 @@ class Session {
    private:
     char id_[37] = "";
     bool ended_ = false;
-    bool told_ = false;  // the last report has gone out
-    uint32_t firstToldMs_ = 0;
+    uint8_t told_ = 0;  // how often the last report has gone out
     uint32_t toldMs_ = 0;
     uint32_t beganMs_ = 0;
     Counter counter_;
