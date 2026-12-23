@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - name: load-branch
-            sha: 50a3979b18dd12e522370a2f0c6d2e963159049a
+            sha: 68ec907a0160005914ca91e3a666dcafef4e61ee
             environment: staging-16mb
             screen: disabled
             target: ''
