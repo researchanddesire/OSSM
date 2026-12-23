@@ -15,6 +15,7 @@
 #include "services/stiffness.h"
 #include "services/leadLimit.h"
 #include "services/forceLimit.h"
+#include "services/benchBrake.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
 #include "ossm/teach/teach.h"
@@ -405,6 +406,7 @@ void console(void*) {
             // <hz>`, `guard reset`; development builds `guard sim ...`,
             // `guard set ...`.
             else if (driveGuard::consoleCommand(command)) {}
+            else if (bench_brake::consoleCommand(command)) {}
             // The constant-pressure hold (docs/pressure-hold.md): `pressure`,
             // `pressure stream <hz>`; development builds `pressure enter`,
             // `pressure knob ...` and the rest of its bench commands.
@@ -434,6 +436,7 @@ void console(void*) {
         forceLimit::consolePoll();
         leadLimit::consolePoll();
         driveGuard::consolePoll();
+        bench_brake::consolePoll();
         pressure_hold::consolePoll();
         teach::consolePoll();
         find_depth::consolePoll();
