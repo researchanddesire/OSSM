@@ -13,6 +13,9 @@ env.Append(
     ]
 )
 
+# A crash or a restart stops the motor's step pulses first (src/services/crashStop.cpp).
+env.Append(LINKFLAGS=["-Wl,--wrap=panicHandler", "-Wl,--wrap=xt_unhandled_exception", "-Wl,--wrap=esp_restart_noos"])
+
 # Staging hardware observation uses the ordinary application and normal updates.
 profile = env.subst("$PIOENV")
 if profile == "staging" or profile.startswith("staging-") or profile == "hat-validation-16mb":
