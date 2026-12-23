@@ -73,8 +73,35 @@ void startKeeper() {
 }
 }  // namespace
 
+// How much internal RAM the Wi-Fi driver may take. The Arduino core can start
+// it with numbers of its own or with those of our sdkconfig files. Its own let
+// 32 received packets wait, 1,696 B each: 54 KB, while a drawing leaves about
+// 19 KB free. At the lowest moment measured on the Test Rig (2026-12-23) eight
+// were waiting and 5.6 KB were left (rad-app#3746).
+// WiFi.useStaticBuffers(true) takes ours; in spite of its name it makes no
+// buffer static. At the limit the driver drops the next packet, as if it had
+// been lost on the air: TCP (the broker, the dashboard, an update) sends it
+// again, a broadcast stays lost. Eight hold the full window of two TCP
+// connections (5,760 B, four packets each), more than the OSSM keeps busy.
+//
+// Every number that this call decides is checked here: CMake can keep an older
+// sdkconfig, and a wrong number shows only once the memory runs out.
+static_assert(CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM == 8,
+              "The Wi-Fi driver must not keep more than 8 received packets (sdkconfig.defaults)");
+static_assert(CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM == 4,
+              "The Wi-Fi driver must keep its 4 fixed receive buffers (sdkconfig.defaults)");
+static_assert(CONFIG_ESP32_WIFI_TX_BUFFER_TYPE == 1 && WIFI_STATIC_TX_BUFFER_NUM == 0 &&
+              WIFI_DYNAMIC_TX_BUFFER_NUM == 32,
+              "The Wi-Fi driver must take memory for sent packets only while it needs it (sdkconfig.defaults)");
+// The access point may send this many packets before it waits for an answer.
+// They have to fit into both kinds of receive buffer (the fixed ones count
+// twice, ESP-IDF's "Wi-Fi Buffer Configure").
+static_assert(WIFI_DEFAULT_RX_BA_WIN == 6 && WIFI_DEFAULT_RX_BA_WIN <= CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM &&
+              WIFI_DEFAULT_RX_BA_WIN <= 2 * CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM,
+              "The Wi-Fi receive window must fit into the receive buffers (sdkconfig.defaults)");
+
 void initWM() {
-    WiFi.useStaticBuffers(false);
+    WiFi.useStaticBuffers(true);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
 
     wm.setSaveConfigCallback([]() {
