@@ -12,6 +12,10 @@ soften three 57AIM30 registers, written to the drive's RAM only:
 | 0x05 | speed loop P | the motor fights a push less hard |
 | 0x06 | speed loop integral time, ms | a steady offset builds force more slowly (2000 ms is the softest) |
 
+Release images leave Stiffness out until its test list below has passed with a
+person at the machine (`ossm-hat.md`, "Features that wait for a test with a
+person").
+
 Code: rules and table in `lib/OSSMLogic/src/stiffness_logic.h` (native tests
 `test/test_stiffness`), the service in `src/services/stiffness.h`, the page in
 `src/ossm/pages/stiffness.cpp`. Writes go through the drive tuning layer

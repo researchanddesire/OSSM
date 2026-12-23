@@ -8,6 +8,7 @@
 
 #include "driveTuning.h"
 #include "forceLimit.h"
+#include "hat_features.h"
 #include "ossmHat.h"
 #include "stepper.h"
 #include "tasks.h"
@@ -310,16 +311,16 @@ void ensureTask() {
 
 void begin() {
     const int value = readStored();
-    if (value >= 0) {
-        wanted = value;
-        stored = value;
-    }
+    // The stored value itself stays, for an image that offers the setting.
+    if (value >= 0) stored = value;
+    wanted = startPercent(value, hat_features::image.stiffness);
     update([&](Status &s) { s.percent = wanted.load(); });
 }
 
 int percent() { return wanted.load(); }
 
 void setPercent(int value, bool storeNow) {
+    if (!hat_features::image.stiffness) return;
     const int clamped = clampPercent(static_cast<float>(value));
     wanted = clamped;
     update([&](Status &s) {
@@ -334,6 +335,7 @@ void setPercent(int value, bool storeNow) {
 }
 
 void store() {
+    if (!hat_features::image.stiffness) return;
     const int value = wanted.load();
     if (value == stored.load()) return;
     if (writeStored(value)) stored = value;

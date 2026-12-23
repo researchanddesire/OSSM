@@ -17,6 +17,7 @@
 #include "ossm/state_json.hpp"
 #include "force_limit_logic.h"
 #include "guard_logic.h"
+#include "hat_features.h"
 #include "services/board.h"
 #include "services/forceLimit.h"
 #include "services/stiffness.h"
@@ -306,7 +307,7 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.pattern = static_cast<int>(settings.pattern);
     input.hat = forceLimit::available();
     input.force = force_limit::clampPercent(settings.force);
-    input.stiffness = stiffness::percent();
+    if (hat_features::image.stiffness) input.stiffness = stiffness::percent();
     if (input.hat) {
         const auto health = driveGuard::status();
         if (health.available && std::isfinite(health.temperatureC))

@@ -1,8 +1,9 @@
 # Belt tension test (OSSM HAT, wired remote)
 
-**Status: experimental.** Nothing here has run on a machine yet. The
-thresholds in `lib/OSSMLogic/src/belt_tension_logic.h` (`Tuning`) are first
-guesses to be checked with the procedure below.
+**Status: experimental.** It has run on one OSSM so far, with a loose and with a
+tight belt (December 2026). The thresholds in
+`lib/OSSMLogic/src/belt_tension_logic.h` (`Tuning`) are still first guesses to be
+checked with the procedure below.
 
 The menu entry **Belt Tension** (under Get Help, shown when an OSSM HAT
 answers) presses the carriage against the machine's rear hard stop at rising force

@@ -12,6 +12,10 @@ Bluetooth: `go:pressureHold`. It works only where this board is the RS-485
 bus's one master and the drive runs on STEP/DIR (where the Force Limit writes
 0x18); elsewhere the page says so and goes back to the menu.
 
+Release images leave this mode out until its test list below has passed with a
+person at the machine (`ossm-hat.md`, "Features that wait for a test with a
+person").
+
 ## Controls
 
 | Control | Wired remote | Bluetooth | What it does |

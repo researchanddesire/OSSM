@@ -295,12 +295,15 @@ void test_grammar_rejects_control_characters_and_case() {
 void test_every_valid_set_value_round_trips() {
     const char* settings[] = {"speed", "stroke", "depth", "sensation", "buffer",
                               "pattern", "force", "stiffness"};
+    // An image with every setting; a release image leaves some out
+    // (test/test_hat_features).
+    constexpr auto features = hat_features::forTrack("staging");
     for (const char* setting : settings) {
         for (int value = 0; value <= 100; value++) {
             const std::string cmd =
                 std::string("set:") + setting + ":" + std::to_string(value);
-            TEST_ASSERT_TRUE_MESSAGE(isValidBleCommand(cmd), cmd.c_str());
-            const auto result = commandFromString(String(cmd.c_str()));
+            TEST_ASSERT_TRUE_MESSAGE(isValidBleCommand(cmd, features), cmd.c_str());
+            const auto result = commandFromString(String(cmd.c_str()), features);
             TEST_ASSERT_NOT_EQUAL_MESSAGE(Commands::ignore, result.command,
                                           cmd.c_str());
             TEST_ASSERT_EQUAL(value, result.value);
@@ -320,20 +323,25 @@ void test_force_limit_and_warm_up_commands() {
     TEST_ASSERT_TRUE(isValidBleCommand("go:warmUp"));
     TEST_ASSERT_FALSE(isValidBleCommand("go:warmup"));
     TEST_ASSERT_EQUAL(Commands::goToWarmUp, commandFromString(String("go:warmUp")).command);
-    TEST_ASSERT_TRUE(isValidBleCommand("go:pressureHold"));
-    TEST_ASSERT_EQUAL(Commands::goToPressureHold, commandFromString(String("go:pressureHold")).command);
-    TEST_ASSERT_TRUE(isValidBleCommand("go:teach"));
-    TEST_ASSERT_EQUAL(Commands::goToTeach, commandFromString(String("go:teach")).command);
+}
+
+void test_commands_of_the_modes_on_trial() {
+    constexpr auto features = hat_features::forTrack("staging");
+    TEST_ASSERT_TRUE(isValidBleCommand("go:pressureHold", features));
+    TEST_ASSERT_EQUAL(Commands::goToPressureHold, commandFromString(String("go:pressureHold"), features).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("go:teach", features));
+    TEST_ASSERT_EQUAL(Commands::goToTeach, commandFromString(String("go:teach"), features).command);
 }
 
 void test_stiffness_command() {
-    auto stiffness = commandFromString(String("set:stiffness:40"));
+    constexpr auto features = hat_features::forTrack("staging");
+    auto stiffness = commandFromString(String("set:stiffness:40"), features);
     TEST_ASSERT_EQUAL(Commands::setStiffness, stiffness.command);
     TEST_ASSERT_EQUAL(40, stiffness.value);
-    TEST_ASSERT_EQUAL(100, commandFromString(String("set:stiffness:100")).value);
-    TEST_ASSERT_EQUAL(Commands::ignore, commandFromString(String("set:stiffness:101")).command);
-    TEST_ASSERT_TRUE(isValidBleCommand("set:stiffness:0"));
-    TEST_ASSERT_FALSE(isValidBleCommand("set:stiffness:"));
+    TEST_ASSERT_EQUAL(100, commandFromString(String("set:stiffness:100"), features).value);
+    TEST_ASSERT_EQUAL(Commands::ignore, commandFromString(String("set:stiffness:101"), features).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("set:stiffness:0", features));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:stiffness:", features));
 }
 
 int main(int argc, char** argv) {
@@ -385,6 +393,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_grammar_rejects_control_characters_and_case);
     RUN_TEST(test_every_valid_set_value_round_trips);
     RUN_TEST(test_force_limit_and_warm_up_commands);
+    RUN_TEST(test_commands_of_the_modes_on_trial);
     RUN_TEST(test_stiffness_command);
 
     return UNITY_END();
