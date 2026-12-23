@@ -203,7 +203,8 @@ void drawStiffness() {
     auto *start = new (std::nothrow) Start{claimScreen(), getMotorSafetyStatus().controlRevision};
     if (start == nullptr) return;
     // Room for the motor-safety entry as well as the page.
-    if (xTaskCreate(stiffnessTask, "stiffnessPage", 4096, start, 1, &stiffnessTaskH) != pdPASS) {
+    if (xTaskCreatePinnedToCore(stiffnessTask, "stiffnessPage", 4096, start, 1, &stiffnessTaskH,
+                                Tasks::operationTaskCore) != pdPASS) {
         stiffnessTaskH = nullptr;
         delete start;
     }

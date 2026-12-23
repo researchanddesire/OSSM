@@ -12,6 +12,7 @@
 #include "services/displayStats.h"
 #include "services/driveGuard.h"
 #include "services/screenPacer.h"
+#include "services/tasks.h"
 #include "ui.h"
 
 namespace sml = boost::sml;
@@ -42,7 +43,8 @@ void postTask(void *parameter) {
 }
 
 bool post(uintptr_t what) {
-    return xTaskCreate(postTask, "guardEvent", 4096, reinterpret_cast<void *>(what), 1, nullptr) == pdPASS;
+    return xTaskCreatePinnedToCore(postTask, "guardEvent", 4096, reinterpret_cast<void *>(what), 1, nullptr,
+                                   Tasks::operationTaskCore) == pdPASS;
 }
 
 struct Shown {
@@ -167,8 +169,9 @@ void healthTask(void *parameter) {
 void drawHealth(bool coolDown) {
     const uintptr_t screen = claimScreen();
     const uintptr_t packed = (screen << 1) | (coolDown ? 1U : 0U);
-    if (xTaskCreate(healthTask, "healthPage", 3 * configMINIMAL_STACK_SIZE,
-                    reinterpret_cast<void *>(packed), 1, &healthTaskH) != pdPASS)
+    if (xTaskCreatePinnedToCore(healthTask, "healthPage", 3 * configMINIMAL_STACK_SIZE,
+                                reinterpret_cast<void *>(packed), 1, &healthTaskH,
+                                Tasks::operationTaskCore) != pdPASS)
         healthTaskH = nullptr;
 }
 

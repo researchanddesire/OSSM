@@ -443,7 +443,8 @@ bool offered() { return forceLimit::available(); }
 
 void drawChooser() {
     screenClaim = claimScreen();
-    if (xTaskCreate(chooserTask, "rampChooser", 4096, nullptr, 1, nullptr) != pdPASS)
+    if (xTaskCreatePinnedToCore(chooserTask, "rampChooser", 4096, nullptr, 1, nullptr,
+                                Tasks::operationTaskCore) != pdPASS)
         ESP_LOGE(tag, "Could not start the chooser");
 }
 
