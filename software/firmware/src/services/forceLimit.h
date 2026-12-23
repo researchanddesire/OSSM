@@ -149,6 +149,10 @@ void setConstants(const force_estimate::Constants &constants);
 // (rest(), or the next play mode). Only after restart() armed the cap, on a
 // bus this board owns in STEP/DIR; homing's release still wins. Never blocks.
 void setPressureCapPercent(float referencePercent);
+// The same for a mode that ends. Without effect once another play mode has
+// started (restart()): the cap is that mode's then, and put to the least it
+// would play without any force.
+void endPressureCap(float referencePercent);
 // The register value the hold asks for now; 0 for none.
 uint16_t pressureCapRegister();
 // The drive confirmed the hold's cap: it holds what the hold asks for.

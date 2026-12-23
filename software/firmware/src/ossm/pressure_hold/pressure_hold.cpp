@@ -213,7 +213,7 @@ void Mode::finish() {
     // cap in force, enable pin or not, so the cap goes to the least first;
     // the Force Limit raises it once the carriage is free, or homing puts
     // the servo's own back (forceLimit::releaseDriveCap).
-    forceLimit::setPressureCapPercent(slackCapPercent);
+    forceLimit::endPressureCap(slackCapPercent);
     status_.running = false;
     status_.phase = phase_;
     publish(status_);
