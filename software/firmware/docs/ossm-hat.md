@@ -1148,9 +1148,14 @@ and the speed setting is never lowered:
    where the drawing next stands still below the carriage. From there on every
    2 ms row is the one a play without an obstacle has. A dip of the drawing
    that stays further out than the carriage does not move it.
-5. A carriage that is free again before the turn catches up on the way out, at
-   most a quarter faster than the drawing. Where that is not enough it goes on
-   from where it is and turns round with the drawing.
+5. **Free again before the turn.** The command sets out after the drawing from
+   where it waits, never faster than the drawing's own fastest way out. So
+   after an obstacle the carriage does not come faster than it was drawn. It
+   turns round with the drawing from wherever it is then, and that one stroke
+   can stay a little shorter. The same goes for a limit that is switched off
+   while the carriage waits.
+6. **Stop and Speed zero** end that way out as quickly as a hold begins, within
+   40 ms.
 
 Effects (vibration) fade out while the command waits and come back with the
 drawing. The way to the drawing's first point has no timing to keep: it waits
@@ -1168,9 +1173,17 @@ harder than by a slower drawing.
 
 Without a cap in the motor (OSSM ALT, a shared bus, no carriage position) the
 command goes back to where the ceiling was passed and waits there for the rest
-of that way out. Only the way to the first point still ends playback with
-`force_limit` there, because without the carriage's position nothing says when
-the way is free.
+of that way out. It comes back a little faster than it drew, up to 1.3 times
+the drawing's top speed for a few hundredths of a second, so that it does not
+press longer than it has to. Only the way to the first point still ends
+playback with `force_limit` there, because without the carriage's position
+nothing says when the way is free.
+
+For the same reason a fast drawing presses longer on such an OSSM: at 40 %
+speed the command waits 5 to 16 mm past the obstacle, at 20 % less than 6 mm,
+and it stays there until the drawing turns (calculated for a smooth drawing
+over 87 mm). A lower speed shortens that. So does an OSSM HAT, which puts the
+limit into the motor itself.
 
 Checked on a computer so far, with the real planner and hold detection and a
 simulated carriage (`test_drawn_hold`, `test_drawn_controller`); contact with a
