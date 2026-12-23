@@ -2,6 +2,7 @@
 
 #include "FirmwareUpdateProtocol.h"
 #include "FirmwareProvenance.h"
+#include "TlsGroups.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
 
@@ -11,11 +12,9 @@
 #include <esp_http_client.h>
 #include <mbedtls/sha256.h>
 
-#if defined(FIRMWARE_USE_IDF_CRT_BUNDLE)
-#define FIRMWARE_CRT_BUNDLE_ATTACH esp_crt_bundle_attach
-#else
-#define FIRMWARE_CRT_BUNDLE_ATTACH arduino_esp_crt_bundle_attach
-#endif
+// The certificate bundle, offering the fast key exchange groups first
+// (TlsGroups.h): the check and the downloads.
+#define FIRMWARE_CRT_BUNDLE_ATTACH firmware::tls::attachBundleFastGroups
 
 namespace firmware {
 

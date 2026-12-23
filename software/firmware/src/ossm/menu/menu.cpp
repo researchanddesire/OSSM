@@ -6,7 +6,9 @@
 #include <WiFi.h>
 
 #include "constants/Menu.h"
+#include "homed_mode_note.h"
 #include "ossm/homing/homing.h"
+#include "ossm/state/calibration.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -25,11 +27,24 @@ namespace sml = boost::sml;
 using namespace sml;
 
 namespace menu {
+
+// Draws "Homing done" with the mode's name and "Click to start" (caller holds
+// the display mutex). Out of line so the emulator can mark the page.
+__attribute__((noinline)) void drawHomedPage(Menu mode) {
+    ui::TextPage page = ui::pages::homedModePage;
+    page.subtitle = menuStrings[mode];
+    ui::drawTextPage(display.getU8g2(), page);
+}
+
 namespace {
 constexpr int clicksPerRow = 3;
 constexpr int back = -1;
 std::atomic<int> highlightedSlot{back};
 std::atomic<bool> writeFailed{false};
+homed_mode_note::Note homedModeNote;
+// The mode the next main menu names on its "Homing done" page, taken from the
+// note when the menu opens.
+std::atomic<int> homedMode{homed_mode_note::none};
 
 bool ownsMenu(bool chooser, TaskHandle_t task) {
     if (task != Tasks::drawMenuTaskH) return false;
@@ -98,6 +113,12 @@ void drawMenuTask(void *context) {
     uint32_t lastClick = encoderClick.snapshot();
     wl_status_t wifi = WL_IDLE_STATUS;
 
+    // "Homing done" stands in for the list until the menu is left or the
+    // dial turns. Its click is the menu's own press on the highlighted mode.
+    int homedFor = chooser ? homed_mode_note::none : homedMode.exchange(homed_mode_note::none);
+    if (homedFor != homed_mode_note::none && options[row] != static_cast<Menu>(homedFor))
+        homedFor = homed_mode_note::none;
+
     bool firstPass = true;
     uint32_t referenceCheckedAt = millis();
     ScreenPacer pacer;
@@ -137,6 +158,15 @@ void drawMenuTask(void *context) {
                 encoder.setEncoderValue(row * clicksPerRow);
                 lastClick = click;
             }
+            if (homedFor != homed_mode_note::none &&
+                (encoder.readEncoder() != row * clicksPerRow ||
+                 options[row] != menuState.currentOption || !calibration.isHomed)) {
+                // The dial turned, a remote moved the highlight or the home
+                // was dropped: back to the list, on the same row.
+                homedFor = homed_mode_note::none;
+                encoder.setEncoderValue(row * clicksPerRow);
+                redraw = true;
+            }
             const int candidate = encoder.readEncoder() / clicksPerRow;
             if (candidate >= 0 && candidate < count && candidate != row &&
                 encoderClick.unchangedAndIdle(click) && ownsMenu(chooser, task)) {
@@ -154,8 +184,12 @@ void drawMenuTask(void *context) {
                 const char *const *items = chooser ? rows : optionRows;
                 const char *retry[] = {"Save failed - retry"};
                 showedFailure = failed;
-                ui::MenuData data{failed ? retry : items, failed ? 1 : count, failed ? 0 : row};
-                ui::drawMenu(display.getU8g2(), data);
+                if (homedFor != homed_mode_note::none) {
+                    drawHomedPage(static_cast<Menu>(homedFor));
+                } else {
+                    ui::MenuData data{failed ? retry : items, failed ? 1 : count, failed ? 0 : row};
+                    ui::drawMenu(display.getU8g2(), data);
+                }
                 flushDisplay();
                 redraw = false;
             }
@@ -167,7 +201,13 @@ void drawMenuTask(void *context) {
 }
 }  // namespace
 
+void noteModeHoming(int mode, bool onDevice) { homedModeNote.request(mode, onDevice); }
+
 void drawMenu() {
+    // Used once: a homing that completed for the highlighted mode chosen on
+    // the device. Stopped, failed and remote homings give the plain list.
+    homedMode = homedModeNote.take(calibration.isHomed,
+                                   static_cast<int>(menuState.currentOption));
     // 3,072 B: the menu used 1,884 of 3,840 B (Test Rig, 2026-12-12). The saved
     // patterns list below keeps its size: it was not measured.
     xTaskCreate(drawMenuTask, "drawMenuTask", 4 * configMINIMAL_STACK_SIZE, menuContext(false),

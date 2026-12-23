@@ -43,6 +43,14 @@ namespace ui {
             .body = updatingBody,
         };
 
+        // Subtitle is the mode that asked for the homing (menuStrings). The
+        // menu draws this page with that mode highlighted, so the click is the
+        // menu's own press.
+        static const TextPage homedModePage = {
+            .title = homedTitle,
+            .bottomText = homedBottom,
+        };
+
         static const TextPage errorPage = {
             .title = error,
             .bottomText = errorBottom,

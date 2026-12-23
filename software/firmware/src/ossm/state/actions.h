@@ -19,6 +19,7 @@ void ossmDrawPreflight();
 void ossmResetSettingsStrokeEngine();
 void ossmResetSettingsSimplePen();
 void ossmArmWarmUp();
+void ossmNoteModeHoming();
 bool ossmHasForceLimit();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
@@ -68,6 +69,9 @@ namespace actions {
 
     // Warm Up Mode: Stroke Engine entered with a force ceiling (OSSM HAT).
     constexpr auto armWarmUp = []() { ossmArmWarmUp(); };
+    // A mode request that has to home first: the menu after homing names the
+    // mode when it was chosen on the OSSM's own button (#3456).
+    constexpr auto noteModeHoming = []() { ossmNoteModeHoming(); };
     constexpr auto hasForceLimit = []() { return ossmHasForceLimit(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
