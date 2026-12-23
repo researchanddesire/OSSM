@@ -63,11 +63,6 @@ bool yieldWaits();
 // enforced in the motor and the readings are fresh.
 held_stroke::Carriage heldCarriage();
 
-// The same question for a drawn pattern, a timed pulse stream that cannot
-// wait: true once when it has to brake. In the motor that is only when the
-// stream has run far ahead of a held carriage.
-bool takeDrawnYield();
-
 // No play mode owns the motor any more (the menu, an error page): the servo
 // gets its own cap back as soon as the carriage is not held against
 // something. Never blocks.

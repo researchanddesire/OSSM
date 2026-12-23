@@ -17,7 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { sha: "f5a639c62c6b73ecd5f155136946efcb7b8403da", environment: production-4mb }
+          - { sha: "4cadb377ad8c4ad49bbd2f25e08d5d379afdeb88", environment: production-16mb }
+          - { sha: "4cadb377ad8c4ad49bbd2f25e08d5d379afdeb88", environment: production-4mb }
+          - { sha: "4cadb377ad8c4ad49bbd2f25e08d5d379afdeb88", environment: ossm-alt }
           - { sha: "f5a639c62c6b73ecd5f155136946efcb7b8403da", environment: production-16mb }
           - { sha: "f5a639c62c6b73ecd5f155136946efcb7b8403da", environment: ossm-alt }
     steps:
@@ -35,6 +37,7 @@ jobs:
         env:
           RELEASE_BUILD_SHA: ${{ matrix.sha }}
           PIO_ENV: ${{ matrix.environment }}
+          PLATFORMIO_BUILD_FLAGS: -fstack-usage
         run: pio run -e "$PIO_ENV" -j 2
       - name: Show the size
         env:
@@ -54,6 +57,7 @@ jobs:
           "$nm" -S -C --size-sort "$build/firmware.elf" > maps/symbols.txt
           size=$(find ~/.platformio/packages -name 'xtensa-esp32*-elf-size' | head -1)
           "$size" -A "$build/firmware.elf" > maps/sections.txt
+          find "$build" -name '*.su' -path '*src*' -exec cat {} + | sort -t "$(printf '\t')" -k2,2nr > maps/stack.txt || true
           ls -l maps
       - name: Keep it for a day
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

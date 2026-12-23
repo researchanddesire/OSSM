@@ -333,6 +333,34 @@ namespace drawn_pattern {
         }
     };
 
+    // How far the drawing went on between two phases a few rows apart, across
+    // the loop's seam.
+    inline double cyclesBetween(double from, double to) {
+        const double cycles = to - from;
+        return cycles < -.5 ? cycles + 1 : cycles > .5 ? cycles - 1 : cycles;
+    }
+
+    // Seconds until the drawing has gone on by `cycles`, with every pause it
+    // makes on the way there and at that very place; `horizon` when that is
+    // later or never. Good to a few milliseconds.
+    inline double secondsUntil(MarkedPhase &at, double cycles, const PhaseLimits &limits, const MarkerIndex &index,
+                               double strength, const PauseBrakeBounds *bounds, double horizon) {
+        if (!(cycles <= std::max(at.clock.rate(), limits.rate) * horizon)) return horizon;
+        const double step = std::max(.010, horizon / 40);
+        double gone = 0;
+        for (double seconds = 0; seconds < horizon; seconds += step) {
+            const double before = at.phase;
+            FrameBrake brake;
+            if (index.holds) brake.bounds = bounds;
+            at.advance(step, limits, index, strength, &brake);
+            const double on = cyclesBetween(before, at.phase);
+            if (gone + on > cycles + 1e-9)
+                return std::min(horizon, seconds + step * std::max(0., std::min(1., (cycles - gone) / on)));
+            gone += on;
+        }
+        return horizon;
+    }
+
     // Quintic gain transitions have zero first and second derivatives at either
     // end. Rapid edits coalesce into the most recent target at the next join.
     class StrengthRamp {

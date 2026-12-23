@@ -937,8 +937,10 @@ What the user sees:
   taken (`drive_cap::holdMilliseconds`, at most 10 s), then carries on with
   the retraction at its own speed.
 - **The speed is the user's.** The cap never changes the speed setting.
-- **A drawn or saved pattern** is a timed stream and cannot wait; it brakes
-  (reason `force_limit`) only when the stream is 30 mm ahead of the carriage.
+- **A drawn or saved pattern waits at the obstacle and joins in again.** Its
+  clock runs on, so the drawing keeps its timing; the command waits where the
+  carriage is held and comes back with the drawing. No stop, no error, and the
+  speed setting stays ("A held drawing" below).
 - **The cap is never raised on a held carriage.** Switching the limit off,
   losing the readings or leaving the mode while the carriage is held leaves
   the cap where it is until the carriage is free.
@@ -1001,7 +1003,8 @@ of it gets the same treatment at the end.
 Only a yield at the motor's cap is treated this way. Where the limit works
 by the current reading (OSSM ALT, a shared bus, no carriage position) the
 stroke still ends early and the pattern's retraction follows at once, as
-before. A drawn or saved pattern and Simple Penetration are unchanged.
+before. Simple Penetration is unchanged. A drawn or saved pattern has rules of
+its own that come to the same ("A held drawing" below).
 
 Measured on Test Rig Thailand, 2026-12-12 (19.2 V, bare carriage, Warm Up
 Mode, 81 mm strokes, a Radar-style Bluetooth session owning the speed). The
@@ -1048,6 +1051,56 @@ that was scaled must be scaled again there. And the carriage's position
 against the step counter of now overstates the lead of a moving carriage by
 about 55 ms of travel (the reading's age); the lead at the reading's own
 time is in `held_stroke::Carriage::lagSteps`.
+
+#### A held drawing
+
+A drawn or saved pattern is played from a clock, 2 ms at a time
+([drawn-patterns.md](drawn-patterns.md)). While the carriage was held it used
+to run on, and once the command was 30 mm ahead it braked and playback ended
+with the reason `force_limit`. Now it holds at the obstacle at the cap, joins
+the drawing again when that comes back, and keeps the drawing's timing
+(`lib/OSSMLogic/src/drawn_hold_logic.h`). Nothing stops, there is no error,
+and the speed setting is never lowered:
+
+1. **The clock never waits.** What changes while something holds the carriage
+   is where the command is, never when. Pause points keep their time.
+2. **Hold.** When the command is 3 mm ahead of a held carriage it stops within
+   40 ms and waits there. The carriage goes on pressing at the cap for as long
+   as the drawing is on its way out. If what holds it gives way, the command
+   goes on 2.5 mm ahead of the carriage, never past the drawing.
+3. **Before the turn.** Just before the drawing turns round the command is
+   taken back to 0.25 mm ahead of the carriage, as for a held stroke.
+4. **Rejoin.** The way back is the drawing's own, scaled to the distance the
+   carriage has to go. It starts when the drawing turns, and ends when and
+   where the drawing next stands still below the carriage. From there on every
+   2 ms row is the one a play without an obstacle has. A dip of the drawing
+   that stays further out than the carriage does not move it.
+5. A carriage that is free again before the turn catches up on the way out, at
+   most a quarter faster than the drawing. Where that is not enough it goes on
+   from where it is and turns round with the drawing.
+
+Effects (vibration) fade out while the command waits and come back with the
+drawing. The way to the drawing's first point has no timing to keep: it waits
+while the carriage is held there and then goes on.
+
+How far the command runs past a held carriage before it waits depends on the
+speed: about 6 mm at 36 mm/s, 15 mm at 110 mm/s, 39 mm at 290 mm/s and 62 mm at
+580 mm/s (calculated for a wall in the middle of a 120 mm window). The servo
+never pushes harder for it, because the cap is what limits the push. Up to about
+60 % speed all of it is taken out before the turn. At 80 and 100 % the hold is
+noticed too late for that: the command is still 15 and 41 mm ahead when the
+drawing turns, so the carriage leaves the obstacle later and is pulled off it
+harder than by a slower drawing.
+
+Without a cap in the motor (OSSM ALT, a shared bus, no carriage position) the
+command goes back to where the ceiling was passed and waits there for the rest
+of that way out. Only the way to the first point still ends playback with
+`force_limit` there, because without the carriage's position nothing says when
+the way is free.
+
+Checked on a computer so far, with the real planner and hold detection and a
+simulated carriage (`test_drawn_hold`, `test_drawn_controller`); contact with a
+drawing has not been run on a machine.
 
 Limits of this method. The cap bounds what the motor adds; a fast carriage
 also brings its own momentum to a contact. The floor is sized for a bare
@@ -1210,9 +1263,9 @@ no measured carriage position (it comes back with the next homing run)
   stream asks for a retraction of at least 1 mm; it then follows the stream
   again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
   Without that hold a stream that keeps asking for depth would go back into
-  the load each time the limiter re-arms. A drawn or saved pattern still
-  brakes as it does on Stop, with the reason `force_limit` (a timed drawing
-  has no stroke to end early yet).
+  the load each time the limiter re-arms. A drawn or saved pattern goes back
+  to where the ceiling was passed, waits there and joins the drawing again on
+  its way back ("A held drawing" above).
 - **Not during homing.** The limiter reads no direction, and so ends no
   stroke, while a homing session owns the step counter.
 - **The speed is the user's.** Reaching the ceiling never lowers the speed:

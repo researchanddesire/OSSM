@@ -8,6 +8,8 @@
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/services/communication/leased_speed.h"
 #include "../../src/ossm/streaming/drawn_pattern.cpp"
+#include "drive_cap_logic.h"
+#include "force_limit_logic.h"
 
 // Refuses one nothrow array size: a Play whose ring storage cannot be had.
 size_t refuseArraySize = 0;
@@ -279,7 +281,7 @@ std::vector<frame_plan::Frame> expectedHandoff(double nextRate, bool nextZero, u
     in.dt = .002;
     in.lower = lower;
     in.upper = upper;
-    frame_plan::Cursor cursor{motionPhase, vibration, committedTarget, true};
+    frame_plan::Cursor cursor{motionPhase, vibration, committedTarget, true, 2, {}};
     std::vector<frame_plan::Frame> rows;
     frame_plan::Frame row;
     for (unsigned i = 0; i < Planner::retargetPrefix + nextRows; ++i) {
@@ -2606,8 +2608,361 @@ void test_approach_pauses_resumes_brakes_and_stays_guarded() {
     TEST_ASSERT_EQUAL_STRING("playing", drawnPatternStatus().stage);
 }
 
+// --- a carriage that is held at the Force Limit ---------------------------------
+
+// Plays a drawing on a 16 ms pulse queue with a carriage on its belt behind
+// it. The servo's encoder is read every 23 ms, 14 ms late, and the real
+// drive_cap::Controller says when the carriage is held. Extension in mm.
+struct CarriageRig {
+    drive_cap::Controller controller;
+    std::vector<double> carriages;     // one per row that was played
+    double carriage = 0, obstacle = 1e9;
+    bool inMotor = true, limited = true;
+    double ceilingPassedAt = NAN;      // without a cap in the motor
+    size_t played = 0;
+    unsigned holds = 0, longestHoldMs = 0;
+    uint32_t leastReserveMs = UINT32_MAX;
+
+    void begin(double rest = 0) {
+        carriage = lastCommand = rest;
+        played = frames.size();
+        simulateReserve = true;
+        reserveThrough = clockMs + 16;
+    }
+    static double extension(int32_t steps) { return (-1000 - steps) / 20.; }
+
+    void millisecond() {
+        tick();
+        if (drawnPatternActive() && clockMs % 1000 == 0) renewDrawnPattern(revision);
+        if (drawnPatternActive() && std::string(drawnPatternStatus().speed.state) == "running")
+            leastReserveMs = std::min(leastReserveMs, reserveThrough - clockMs);
+        if (clockMs % 2 == 0 && played < frames.size()) {
+            lastCommand = command;
+            command = extension(frames[played++]);
+        }
+        if (clockMs % 2 == 0) {
+            carriage = std::min(obstacle, carriage + (command - carriage) * (2 / 17.));
+            carriages.push_back(carriage);
+            history.push_back(carriage);
+            if (history.size() > 8) history.erase(history.begin());
+        }
+        if (clockMs >= nextReadingAt && !history.empty()) {
+            nextReadingAt = clockMs + 23;
+            ++sequence;
+            reading = history.front();
+            readingAt = clockMs;
+        }
+        drive_cap::Controller::Input in;
+        in.nowMs = clockMs;
+        in.counterValid = true;
+        in.commandedMm = static_cast<float>(command);
+        in.extending = command > lastCommand + 1e-6;
+        in.sampleValid = sequence > 0;
+        in.sequence = sequence;
+        in.sampledAtMs = readingAt;
+        in.sampleAgeMs = 14;
+        in.measuredMm = static_cast<float>(reading);
+        in.volts = 24;
+        in.limitShare = limited ? force_limit::shareOfPercent(force_limit::warmUpPercent) : NAN;
+        in.original = 560;
+        const auto out = controller.tick(in);
+        holds = controller.holds();
+        drawn_hold::Load load;
+        load.limited = limited;
+        if (inMotor) {
+            load.yield = load.waits = limited && out.holdYield;
+            load.carriage.known = limited && sequence > 0;
+            load.carriage.pressing = out.pressing;
+            load.carriage.steps = static_cast<float>(-1000 - reading * 20);
+            load.carriage.sequence = out.sequence;
+            load.carriage.lagSteps = out.lagMm * 20;
+            load.carriage.stepsPerSecond = out.measuredMmS * 20;
+            load.carriage.gainStepsPerSecond2 = out.gainMmS2 * 20;
+        } else if (in.extending && command > ceilingPassedAt) {
+            load.yield = true;
+        }
+        loadDrawnPattern(load);
+    }
+    void run(unsigned ms) {
+        for (unsigned i = 0; i < ms; ++i) millisecond();
+    }
+
+private:
+    double command = 0, lastCommand = 0, reading = 0;
+    std::vector<double> history;
+    uint32_t sequence = 0, nextReadingAt = 0, readingAt = 0;
+};
+
+static void playMarked(uint8_t marks, uint32_t periodMs = 2000) {
+    drawn_pattern::Modifiers modifiers;
+    if (marks) {
+        modifiers.entries[modifiers.count++] = {150, 420, 0};
+        modifiers.entries[modifiers.count++] = {530, 530, 700};
+    }
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(
+        samples, 32, periodMs, revision, false, drawn_pattern::SampleFormat::Q8, modifiers)));
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    tick(3);
+}
+
+static void checkHeldRows(const std::vector<int32_t> &rows, double millimetresPerSecond2, const char *what) {
+    const double bend = millimetresPerSecond2 * 20 * 4e-6 + 2; // two roundings to whole steps
+    char text[80];
+    for (size_t i = 0; i < rows.size(); ++i) {
+        std::snprintf(text, sizeof(text), "%s: row %u at %d", what, unsigned(i), int(rows[i]));
+        TEST_ASSERT_TRUE_MESSAGE(rows[i] >= -2000 && rows[i] <= -1000, text);
+        if (i >= 2)
+            TEST_ASSERT_TRUE_MESSAGE(std::abs(rows[i] - 2 * rows[i - 1] + rows[i - 2]) <= bend, text);
+    }
+}
+
+// The drawing's clock never notices. While something holds the carriage the
+// command waits there; as soon as the drawing has been past that place again
+// without it, every row is the one a play without any obstacle has.
+void test_a_held_drawing_waits_rejoins_and_keeps_its_time() {
+    for (const uint8_t marks : {0, 1})
+        for (const double percent : {12., 35., 80.}) {
+            std::vector<int32_t> free;
+            uint32_t stamps = 0;
+            for (const bool obstacle : {false, true}) {
+                setUp();
+                motor.speed = 200 * percent;
+                motor.acceleration = 500000;
+                motor.strength = marks ? .6 : 0;
+                playMarked(marks);
+                const auto firstStamp = rateSequence;
+                CarriageRig rig;
+                rig.begin();
+                const unsigned cycle = drawnPatternStatus().speed.periodMs + (marks ? 700 : 0);
+                rig.run(cycle / 20);
+                if (obstacle) rig.obstacle = 22;
+                rig.run(4 * cycle);
+                char text[60];
+                std::snprintf(text, sizeof(text), "%.0f %%, marks %u", percent, marks);
+                if (obstacle) TEST_ASSERT_GREATER_OR_EQUAL_UINT_MESSAGE(3, rig.holds, text);
+                else TEST_ASSERT_EQUAL_UINT_MESSAGE(0, rig.holds, text);
+                rig.obstacle = 1e9;
+                rig.run(3 * cycle);
+                TEST_ASSERT_TRUE(drawnPatternActive());
+                const auto status = drawnPatternStatus();
+                TEST_ASSERT_EQUAL_STRING("playing", status.stage);
+                TEST_ASSERT_NULL(status.stopReason);
+                TEST_ASSERT_EQUAL_STRING("running", status.speed.state);
+                TEST_ASSERT_EQUAL_DOUBLE(percent, status.speed.speedPct);
+                // The pulse queue never ran low for it.
+                TEST_ASSERT_TRUE(rig.leastReserveMs >= 13);
+                if (!obstacle) {
+                    free = frames;
+                    stamps = rateSequence - firstStamp;
+                    continue;
+                }
+                checkHeldRows(frames, 26000, text);
+                TEST_ASSERT_EQUAL_UINT(free.size(), frames.size());
+                if (!marks) TEST_ASSERT_EQUAL_UINT32(stamps, rateSequence - firstStamp);
+                const size_t rows = free.size(), perCycle = cycle / 2;
+                unsigned different = 0;
+                for (size_t i = 0; i < rows; ++i) different += frames[i] != free[i];
+                TEST_ASSERT_GREATER_THAN_UINT(perCycle, different);
+                // Equal again within two cycles of the way being free.
+                for (size_t i = rows - perCycle; i < rows; ++i) TEST_ASSERT_EQUAL_INT32(free[i], frames[i]);
+            }
+        }
+}
+
+// A long wait: the command stands at the carriage, not far ahead of it, and
+// the way back begins there.
+void test_the_command_stays_close_to_a_held_carriage() {
+    motor.speed = 2000;
+    motor.acceleration = 500000;
+    playMarked(0);
+    CarriageRig rig;
+    rig.obstacle = 20;
+    rig.begin();
+    const unsigned cycle = drawnPatternStatus().speed.periodMs;
+    unsigned rejoins = 0, held = 0;
+    double furthest = 0;
+    auto before = drawn_hold::Mode::Drawing;
+    for (unsigned ms = 0; ms < 3 * cycle; ++ms) {
+        rig.millisecond();
+        const auto mode = holdPart.mode();
+        if (mode == drawn_hold::Mode::Held) ++held;
+        if (mode == drawn_hold::Mode::Rejoin && before == drawn_hold::Mode::Held) {
+            ++rejoins;
+            TEST_ASSERT_DOUBLE_WITHIN(.4, 20.25, CarriageRig::extension(frames.back()));
+        }
+        before = mode;
+        furthest = std::max(furthest, CarriageRig::extension(frames.back()));
+    }
+    TEST_ASSERT_EQUAL_UINT(3, rejoins);
+    TEST_ASSERT_GREATER_THAN_UINT(cycle / 3, held);
+    TEST_ASSERT_TRUE(furthest < 20 + 8 + .1 * drawnPatternStatus().speed.plannedPeakMmS);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+}
+
+// Speed zero, a resume and a Stop work while the carriage is held.
+void test_a_held_drawing_pauses_resumes_and_stops() {
+    motor.speed = 3000;
+    motor.acceleration = 500000;
+    playMarked(0);
+    CarriageRig rig;
+    rig.obstacle = 20;
+    rig.begin();
+    const auto untilHeld = [&] {
+        for (unsigned ms = 0; ms < 20000 && holdPart.mode() != drawn_hold::Mode::Held; ++ms) rig.millisecond();
+        TEST_ASSERT_TRUE(holdPart.mode() == drawn_hold::Mode::Held);
+    };
+    untilHeld();
+    rig.run(40);
+    motor.speed = 0;
+    for (unsigned ms = 0; ms < 3000 && std::string(drawnPatternStatus().speed.state) != "paused"; ++ms) {
+        rig.millisecond();
+        reserveThrough = std::max(reserveThrough, clockMs + 1);
+    }
+    TEST_ASSERT_EQUAL_STRING("paused", drawnPatternStatus().speed.state);
+    // It stands at the carriage and no longer pushes.
+    TEST_ASSERT_DOUBLE_WITHIN(.5, 20.25, CarriageRig::extension(frames.back()));
+    const auto phase = motionPhase.phase;
+    motor.speed = 3000;
+    simulateReserve = false;
+    tick(2);
+    simulateReserve = true;
+    io::observedPulseRunning = true;
+    reserveThrough = clockMs + 16;
+    rig.run(30);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_DOUBLE_WITHIN(.02, phase, motionPhase.phase);
+    TEST_ASSERT_TRUE(holdPart.mode() == drawn_hold::Mode::Held);
+    checkHeldRows(frames, 26000, "resume");
+
+    rig.obstacle = 1e9;
+    rig.run(2 * drawnPatternStatus().speed.periodMs);
+    TEST_ASSERT_TRUE(holdPart.mode() == drawn_hold::Mode::Drawing);
+    rig.obstacle = 20;
+    for (unsigned ms = 0; ms < 20000 && CarriageRig::extension(frames.back()) > 1; ++ms) rig.millisecond();
+    untilHeld();
+    requestDrawnPatternStop();
+    for (unsigned ms = 0; ms < 3000 && drawnPatternActive(); ++ms) {
+        rig.millisecond();
+        reserveThrough = std::max(reserveThrough, clockMs + 1);
+    }
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_EQUAL_INT32(frames[frames.size() - 2], frames.back());
+    checkHeldRows(frames, 26000, "stop");
+}
+
+// Speed edits, limit changes and a planner that is late, all around the
+// moment the carriage is held or free again.
+void test_a_hold_survives_live_edits_and_a_stalled_planner() {
+    using Planner = frame_plan::RawFramePlanner;
+    std::srand(2970);
+    for (unsigned round = 0; round < 60; ++round) {
+        setUp();
+        motor.speed = 6000;
+        motor.acceleration = 500000;
+        motor.strength = round % 3 ? 0 : .5;
+        playMarked(round % 3 == 0);
+        CarriageRig rig;
+        rig.begin();
+        for (unsigned part = 0; part < 25; ++part) {
+            rig.obstacle = std::rand() % 3 ? std::max<double>(rig.carriage, std::rand() % 50) : 1e9;
+            rig.limited = std::rand() % 8 != 0;
+            if (std::rand() % 2) motor.speed = 1000 + std::rand() % 19000;
+            if (std::rand() % 6 == 0) motor.acceleration = std::rand() % 2 ? 500000 : 420000;
+            // The worker on the other core is late; the feeder helps itself.
+            Planner::pumpInline = std::rand() % 4 != 0;
+            rig.run(5 + std::rand() % 45);
+            Planner::pumpInline = true;
+            rig.run(std::rand() % 400);
+            char text[60];
+            std::snprintf(text, sizeof(text), "round %u part %u: %s", round, part,
+                          drawnPatternActive() ? "" : drawnPatternStatus().lastStop.reason);
+            TEST_ASSERT_TRUE_MESSAGE(drawnPatternActive(), text);
+        }
+        char text[30];
+        std::snprintf(text, sizeof(text), "round %u", round);
+        checkHeldRows(frames, 52000, text);
+        rig.obstacle = 1e9;
+        rig.run(2 * drawnPatternStatus().speed.periodMs + 1500);
+        TEST_ASSERT_TRUE_MESSAGE(holdPart.mode() == drawn_hold::Mode::Drawing, text);
+        cancelDrawnPattern();
+    }
+}
+
+// Without a cap in the motor (the current passed the ceiling) the command
+// goes back to where that was and waits there. Playback goes on.
+void test_a_passed_ceiling_makes_the_drawing_wait_without_ending_it() {
+    motor.speed = 3000;
+    motor.acceleration = 500000;
+    playMarked(0);
+    CarriageRig rig;
+    rig.inMotor = false;
+    rig.ceilingPassedAt = 24;
+    rig.begin();
+    const unsigned cycle = drawnPatternStatus().speed.periodMs;
+    double furthest = 0;
+    unsigned waited = 0;
+    for (unsigned ms = 0; ms < 3 * cycle; ++ms) {
+        rig.millisecond();
+        furthest = std::max(furthest, CarriageRig::extension(frames.back()));
+        if (holdPart.mode() == drawn_hold::Mode::Held) {
+            ++waited;
+            TEST_ASSERT_TRUE(rawPlanner->hold.held / 20 < 24);
+        }
+    }
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_TRUE(furthest < 24 + .06 * drawnPatternStatus().speed.plannedPeakMmS);
+    TEST_ASSERT_GREATER_THAN_UINT(cycle / 2, waited);
+    checkHeldRows(frames, 26000, "ceiling");
+    rig.ceilingPassedAt = NAN;
+    rig.run(2 * cycle);
+    TEST_ASSERT_TRUE(holdPart.mode() == drawn_hold::Mode::Drawing);
+}
+
+// Something in the way before the first point: the approach waits for it.
+void test_a_held_approach_waits_until_the_way_is_free() {
+    for (const bool inMotor : {true, false}) {
+        setUp();
+        restAtEntry = false;
+        motor.position = -100;
+        motor.speed = 4000;
+        motor.acceleration = 500000;
+        playMarked(0);
+        CarriageRig rig;
+        rig.inMotor = inMotor;
+        rig.obstacle = -25; // the first point is at 0, the shaft rests at -45
+        rig.ceilingPassedAt = -25;
+        rig.begin(-45);
+        rig.run(1500);
+        if (!inMotor) {
+            TEST_ASSERT_FALSE(drawnPatternActive());
+            TEST_ASSERT_EQUAL_STRING("force_limit", drawnPatternStatus().lastStop.reason);
+            continue;
+        }
+        TEST_ASSERT_TRUE(drawnPatternActive());
+        TEST_ASSERT_EQUAL_STRING("positioning", drawnPatternStatus().stage);
+        const auto waiting = frames.back();
+        TEST_ASSERT_TRUE(CarriageRig::extension(waiting) > -25 && CarriageRig::extension(waiting) < -10);
+        rig.run(1000);
+        TEST_ASSERT_EQUAL_INT32(waiting, frames.back());
+        rig.obstacle = 1e9;
+        for (unsigned ms = 0; ms < 20000 && std::string(drawnPatternStatus().stage) == "positioning"; ++ms)
+            rig.millisecond();
+        TEST_ASSERT_EQUAL_STRING("playing", drawnPatternStatus().stage);
+        for (size_t i = 1; i < frames.size(); ++i) TEST_ASSERT_LESS_OR_EQUAL_INT32(frames[i - 1], frames[i]);
+        rig.run(1000);
+        TEST_ASSERT_TRUE(holdPart.mode() == drawn_hold::Mode::Drawing);
+    }
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_a_held_drawing_waits_rejoins_and_keeps_its_time);
+    RUN_TEST(test_the_command_stays_close_to_a_held_carriage);
+    RUN_TEST(test_a_held_drawing_pauses_resumes_and_stops);
+    RUN_TEST(test_a_hold_survives_live_edits_and_a_stalled_planner);
+    RUN_TEST(test_a_passed_ceiling_makes_the_drawing_wait_without_ending_it);
+    RUN_TEST(test_a_held_approach_waits_until_the_way_is_free);
     RUN_TEST(test_approach_reaches_the_first_point_smoothly_then_plays);
     RUN_TEST(test_approach_pauses_resumes_brakes_and_stays_guarded);
     RUN_TEST(test_approach_follows_live_speed_flips_without_a_jump);

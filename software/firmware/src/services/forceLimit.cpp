@@ -83,7 +83,6 @@ ForceReading lastReading;  // under estimateMux
 std::atomic<bool> inMotor{false};        // the cap is in control now
 std::atomic<bool> yieldIsHold{false};    // the stored yield came from a hold
 std::atomic<bool> takenIsHold{false};    // ...and so did the one last taken
-std::atomic<uint32_t> drawnBrakeAtMs{0};
 // A taken yield is followed by the mode's brake, whose steep ramp is not
 // something the pattern asks the motor for. millis() of the yield last
 // taken, 0 for none.
@@ -438,7 +437,6 @@ OSSM_FAST_CODE void watch(void *) {
             yieldIsHold = true;
             yieldAtMs = now ? now : 1;
         }
-        if (holding && out.brakeYield) drawnBrakeAtMs = now ? now : 1;
     }
 #endif
     Reading reading;
@@ -617,12 +615,6 @@ held_stroke::Carriage heldCarriage() {
     return out;
 }
 
-bool takeDrawnYield() {
-    if (!inMotor.load()) return takeYield();
-    const uint32_t at = drawnBrakeAtMs.exchange(0);
-    return at != 0 && force_limit::yieldCurrent(at, millis());
-}
-
 bool releaseDriveCap(uint32_t timeoutMs) {
 #if OSSM_HAT_SERIAL_BACKEND
     // Nothing was lowered in this boot, and this board never recorded a cap
@@ -770,7 +762,6 @@ void restart() {
 #endif
     restartPending = true;
     yieldAtMs = 0;
-    drawnBrakeAtMs = 0;
     scale = 1.0f;
 }
 
