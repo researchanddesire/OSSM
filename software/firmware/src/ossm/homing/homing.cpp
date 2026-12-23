@@ -44,7 +44,7 @@ namespace {
 using homing_contact::Verdict;
 
 // Steps per second.
-constexpr uint32_t seekHz = 25_mm;
+constexpr uint32_t seekHz = 30_mm;
 // The second touch of a stop.
 constexpr uint32_t slowTouchHz = 5_mm;
 // Off a stop, and back to where the pass started.
