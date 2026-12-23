@@ -19,5 +19,6 @@ void priorityLoanWatchBegin(UBaseType_t own);
 PriorityLoans priorityLoanWatchEnd();
 
 // Called every 5 ms by the motor safety monitor, which runs above every task
-// that a loan could hold up.
+// that a loan could hold up. The OSSM ALT has no monitor: its button task, at the
+// same priority, looks every 25 ms.
 void priorityLoanLook();

@@ -23,6 +23,7 @@
 #include "services/tasks.h"
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
+#include "services/priorityLoan.h"
 #include "services/wm.h"
 #include "utils/firmware_md5.h"
 #include "utils/update.h"
@@ -220,6 +221,10 @@ void __attribute__((weak)) setup() {
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
+#if !OSSM_HAT_SERIAL_BACKEND
+                // The OSSM ALT has no motor safety monitor to do it.
+                priorityLoanLook();
+#endif
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
