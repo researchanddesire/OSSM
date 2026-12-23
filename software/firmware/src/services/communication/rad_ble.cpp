@@ -835,15 +835,21 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing" || path == "target.wifi" ||
-                   path == "target.update" || path == "target.help") {
+        } else if (path == "target.pairing") {
+            if (!remote_request::menuActionAllowed(stateName, false))
+                return radble::Result::failure(
+                    "invalid_state", "Not available while homing or on the error page");
+            // Success as well when the page has a code already.
+            if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
+                return radble::Result::failure("busy", "Not while the OSSM plays or updates");
+            handled = true;
+        } else if (path == "target.wifi" || path == "target.update" || path == "target.help") {
             // Opening a menu page leaves the current one, which would
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state", "Not available while homing or on the error page");
-            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
-                                       : path == "target.wifi"   ? Menu::WiFiSetup
+            handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
