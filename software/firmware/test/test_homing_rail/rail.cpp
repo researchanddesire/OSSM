@@ -229,6 +229,7 @@ void run(std::function<void()> first) {
 
 int analogRead(int pin) {
     if (pin != Pins::Driver::currentSensorPin) return 0;
+    ++rail::ossm.sensorReads;
     return static_cast<int>(std::lround((45 + rise()) * 40.96));
 }
 int digitalRead(int pin) { return pin == Pins::Driver::motorEnablePin && motorOff ? HIGH : LOW; }

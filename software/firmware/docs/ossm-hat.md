@@ -252,8 +252,8 @@ The rules are in `lib/OSSMLogic/src/homing_contact_logic.h`; the homing itself i
 
 **Two sensors look for the stop.** The servo's own current (limit 1.2 A) arrives
 every 20 to 50 ms. The board's current sensor (limit 6 % above its level at
-rest) is read every 1 to 3 ms, and counts when two readings in a row are over.
-Whichever shows a push first ends the seek. The command then stops where it
+rest) is read every millisecond, and counts when three readings in a row are
+over. Whichever shows a push first ends the seek. The command then stops where it
 stands, without the ramp of a normal stop, which used to run 0.85 to 1.55 mm
 further into the stop (bench, 2026-12-13).
 

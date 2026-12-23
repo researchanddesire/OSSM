@@ -119,6 +119,20 @@ void test_a_home_finds_both_stops_with_a_hat() {
     expectHomed();
 }
 
+// The homing task runs above Bluetooth and Wi-Fi on the same core, and every
+// conversion keeps them waiting. With 16 a millisecond the core's idle task did
+// not run for 5 s, and the watchdog said so (Test Rig, 2026-12-23).
+void test_a_home_leaves_time_for_bluetooth() {
+    for (const bool hat : {false, true}) {
+        ossm.hat = hat;
+        ossm.sensorReads = 0;
+        const double began = rail::nowMs();
+        goHome();
+        expectHomed();
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(2.1, ossm.sensorReads / (rail::nowMs() - began));
+    }
+}
+
 // Next to another master on the servo's bus each stop is touched once.
 void test_a_home_finds_both_stops_on_a_shared_bus() {
     ossm.hat = ossm.sharedBus = true;
@@ -341,6 +355,7 @@ int main(int argc, char **argv) {
         UNITY_BEGIN();
         RUN_TEST(test_a_home_finds_both_stops);
         RUN_TEST(test_a_home_finds_both_stops_with_a_hat);
+        RUN_TEST(test_a_home_leaves_time_for_bluetooth);
         RUN_TEST(test_a_home_finds_both_stops_on_a_shared_bus);
         RUN_TEST(test_a_home_starts_anywhere_on_the_rail);
         RUN_TEST(test_a_home_after_the_motor_lost_its_supply_in_a_stroke);

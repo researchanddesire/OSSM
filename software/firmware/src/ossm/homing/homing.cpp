@@ -279,12 +279,14 @@ bool settledFollowingError(const HomingTaskContext &context, uint32_t since, flo
 bool settledFollowingError(const HomingTaskContext &, uint32_t, float &) { return false; }
 #endif
 
-// The board's own current sensor, read fast: 16 conversions back to back, as
-// percent of the 12-bit range like motor::getCurrent(). That one averages 50
-// conversions a millisecond apart, and at 25 mm/s the command ran 1.0 to
-// 1.4 mm into a stop before a pass saw it (bench, 2026-12-13).
+// The board's own current sensor, as percent of the 12-bit range like
+// motor::getCurrent(). That one averages 50 conversions a millisecond apart, and
+// at 25 mm/s the command ran 1.0 to 1.4 mm into a stop before a pass saw it
+// (bench, 2026-12-13). This is two conversions, taken every millisecond. More of
+// them would hold up a stop command: this task runs above Bluetooth and Wi-Fi on
+// the same core.
 float boardPercent() {
-    constexpr int reads = 16;
+    constexpr int reads = 2;
     uint32_t sum = 0;
     for (int i = 0; i < reads; ++i) sum += analogRead(Pins::Driver::currentSensorPin);
     return 100.0f * static_cast<float>(sum) / static_cast<float>(reads) / 4096.0f;
@@ -426,8 +428,7 @@ bool leaveStop(Pass &pass, int32_t target) {
 
 // One look at how hard the carriage pushes.
 struct Load {
-    // The board's sensor: percent above its level at rest, the lower of the
-    // last two readings, so that a single spike is no contact.
+    // The board's sensor: percent above its level at rest (PushOnBoard).
     float board = NAN;
     // The servo's own reading: NAN without one, or while none is fresh.
     float amps = NAN;
@@ -442,9 +443,8 @@ struct Load {
 
 // The first of the two sensors to show a push ends the seek. The servo's
 // readings are some 20 to 50 ms apart; the board's sensor is read each time.
-// `lastBoard` is the board's reading before this one. False when the pass is
-// over.
-bool lookAtLoad(Pass &pass, float &lastBoard, Load &load) {
+// False when the pass is over.
+bool lookAtLoad(Pass &pass, homing_contact::PushOnBoard &onBoard, Load &load) {
     if (!pass.useHat && motor::hasHat()) {
         // An OSSM ALT whose servo answers: its own reader has the current, in
         // amps. Where the servo stops answering, the board's sensor takes over.
@@ -456,9 +456,7 @@ bool lookAtLoad(Pass &pass, float &lastBoard, Load &load) {
     // Nothing may go back there.
     if (!pass.useHat && pass.boardAtRest.update(percent))
         openApproach = pass.startedAt = stepper->getCurrentPosition();
-    const float board = percent - pass.boardAtRest.level();
-    load.board = std::min(board, lastBoard);
-    lastBoard = board;
+    load.board = onBoard.update(percent - pass.boardAtRest.level());
     if (!pass.useHat) return true;
     OssmHatTelemetry sample;
     const Verdict verdict = lookAtServo(pass, sample);
@@ -533,10 +531,10 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
     belt_scan::HomingSlipWatch slip(servo ? Config::Hat::homingCurrentAmps
                                           : Config::Driver::sensorlessCurrentLimit);
     homing_contact::FreeTravelPeak freeBoard, freeAmps;
-    float lastBoard = 0;
+    homing_contact::PushOnBoard onBoard;
     while (motorHomingTicketCurrent(pass.ticket)) {
         Load load;
-        if (!lookAtLoad(pass, lastBoard, load)) return seen;
+        if (!lookAtLoad(pass, onBoard, load)) return seen;
         const int32_t at = stepper->getCurrentPosition();
         freeBoard.update(inMm(at), load.board);
         freeAmps.update(inMm(at), load.amps);

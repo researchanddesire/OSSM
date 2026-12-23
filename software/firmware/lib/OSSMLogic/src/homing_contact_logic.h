@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -34,12 +35,29 @@ class LevelAtRest {
     }
 
   private:
-    static constexpr float readings = 64;  // some 0.1 s
+    static constexpr float readings = 64;  // one a millisecond
     // A carriage that runs free draws more than one at rest: up to 0.73 above
     // it in 27 homes (Test Rig, 2026-12-23).
     static constexpr float clearlyLess = 2.0f;
     float level_;
     float average_;
+};
+
+// How hard the carriage pushes by that sensor: the lowest of the last three
+// readings, so that a spike of up to 2 ms is no contact.
+class PushOnBoard {
+  public:
+    // Takes one reading a millisecond, in percent above the level at rest.
+    float update(float percent) {
+        const float lowest = std::min(percent, std::min(last_, beforeLast_));
+        beforeLast_ = last_;
+        last_ = percent;
+        return lowest;
+    }
+
+  private:
+    float last_ = 0;
+    float beforeLast_ = 0;
 };
 
 // ------------------------------------------------- the servo's readings
