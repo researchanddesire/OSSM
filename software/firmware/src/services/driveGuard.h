@@ -112,5 +112,9 @@ void headerText(char *out, unsigned size);
 bool consoleCommand(const char *command);
 // From the console task, every pass: the stream's lines.
 void consolePoll();
+// Bench only: the supply as the protection sees it (NAN: the real one), and
+// everything it remembers forgotten.
+void benchVolts(float volts);
+void benchReset();
 
 }  // namespace driveGuard
