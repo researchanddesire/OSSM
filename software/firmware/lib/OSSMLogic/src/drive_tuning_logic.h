@@ -64,6 +64,14 @@ inline int indexOf(uint16_t reg) {
 }
 inline bool tunable(uint16_t reg) { return indexOf(reg) >= 0; }
 
+// The bit that stands for `reg` in a session's register mask (bit i for
+// registers[i]), or 0 for a register the tuning layer never writes. Name the
+// register: its place in the list has moved before.
+inline uint8_t maskOf(uint16_t reg) {
+    const int index = indexOf(reg);
+    return index < 0 ? 0 : static_cast<uint8_t>(1u << index);
+}
+
 struct Range {
     uint16_t minimum;
     uint16_t maximum;

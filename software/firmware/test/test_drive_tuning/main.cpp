@@ -36,6 +36,22 @@ void test_only_the_tuning_registers_are_ever_writable() {
     }
 }
 
+void test_a_mask_names_its_register_wherever_that_is_in_the_list() {
+    const uint8_t lab = (1u << tuningRegisterCount) - 1;  // what a bench test may ask for (driveTuning::allRegisters)
+    uint8_t all = 0;
+    for (uint16_t reg : registers) {
+        const uint8_t mask = maskOf(reg);
+        TEST_ASSERT_EQUAL_HEX16(reg, registers[__builtin_ctz(mask)]);
+        TEST_ASSERT_EQUAL_HEX8(0, all & mask);
+        all |= mask;
+        // Everything but the output enable is open to a bench test.
+        TEST_ASSERT_EQUAL(reg != outputEnableRegister, (mask & lab) == mask);
+    }
+    // The stall test's session is about 0x18 and nothing else.
+    TEST_ASSERT_EQUAL_HEX16(0x18, registers[__builtin_ctz(maskOf(outputCapRegister))]);
+    TEST_ASSERT_EQUAL_HEX8(0, maskOf(0x02));
+}
+
 void test_gains_keep_the_parity_of_the_drives_own_value() {
     // 0x05's parity picks the STEP edge, 0x07's the alarm output's polarity.
     TEST_ASSERT_EQUAL_UINT16(1001, shape(speedGainRegister, 1000, 2001));
@@ -325,6 +341,7 @@ void test_command_history_lines_a_reading_up_with_its_command() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_tuning_registers_are_ever_writable);
+    RUN_TEST(test_a_mask_names_its_register_wherever_that_is_in_the_list);
     RUN_TEST(test_gains_keep_the_parity_of_the_drives_own_value);
     RUN_TEST(test_the_output_cap_never_gets_a_stall_alarm);
     RUN_TEST(test_values_are_clamped_to_the_safe_ranges);

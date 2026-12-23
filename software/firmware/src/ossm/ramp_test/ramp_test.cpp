@@ -87,8 +87,8 @@ bool inState(const char *which) {
 // Stop, fault and exit, before a homing run and after a restart, and refuses
 // while Stiffness or another test holds the drive.
 bool openSession() {
-    const auto ramp = static_cast<uint8_t>(1u << drive_tuning::indexOf(ramp_sweep::accelRegister));
-    if (!driveTuning::beginSession(4000, driveTuning::Owner::Lab, ramp)) return false;
+    if (!driveTuning::beginSession(4000, driveTuning::Owner::Lab, drive_tuning::maskOf(ramp_sweep::accelRegister)))
+        return false;
     if (ramp_sweep::valueAllowed(driveTuning::original(ramp_sweep::accelRegister))) return true;
     driveTuning::endSession(1000);
     return false;

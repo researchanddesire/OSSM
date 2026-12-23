@@ -106,7 +106,7 @@ class Run {
         if (!forceLimit::available() || getOssmHatBusMode() != OssmHatBusMode::StepDir)
             return "needs an OSSM HAT as the bus's only master, drive on STEP/DIR";
         if (!driveTuning::beginSession(4000, driveTuning::Owner::Lab,
-                                       static_cast<uint8_t>(1u << (drive_tuning::registerCount - 1))))
+                                       drive_tuning::maskOf(drive_tuning::outputCapRegister)))
             return "drive settings session refused (another owner, or the drive's values unread)";
         if (driveTuning::original(drive_tuning::outputCapRegister) == 0) return "own 0x18 not read";
         if (!motorSafetyBeginNormalOperation(job_.revision)) return motorSafetyReason();
