@@ -113,23 +113,34 @@ inline MotionProfile planMotion(int32_t currentPosition,
 class ExtensionHold {
   public:
     void yielded() { held_ = true; }
-    void clear() { held_ = false; }
+    void clear() { held_ = leaving_ = false; }
     bool held() const { return held_; }
 
     /// Whether the move from `current` to `requested` may run. While held,
     /// only a request at least `releaseSteps` behind the carriage runs: that
     /// is the retraction, and it ends the hold. Anything deeper, or a nudge
     /// too small to be a retraction, leaves the carriage where it stopped.
+    /// The hold is back when a deeper request comes before the carriage is
+    /// that far out: the retraction had no time to run, or was replaced.
     bool allows(int32_t current, int32_t requested, int32_t releaseSteps) {
+        const int64_t release = std::max<int32_t>(releaseSteps, 1);
+        if (leaving_ && current - release >= stoppedAt_) leaving_ = false;
+        if (leaving_ && requested - release < stoppedAt_) {
+            leaving_ = false;
+            held_ = true;
+        }
         if (!held_) return true;
-        const int64_t back = static_cast<int64_t>(requested) - current;
-        if (back < std::max<int32_t>(releaseSteps, 1)) return false;
+        if (requested - release < current) return false;
         held_ = false;
+        leaving_ = true;
+        stoppedAt_ = current;
         return true;
     }
 
   private:
     bool held_ = false;
+    bool leaving_ = false;  // the retraction was let through from stoppedAt_
+    int32_t stoppedAt_ = 0;
 };
 
 }  // namespace streaming_logic
