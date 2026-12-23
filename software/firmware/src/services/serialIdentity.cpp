@@ -13,6 +13,7 @@
 #include "services/ossmHatMode.h"
 #include "services/stiffness.h"
 #include "services/leadLimit.h"
+#include "services/pretendedWall.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
 #include "ossm/pressure_hold/pressure_hold.h"
@@ -49,7 +50,7 @@ constexpr uint32_t consoleStackBytes = 6656; // Includes development screen enco
 std::atomic<void (*)(const char*)> developmentCommand{nullptr};
 std::atomic<void (*)()> developmentPoll{nullptr};
 #else
-constexpr uint32_t consoleStackBytes = 3584;
+constexpr uint32_t consoleStackBytes = 5120;
 #endif
 
 void announce() {
@@ -399,6 +400,7 @@ void console(void*) {
             // `lead stream <hz>`, `lead reset`; development builds `lead
             // on|off`, `lead mm|band|trail|creep <value>`, `lead sim ...`.
             else if (leadLimit::consoleCommand(command)) {}
+            else if (pretended_wall::consoleCommand(command)) {}
             // The drive guard (docs/drive-guard.md): `guard`, `guard stream
             // <hz>`, `guard reset`; development builds `guard sim ...`,
             // `guard set ...`.
@@ -431,6 +433,7 @@ void console(void*) {
 #endif
         forceLimit::consolePoll();
         leadLimit::consolePoll();
+        pretended_wall::consolePoll();
         driveGuard::consolePoll();
         pressure_hold::consolePoll();
         teach::consolePoll();
