@@ -336,34 +336,23 @@ static size_t lastReports(Session &session, uint32_t &now, uint32_t until) {
         for (uint8_t n = 0; n < first.points; n++)
             TEST_ASSERT_EQUAL_UINT32(first.point[n].atMs, again.point[n].atMs);
         session.sent(again, now);
-        TEST_ASSERT_FALSE(session.due(now + 100));
+        TEST_ASSERT_FALSE(session.due(now + 29900));
     }
     return times;
 }
 
 // The broker has the last report, but it can still get lost on the way to the
-// dashboard, and no later one makes up for it.
-static void test_the_last_report_goes_out_again_for_a_minute() {
+// dashboard, for minutes at a time, and no later one makes up for it.
+static void test_the_last_report_goes_out_again_for_a_while() {
     Session session;
     session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
     run(session, 0, 21500, sine, always);
     TEST_ASSERT_FALSE(session.done());
     session.end();
     uint32_t now = 21500;
-    TEST_ASSERT_EQUAL(31, lastReports(session, now, 600000));
+    TEST_ASSERT_EQUAL(33, lastReports(session, now, 7200000));
     TEST_ASSERT_TRUE(session.done());
-    TEST_ASSERT_EQUAL_UINT32(21500 + 60100, now);
-}
-
-// The dashboard asks for fewer reports when it has too much to do.
-static void test_a_slower_rate_holds_for_the_last_report_too() {
-    Session session;
-    session.begin(kId, session_report::intervalMs(10), pointAt(0, 0));
-    run(session, 0, 21500, sine, always);
-    session.end();
-    uint32_t now = 21500;
-    TEST_ASSERT_EQUAL(7, lastReports(session, now, 600000));
-    TEST_ASSERT_TRUE(session.done());
+    TEST_ASSERT_EQUAL_UINT32(21500 + 16 * 60000 + 100, now);
 }
 
 static void test_the_only_report_of_a_play_goes_out_again_after_a_cut() {
@@ -371,12 +360,12 @@ static void test_the_only_report_of_a_play_goes_out_again_after_a_cut() {
     session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
     run(session, 0, 60000, sine, never);
     session.end();
-    // Told twice, then five minutes without a connection.
+    // Told twice, then no connection for longer than it would go out again.
     uint32_t now = 60000;
-    TEST_ASSERT_EQUAL(2, lastReports(session, now, 63000));
+    TEST_ASSERT_EQUAL(2, lastReports(session, now, 100000));
     TEST_ASSERT_FALSE(session.done());
-    now = 363000;
-    TEST_ASSERT_EQUAL(1, lastReports(session, now, 600000));
+    now = 1200000;
+    TEST_ASSERT_EQUAL(1, lastReports(session, now, 7200000));
     TEST_ASSERT_TRUE(session.done());
 }
 
@@ -484,8 +473,7 @@ int main() {
     RUN_TEST(test_a_slow_message_loses_no_point);
     RUN_TEST(test_the_last_report_carries_everything_up_to_the_end);
     RUN_TEST(test_the_last_report_has_a_point_even_right_after_another);
-    RUN_TEST(test_the_last_report_goes_out_again_for_a_minute);
-    RUN_TEST(test_a_slower_rate_holds_for_the_last_report_too);
+    RUN_TEST(test_the_last_report_goes_out_again_for_a_while);
     RUN_TEST(test_the_only_report_of_a_play_goes_out_again_after_a_cut);
     RUN_TEST(test_a_play_without_a_connection_is_reported_at_its_end);
     RUN_TEST(test_a_mode_that_was_only_opened_is_left_out);

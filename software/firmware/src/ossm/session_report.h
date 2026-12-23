@@ -112,10 +112,12 @@ constexpr uint32_t kLongestSeconds = 10;
 // short enough for a stream overlay, which calls an OSSM gone after 30 s.
 constexpr uint32_t kAtRestMs = 12000;
 // The broker confirms that it has the last report, not that the dashboard got
-// it: a message can still get lost between the two. For every other report the
-// next one makes up. So the last one goes out again for this long, one interval
-// apart. The dashboard takes it once.
-constexpr uint32_t kRepeatForMs = 60000;
+// it. Where the line between the two is full, everything gets lost for minutes
+// at a time. The next report makes up for any other one, and nothing for the
+// last. So it goes out again, this far apart and for this long. The dashboard
+// takes it once.
+constexpr uint32_t kRepeatEveryMs = 30000;
+constexpr uint32_t kRepeatForMs = 16 * 60000;
 
 constexpr uint32_t intervalMs(uint32_t askedSeconds) {
     return 1000 * (askedSeconds >= 1 && askedSeconds <= kLongestSeconds ? askedSeconds
@@ -162,7 +164,6 @@ class Journal {
         lastReportMs_ = nowMs;
     }
 
-    uint32_t interval() const { return interval_; }
     uint8_t waiting() const { return waiting_; }
     // 0 is the oldest.
     const Point &point(uint8_t index) const { return points_[(first_ + index) % kMostPoints]; }
@@ -226,7 +227,7 @@ class Session {
 
     bool due(uint32_t nowMs) const {
         if (!ended_) return journal_.due(nowMs);
-        return !told_ || nowMs - toldMs_ >= journal_.interval();
+        return !told_ || nowMs - toldMs_ >= kRepeatEveryMs;
     }
 
     void take(uint32_t nowMs, Report &report) const {
