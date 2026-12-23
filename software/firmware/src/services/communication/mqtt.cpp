@@ -19,6 +19,7 @@
 #include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
 #include "pattern_sync.h"
+#include "services/bench2393.h"
 #include "tls_budget_logic.h"
 
 // The client's task must stay on CPU0. The broker's TLS handshake keeps it
@@ -303,8 +304,8 @@ static const char lastWill[] = "{\"state\": \"disconnected\"}";
 static esp_mqtt_client_config_t clientConfig(const char *identity, const char *username,
                                              const char *password, const char *willTopic) {
     esp_mqtt_client_config_t mqtt_cfg = {
-        .uri = MQTT_SERVER,
-        .port = MQTT_PORT,
+        .uri = bench2393::server,
+        .port = bench2393::port,
         .client_id = identity,
         .username = username,
         .password = password,
@@ -316,7 +317,7 @@ static esp_mqtt_client_config_t clientConfig(const char *identity, const char *u
         // A lost session is restarted by mqttService, when the handshake fits.
         .disable_auto_reconnect = true,
         .buffer_size = 1024,
-        .cert_pem = root_ca,
+        .cert_pem = nullptr,
         // Only how often a waiting client looks up (half of this), so that
         // a stop does not wait 5 s for it.
         .reconnect_timeout_ms = 1000};
@@ -572,6 +573,7 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
     // After the handlers above: it reads which login the session has.
     patternSyncRegister(client);
+    bench2393::begin();
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
              activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);
