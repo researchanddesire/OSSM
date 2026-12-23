@@ -107,7 +107,12 @@ jobs:
       - name: Build the firmware, its flash image and the primed image
         env:
           REF_NAME: ${{ github.head_ref || inputs.ref || github.ref_name }}
-        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 2
+        # Bench branch: one invented drawing goes into the storage before the first start. The scenario
+        # job makes the primed image from it.
+        run: |
+          python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 2 --no-prime
+          python -m pip install esp-idf-nvs-partition-gen
+          python software/scripts/emulator/seed_drawing.py "$HOME/.cache/ossm-emulator/builds/$(git -C firmware-source rev-parse HEAD | cut -c1-12)-staging/flash.bin"
       # The build (ELF and flash images) passes to the scenario jobs through the
       # cache, never through an artifact: it holds the build's settings.
       - name: Keep the build for the scenario jobs

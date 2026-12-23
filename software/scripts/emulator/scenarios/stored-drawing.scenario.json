@@ -1,0 +1,38 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "stored-drawing",
+  "name": "Pick a stored drawing with the button and play it",
+  "description": "One drawing is in the storage. Home, one row up to Saved patterns, pick the drawing with a press, open Streaming, start it with a double press, knob 30 %, hold the button to stop.",
+  "boot": {"primed": true},
+  "limits": {"firmware_ms": 90000, "wall_s": 5400},
+  "milestones": [
+    {"symbol": "menu::drawSavedPatterns", "label": "list of drawings"},
+    {"symbol": "menu::confirmSavedPattern", "label": "drawing picked"},
+    {"symbol": "streaming::startStreaming", "label": "streaming"},
+    {"symbol": "streaming::toggleWiredPattern", "label": "drawing started"}
+  ],
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "timeout_ms": 30000, "do": [
+      {"at": 1500, "encoder": -4, "label": "encoder: one row up, to Saved patterns"},
+      {"at": 3000, "press": 120, "label": "button pressed", "retry_until": "list of drawings"}
+    ]},
+    {"after": "list of drawings", "chapter": "List of drawings", "timeout_ms": 30000, "do": [
+      {"at": 2500, "press": 120, "label": "button pressed: pick the drawing", "retry_until": "drawing picked"}
+    ]},
+    {"after": "drawing picked", "timeout_ms": 15000},
+    {"after": "menu", "chapter": "Menu, Streaming highlighted", "timeout_ms": 30000, "do": [
+      {"at": 2500, "press": 120, "label": "button pressed: open Streaming", "retry_until": "streaming"}
+    ]},
+    {"after": "streaming", "chapter": "Streaming", "timeout_ms": 30000, "do": [
+      {"at": 3000, "press": 120, "times": 2, "label": "double press: play the drawing", "retry_until": "drawing started"}
+    ]},
+    {"after": "drawing started", "chapter": "Drawing", "timeout_ms": 45000, "do": [
+      {"at": 1500, "knob_ramp": {"to": 30, "ms": 1500}},
+      {"at": 12000, "knob_ramp": {"to": 0, "ms": 1500}},
+      {"at": 15500, "press": 1300, "label": "button held: stop"}
+    ]},
+    {"after": "menu", "label": "back on the menu", "do": [{"at": 3000, "end": true}]}
+  ]
+}

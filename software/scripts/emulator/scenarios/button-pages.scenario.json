@@ -1,0 +1,244 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "button-pages",
+  "name": "Open the pages behind the button without Wi-Fi",
+  "description": "Home, then Wi-Fi Setup, Pairing and Update without Wi-Fi (each opens the setup network), the two Bluetooth pages and Help, each opened and left with a press.",
+  "boot": {
+    "primed": true
+  },
+  "limits": {
+    "firmware_ms": 150000,
+    "wall_s": 7200
+  },
+  "milestones": [
+    {
+      "symbol": "pages::drawWiFi",
+      "label": "Wi-Fi Setup"
+    },
+    {
+      "symbol": "pages::drawPairingWiFi",
+      "label": "Pairing without Wi-Fi"
+    },
+    {
+      "symbol": "pages::drawUpdateWiFi",
+      "label": "Update without Wi-Fi"
+    },
+    {
+      "symbol": "pages::drawBluetoothPairing",
+      "label": "Bluetooth pairing"
+    },
+    {
+      "symbol": "pages::drawForgetBluetooth",
+      "label": "Forget Bluetooth"
+    },
+    {
+      "symbol": "pages::drawHelp",
+      "label": "Help"
+    }
+  ],
+  "steps": [
+    {
+      "after": "homing pass 1",
+      "chapter": "Homing"
+    },
+    {
+      "after": "homing pass 2"
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "timeout_ms": 40000,
+      "do": [
+        {
+          "at": 1500,
+          "encoder": 30,
+          "label": "encoder to Wi-Fi Setup"
+        },
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: Wi-Fi Setup",
+          "retry_until": "Wi-Fi Setup"
+        }
+      ]
+    },
+    {
+      "after": "Wi-Fi Setup",
+      "chapter": "Wi-Fi Setup",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 6000,
+          "press": 120,
+          "label": "button pressed: back",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "timeout_ms": 40000,
+      "do": [
+        {
+          "at": 1500,
+          "encoder": -12,
+          "label": "encoder to Pairing without Wi-Fi"
+        },
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: Pairing without Wi-Fi",
+          "retry_until": "Pairing without Wi-Fi"
+        }
+      ]
+    },
+    {
+      "after": "Pairing without Wi-Fi",
+      "chapter": "Pairing without Wi-Fi",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 6000,
+          "press": 120,
+          "label": "button pressed: back",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "timeout_ms": 40000,
+      "do": [
+        {
+          "at": 1500,
+          "encoder": 6,
+          "label": "encoder to Update without Wi-Fi"
+        },
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: Update without Wi-Fi",
+          "retry_until": "Update without Wi-Fi"
+        }
+      ]
+    },
+    {
+      "after": "Update without Wi-Fi",
+      "chapter": "Update without Wi-Fi",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 6000,
+          "press": 120,
+          "label": "button pressed: back",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "timeout_ms": 40000,
+      "do": [
+        {
+          "at": 1500,
+          "encoder": 12,
+          "label": "encoder to Bluetooth pairing"
+        },
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: Bluetooth pairing",
+          "retry_until": "Bluetooth pairing"
+        }
+      ]
+    },
+    {
+      "after": "Bluetooth pairing",
+      "chapter": "Bluetooth pairing",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: back",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "timeout_ms": 40000,
+      "do": [
+        {
+          "at": 1500,
+          "encoder": 6,
+          "label": "encoder to Forget Bluetooth"
+        },
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: Forget Bluetooth",
+          "retry_until": "Forget Bluetooth"
+        }
+      ]
+    },
+    {
+      "after": "Forget Bluetooth",
+      "chapter": "Forget Bluetooth",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: back",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "timeout_ms": 40000,
+      "do": [
+        {
+          "at": 1500,
+          "encoder": 6,
+          "label": "encoder to Help"
+        },
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: Help",
+          "retry_until": "Help"
+        }
+      ]
+    },
+    {
+      "after": "Help",
+      "chapter": "Help",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 3000,
+          "press": 120,
+          "label": "button pressed: back",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "label": "back on the menu",
+      "do": [
+        {
+          "at": 3000,
+          "end": true
+        }
+      ]
+    }
+  ]
+}
