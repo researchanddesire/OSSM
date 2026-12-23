@@ -2,7 +2,7 @@
   "schema": "rad-scenario/1",
   "id": "button-pages",
   "name": "Open the pages behind the button without Wi-Fi",
-  "description": "Home, then Wi-Fi Setup, Pairing and Update without Wi-Fi (each opens the setup network), the two Bluetooth pages and Help, each opened and left with a press.",
+  "description": "Home, then Wi-Fi Setup, Pairing and Update without Wi-Fi (each opens the setup network) and Help, each opened and left with a press.",
   "boot": {
     "primed": true
   },
@@ -22,14 +22,6 @@
     {
       "symbol": "pages::drawUpdateWiFi",
       "label": "Update without Wi-Fi"
-    },
-    {
-      "symbol": "pages::drawBluetoothPairing",
-      "label": "Bluetooth pairing"
-    },
-    {
-      "symbol": "pages::drawForgetBluetooth",
-      "label": "Forget Bluetooth"
     },
     {
       "symbol": "pages::drawHelp",
@@ -145,68 +137,6 @@
         {
           "at": 1500,
           "encoder": 12,
-          "label": "encoder to Bluetooth pairing"
-        },
-        {
-          "at": 3000,
-          "press": 120,
-          "label": "button pressed: Bluetooth pairing",
-          "retry_until": "Bluetooth pairing"
-        }
-      ]
-    },
-    {
-      "after": "Bluetooth pairing",
-      "chapter": "Bluetooth pairing",
-      "timeout_ms": 60000,
-      "do": [
-        {
-          "at": 3000,
-          "press": 120,
-          "label": "button pressed: back",
-          "retry_until": "menu"
-        }
-      ]
-    },
-    {
-      "after": "menu",
-      "chapter": "Menu",
-      "timeout_ms": 40000,
-      "do": [
-        {
-          "at": 1500,
-          "encoder": 6,
-          "label": "encoder to Forget Bluetooth"
-        },
-        {
-          "at": 3000,
-          "press": 120,
-          "label": "button pressed: Forget Bluetooth",
-          "retry_until": "Forget Bluetooth"
-        }
-      ]
-    },
-    {
-      "after": "Forget Bluetooth",
-      "chapter": "Forget Bluetooth",
-      "timeout_ms": 60000,
-      "do": [
-        {
-          "at": 3000,
-          "press": 120,
-          "label": "button pressed: back",
-          "retry_until": "menu"
-        }
-      ]
-    },
-    {
-      "after": "menu",
-      "chapter": "Menu",
-      "timeout_ms": 40000,
-      "do": [
-        {
-          "at": 1500,
-          "encoder": 6,
           "label": "encoder to Help"
         },
         {

@@ -2,7 +2,7 @@
   "schema": "rad-scenario/1",
   "id": "stored-drawing",
   "name": "Pick a stored drawing with the button and play it",
-  "description": "One drawing is in the storage. Home, one row up to Saved patterns, pick the drawing with a press, open Streaming, start it with a double press, knob 30 %, hold the button to stop.",
+  "description": "One drawing is in the storage. Home, down to Saved Patterns, pick the drawing with a press, open Streaming, start it with a double press, knob 30 %, hold the button to stop.",
   "boot": {"primed": true},
   "limits": {"firmware_ms": 90000, "wall_s": 5400},
   "milestones": [
@@ -15,7 +15,7 @@
     {"after": "homing pass 1", "chapter": "Homing"},
     {"after": "homing pass 2"},
     {"after": "menu", "chapter": "Menu", "timeout_ms": 30000, "do": [
-      {"at": 1500, "encoder": -4, "label": "encoder: one row up, to Saved patterns"},
+      {"at": 1500, "encoder": 54, "label": "encoder: down to Saved Patterns"},
       {"at": 3000, "press": 120, "label": "button pressed", "retry_until": "list of drawings"}
     ]},
     {"after": "list of drawings", "chapter": "List of drawings", "timeout_ms": 30000, "do": [
