@@ -120,6 +120,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
+| `stored-drawing` | home, pick a stored drawing in Saved Patterns, Streaming, double press to play it, knob 30 %, long press back to the menu; no task may use more than 80 % of its stack | about 45 s |
 
 ### The summary
 
@@ -226,6 +227,8 @@ milliseconds after the milestone.
   hosted runs missed the double press): a step that waits for the page's milestone, with
   `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens
   ends the run as `incomplete` instead of passing on another path.
+- `"boot": {"primed": true, "stored_drawing": true}` starts from an OSSM with one drawing in its first
+  slot (`storage.py`), because nothing in a run can store one. It costs a priming boot of its own.
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,
   "stack_peak_pct_at_most": 90}` (any number of the summary with `_at_least` or `_at_most`).
 - Simple Penetration starts at stroke 0: turn the encoder before expecting motion.
