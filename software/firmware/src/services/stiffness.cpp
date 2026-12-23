@@ -10,6 +10,7 @@
 #include "forceLimit.h"
 #include "ossmHat.h"
 #include "stepper.h"
+#include "tasks.h"
 
 namespace stiffness {
 namespace {
@@ -298,7 +299,8 @@ void ensureTask() {
     if (!OSSM_HAT_SERIAL_BACKEND) return;
     if (!active() || wanted.load() == defaultPercent) return;
     if (taskRunning.exchange(true)) return;
-    if (xTaskCreate(task, "stiffness", taskStack, nullptr, 1, nullptr) != pdPASS) {
+    if (xTaskCreatePinnedToCore(task, "stiffness", taskStack, nullptr, 1, nullptr,
+                                Tasks::operationTaskCore) != pdPASS) {
         taskRunning = false;
         ESP_LOGE(tag, "No task for the Stiffness setting: it is not applied");
         update([](Status &s) { s.failed = true; ++s.failures; });

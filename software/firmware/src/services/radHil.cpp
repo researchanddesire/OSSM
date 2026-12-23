@@ -293,7 +293,10 @@ void observeTask(void*) {
         // Taking the clock first could report a wrapped, enormous task age.
         const uint32_t sampled = millis();
         bool applicationReady = ready.load(std::memory_order_relaxed) && lastProgress != 0 &&
-                                probeGate.menuIsIdle();
+                                probeGate.menuIsIdle() &&
+                                // A build whose MQTT task may run on the
+                                // stepper core must not pass (mqtt.cpp).
+                                !mqttTaskMisplaced();
 #if defined(RAD_HIL_LOCKBOX_MQTT)
         // Retain the original Lockbox gate's staging MQTT requirement.
         applicationReady = applicationReady && mqttConnected && mqtt_server != nullptr &&

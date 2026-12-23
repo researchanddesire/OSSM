@@ -28,6 +28,9 @@ void mqttResume();
 // yet, connecting, reconnecting, or paused. Its TLS handshake can take the
 // heap at any moment, so background TLS work waits for the session first.
 bool mqttStartingUp();
+// True when the client's task runs and is not fixed to CPU0, where its TLS
+// handshake cannot hold up the motor's readings or the STEP refill.
+bool mqttTaskMisplaced();
 // Told by the Bluetooth server whenever its number of links changes: the
 // broker's start budget is higher while a central is linked.
 void mqttCentralLinked(bool linked);
@@ -35,5 +38,12 @@ void mqttCentralLinked(bool linked);
 // Where this OSSM publishes its state: ossm/<login> while the client signs in
 // with the OSSM's own broker login, ossm/<MAC> with the build's login.
 String mqttTopic();
+
+// True while there is a session and it is signed in with this OSSM's own login.
+bool mqttOwnSession();
+// Publishes on mqttTopic() + `suffix` in such a session, QoS 1, not retained.
+// Returns the message id, or -1. May wait for the network: hold no lock that an
+// MQTT event handler takes.
+int mqttPublishOwn(const char *suffix, const String &payload);
 
 #endif  // LOCKBOX_MQTT_H

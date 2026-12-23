@@ -1,7 +1,7 @@
 name: PlatformIO CI
 
-# Bench branch only, never part of a pull request: compiles firmware
-# environments that no pull request check builds and shows their size.
+# Bench branch only, never part of a pull request: builds the images of one
+# bench session, each from the exact commit it is named after.
 on:
   workflow_dispatch:
 
@@ -9,19 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  compile:
-    name: Compile ${{ matrix.environment }} ${{ matrix.sha }}
+  image:
+    name: Image ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { sha: "c9c4ac573a10bfb552ab020ea9409b6376d8361d", environment: staging-16mb }
-          - { sha: "c9c4ac573a10bfb552ab020ea9409b6376d8361d", environment: production-4mb }
-          - { sha: "c9c4ac573a10bfb552ab020ea9409b6376d8361d", environment: production-16mb }
-          - { sha: "c9c4ac573a10bfb552ab020ea9409b6376d8361d", environment: ossm-alt }
-          - { sha: "35aa763b894b95876e47bea4827e0037a0baadf9", environment: staging-16mb }
+          - { name: seek25, sha: "f5a639c62c6b73ecd5f155136946efcb7b8403da", environment: staging-16mb }
+          - { name: seek30, sha: "c10f5b0019f9c824a59caeca8b6cd04f55a43275", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -38,28 +35,31 @@ jobs:
           RELEASE_BUILD_SHA: ${{ matrix.sha }}
           PIO_ENV: ${{ matrix.environment }}
         run: pio run -e "$PIO_ENV" -j 2
-      - name: Show the size
+      - name: Verify development console inclusion
         env:
           PIO_ENV: ${{ matrix.environment }}
-        run: |
-          build="software/firmware/.pio/build/$PIO_ENV"
-          ls -l "$build/firmware.bin"
-          sha256sum "$build/firmware.bin"
-      - name: Collect the linker's map
+        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect disabled
+      - name: Package the images and their checksums
         env:
           PIO_ENV: ${{ matrix.environment }}
+          SHA: ${{ matrix.sha }}
         run: |
-          mkdir maps
           build="software/firmware/.pio/build/$PIO_ENV"
-          find "$build" -maxdepth 2 -name '*.map' -print -exec cp {} maps/ \;
-          nm=$(find ~/.platformio/packages -name 'xtensa-esp32*-elf-nm' | head -1)
-          "$nm" -S -C --size-sort "$build/firmware.elf" > maps/symbols.txt
-          size=$(find ~/.platformio/packages -name 'xtensa-esp32*-elf-size' | head -1)
-          "$size" -A "$build/firmware.elf" > maps/sections.txt
-          ls -l maps
-      - name: Keep it for a day
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          mkdir -p image
+          test "$(git rev-parse HEAD)" = "$SHA"
+          grep -aFq "$SHA" "$build/firmware.bin"
+          cp "$build/firmware.bin" "$build/bootloader.bin" "$build/partitions.bin" image/
+          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin image/
+          if [ "$PIO_ENV" = staging-16mb ]; then
+            python software/scripts/hil/bundle.py --repository "$GITHUB_REPOSITORY" \
+              --build-sha "$SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+              --variant 16mb --build-dir "$build" --output image/bundle
+          fi
+          echo "$SHA $PIO_ENV" > image/commit.txt
+          (cd image && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && cat SHA256SUMS && ls -l)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: map-${{ matrix.environment }}-${{ matrix.sha }}
-          path: maps
-          retention-days: 1
+          name: image-${{ matrix.name }}
+          path: image/
+          if-no-files-found: error
+          retention-days: 3

@@ -18,7 +18,23 @@
 #include "services/feedbackTiming.h"
 #include "services/deviceIdentity.h"
 #include "services/ossmHealth.h"
+#include "pattern_sync.h"
 #include "tls_budget_logic.h"
+
+// The client's task must stay on CPU0. The broker's TLS handshake keeps it
+// computing for up to 0.3 s at a stretch, and its priority of 5 does not hold
+// it back then: it owns the client's lock for the whole connect, and FreeRTOS
+// takes a lent priority back only from a task that owns no lock at all. Lent
+// one once, by any higher task that waits a moment for something it holds, it
+// keeps that priority until the session is up. With no core of its own it ran
+// on the stepper core like that, above the OSSM HAT's reader, for 306 ms: the
+// motor safety check found the readings too old and stopped the machine (Test
+// Rig, 2026-12-23, the first connection after a start). The STEP refill lives
+// on that core too. CMake can keep an older sdkconfig, so look at the one this
+// build uses; the task reports the core it really has when it first connects.
+#if !CONFIG_MQTT_TASK_CORE_SELECTION_ENABLED || !CONFIG_MQTT_USE_CORE_0
+#error "The MQTT client's task must be fixed to CPU0: CONFIG_MQTT_USE_CORE_0 in every sdkconfig"
+#endif
 
 // Define the global variables here
 bool mqttConnected = false;
@@ -67,6 +83,8 @@ static std::atomic<bool> reconnectDue{false};
 // a drawn pattern (event_before_connect_handler).
 static std::atomic<uint32_t> attemptBeganMs{0};
 static std::atomic<bool> attemptHeld{false};
+// The client's task runs, and it is not fixed to CPU0 (reportTaskCore).
+static std::atomic<bool> taskMisplaced{false};
 static void lookAtReconnectSoon();
 
 // Which login the client is configured with (services/deviceIdentity.h):
@@ -462,6 +480,16 @@ void mqttPause() {
 
 bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
 
+bool mqttOwnSession() { return sessionUp.load() && activeOwn.load(); }
+
+int mqttPublishOwn(const char *suffix, const String &payload) {
+    // Keeps the client from being stopped or replaced meanwhile.
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (mqttClient == nullptr || !mqttOwnSession()) return -1;
+    const String topic = mqttTopic() + suffix;
+    return esp_mqtt_client_publish(mqttClient, topic.c_str(), payload.c_str(), payload.length(), 1, false);
+}
+
 void mqttResume() {
     std::lock_guard<std::mutex> lock(clientLock);
     if (pauseCount == 0) return;
@@ -470,6 +498,23 @@ void mqttResume() {
     // A client whose stop was refused is still waiting for its reconnect.
     if (clientRunning && reconnectDue.load()) armService(OSSM_MQTT_RECONNECT_MS);
 }
+
+// Runs in the client's task, once per boot: the core it is fixed to, read from
+// the task itself. The Test Rig's log shows the line, and a build whose task is
+// free to choose never reports ready there (radHil.cpp). The handle is spelled
+// out: without one, ESP-IDF 4.4 answers for the task that runs on CPU0.
+static void reportTaskCore() {
+    const BaseType_t core = xTaskGetAffinity(xTaskGetCurrentTaskHandle());
+    taskMisplaced = core != 0;
+    if (core == 0) {
+        ESP_LOGW("MQTT", "MQTT task is fixed to core 0");
+    } else {
+        ESP_LOGE("MQTT", "MQTT task is not fixed to core 0 (%ld): connecting can hold up the motor's readings",
+                 static_cast<long>(core));
+    }
+}
+
+bool mqttTaskMisplaced() { return taskMisplaced.load(); }
 
 // A TLS handshake briefly needs most of the free internal RAM and CPU0 time,
 // both of which drawn-pattern playback depends on. While a pattern plays,
@@ -487,6 +532,7 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
     static bool firstConnection = true;
     if (firstConnection) {
         firstConnection = false;
+        reportTaskCore();
         vTaskDelay(pdMS_TO_TICKS(300));
     }
     if (streaming::drawnPatternBusy()) {
@@ -524,6 +570,8 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    // After the handlers above: it reads which login the session has.
+    patternSyncRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
              activeOwn.load() ? "this OSSM's own broker login" : "the build's broker login");
     std::lock_guard<std::mutex> lock(clientLock);

@@ -21,6 +21,7 @@
 #include "services/forceLimit.h"
 #include "ossm/ramp_test/ramp_test.h"
 #include "services/communication/ble_pairing.h"
+#include "services/communication/pattern_sync.h"
 #include "services/radHil.h"
 #include "services/tasks.h"
 #include "ui.h"
@@ -164,7 +165,10 @@ void drawMenuTask(void *context) {
         if (!chooser) radHilProgress(stateMachine->is("menu.idle"_s));
         // Report this loop's own progress: a heartbeat from another task
         // alone must not hide a frozen menu task.
-        if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) ossmHealthMenuProgress();
+        if (!chooser && !firstPass && stateMachine->is("menu.idle"_s)) {
+            ossmHealthMenuProgress();
+            patternSyncMenuProgress();
+        }
         firstPass = false;
         // A machine that lost its measured home while it sat in the menu
         // says so at once (`homed` over Bluetooth and in the heartbeat)
