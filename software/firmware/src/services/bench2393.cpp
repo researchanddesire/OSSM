@@ -152,8 +152,9 @@ void serve(void *) {
     }
 }
 
-// Puts the message together with what comes before it on the wire, and sends it.
-bool deliver(uint32_t slot) {
+// Puts the message together with what comes before it on the wire, and sends its
+// first `bytes`.
+bool deliver(uint32_t slot, size_t bytes) {
     char topic[96];
     const int topicLength = snprintf(topic, sizeof(topic), "ossm/%s/patterns/%lu", bench2393::login,
                                      static_cast<unsigned long>(slot));
@@ -169,7 +170,13 @@ bool deliver(uint32_t slot) {
     ++nextId;
     head[at++] = uint8_t(nextId >> 8);
     head[at++] = uint8_t(nextId);
-    return sendAll(head, at) && sendAll(message, messageLength);
+    return sendAll(head, at) && sendAll(message, bytes);
+}
+
+bool cut() {
+    const int client = peer;
+    if (client >= 0) shutdown(client, SHUT_RDWR);
+    return client >= 0;
 }
 
 void memory(const char *when) {
@@ -249,15 +256,25 @@ bool command(const char *command) {
         messageLength = 0;
         Serial.print("RAD_BENCH_PUT ok 0\n");
     } else if (serialIdentity::unsignedArgument(command, "benchsend", value)) {
-        const bool sent = deliver(value);
+        const bool sent = deliver(value, messageLength);
         Serial.printf("RAD_BENCH_SENT %s %u\n", sent ? "ok" : "failed", unsigned(messageLength));
     } else if (serialIdentity::unsignedArgument(command, "benchrule", value) && value <= 3) {
         rule = Rule(value);
         Serial.printf("RAD_BENCH_RULE %lu\n", static_cast<unsigned long>(value));
     } else if (strcmp(command, "benchcut") == 0) {
-        const int client = peer;
-        if (client >= 0) shutdown(client, SHUT_RDWR);
-        Serial.printf("RAD_BENCH_CUT %s\n", client >= 0 ? "ok" : "no session");
+        Serial.printf("RAD_BENCH_CUT %s\n", cut() ? "ok" : "no session");
+    } else if (serialIdentity::unsignedArgument(command, "benchhalf", value)) {
+        // The line drops in the middle of a message.
+        const bool sent = deliver(value, messageLength / 2);
+        delay(200);
+        Serial.printf("RAD_BENCH_HALF %s %u\n", cut() && sent ? "ok" : "failed", unsigned(messageLength / 2));
+    } else if (serialIdentity::unsignedArgument(command, "benchhold", value) && value <= 60000) {
+        // Takes this much memory away, so that a pattern arrives without room for it.
+        static void *held = nullptr;
+        heap_caps_free(held);
+        held = value ? heap_caps_malloc(value, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : nullptr;
+        Serial.printf("RAD_BENCH_HOLD %s %lu\n", !value || held ? "ok" : "failed", static_cast<unsigned long>(value));
+        memory("held");
     } else if (strcmp(command, "benchmemory") == 0) {
         memory("now");
     } else if (strcmp(command, "benchstorage") == 0) {
