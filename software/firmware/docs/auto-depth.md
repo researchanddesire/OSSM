@@ -9,6 +9,10 @@ Logic: `lib/OSSMLogic/src/auto_depth_logic.h` (native tests
 `test/test_auto_depth`). Mode: `src/ossm/find_depth/`. Bench script:
 `software/scripts/auto_depth/bench_auto_depth.py`.
 
+Release images leave this mode out until its test list below has passed with a
+person at the machine (`ossm-hat.md`, "Features that wait for a test with a
+person").
+
 ## What a touch does
 
 1. **Approach.** The carriage moves out at 15 mm/s with the servo's output

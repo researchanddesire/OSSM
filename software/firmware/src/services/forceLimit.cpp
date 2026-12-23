@@ -14,6 +14,7 @@
 #include "force_estimate_logic.h"
 #include "force_gauge_logic.h"
 #include "force_limit_logic.h"
+#include "hat_features.h"
 #include "ossm/state/settings.h"
 #include "services/driveGuard.h"
 #include "services/leadLimit.h"
@@ -531,7 +532,10 @@ OSSM_FAST_CODE void watch(void *) {
     if (restarting) limiter.reset();
     // In the motor, the cap bounds the push and the hold above ends the
     // stroke; the current reading only keeps watch over the readings.
-    if (fresh) yield = limiter.sample(reading.sequence, now, load, ceiling, extending && !holding);
+    // Elsewhere the reading decides, by the supply current until the
+    // motor-side one has been tested there (hat_features.h).
+    const float deciding = hat_features::image.forceReadingDecides ? load : supplyLoad;
+    if (fresh) yield = limiter.sample(reading.sequence, now, deciding, ceiling, extending && !holding);
     limiter.tick(now, ceiling);
     const float next = limiter.speedScale();
     portEXIT_CRITICAL(&mux);

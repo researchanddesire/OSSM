@@ -7,6 +7,7 @@
 
 #include <Preferences.h>
 #include <WiFi.h>
+#include <array>
 #include <cmath>
 
 #include "FirmwareProvenance.h"
@@ -18,6 +19,7 @@
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
 #include "guard_logic.h"
+#include "hat_features.h"
 #include "ossm/state/actions.h"
 #include "ossm/state/ble.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -63,7 +65,7 @@ constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWST = RWS | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWP = RW | radble::RESOURCE_PERSISTENT;
 
-const radble::Resource RESOURCES[] = {
+constexpr radble::Resource ALL_RESOURCES[] = {
     {"essential", "essential.live", "essential", "object", "", RS,
      "{\"characteristic\":\"2010\",\"changeDriven\":true,\"maxRateHz\":4}"},
     {"enter", "button.enter", "button", "bool", "", R,
@@ -183,6 +185,23 @@ const radble::Resource RESOURCES[] = {
      RW, ""},
 };
 
+// The rows of features that this image offers (hat_features.h), picked while
+// compiling: a feature on trial is not listed in a release image at all.
+constexpr size_t offeredResources() {
+    size_t count = 0;
+    for (const auto &resource : ALL_RESOURCES)
+        if (hat_features::offersPath(resource.path)) ++count;
+    return count;
+}
+constexpr auto pickResources() {
+    std::array<radble::Resource, offeredResources()> picked{};
+    size_t count = 0;
+    for (const auto &resource : ALL_RESOURCES)
+        if (hat_features::offersPath(resource.path)) picked[count++] = resource;
+    return picked;
+}
+constexpr auto RESOURCES = pickResources();
+
 String currentStateName() {
     String name;
     OSSM::writeStateName(name);
@@ -248,7 +267,7 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
-    else if (path == "motion.stiffness") {
+    else if (hat_features::image.stiffness && path == "motion.stiffness") {
         const auto st = stiffness::status();
         document["value"] = st.percent;
         document["available"] = st.available;
@@ -576,7 +595,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["lowSupply"] = health.lowSupply;
             document["playing"] = health.playing;
         }
-        else if (path == "motion.pressureHold") {
+        else if (hat_features::image.pressureHold && path == "motion.pressureHold") {
             // The constant-pressure hold (docs/pressure-hold.md): its phase,
             // the cap it asks for and what the drive holds, the contact.
             const auto hold = pressure_hold::status();
@@ -598,7 +617,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["halved"] = hold.halved;
             document["holdMs"] = hold.holdMs;
         }
-        else if (path == "motion.teach") {
+        else if (hat_features::image.teachByHand && path == "motion.teach") {
             // Teach by hand (docs/teach-by-hand.md): the phase, whether the
             // motor is disabled, the recording and the taught pattern.
             const auto t = teach::status();
@@ -621,7 +640,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["maxMm"] = t.maxErrorMm;
             document["savedSlot"] = t.savedSlot;
         }
-        else if (path == "motion.findDepth") {
+        else if (hat_features::image.findDepth && path == "motion.findDepth") {
             // Find Depth (docs/auto-depth.md): the phase, the last touch and
             // the depth kept for the next session.
             const auto f = find_depth::status();
@@ -872,7 +891,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             }
             else if (path == "motion.buffer") command = "set:buffer:" + String(value);
             else if (path == "motion.forceLimit") command = "set:force:" + String(value);
-            else if (path == "motion.stiffness") command = "set:stiffness:" + String(value);
+            else if (hat_features::image.stiffness && path == "motion.stiffness")
+                command = "set:stiffness:" + String(value);
             else return radble::Result::failure("unknown_path", "Unknown setting path");
         }
         noteBleMotionCommand(radBleServer.currentRequestConnection(),
@@ -1291,8 +1311,8 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_SENSOR_STREAM,
         .channels = radble::CHANNEL_SENSOR_STREAM |
                     radble::CHANNEL_APPLICATION_OTA,
-        .resources = RESOURCES,
-        .resourceCount = sizeof(RESOURCES) / sizeof(RESOURCES[0]),
+        .resources = RESOURCES.data(),
+        .resourceCount = RESOURCES.size(),
         .callbacks = {
             .commandHandler = handleCommand,
             .snapshotHandler = snapshot,

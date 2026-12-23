@@ -7,6 +7,10 @@ stopping it dead) let the pulses run on: by the end of the stroke the servo
 could owe tens of millimetres, and the moment the body moved, the carriage
 made all of it up at once. That is the jerk and the "discontinuous" motion.
 
+Release images only measure the lead and slow nothing down until the test list
+below has passed with a person at the machine (`ossm-hat.md`, "Features that wait
+for a test with a person").
+
 Code: `lib/OSSMLogic/src/lead_limit_logic.h` (the governor, native tests in
 `test/test_lead_limit`), `src/services/leadLimit.*` (the firmware side and the
 serial commands), the speed hook in `src/services/motorMotion.cpp`

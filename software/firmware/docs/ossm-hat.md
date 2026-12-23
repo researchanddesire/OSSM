@@ -574,6 +574,32 @@ an alarm. It writes nothing to the drive and works on every bus mode. The
 wired remote's Menu > Motor Health (under Help) shows it all; RAD BLE has
 `motor.health`; USB serial has `guard`. Its thresholds are not measured yet.
 
+## Features that wait for a test with a person
+
+Some features act on a body, and neither a test rig nor a free rod shows whether
+they are safe there. Release images leave them out until a person has worked
+through their test list at a machine. Staging and development images have them.
+
+| Feature | What a release image does without it | Test list |
+| --- | --- | --- |
+| Stiffness | the servo keeps its own gains, also when another image has stored a setting | `stiffness.md` |
+| Pressure Hold | no menu entry | `pressure-hold.md` |
+| Teach by Hand | no menu entry | `teach-by-hand.md` |
+| Find Depth | no menu entry | `auto-depth.md` |
+| Warm Up Mode's lead limit | the lead is measured, and nothing is slowed down | `warm-up-lead-limit.md` |
+| The motor-side force reading decides | where the motor can't hold the Force Limit itself, the supply current still decides; the gauge shows the motor-side reading | `force-reading.md` |
+
+A feature that is left out looks as if it didn't exist: it is not in the menu, not
+in the RAD BLE list of resources and not in the state report, and its Bluetooth
+command gets the answer of an unknown word (`fail:<command>`). Nothing moves.
+The read-only USB commands stay.
+
+`lib/OSSMLogic/src/hat_features.h` has one switch per feature. To give a feature
+to customers, turn its line in `release()` to `true`, and its row in
+`test/test_hat_features`. An image whose track is neither `staging` nor
+`development` counts as a release. The OSSM ALT's only image does too: it is the
+one its owners run.
+
 ## Constant-pressure hold and grind
 
 Menu › Pressure Hold (`pressure-hold.md`): the carriage approaches at a low

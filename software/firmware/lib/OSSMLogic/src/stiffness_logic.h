@@ -33,6 +33,13 @@ constexpr int maximumPercent = 100;
 // The drive's own values: nothing is written.
 constexpr int defaultPercent = 100;
 
+// The setting after a restart: the stored one, or the drive's own gains when
+// nothing usable is stored (`stored` < 0) or this image doesn't offer the
+// setting. Another image may have stored one, and here nobody could change it.
+inline int startPercent(int stored, bool offered) {
+    return offered && stored >= minimumPercent && stored <= maximumPercent ? stored : defaultPercent;
+}
+
 inline int clampPercent(float value) {
     if (!std::isfinite(value)) return defaultPercent;
     const long rounded = std::lround(value);

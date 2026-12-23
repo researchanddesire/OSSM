@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "constants/Config.h"
+#include "hat_features.h"
 #include "ossm/state/session.h"
 #include "services/driveGuard.h"
 #include "services/motorMotion.h"
@@ -31,7 +32,8 @@ portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 // Written on the esp_timer task (tick), read by the console task (under mux).
 lead_limit::Governor governor;
 Status snapshot;
-std::atomic<bool> enabledFlag{true};
+// Off in an image without the feature: the lead is still measured and shown.
+std::atomic<bool> enabledFlag{hat_features::image.leadLimit};
 std::atomic<bool> clearStatsOwed{false};
 // A tuning change from the console, taken by the next tick.
 lead_limit::Tuning pendingTuning;

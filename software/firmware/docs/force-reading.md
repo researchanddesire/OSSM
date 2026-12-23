@@ -7,6 +7,10 @@ supply current follows electrical power, not push: it is near zero while the
 rod pushes slowly, rises with speed cubed on a free carriage, and trails the
 motor by about 40 ms (`docs/ossm-hat.md`, "Force Limit and Warm Up Mode").
 
+In a release image, and on the OSSM ALT, the retract-early method still goes by
+the supply current: nobody has tested this reading there (`ossm-hat.md`, "Features
+that wait for a test with a person"). The gauge and the trace use it everywhere.
+
 The reading is now a blend of two signals that follow the push itself
 (`lib/OSSMLogic/src/force_estimate_logic.h`, native tests
 `test/test_force_estimate`; wired in `src/services/forceLimit.cpp`):
