@@ -251,7 +251,9 @@ bool OSSM::stateChanged(state_fingerprint::Watch<String> &watch) {
 //   position   : number   mm
 //   sessionId  : UUID     a new one each time a play mode starts
 // Only in a message (session_report::addToState):
-//   counts     : {ageMs, playingMs, strokes, pathMm} since the session began
+//   ageMs      : integer  how long ago the point was taken
+//   counts     : {ageMs, playingMs, strokes, pathMm} since the session began,
+//                ageMs ago
 //   earlier    : [[timestamp, position, speed, stroke, sensation, depth,
 //                pattern], ...], the points before this one, oldest first
 //

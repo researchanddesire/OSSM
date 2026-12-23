@@ -186,7 +186,8 @@ static void test_a_report_every_two_seconds_with_a_point_a_second() {
     for (size_t n = 1; n < sent.size(); n++) {
         TEST_ASSERT_EQUAL_UINT32(2000, sent[n].at - sent[n - 1].at);
         TEST_ASSERT_EQUAL(2, sent[n].report.points);
-        TEST_ASSERT_EQUAL_UINT32(sent[n].at - 5000, sent[n].report.ageMs);
+        TEST_ASSERT_EQUAL_UINT32(5000, sent[n].report.beganMs);
+        TEST_ASSERT_EQUAL_UINT32(sent[n].at, sent[n].report.sentMs);
         TEST_ASSERT_FALSE(sent[n].report.last);
     }
     // 60 s with a stroke out and one in every second, 80 mm each.
@@ -282,7 +283,7 @@ static void test_the_last_report_carries_everything_up_to_the_end() {
     TEST_ASSERT_EQUAL(8, report.points);  // 1 to 7 s, and the end
     TEST_ASSERT_EQUAL_UINT32(last, report.point[7].atMs);
     TEST_ASSERT_UINT32_WITHIN(200, last, report.counts.playingMs);
-    TEST_ASSERT_EQUAL_UINT32(9000, report.ageMs);
+    TEST_ASSERT_EQUAL_UINT32(9000, report.sentMs);
 }
 
 static void test_the_last_report_has_a_point_even_right_after_another() {
@@ -312,7 +313,8 @@ static void test_a_play_without_a_connection_is_reported_at_its_end() {
     TEST_ASSERT_EQUAL_UINT32(599990, report.point[0].atMs);
     TEST_ASSERT_UINT32_WITHIN(300, 600000, report.counts.playingMs);
     TEST_ASSERT_UINT32_WITHIN(2, 1199, report.counts.strokes);
-    TEST_ASSERT_EQUAL_UINT32(640000, report.ageMs);
+    TEST_ASSERT_EQUAL_UINT32(0, report.beganMs);
+    TEST_ASSERT_EQUAL_UINT32(640000, report.sentMs);
 }
 
 // The message as the dashboard's function reads it.
@@ -331,7 +333,6 @@ static void test_the_message_is_the_state_with_counts_and_points() {
     const String state = buildStateJson(input, false);
 
     session_report::Report report;
-    report.ageMs = 4294967295u;
     report.counts.playingMs = 4294967295u;
     report.counts.strokes = 4294967295u;
     report.counts.pathHundredths = 8640000000ull;  // a day at full speed: 86.4 km
@@ -342,6 +343,10 @@ static void test_the_message_is_the_state_with_counts_and_points() {
         report.point[n].sensation = report.point[n].depth = 100;
         report.point[n].pattern = 6;
     }
+    // The clock has started over since the session began and the points were
+    // taken.
+    report.sentMs = 100;
+    report.beganMs = 101;
     std::vector<char> out(state.length() + session_report::kReportRoom);
     const size_t length = session_report::addToState(out.data(), out.size(), state.c_str(), report);
     TEST_ASSERT_TRUE(length > 0);
@@ -352,6 +357,7 @@ static void test_the_message_is_the_state_with_counts_and_points() {
     TEST_ASSERT_TRUE(deserializeJson(read, out.data(), length) == DeserializationError::Ok);
     TEST_ASSERT_EQUAL_STRING(kId, read["sessionId"].as<const char *>());
     TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["ageMs"].as<uint32_t>());
+    TEST_ASSERT_EQUAL_UINT32(201, read["ageMs"].as<uint32_t>());
     TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["playingMs"].as<uint32_t>());
     TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["strokes"].as<uint32_t>());
     TEST_ASSERT_TRUE(read["counts"]["pathMm"].as<double>() == 86400000.0);

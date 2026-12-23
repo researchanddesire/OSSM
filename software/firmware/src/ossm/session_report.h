@@ -179,7 +179,8 @@ class Journal {
 struct Report {
     char id[37] = "";
     bool last = false;  // the play is over
-    uint32_t ageMs = 0;  // since the session began
+    uint32_t beganMs = 0;
+    uint32_t sentMs = 0;
     Counts counts;
     uint8_t points = 0;
     Point point[kMostPoints];  // the oldest first
@@ -218,7 +219,8 @@ class Session {
     void take(uint32_t nowMs, Report &report) const {
         memcpy(report.id, id_, sizeof report.id);
         report.last = ended_;
-        report.ageMs = nowMs - beganMs_;
+        report.beganMs = beganMs_;
+        report.sentMs = nowMs;
         report.counts = counter_.counts();
         report.points = 0;
         // A play that had no connection at all is reported when it is over.
@@ -246,7 +248,7 @@ class Session {
 };
 
 // Room for what addToState puts behind the state.
-constexpr size_t kReportRoom = 112 + kMostPoints * 48;
+constexpr size_t kReportRoom = 136 + kMostPoints * 48;
 
 // Adds to `out`. Once something does not fit, `length` stays at `room`.
 inline void __attribute__((format(printf, 4, 5))) append(char *out, size_t room, size_t &length,
@@ -261,17 +263,22 @@ inline void __attribute__((format(printf, 4, 5))) append(char *out, size_t room,
 
 // The state's JSON already holds the newest point. This puts the counts and
 // the earlier points behind it, in the form the dashboard's function reads
-// (rad-app, packages/supabase/functions/ossm-mqtt-telemetry). Returns the
-// length, or 0 when it does not fit. Without floats: printing one takes more
-// stack than the whole report.
+// (rad-app, packages/supabase/functions/ossm-mqtt-telemetry). A report may
+// have waited for a connection, so it says how long ago the newest point was
+// taken and how long ago the session began. Returns the length, or 0 when it
+// does not fit. Without floats: printing one takes more stack than the whole
+// report.
 inline size_t addToState(char *out, size_t room, const char *state, const Report &report) {
     size_t length = strlen(state);
-    if (length == 0 || length >= room) return 0;
+    if (length == 0 || length >= room || report.points == 0) return 0;
     memcpy(out, state, length);
     length--;  // the closing brace
     const Counts &counts = report.counts;
-    append(out, room, length, ",\"counts\":{\"ageMs\":%lu,\"playingMs\":%lu,\"strokes\":%lu,\"pathMm\":%lu.%02u}",
-           static_cast<unsigned long>(report.ageMs), static_cast<unsigned long>(counts.playingMs),
+    append(out, room, length, ",\"ageMs\":%lu,\"counts\":{\"ageMs\":%lu,\"playingMs\":%lu",
+           static_cast<unsigned long>(report.sentMs - report.point[report.points - 1].atMs),
+           static_cast<unsigned long>(report.sentMs - report.beganMs),
+           static_cast<unsigned long>(counts.playingMs));
+    append(out, room, length, ",\"strokes\":%lu,\"pathMm\":%lu.%02u}",
            static_cast<unsigned long>(counts.strokes), static_cast<unsigned long>(counts.pathHundredths / 100),
            static_cast<unsigned>(counts.pathHundredths % 100));
     for (uint8_t n = 0; n + 1 < report.points; n++) {
