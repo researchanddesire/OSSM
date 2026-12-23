@@ -22,6 +22,7 @@
 #include "services/motorMotion.h"
 #include "services/motorSafety.h"
 #include "services/ossmHat.h"
+#include "services/pretendedWall.h"
 #include "services/stepper.h"
 
 namespace forceLimit {
@@ -368,6 +369,9 @@ OSSM_FAST_CODE void watch(void *) {
             in.measuredMm = axis * measured.positionMm;
             in.volts = measured.voltageVolts;
         }
+        // BENCH ONLY: where the carriage is said to be.
+        const bool pretended = pretended_wall::reading(now, in.sampleValid, in.sequence,
+                                                       counter && frame == StepperFrame::Native, in.commandedMm, in.measuredMm);
         if (restarting) capController.reset();
         capController.setLagScale(lagScaleNow.load());
         const auto out = capTick(in);
@@ -386,7 +390,7 @@ OSSM_FAST_CODE void watch(void *) {
         // Without a reading of where the carriage is, a held carriage cannot
         // be told from a free one: the servo keeps its own cap and the
         // current reading does the limiting.
-        const bool control = armed && !homing && bus.possible && in.sampleValid;
+        const bool control = pretended || (armed && !homing && bus.possible && in.sampleValid);
         // The constant-pressure hold sets the cap itself (setPressureCapPercent),
         // scaled by the settled supply like every other cap, never above the
         // servo's own and with units digit 0 (drive_cap::toRegister). It
@@ -417,9 +421,9 @@ OSSM_FAST_CODE void watch(void *) {
             capRestoreOwed = false;
             capResting = false;
         }
-        holding = control && !in.resting && !bus.unreliable && std::isfinite(ceiling);
+        holding = control && (pretended || (!in.resting && !bus.unreliable)) && std::isfinite(ceiling);
         inMotor = holding;
-        carriageStepsNow = holding ? measured.positionMm * Config::Driver::stepsPerMM : NAN;
+        carriageStepsNow = holding ? axis * in.measuredMm * Config::Driver::stepsPerMM : NAN;
         {
             // Along the extension axis, which the Stroke Engine counts up.
             held_stroke::Carriage reading;
@@ -523,8 +527,10 @@ OSSM_FAST_CODE void watch(void *) {
         lastReading = out;
         portEXIT_CRITICAL(&estimateMux);
     }
-    const float load =
+    float load =
         fresh && source == force_estimate::Source::Blend && std::isfinite(blendLoad) ? blendLoad : supplyLoad;
+    // BENCH ONLY: the current is said to be past the ceiling.
+    if (pretended_wall::overCeiling() && std::isfinite(ceiling)) load = ceiling * 1.5f;
     gaugeAmps = gauge.update(load, now);
     bool yield = false;
     portENTER_CRITICAL(&mux);
