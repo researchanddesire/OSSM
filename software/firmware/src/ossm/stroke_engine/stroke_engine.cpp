@@ -190,7 +190,7 @@ static void publishStateTask(void *pvParameters) {
     TickType_t lastWakeTime = xTaskGetTickCount();
 
     while (isInCorrectState()) {
-        if (!mqttConnected || !pages::isOssmPaired()) {
+        if (!mqttConnected || !pages::mayHaveOwner()) {
             vTaskDelay(pdMS_TO_TICKS(1000));
             lastWakeTime = xTaskGetTickCount();
             continue;
@@ -216,13 +216,15 @@ static void publishStateTask(void *pvParameters) {
     vTaskDelete(nullptr);
 }
 
-// The publisher has nothing to do on an OSSM that is not paired to the
-// dashboard or has no MQTT connection, which is every Bluetooth-only OSSM.
+// The publisher has nothing to do on an OSSM that has no owner on the
+// dashboard or no MQTT connection, which is every Bluetooth-only OSSM. One
+// that has never been told whether it has an owner does send: an app may have
+// claimed it, and what is not sent is missing from the owner's statistics.
 // Created with every play regardless, its 3.8 KB stack only split the free
 // internal RAM. Create it once there is something to publish to.
 static void startStatePublisherWhenUseful() {
     static bool failureLogged = false;
-    if (!mqttConnected || !pages::isOssmPaired()) return;
+    if (!mqttConnected || !pages::mayHaveOwner()) return;
     if (statePublisherRunning.exchange(true)) return;
     if (xTaskCreatePinnedToCore(publishStateTask, "publishStateTask",
                                 5 * configMINIMAL_STACK_SIZE, nullptr,
