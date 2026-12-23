@@ -535,8 +535,8 @@ that level, and none does. Three rules help (`homing_contact::LevelAtRest`,
 
 - When the carriage gets free in a seek, the reading falls. As soon as its
   average (64 readings) is more than 2 % under the level, it becomes the new
-  level. A carriage that runs free read up to 0.73 % over the level at rest in
-  27 homes (Test Rig, 2026-12-23), so 2 % under it is a press that has ended.
+  level. A carriage that runs free read up to 1.5 % over the level at rest in
+  16 homes (Test Rig, 2026-12-23), so 2 % under it is a press that has ended.
 - The way back of that pass ends where the carriage got free, not where the pass
   began.
 - A home that was stopped on its way to a stop may have left the motor pressing
