@@ -36,4 +36,20 @@ void mqttCentralLinked(bool linked);
 // with the OSSM's own broker login, ossm/<MAC> with the build's login.
 String mqttTopic();
 
+// True while there is a session with the broker, whichever login it has.
+bool mqttSessionUp();
+// Publishes a state message on mqttTopic(), not retained. Returns the message
+// id (0 with QoS 0), or -1. May wait for the network, like mqttPublishOwn.
+int mqttPublishState(const char *payload, size_t length, int qos);
+// Whether the broker has confirmed that message, sent with QoS 1. Knows only
+// the last confirmation, so ask soon.
+bool mqttDelivered(int id);
+
+// True while there is a session and it is signed in with this OSSM's own login.
+bool mqttOwnSession();
+// Publishes on mqttTopic() + `suffix` in such a session, QoS 1, not retained.
+// Returns the message id, or -1. May wait for the network: hold no lock that an
+// MQTT event handler takes.
+int mqttPublishOwn(const char *suffix, const String &payload);
+
 #endif  // LOCKBOX_MQTT_H

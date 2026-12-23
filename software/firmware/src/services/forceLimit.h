@@ -12,9 +12,9 @@
 //   the motor stops feeding steps, waits where it is for as long as the
 //   pattern would have kept going, and retracts when the pattern does.
 //
-//   From the current reading. Everywhere else (the ALT board, a shared bus,
-//   a drive in serial control), a few readings over the ceiling end the
-//   extending stroke early (lib/OSSMLogic/src/force_limit_logic.h).
+//   From the current reading. Everywhere else (the ALT board, a shared
+//   bus), a few readings over the ceiling end the extending stroke early
+//   (lib/OSSMLogic/src/force_limit_logic.h).
 //
 // Neither changes the speed the user set.
 namespace forceLimit {

@@ -33,7 +33,6 @@ struct EmergencyStop {};
 struct Home {};
 struct MotorSafetyFault { uint64_t revision; };
 struct MotorSafetyReviewed {};
-struct InspectBoot {};
 
 struct BleClick {};
 struct ReturnToMenu {};

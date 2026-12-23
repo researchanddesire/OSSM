@@ -64,7 +64,6 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"rad-ble-v1", 12288},       // radble::DEFAULT_TASK_STACK_BYTES; rad_ble.cpp asks for the default
     {"motorSafety", 4096},       // motorSafety.cpp
     {"motorSafetyRepo", 4096},   // "motorSafetyReport", motorSafety.cpp
-    {"serialMotion", 4096},      // motorMotion.cpp, only once a HAT has taken over motion
     {"ossmHat", rad_perf_tasks::hatReader},
     {"StepperTask", 2000},       // STACK_SIZE, FastAccelStepper pd_esp32/esp32_queue.cpp (ESP-IDF 4)
 
@@ -82,18 +81,17 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"startHomingTask", 4096},                           // homing/homing.cpp
     {"startSimplePene", 2048},                           // "startSimplePenetrationTask", simple_penetration.cpp
     {"startStrokeEngi", 2048},                           // "startStrokeEngineTask", stroke_engine.cpp
-    {"publishStateTas", 5 * configMINIMAL_STACK_SIZE},   // "publishStateTask", stroke_engine.cpp
+    {"sessionReport", 5 * configMINIMAL_STACK_SIZE},     // session_reporter.cpp
     {"Stroking", 2304},                                  // lib/StrokeEngine/src/StrokeEngine.cpp
     {"startStreamingT", 5 * configMINIMAL_STACK_SIZE},   // "startStreamingTask", streaming/streaming.cpp
     {"drawnPlan", 4096},        // RawFramePlanner::stackBytes, streaming/drawn_frame_planner.h
-    {"serialStopProbe", 6144},  // motorSafety.cpp
-    {"serialTimerTest", 8192},  // motorSafety.cpp
 
     // Network and setup jobs that end by themselves.
     {"initNimbleTask", 8192},                            // commsStartStackBytes, main.cpp
     {"bootWait", 3328},                                  // bootWaitStackBytes, main.cpp
     {"mqttInit", 4 * configMINIMAL_STACK_SIZE},          // communication/mqtt.cpp
     {"mqttRestart", 4 * configMINIMAL_STACK_SIZE},       // communication/mqtt.cpp
+    {"patternSync", 6144},                               // workerStack, communication/pattern_sync.cpp
     {"wifiRetry", 4 * configMINIMAL_STACK_SIZE},         // wm.cpp
     {"pairingTask", 12 * configMINIMAL_STACK_SIZE},      // OSSM_PAIRING_PAGE_STACK_BYTES, pages/pairing.cpp
     {"pairingStatusTa", 12 * configMINIMAL_STACK_SIZE},  // "pairingStatusTask", OSSM_PAIRING_STATUS_STACK_BYTES

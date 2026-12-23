@@ -62,7 +62,7 @@ struct PatternRateStamp {
     uint32_t sequence, atMs, periodMs;
     float phase, rateHz, phaseAcceleration;
     uint16_t leadBoundMs;
-    bool first, serial, leadKnown;
+    bool first, leadKnown;
     float requestedStrength, gain, targetGain, carrier;
     uint32_t frameIndex;
     double goalRateHz;

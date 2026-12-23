@@ -2,10 +2,10 @@
 // │ MQTT TELEMETRY PAYLOAD — CONTRACT TESTS                                │
 // │                                                                        │
 // │ These tests validate that the JSON payload produced by                  │
-// │ OSSM::getCurrentState() matches the Zod schema expected by the         │
-// │ RAD Dashboard API route:                                               │
+// │ OSSM::getCurrentState() matches the Zod schema of the dashboard's      │
+// │ function (rad-app):                                                    │
 // │                                                                        │
-// │   rad-app/src/app/api/lockbox/event/ossm/[mac]/route.ts                │
+// │   packages/supabase/functions/ossm-mqtt-telemetry/index.ts             │
 // │                                                                        │
 // │ The Dashboard's payloadSchema (Zod) requires:                          │
 // │   timestamp  : z.number()        — millis() uptime                    │
@@ -16,14 +16,15 @@
 // │   depth      : z.number().int()  — cast from float                   │
 // │   pattern    : z.number().int()  — StrokePatterns enum ordinal       │
 // │   position   : z.number()        — stepper position in mm (float)    │
-// │   sessionId  : z.uuid()          — generated per MQTT connection      │
+// │   sessionId  : z.uuid()          — a new one for each play           │
 // │   meta       : z.string().optional() — JSON metadata (optional)       │
+// │ A session's counts and earlier points: test/test_session_report.       │
 // │                                                                        │
 // │ The outer wrapper is: { payload: <above> }                             │
 // │ The "payload" key is added by the EMQX MQTT rule engine, NOT here.     │
 // │                                                                        │
 // │ IF YOU CHANGE THE PAYLOAD SHAPE, YOU MUST ALSO UPDATE:                 │
-// │   1. The Zod schema in the Dashboard route (see path above)            │
+// │   1. The Zod schema in the dashboard's function (see path above)       │
 // │   2. OSSM::getCurrentState() in src/ossm/OSSM.cpp                     │
 // │   3. These tests                                                       │
 // │                                                                        │
