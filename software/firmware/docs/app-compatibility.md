@@ -2,7 +2,7 @@
 
 Which apps can drive an OSSM with the official R+D firmware, what works in each of them, and what would close the gaps that are left.
 
-**Checked:** 23 December 2026, with the firmware of [pull request 161](https://github.com/researchanddesire/OSSM/pull/161) (newer than 1.0.81) on one real OSSM: 16 MB board (V2), OSSM HAT, no load, and a Speed setting of 6, which is 60 mm/s. A second computer read the position of the carriage from the motor's own encoder.
+**Checked:** 23 December 2026, with the firmware of [pull request 161](https://github.com/researchanddesire/OSSM/pull/161) (newer than 1.0.81) on one real OSSM: 16 MB board (V2), OSSM HAT, no load, and a Speed setting of 6, which is 60 mm/s. A second computer read the position of the carriage from the motor's own encoder. The firmware after that drives the first moves of Streaming one after the other and knows the word `now` for a target that replaces the running move. Rows that this changes say so. No app's messages were played to it again yet.
 
 - [Compatibility table](#compatibility-table)
 - [Before you start](#before-you-start)
@@ -16,7 +16,7 @@ Which apps can drive an OSSM with the official R+D firmware, what works in each 
 
 | App and version | Speed (Stroke Engine) | Position (Streaming) | Stop | Lost connection | How it was checked |
 | --- | --- | --- | --- | --- | --- |
-| **xToys**, block "OSSM (Official Firmware)", web app 5.1, driver of 24 November 2026 | Supported | Partial: the first moves replace each other, and a move back waits for the running one | Supported: disconnecting in the app stops the machine | Supported: it stops, and reconnecting moves nothing. Opening Streaming again does | Messages replayed |
+| **xToys**, block "OSSM (Official Firmware)", web app 5.1, driver of 24 November 2026 | Supported | Partial: a move back waits for the running one. In this check the first moves also replaced each other, which the firmware after it repairs | Supported: disconnecting in the app stops the machine | Supported: it stops, and reconnecting moves nothing. Opening Streaming again does | Messages replayed |
 | **xToys**, block "OSSM (Custom Firmware)", same day | Failed: it is made for [another firmware](https://github.com/denialtek/XToys-OSSM-Firmware) | Failed, same reason | Nothing to stop | Nothing to stop | Messages replayed |
 | **xToys** phone and desktop apps | Untested | Untested | Untested | Untested | |
 | **Intiface Engine 5.0.4** (the OSSM driver of Buttplug) | Supported | Partial: the first command does nothing, and a move back waits for the running one | Supported | Supported: it stops, and reconnecting moves nothing | Messages replayed |
@@ -45,8 +45,8 @@ Rows with a star come from the published code of both sides. The others were als
 | The app doesn't find an OSSM that has another name * | Both apps look for the exact name `OSSM` | A change in the app: look for the OSSM's Bluetooth service |
 | The knob no longer limits the speed * | Both apps switch the limit off | A change in the app: leave the setting alone, or ask first |
 | Position moves reach further than you like * | Both apps ask for full depth and stroke in Streaming | A change in the app: take over the depth and stroke that are set |
-| The first moves in Streaming are cut short | The OSSM takes its first targets as going the same way, so each one replaces the one before | A change in the firmware. Until then an app can send its first target alone and wait |
-| A slider that changes direction reacts late | A target that turns back waits until the running move has ended | A firmware command that replaces the running move, and apps that use it |
+| The first moves in Streaming are cut short, on a firmware from before the word `now` | The OSSM took its first targets as going the same way, so each one replaced the one before | The newer firmware. With an older one an app can send its first target alone and wait |
+| A slider that changes direction reacts late | A target that turns back waits until the running move has ended | A change in the app: send the slider's targets with [`now`](#for-app-developers) |
 | Fast scripts don't reach their end points * | The OSSM never goes faster than its Speed setting, so it shortens the move | Nothing: this is the limit you set. A slower script or a smaller range helps |
 | Intiface: the first position command does nothing * | It arrives before the app has set a speed | A change in the app: set the speed before the first target |
 | Intiface: position commands do nothing after the OSSM asked for the knob * | The app sends its settings once, while the OSSM still waits for the knob | Knob to zero before starting. In the app: send the settings when the mode has really started |
@@ -71,8 +71,10 @@ Look for the Bluetooth service `522b443a-4f53-534d-0001-420badbabe69` and not fo
 
 - **0 is the deepest point and 100 the shallowest.** Depth and stroke set what lies between them.
 - The OSSM keeps up to 64 targets. One that goes further in the same direction takes over at once. One that turns back waits until the running move has ended.
+- **`stream:P:T:now` replaces the running move** and every target that still waits. It is for a slider that somebody drags. Leave the word out for a script, or its points cut each other short. A target further in the same direction takes over without a stop. For any other one the carriage brakes first, in about 50 ms (longer with a low Sensation), and then moves to P in T milliseconds from where it stands. T 0 only ends the running move.
+- **A firmware that doesn't know `now` drops such a target.** To find out, write `stream:0:0:now` while the OSSM shows its menu, where a target moves nothing. Then read characteristic `1000`: it starts with `fail:` when the word is unknown.
 - A move that can't be done in time within the Speed setting gets shorter, not slower.
-- Targets that arrive at Speed 0 are used up without moving.
+- Targets that arrive at Speed 0 are used up without moving. With `now` they still end the running move.
 
 **Stop.** `go:menu` ends the mode and the motion at once, and so does a lost connection. The OSSM keeps its home position. `set:speed:0` slows Stroke Engine down to a stop and leaves the mode open. In Streaming it doesn't shorten the running move, so use `go:menu` there.
 
