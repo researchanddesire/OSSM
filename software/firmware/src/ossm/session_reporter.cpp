@@ -63,7 +63,8 @@ bool readPoint(Point &point) {
     return std::isfinite(point.positionMm);
 }
 
-void lookAgainIn(uint32_t ms) { esp_timer_start_once(timer, static_cast<uint64_t>(ms) * 1000); }
+// False when the timer is running already.
+bool lookAgainIn(uint32_t ms) { return esp_timer_start_once(timer, static_cast<uint64_t>(ms) * 1000) == ESP_OK; }
 
 // Takes a play out of the ones that wait. The caller deletes it.
 Session *takeLocked(size_t place) {
@@ -267,9 +268,13 @@ void count(uint64_t revision) {
     countedRevision = revision;
     portEXIT_CRITICAL(&sessionMux);
     delete dropped;
-    // It may be asleep until the last play's report has a connection.
+    // It may be asleep until the last play's report is due again. A look that
+    // ends at this moment can send it back to sleep, but only once.
     esp_timer_stop(timer);
-    lookAgainIn(kLookMs);
+    if (!lookAgainIn(kLookMs)) {
+        esp_timer_stop(timer);
+        lookAgainIn(kLookMs);
+    }
 }
 
 }  // namespace session_reporter
