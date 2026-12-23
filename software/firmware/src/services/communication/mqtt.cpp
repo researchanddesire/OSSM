@@ -512,10 +512,10 @@ void mqttResume() {
 // homing and OTA end playback before they stop MQTT.
 void event_before_connect_handler(void* handler_args, esp_event_base_t base,
                                   int32_t event_id, void* event_data) {
-    // The client is created only after the boot's first pairing-status round
+    // The client is created only after the sign-in that follows a start
     // (requestMqttStart, called from ossm/pages/pairing.cpp): internal RAM
-    // cannot hold that round's worker and handshake beside this client. The
-    // round's worker stack is returned by the idle task after it exits.
+    // cannot hold the sign-in's task and handshake beside this client. The
+    // idle task returns that task's stack after it has ended.
     reconnectDue = false;
     static bool firstConnection = true;
     if (firstConnection) {

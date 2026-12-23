@@ -1,33 +1,36 @@
-#include <atomic>
 #include "pairing.h"
 
+#include <ArduinoJson.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
-#include <ArduinoJson.h>
+#include <atomic>
 
 #include "FirmwareProvenance.h"
+#include "NetworkErrorText.h"
+#include "components/HeaderBar.h"
+#include "constants/Version.h"
+#include "ossm/Events.h"
+#include "ossm/OSSM.h"
+#include "ossm/state/network.h"
+#include "ossm/state/state.h"
+#include "ossm/streaming/drawn_pattern.h"
+#include "pairing_answers.h"
+#include "pairing_logic.h"
+#include "services/communication/mqtt.h"
+#include "services/communication/pattern_sync.h"
+#include "services/communication/rad_ble.h"
+#include "services/communication/remote_request.h"
 #include "services/deviceIdentity.h"
+#include "services/display.h"
 #include "services/feedbackTiming.h"
 #include "services/motorSafety.h"
 #include "services/radHil.h"
-#include "pairing_logic.h"
+#include "sign_in_schedule.h"
 #include "tls_budget_logic.h"
-#include "worker_start_retry.h"
-
-#include "constants/Version.h"
-#include "ossm/Events.h"
-#include "ossm/pages/update.h"
-#include "ossm/streaming/drawn_pattern.h"
-#include "ossm/state/network.h"
-#include "ossm/state/state.h"
-#include "components/HeaderBar.h"
-#include "services/communication/mqtt.h"
-#include "services/communication/pattern_sync.h"
-#include "services/display.h"
 #include "ui.h"
 #include "utils/firmware_md5.h"
 #include "utils/https_client.hpp"
@@ -36,74 +39,74 @@
 namespace sml = boost::sml;
 using namespace sml;
 
-// How often to ask the dashboard whether the code was claimed while the
-// pairing page is open. MQTT stays paused for the whole page (TlsSession), so
-// each poll has the same heap budget as the first request. 0 disables polling
-// and the user exits the page by hand after claiming the code.
-#ifndef OSSM_PAIRING_POLL_INTERVAL_MS
-#define OSSM_PAIRING_POLL_INTERVAL_MS 10000
+// Task stacks: the deepest use measured on the Test Rig plus a quarter,
+// rounded up. A page that reached its code or failed its handshake used up to
+// 5,260 bytes, a sign-in up to 4,764 (2026-12-09). Every byte here is missing
+// for the handshake: with 9,216 bytes each, a machine with an OSSM HAT had no
+// room for a sign-in and rarely for the page. Both log what they had left.
+#ifndef OSSM_PAIRING_PAGE_STACK_BYTES
+#define OSSM_PAIRING_PAGE_STACK_BYTES (9 * configMINIMAL_STACK_SIZE)
 #endif
-
-// Background pairing-status poll (started at boot, feeds isOssmPaired()).
-#ifndef OSSM_PAIRING_STATUS_INTERVAL_MS
-#define OSSM_PAIRING_STATUS_INTERVAL_MS 60000
+#ifndef OSSM_SIGN_IN_STACK_BYTES
+#define OSSM_SIGN_IN_STACK_BYTES (8 * configMINIMAL_STACK_SIZE)
 #endif
-
-// Starting each round's worker: the first round waits this long after boot
-// asks for it, so the boot initializer has exited and its stack is free.
-// Failed or deferred attempts retry after this delay, doubling up to the poll
-// interval, until the worker starts or the device is paired another way.
-#ifndef OSSM_PAIRING_STATUS_START_DELAY_MS
-#define OSSM_PAIRING_STATUS_START_DELAY_MS 1000
-#endif
-#ifndef OSSM_PAIRING_STATUS_RETRY_MS
-#define OSSM_PAIRING_STATUS_RETRY_MS 2000
-#endif
-// MQTT is brought up when the boot's first round is over. If that round has
-// not even started its worker by this long after boot asked for it (no room,
-// a foreground TLS job, a drawn pattern), MQTT stops waiting for it.
-#ifndef OSSM_PAIRING_STATUS_FIRST_ROUND_WAIT_MS
-#define OSSM_PAIRING_STATUS_FIRST_ROUND_WAIT_MS 15000
-#endif
-static_assert(OSSM_PAIRING_STATUS_START_DELAY_MS > 0 &&
-                  OSSM_PAIRING_STATUS_RETRY_MS > 0 &&
-                  OSSM_PAIRING_STATUS_RETRY_MS <= OSSM_PAIRING_STATUS_INTERVAL_MS,
-              "pairing-status worker start delays must be positive and capped");
 
 namespace pages {
 
-// The dashboard's last answer. It is kept across restarts (NVS namespace
-// "pairing"), because asking costs a TLS handshake that internal RAM can
-// hold only in a short window after boot, and not at all on some machines
-// (with an OSSM HAT fitted the round was skipped on every look, Test Rig,
-// 2026-12-09). The pairing page and every round that gets an answer update
-// it.
-static volatile bool paired = false;
-// The dashboard answered on this boot (a round or the pairing page).
-static std::atomic<bool> pairedConfirmed{false};
+using pairing_session::Failure;
+using pairing_session::Phase;
+using pairing_session::Place;
+using pairing_session::PollAnswer;
+using pairing_session::Session;
+using pairing_session::StartAnswer;
+using pairing_session::Stored;
 
-static void rememberPaired(bool value) {
+static constexpr uint32_t internalRam = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+
+// ---------------------------------------------------------------------------
+// The owner, as the dashboard last said
+// ---------------------------------------------------------------------------
+
+// Kept across restarts (NVS namespace "pairing"), because asking costs a TLS
+// handshake that internal RAM can hold only in a short window after a start.
+// Every answer to a sign-in or a pairing window updates it.
+static pairing_session::OwnerMemory ownerMemory;
+// The pairing page has learned on this boot that there is an owner.
+static std::atomic<bool> pageAnswered{false};
+
+bool isOssmPaired() { return ownerMemory.stored() == Stored::Paired; }
+
+bool mayHaveOwner() { return ownerMemory.mayHaveOwner(); }
+
+static void rememberOwner(bool paired) {
+    const bool newOwner = ownerMemory.answered(paired);
+    networkStatus.isPaired = paired;
     // The dashboard forgot what the slots hold when the last owner unpaired.
-    if (value && !paired) patternSyncSlotsChanged();
-    paired = value;
-    networkStatus.isPaired = value;
-    pairedConfirmed = true;
+    if (newOwner) patternSyncSlotsChanged();
     Preferences prefs;
     if (!prefs.begin("pairing", false)) return;
-    if (prefs.getBool("paired", false) != value) prefs.putBool("paired", value);
+    if (!prefs.isKey("paired") || prefs.getBool("paired", false) != paired) {
+        prefs.putBool("paired", paired);
+    }
     prefs.end();
 }
 
-static void loadStoredPaired() {
+static void loadStoredOwner() {
     Preferences prefs;
     if (!prefs.begin("pairing", false)) return;
-    const bool stored = prefs.getBool("paired", false);
+    const bool known = prefs.isKey("paired");
+    const bool paired = known && prefs.getBool("paired", false);
     prefs.end();
-    if (!stored) return;
-    paired = true;
-    networkStatus.isPaired = true;
-    ESP_LOGW("PAIRING", "Pairing status: paired, from the last answer stored");
+    if (!known) return;
+    // Unless the pairing page was quicker.
+    if (!ownerMemory.restore(paired)) return;
+    networkStatus.isPaired = paired;
+    ESP_LOGW("PAIRING", "The dashboard's last answer: %s", paired ? "paired" : "not paired");
 }
+
+// ---------------------------------------------------------------------------
+// Requests to the dashboard
+// ---------------------------------------------------------------------------
 
 static HttpsHeaders provenanceHeaders() {
     HttpsHeaders headers;
@@ -119,13 +122,9 @@ static HttpsHeaders provenanceHeaders() {
     return headers;
 }
 
-// POST /api/ossm/auth. Caller holds a TlsSession. Returns the HTTP status
-// (0 on transport failure, error filled). Updates `paired`; updates
-// networkStatus.pairingCode when asked. Sends this OSSM's secret
-// (services/deviceIdentity.h), and stores the broker login of its own that a
-// dashboard which knows the secret answers with; MQTT signs in with it from
-// its next start.
-static int requestDeviceAuth(bool updatePairingCode, String &error) {
+// What a sign-in and a new pairing window tell the dashboard, this OSSM's
+// secret included (services/deviceIdentity.h). Never log it.
+static String deviceReport() {
     JsonDocument doc;
     doc["mac"] = WiFi.macAddress();
     doc["chip"] = String((uint32_t)ESP.getEfuseMac(), HEX);
@@ -136,97 +135,406 @@ static int requestDeviceAuth(bool updatePairingCode, String &error) {
     if (!secret.isEmpty()) doc["secret"] = secret;
     String body;
     serializeJson(doc, body);
-
-    const HttpsHeaders headers = provenanceHeaders();
-    const String url = String(RAD_SERVER) + "/api/ossm/auth";
-    int status = 0;
-    String payload;
-    if (!httpsPostJson(url, body, status, payload, error, 30000, &headers)) {
-        return 0;
-    }
-    if (status != 200) return status;
-
-    JsonDocument response;
-    if (deserializeJson(response, payload) != DeserializationError::Ok) {
-        error = "invalid auth response";
-        return 0;
-    }
-    const char *pairingCode = response["pairingCode"].as<const char *>();
-    if (updatePairingCode && !pairing_logic::isValidPairingCode(pairingCode)) {
-        error = "invalid pairing code";
-        return 0;
-    }
-    rememberPaired(response["isPaired"].as<bool>());
-    const JsonObjectConst login = response["mqtt"].as<JsonObjectConst>();
-    if (!login.isNull()) {
-        offerBrokerLogin(login["username"] | "", login["password"] | "");
-    }
-    if (updatePairingCode) {
-        networkStatus.pairingCode = pairingCode;
-    }
-    return status;
+    return body;
 }
 
-// The pairing page's claim on the screen, taken when the page is entered.
-// Its task draws after network calls that can outlast the page: by then the
-// menu may own the screen, and must keep it.
-static std::atomic<uint32_t> pairingScreen{0};
+// A dashboard that knows the secret may answer with a broker login of this
+// OSSM's own. MQTT signs in with it from its next start.
+static void takeBrokerLogin(JsonVariantConst answer) {
+    const JsonObjectConst login = answer["mqtt"].as<JsonObjectConst>();
+    if (login.isNull()) return;
+    offerBrokerLogin(login["username"] | "", login["password"] | "");
+}
 
-static void drawPairingScreen() {
-    if (xSemaphoreTake(displayMutex, 200) != pdTRUE) {
-        return;
+// Asked before every new connection of the page. A remote that links while
+// the page is open takes RAM that the first handshake still had.
+static bool roomForHandshake() {
+    const size_t freeBytes = heap_caps_get_free_size(internalRam);
+    const size_t largestBlock = heap_caps_get_largest_free_block(internalRam);
+    if (tls_budget::check(freeBytes, largestBlock, true, OSSM_TLS_MIN_LARGEST_BLOCK,
+                          OSSM_TLS_MIN_FREE_IN_WORKER, OSSM_TLS_MIN_FREE_PAIRING_PAGE) ==
+        tls_budget::Verdict::Ok) {
+        return true;
     }
-    if (!ownsScreen(pairingScreen.load())) {
-        xSemaphoreGive(displayMutex);
-        return;
-    }
-    showHeaderIcons = false;
+    ESP_LOGW("PAIRING", "No room for a handshake: internal free=%u largest=%u, needs %u and %u",
+             (unsigned)freeBytes, (unsigned)largestBlock,
+             (unsigned)OSSM_TLS_MIN_FREE_PAIRING_PAGE, (unsigned)OSSM_TLS_MIN_LARGEST_BLOCK);
+    return false;
+}
 
-    String qrUrl = String(RAD_SERVER) + "?ossm=" + networkStatus.pairingCode;
-    ESP_LOGD("PAIRING", "QR URL: %s (len=%d)", qrUrl.c_str(), qrUrl.length());
+// ---------------------------------------------------------------------------
+// The pairing window
+// ---------------------------------------------------------------------------
 
-    ui::TextPage page = ui::pages::pairingPage;
-    page.subtitle = networkStatus.pairingCode.c_str();
-    page.qrUrl = qrUrl.c_str();
-    ui::drawTextPage(display.getU8g2(), page);
+// What the page shows and Bluetooth reports, and which window the page's task
+// works for. The page's task, the state machine and the Bluetooth host all
+// come here, so every access is a short copy under the spinlock.
+static portMUX_TYPE windowLock = portMUX_INITIALIZER_UNLOCKED;
+static Session pairingWindow;
+static pairing_session::Worker pairingWorker;
+// The newest window's claim on the display (services/display.h).
+static uint32_t pairingScreen = 0;
+// Internal RAM has no room for the page's task beside a sign-in. A window
+// that opens while one runs gets its task when that has ended.
+static bool signInRunning = false;
+static bool pageAwaitsSignIn = false;
 
-    refreshPage(true, true);
-    xSemaphoreGive(displayMutex);
+static Session windowSnapshot() {
+    portENTER_CRITICAL(&windowLock);
+    const Session copy = pairingWindow;
+    portEXIT_CRITICAL(&windowLock);
+    return copy;
+}
+
+// Changes window `number`, unless a newer one has taken its place.
+template <typename Change>
+static bool changeWindow(uint32_t number, Change change) {
+    portENTER_CRITICAL(&windowLock);
+    const bool newest = pairingWorker.isNewest(number);
+    if (newest) change(pairingWindow);
+    portEXIT_CRITICAL(&windowLock);
+    return newest;
+}
+
+bool isCurrentPairingWindow(uint32_t window) {
+    portENTER_CRITICAL(&windowLock);
+    const bool newest = pairingWorker.isNewest(window);
+    portEXIT_CRITICAL(&windowLock);
+    return newest;
 }
 
 static bool onPairingPage() {
-    return stateMachine->is("pairing"_s) || stateMachine->is("pairing.idle"_s);
+    return stateMachine != nullptr &&
+           (stateMachine->is("pairing"_s) || stateMachine->is("pairing.idle"_s));
 }
 
-static void failPairing(const char *code, const String &detail) {
-    ESP_LOGW("PAIRING", "Pairing failed (%s): %s", code, detail.c_str());
-    networkStatus.error = code;
-    stateMachine->process_event(Error{});
+pairing_session::Place pairingPlace() {
+    String state;
+    OSSM::writeStateName(state);
+    return remote_request::pairingPlace(state.c_str(), bluetoothUpdateRunning());
 }
 
-// The pairing page's task stack. A page that reached its claim code used
-// 4,428 and 5,132 bytes of it, and one whose handshake failed 5,116 and 5,260
-// (Test Rig Thailand, 2026-12-09, "Pairing task: stack left" below). It was
-// 15,360 bytes: with that, a production build with an OSSM HAT began its
-// check with 34.2 and 37.5 KB and was left with 2.1 and 2.8 KB at the
-// handshake's peak. These 6 KB are that margin.
-#ifndef OSSM_PAIRING_PAGE_STACK_BYTES
-#define OSSM_PAIRING_PAGE_STACK_BYTES (12 * configMINIMAL_STACK_SIZE)
-#endif
-static constexpr uint32_t pairingPageStackBytes = OSSM_PAIRING_PAGE_STACK_BYTES;
+pairing_session::Phase pairingPhase() { return windowSnapshot().phase(); }
 
-// Registers this OSSM with the dashboard and shows the claim code. Runs in
-// its own task: the TLS handshake needs more stack than the button task has.
-// The whole page holds one TlsSession so MQTT cannot steal the heap between
-// the auth call and the is-paired polls.
-static void runPairing() {
-    // First, before any return: it owns the MQTT pause checkPairing took.
+String pairingCodeOnScreen() {
+    if (!onPairingPage()) return String();
+    return String(windowSnapshot().code());
+}
+
+void requestPairingCheck() {
+    portENTER_CRITICAL(&windowLock);
+    pairingWindow.requestCheck();
+    portEXIT_CRITICAL(&windowLock);
+}
+
+void appendPairingFields(String &info) {
+    const Place place = pairingPlace();
+    const Session window = windowSnapshot();
+    const Phase reported = pairing_session::reportedPhase(place, window.phase());
+    char fields[48];
+    pairing_session::formatBleFields(fields, sizeof(fields), reported, window, millis());
+    info += fields;
+}
+
+// For an answer that is awaited although a page that needs its RAM, or nobody
+// at all, waits behind it: it is worth a few seconds more, no longer.
+class LastCall {
+   public:
+    bool made() const { return made_; }
+    bool goOn(uint32_t nowMs) {
+        if (!made_) sinceMs_ = nowMs;
+        made_ = true;
+        return nowMs - sinceMs_ < pairing_session::kLastPollTimeoutMs;
+    }
+
+   private:
+    bool made_ = false;
+    uint32_t sinceMs_ = 0;
+};
+
+// One window, from its first request to its end, on the page's task.
+class WindowRun {
+   public:
+    WindowRun(uint32_t number, uint32_t screen, HttpsJsonClient &https)
+        : number_(number), screen_(screen), https_(https) {}
+
+    void run() {
+        // Left before its turn came: a sign-in was still running.
+        if (!shown()) return;
+        openWindow();
+        while (shown()) {
+            const uint32_t nowMs = millis();
+            switch (windowSnapshot().step(nowMs)) {
+                case Session::Step::Wait:
+                    drawCode(nowMs);
+                    vTaskDelay(pdMS_TO_TICKS(kPassMs));
+                    break;
+                case Session::Step::Poll:
+                    askForOwner(pairing_session::kPollTimeoutMs);
+                    break;
+                case Session::Step::Expire: {
+                    // Somebody may have typed the code in its last seconds.
+                    const Failure unanswered = askForOwner(pairing_session::kPollTimeoutMs);
+                    if (codeWorks_) ownerMemory.giveCodeUp();
+                    codeWorks_ = false;
+                    changeWindow(number_, [unanswered](Session &window) {
+                        window.expire(unanswered);
+                    });
+                    break;
+                }
+                case Session::Step::Done:
+                    end();
+                    return;
+            }
+        }
+        leave();
+    }
+
+   private:
+    // Between two looks at the page, the countdown and a requested check.
+    static constexpr uint32_t kPassMs = 200;
+
+    bool shown() const { return isCurrentPairingWindow(number_) && onPairingPage(); }
+
+    void fail(Failure failure) {
+        changeWindow(number_, [failure](Session &window) { window.fail(failure); });
+    }
+
+    // The window's first request: it brings a code, or says that this OSSM
+    // has an owner already.
+    void openWindow() {
+        if (WiFi.status() != WL_CONNECTED) return fail(Failure::Wifi);
+        // Without a secret the dashboard cannot tell who asks and gives no code.
+        if (deviceSecret().isEmpty()) return fail(Failure::Storage);
+        const HttpsHeaders headers = provenanceHeaders();
+        HttpsRequest request;
+        request.url = String(RAD_SERVER) + "/api/ossm/v2/pairing";
+        request.body = deviceReport();
+        request.headers = &headers;
+        request.timeoutMs = pairing_session::kOpenTimeoutMs;
+        HttpsAnswer reply;
+        const Sent sent = post(request, reply);
+        ESP_LOGW("PAIRING", "Pairing window %u: HTTP %d %s", (unsigned)number_, reply.status,
+                 reply.error.c_str());
+        if (sent == Sent::NoRoom) return fail(Failure::LowMemory);
+
+        JsonDocument body;
+        if (sent == Sent::Answered) deserializeJson(body, reply.body);
+        const auto start =
+            pairing_answers::start(reply.status, body.as<JsonVariantConst>());
+        if (start.answer == StartAnswer::AlreadyPaired) learnOwner(body.as<JsonVariantConst>());
+        if (start.answer == StartAnswer::Code) {
+            ownerMemory.codeReplaced();
+            rememberOwner(false);
+            pairingId_ = start.pairingId;
+        }
+        const uint32_t nowMs = millis();
+        const bool newest = changeWindow(number_, [&start, nowMs](Session &window) {
+            window.onStart(start.answer, start.code, start.expiresInS, nowMs);
+        });
+        // Left meanwhile: nobody has seen this code.
+        if (start.answer != StartAnswer::Code || !newest || !shown()) return;
+        codeWorks_ = true;
+        code_ = start.code;
+        qrUrl_ = String(RAD_SERVER) + "?ossm=" + code_;
+    }
+
+    // Asks whether somebody has claimed the code. Returns why there was no
+    // answer, None when there was one.
+    Failure askForOwner(uint32_t timeoutMs) {
+        changeWindow(number_, [](Session &window) { window.pollBegins(); });
+        JsonDocument question;
+        question["mac"] = WiFi.macAddress();
+        question["secret"] = deviceSecret();
+        question["pairingId"] = pairingId_;
+        HttpsRequest request;
+        request.url = String(RAD_SERVER) + "/api/ossm/v2/is-paired";
+        serializeJson(question, request.body);
+        request.timeoutMs = timeoutMs;
+        HttpsAnswer reply;
+        JsonDocument body;
+        PollAnswer answer = PollAnswer::Error;
+        const Sent sent = post(request, reply);
+        if (sent == Sent::Answered) {
+            deserializeJson(body, reply.body);
+            answer = pairing_answers::poll(reply.status, body.as<JsonVariantConst>());
+        }
+        ESP_LOGI("PAIRING", "Is it paired: HTTP %d %s", reply.status, reply.error.c_str());
+        if (answer == PollAnswer::Paired) learnOwner(body.as<JsonVariantConst>());
+        if (answer != PollAnswer::Waiting && answer != PollAnswer::RateLimited &&
+            answer != PollAnswer::Error) {
+            codeWorks_ = false;
+        }
+        const uint32_t nowMs = millis();
+        changeWindow(number_, [answer, nowMs](Session &window) { window.onPoll(answer, nowMs); });
+        return pairing_session::unansweredBecause(answer, WiFi.status() == WL_CONNECTED,
+                                                  sent != Sent::NoRoom);
+    }
+
+    void learnOwner(JsonVariantConst answer) {
+        takeBrokerLogin(answer);
+        rememberOwner(true);
+        pageAnswered = true;
+    }
+
+    enum class Sent : uint8_t { Answered, Failed, NoRoom };
+
+    // All requests of a window share one connection. When the server has
+    // closed it meanwhile, the request goes once more over a new one.
+    Sent post(HttpsRequest &request, HttpsAnswer &reply) {
+        request.keepWaiting = keepWaiting;
+        request.context = this;
+        if (https_.connected()) {
+            if (https_.post(request, reply)) return Sent::Answered;
+            if (!reply.lost || !shown()) return Sent::Failed;
+        }
+        if (!roomForHandshake()) {
+            reply.error = "no room for a handshake";
+            return Sent::NoRoom;
+        }
+        return https_.post(request, reply) ? Sent::Answered : Sent::Failed;
+    }
+
+    // Called while an answer is awaited. Keeps the countdown going. MQTT
+    // stays paused until the answer to a page that was left is there.
+    static bool keepWaiting(void *context) {
+        auto &run = *static_cast<WindowRun *>(context);
+        const uint32_t nowMs = millis();
+        if (!run.shown()) return run.lastCall_.goOn(nowMs);
+        run.drawCode(nowMs);
+        return true;
+    }
+
+    // Somebody has left the page while its code still worked, perhaps because
+    // they had just typed it. One last question, unless one was on its way
+    // when they left, a newer window waits, or it would take a new handshake.
+    void leave() {
+        if (!codeWorks_) return;
+        if (!lastCall_.made() && https_.connected() && isCurrentPairingWindow(number_)) {
+            askForOwner(pairing_session::kLastPollTimeoutMs);
+        }
+        if (codeWorks_) ownerMemory.giveCodeUp();
+    }
+
+    void end() {
+        const Session window = windowSnapshot();
+        ESP_LOGW("PAIRING", "Pairing window %u: %s %s", (unsigned)number_,
+                 pairing_session::phaseName(window.phase()),
+                 pairing_session::failureName(window.failure()));
+        stateMachine->process_event(PairingEnded{number_, window.phase() == Phase::Paired});
+    }
+
+    // Draws the code once and then, every second, only the time it has left.
+    void drawCode(uint32_t nowMs) {
+        const Session window = windowSnapshot();
+        if (window.phase() != Phase::Code || code_.isEmpty()) return;
+        const uint32_t seconds = window.secondsLeft(nowMs);
+        if (drawn_ && seconds == secondsShown_) return;
+        char clock[12];
+        char timeLeft[24];
+        pairing_session::formatCountdown(clock, sizeof(clock), seconds);
+        snprintf(timeLeft, sizeof(timeLeft), ui::strings::pairingTimeLeft, clock);
+        ui::TextPage page = ui::pages::pairingPage;
+        page.subtitle = code_.c_str();
+        page.qrUrl = qrUrl_.c_str();
+        page.bottomText = timeLeft;
+
+        if (xSemaphoreTake(displayMutex, pdMS_TO_TICKS(kPassMs)) != pdTRUE) return;
+        if (ownsScreen(screen_)) {
+            showHeaderIcons = false;
+            if (drawn_) {
+                ui::drawTextPageBottom(display.getU8g2(), page);
+            } else {
+                ui::drawTextPage(display.getU8g2(), page);
+            }
+            flushDisplay();
+            drawn_ = true;
+            secondsShown_ = seconds;
+        }
+        xSemaphoreGive(displayMutex);
+    }
+
+    const uint32_t number_;
+    const uint32_t screen_;
+    HttpsJsonClient &https_;
+    String pairingId_;
+    String code_;
+    String qrUrl_;
+    // The dashboard still takes the code, as far as this OSSM knows.
+    bool codeWorks_ = false;
+    LastCall lastCall_;
+    bool drawn_ = false;
+    uint32_t secondsShown_ = 0;
+};
+
+// Works for the newest window until none waits. In a task of its own: a TLS
+// handshake needs more stack than the button's task has.
+static void runWindows() {
+    // First, before any return: it owns the MQTT pause that
+    // startPairingTask() took. It lasts as long as the task, so MQTT cannot
+    // take the heap between two requests.
     TlsSession tls("pairing", true, OSSM_TLS_MIN_FREE_PAIRING_PAGE);
+    HttpsJsonClient https;
+    for (;;) {
+        portENTER_CRITICAL(&windowLock);
+        const uint32_t number = pairingWorker.newest();
+        const uint32_t screen = pairingScreen;
+        portEXIT_CRITICAL(&windowLock);
+        WindowRun(number, screen, https).run();
+        // A newer window takes the connection over.
+        if (isCurrentPairingWindow(number)) https.close();
+        portENTER_CRITICAL(&windowLock);
+        const bool another = pairingWorker.goesOnAfter(number);
+        portEXIT_CRITICAL(&windowLock);
+        if (!another) return;
+    }
+}
+
+static void pairingTask(void *) {
+    // A sign-in or the page before may have ended this moment: the idle task
+    // returns their stacks before this one looks at the heap.
+    vTaskDelay(pdMS_TO_TICKS(50));
+    runWindows();  // its TLS session gives MQTT back here
+    ESP_LOGW("PAIRING", "Pairing task: stack left=%u of %u",
+             (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+             (unsigned)OSSM_PAIRING_PAGE_STACK_BYTES);
+    vTaskDelete(nullptr);
+}
+
+static void startPairingTask() {
+    pauseMqttForTls();  // frees MQTT's TLS buffers so the task's stack fits
+    if (xTaskCreatePinnedToCore(pairingTask, "pairingTask", OSSM_PAIRING_PAGE_STACK_BYTES,
+                                nullptr, 1, nullptr, 0) == pdPASS) {
+        return;
+    }
+    resumeMqttAfterTls();
+    ESP_LOGE("PAIRING", "Could not create the pairing task: internal free=%u largest=%u",
+             (unsigned)heap_caps_get_free_size(internalRam),
+             (unsigned)heap_caps_get_largest_free_block(internalRam));
+    portENTER_CRITICAL(&windowLock);
+    pairingWorker.notCreated();
+    pairingWindow.fail(Failure::LowMemory);
+    const uint32_t number = pairingWorker.newest();
+    portEXIT_CRITICAL(&windowLock);
+    stateMachine->process_event(PairingEnded{number, false});
+}
+
+void checkPairing() {
+    const uint32_t screen = claimScreen();
     networkStatus.clearError();
     networkStatus.clearPairing();
+    portENTER_CRITICAL(&windowLock);
+    pairingWindow.begin();
+    pairingScreen = screen;
+    // Not when the task of a window left a moment ago still runs: it goes on
+    // with this one.
+    const bool needsTask = pairingWorker.open();
+    if (needsTask && signInRunning) pageAwaitsSignIn = true;
+    const bool startNow = needsTask && !signInRunning;
+    portEXIT_CRITICAL(&windowLock);
 
-    if (xSemaphoreTake(displayMutex, 200) == pdTRUE) {
-        if (ownsScreen(pairingScreen.load())) {
+    if (xSemaphoreTake(displayMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+        if (ownsScreen(screen)) {
             showHeaderIcons = false;
             ui::drawTextPage(display.getU8g2(), ui::pages::pairingConnectingPage);
             flushDisplay();
@@ -234,365 +542,228 @@ static void runPairing() {
         xSemaphoreGive(displayMutex);
     }
 
-    if (WiFi.status() != WL_CONNECTED) {
-        failPairing("wifi", "Wi-Fi is disconnected");
-        return;
-    }
-
-    if (!tls.ok()) {
-        failPairing("low-memory", tls.error());
-        return;
-    }
-
-    String error;
-    const int status = requestDeviceAuth(true, error);
-    if (status != 200) {
-        failPairing("pairing-failed",
-                    error.isEmpty() ? "HTTP " + String(status) : error);
-        return;
-    }
-    ESP_LOGD("PAIRING", "Auth response: code=%s isPaired=%d",
-             networkStatus.pairingCode.c_str(), networkStatus.isPaired);
-
-    if (networkStatus.isPaired) {
-        stateMachine->process_event(Done{});
-        return;
-    }
-
-    drawPairingScreen();
-
-#if OSSM_PAIRING_POLL_INTERVAL_MS > 0
-    JsonDocument pollDoc;
-    pollDoc["macAddress"] = WiFi.macAddress();
-    // Once the dashboard holds this OSSM's secret it answers only polls that
-    // carry it.
-    const String pollSecret = deviceSecret();
-    if (!pollSecret.isEmpty()) pollDoc["secret"] = pollSecret;
-    String pollBody;
-    serializeJson(pollDoc, pollBody);
-    const String pollUrl = String(RAD_SERVER) + "/api/ossm/is-paired";
-
-    while (onPairingPage()) {
-        // Sleep in slices so leaving the page ends the task promptly.
-        for (int waited = 0; waited < OSSM_PAIRING_POLL_INTERVAL_MS && onPairingPage();
-             waited += 250) {
-            vTaskDelay(pdMS_TO_TICKS(250));
-        }
-        if (!onPairingPage()) break;
-
-        // The page's floor was checked before its first handshake only, and
-        // every poll is a handshake of its own. A remote that connects while
-        // the page is open takes RAM the first one had, so look again before
-        // each poll and wait for the next one when it does not fit.
-        const size_t pollFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        const size_t pollLargest =
-            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        if (tls_budget::check(pollFree, pollLargest, true, OSSM_TLS_MIN_LARGEST_BLOCK,
-                              OSSM_TLS_MIN_FREE_IN_WORKER, OSSM_TLS_MIN_FREE_PAIRING_PAGE) !=
-            tls_budget::Verdict::Ok) {
-            ESP_LOGW("PAIRING", "is-paired poll skipped: internal free=%u largest=%u, needs %u",
-                     (unsigned)pollFree, (unsigned)pollLargest,
-                     (unsigned)OSSM_TLS_MIN_FREE_PAIRING_PAGE);
-            continue;
-        }
-
-        String pollPayload;
-        String pollError;
-        int pollStatus = 0;
-        const bool sent =
-            httpsPostJson(pollUrl, pollBody, pollStatus, pollPayload, pollError);
-        ESP_LOGI("PAIRING", "is-paired poll: sent=%d status=%d %s", sent,
-                 pollStatus, pollError.c_str());
-        // 200 = paired, 418 = not yet; anything else is retried next round.
-        if (sent && pollStatus == 200 && onPairingPage()) {
-            rememberPaired(true);
-            stateMachine->process_event(Done{});
-            break;
-        }
-    }
-#endif
+    if (startNow) startPairingTask();
 }
 
-static void pairingTask(void *pvParameters) {
-    runPairing();  // TlsSession restores MQTT when this returns
-    ESP_LOGW("PAIRING", "Pairing task: stack left=%u of %u",
-             (unsigned)uxTaskGetStackHighWaterMark(nullptr),
-             (unsigned)pairingPageStackBytes);
-    vTaskDelete(nullptr);
+static void drawPairingFailed() {
+    showHeaderIcons = true;
+    if (!beginPage()) return;
+    const char *code = networkStatus.error.c_str();
+    ui::TextPage page = ui::pages::pairingExpiredPage;
+    if (strcmp(code, "expired") != 0) {
+        page = ui::pages::pairingFailedPage;
+        page.subtitle = ui::networkErrorReason(code);
+        page.body = ui::networkErrorHint(code);
+    }
+    ui::drawTextPage(display.getU8g2(), page);
+    endPage();
 }
 
-void checkPairing() {
-    ESP_LOGI("PAIRING", "checkPairing action triggered");
-    pairingScreen = claimScreen();
-    pauseMqttForTls();  // frees MQTT's TLS buffers so the task stack fits
-    if (xTaskCreatePinnedToCore(pairingTask, "pairingTask",
-                                pairingPageStackBytes, nullptr, 1,
-                                nullptr, 0) != pdPASS) {
-        resumeMqttAfterTls();
-        failPairing("low-memory", "could not create pairing task");
-    }
+void failPairing() {
+    const Session window = windowSnapshot();
+    networkStatus.error = pairing_session::networkErrorCode(window.phase(), window.failure());
+    drawPairingFailed();
 }
 
-// Background poll: asks the dashboard once a minute whether this OSSM is
-// paired, until it is (after that the timer still ticks once a minute and
-// starts nothing, so the rounds resume if the pairing page learns that the
-// dashboard has unpaired this OSSM). Each round runs in its own short-lived task, so the
-// stack is held only while a round works, not across the minute in
-// between (holding it for a whole unpaired boot left too little internal RAM
-// for other TLS work alongside MQTT and BLE). A one-shot esp_timer starts
-// every round: its callbacks run in the long-lived esp_timer task, which
-// outlives the boot initializer and can re-arm the timer when a creation
-// fails. A round never pauses MQTT; when the heap cannot take a TLS handshake
-// alongside MQTT and BLE it skips the request instead of failing (the pairing
-// page, which does pause MQTT, also sets `paired`). Exactly one of the armed
-// timer or a running round owns the schedule at any time.
-//
-// Internal RAM cannot hold a round (its worker stack plus a handshake that
-// peaks near 37 KB) beside the MQTT client, so the boot runs them in order:
-// this check first, and MQTT's client is created when the first round is
-// over (settleFirstRound). A round that does not fit is skipped before its
-// worker is created. On 1.0.77 the client existed first, the round started
-// with 16 KB free, failed in 15 of 16 boots and took internal RAM down to a
-// few hundred bytes each time; one such boot crashed (Test Rig, 2026-12-08).
-// The worker's stack. A round used 4,716 to 4,764 bytes of it (six boots on
-// the Test Rig, 2026-12-09, "worker stack left" below); storing a changed
-// answer in NVS adds a flash write on top. It was 15,360 bytes, and those
-// 6 KB decide whether a round fits at all.
-#ifndef OSSM_PAIRING_STATUS_STACK_BYTES
-#define OSSM_PAIRING_STATUS_STACK_BYTES (12 * configMINIMAL_STACK_SIZE)
-#endif
-static constexpr uint32_t pairingStatusStackBytes = OSSM_PAIRING_STATUS_STACK_BYTES;
-static esp_timer_handle_t pairingStatusTimer = nullptr;
-static worker_start_retry::Backoff pairingStatusBackoff(OSSM_PAIRING_STATUS_RETRY_MS,
-                                                        OSSM_PAIRING_STATUS_INTERVAL_MS);
-static uint32_t pairingStatusRounds = 0;
-// The boot's first round is over (or will not run): see
-// pairingStatusFirstRoundSettled().
-static std::atomic<bool> firstRoundSettled{false};
-static std::atomic<bool> roundRunning{false};
-static esp_timer_handle_t firstRoundCapTimer = nullptr;
-
-// The boot's first round is over, was skipped, or is no longer waited for:
-// MQTT may come up. Once per boot.
-static void settleFirstRound() {
-    if (firstRoundSettled.exchange(true)) return;
-    requestMqttStart();
-}
-
-static void schedulePairingStatusRound(uint32_t delayMs) {
-    if (pairingStatusTimer == nullptr ||
-        esp_timer_start_once(pairingStatusTimer, static_cast<uint64_t>(delayMs) * 1000) !=
-            ESP_OK) {
-        ESP_LOGE("PAIRING", "Pairing status round %u: could not schedule it",
-                 (unsigned)(pairingStatusRounds + 1));
-    }
-}
-
-static void runPairingStatusRound() {
-    // Once-a-minute memory trend: the number that decides whether any
-    // TLS job can run, next to the BLE central count that drives it.
-    ESP_LOGW("MEM", "idle: internal free=%u largest=%u bleCentrals=%u mqtt=%d",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
-                                                        MALLOC_CAP_8BIT),
-             (unsigned)(NimBLEDevice::getServer() != nullptr
-                            ? NimBLEDevice::getServer()->getConnectedCount()
-                            : 0),
-             mqttConnected ? 1 : 0);
-    if (WiFi.status() != WL_CONNECTED) return;
-
-    TlsSession budget("pairing-status", /*pauseMqtt=*/false);
-    if (!budget.ok()) {
-        ESP_LOGW("PAIRING", "Pairing status check skipped: %s", budget.error().c_str());
-        return;
-    }
-    String error;
-    const int status = requestDeviceAuth(false, error);
-    if (status != 200) {
-        ESP_LOGW("PAIRING", "Pairing status check failed: HTTP %d %s", status,
-                 error.c_str());
-    } else {
-        ESP_LOGI("PAIRING", "Pairing status: isPaired=%d", paired);
-    }
-}
-
-static void pairingStatusTask(void *pvParameters) {
-    runPairingStatusRound();  // its TLS session and strings are released here
-    radHilTlsJob(false);
-    ESP_LOGW("PAIRING", "Pairing status round: worker stack left=%u of %u",
-             (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)pairingStatusStackBytes);
-    // Always: once paired, the timer only checks that it still is.
-    schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
-    roundRunning = false;
-    settleFirstRound();
-    vTaskDelete(nullptr);
-}
-
-bool isOssmPaired() { return paired; }
-
-bool pairingStatusFirstRoundSettled() { return firstRoundSettled.load(); }
-
-static void startPairingStatusRound(void *) {
-    using worker_start_retry::Decision;
-    const unsigned round = pairingStatusRounds + 1;
-    const bool tlsJob = mqttPausedForTls();
-    // A homing run needs its own task stacks while it runs: a round that took
-    // internal RAM down while the machine homed again left the second homing
-    // pass unable to start, and the machine on its error page (Test Rig
-    // Thailand, 2026-12-09).
-    const bool homing = motorHomingSessionActive();
-    // MQTT asked for, no session yet: its handshake is about to take the
-    // heap, or is taking it. The heap readings below cannot see that coming
-    // (the 15 s cap below starts MQTT a few milliseconds before the fourth
-    // look of a boot), so the round waits for the session.
-    const bool brokerConnecting = mqttStartingUp();
-    const Decision decision = worker_start_retry::decide(
-        worker_start_retry::answerKnown(paired, pairedConfirmed.load(),
-                                        firstRoundSettled.load()),
-        tlsJob, streaming::drawnPatternBusy() || homing || brokerConnecting);
-    if (decision == Decision::NotNeeded) {
-        // Keep looking once a minute: the pairing page can learn that the
-        // dashboard has unpaired this OSSM, and the rounds then have to
-        // start again. Dropping the schedule here left them stopped until
-        // the next restart.
-        static bool logged = false;
-        if (!logged) {
-            logged = true;
-            ESP_LOGI("PAIRING", "Pairing status round %u not needed: already paired", round);
-        }
-        settleFirstRound();
-        schedulePairingStatusRound(OSSM_PAIRING_STATUS_INTERVAL_MS);
-        return;
-    }
-    if (decision == Decision::Defer) {
-        // A foreground TLS job (pairing page, update) paused MQTT and needs
-        // the heap itself, the machine is homing, or a drawn pattern is
-        // playing: take nothing.
-        const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
-        ESP_LOGI("PAIRING", "Pairing status round %u deferred: %s; retry in %u ms", round,
-                 tlsJob ? "a TLS job has MQTT paused"
-                        : homing ? "the machine is homing"
-                                 : brokerConnecting ? "MQTT is connecting"
-                                                    : "a drawn pattern is playing",
-                 (unsigned)delayMs);
-        schedulePairingStatusRound(delayMs);
-        return;
-    }
-
-    const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t largestBefore =
-        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!tls_budget::workerFits(freeBefore, largestBefore, pairingStatusStackBytes,
-                                OSSM_TLS_MIN_FREE_BACKGROUND)) {
-        // No room for the worker and its handshake (a remote is connected,
-        // or MQTT is up): take nothing. While MQTT still waits for the first
-        // round, look again soon; after that, once a minute.
-        const uint32_t delayMs = firstRoundSettled.load()
-                                     ? OSSM_PAIRING_STATUS_INTERVAL_MS
-                                     : pairingStatusBackoff.nextDelayMs();
-        ESP_LOGW("PAIRING",
-                 "Pairing status round %u skipped: internal free=%u largest=%u, needs "
-                 "%u for its worker and %u more; next look in %u ms",
-                 round, (unsigned)freeBefore, (unsigned)largestBefore,
-                 (unsigned)pairingStatusStackBytes, (unsigned)OSSM_TLS_MIN_FREE_BACKGROUND,
-                 (unsigned)delayMs);
-        schedulePairingStatusRound(delayMs);
-        return;
-    }
-
-    const uint32_t attempt = pairingStatusBackoff.beginAttempt();
-    feedbackTimingMilestone(feedback_timing::Milestone::PairingRound);
-    // The staging observer's internet probe stands aside from here until the
-    // worker has released its TLS session.
-    radHilTlsJob(true);
-    roundRunning = true;
-    if (xTaskCreatePinnedToCore(pairingStatusTask, "pairingStatusTask",
-                                pairingStatusStackBytes, nullptr, 1, nullptr,
-                                0) == pdPASS) {
-        pairingStatusRounds = round;
-        pairingStatusBackoff.started();
-        ESP_LOGI("PAIRING",
-                 "Pairing status round %u: worker started on attempt %u: stack=%u "
-                 "internal free=%u largest=%u before, free=%u largest=%u after",
-                 round, (unsigned)attempt, (unsigned)pairingStatusStackBytes,
-                 (unsigned)freeBefore, (unsigned)largestBefore,
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
-                                                            MALLOC_CAP_8BIT));
-        return;
-    }
-
-    roundRunning = false;
-    radHilTlsJob(false);
-    const uint32_t delayMs = pairingStatusBackoff.nextDelayMs();
-    ESP_LOGW("PAIRING",
-             "Pairing status round %u: attempt %u could not create its task: "
-             "stack=%u internal free=%u largest=%u; retry in %u ms",
-             round, (unsigned)attempt, (unsigned)pairingStatusStackBytes,
-             (unsigned)freeBefore, (unsigned)largestBefore, (unsigned)delayMs);
-    schedulePairingStatusRound(delayMs);
-}
-
-void startPairingStatusCheck() {
-    if (pairingStatusTimer != nullptr) return;  // already scheduled
-    loadStoredPaired();
-    // Read here, on the boot task, so the MQTT service never reads NVS.
-    loadDeviceIdentity();
-
-    esp_timer_create_args_t timerArgs = {};
-    timerArgs.callback = startPairingStatusRound;
-    timerArgs.dispatch_method = ESP_TIMER_TASK;
-    timerArgs.name = "pairingStatus";
-    if (esp_timer_create(&timerArgs, &pairingStatusTimer) != ESP_OK) {
-        pairingStatusTimer = nullptr;
-        ESP_LOGE("PAIRING", "Pairing status check: no timer, trying one round now");
-        startPairingStatusRound(nullptr);
-        // Without a timer nothing retries a round that could not start.
-        if (pairingStatusRounds == 0) settleFirstRound();
-        return;
-    }
-    // MQTT waits for the first round, but not for ever: a round whose worker
-    // has not started by then is no longer waited for (a running one always
-    // ends, and settles when it does).
-    esp_timer_create_args_t capArgs = {};
-    capArgs.callback = [](void *) {
-        if (!roundRunning.load()) settleFirstRound();
-    };
-    capArgs.dispatch_method = ESP_TIMER_TASK;
-    capArgs.name = "pairingFirstCap";
-    if (esp_timer_create(&capArgs, &firstRoundCapTimer) != ESP_OK ||
-        esp_timer_start_once(firstRoundCapTimer,
-                             static_cast<uint64_t>(OSSM_PAIRING_STATUS_FIRST_ROUND_WAIT_MS) *
-                                 1000) != ESP_OK) {
-        settleFirstRound();  // no cap possible: do not make MQTT wait
-    }
-    schedulePairingStatusRound(OSSM_PAIRING_STATUS_START_DELAY_MS);
+void failPairingOffline() {
+    portENTER_CRITICAL(&windowLock);
+    pairingWindow.begin();
+    pairingWindow.fail(Failure::Wifi);
+    portEXIT_CRITICAL(&windowLock);
+    networkStatus.clearPairing();
+    failPairing();
 }
 
 void drawPairingSuccess() {
     showHeaderIcons = true;
-
-    if (!beginPage()) {
-        return;
+    if (!beginPage()) return;
+    ui::TextPage page = ui::pages::pairingSuccessPage;
+    char body[64];
+    if (windowSnapshot().alreadyPaired()) {
+        page = ui::pages::alreadyPairedPage;
+        char id[pairing_logic::SUPPORT_ID_LENGTH + 1];
+        pairing_logic::supportId(WiFi.macAddress().c_str(), id);
+        if (id[0] != '\0') {
+            snprintf(body, sizeof(body), ui::strings::alreadyPairedBody, id);
+            page.body = body;
+        }
     }
-
-    ui::drawTextPage(display.getU8g2(), ui::pages::pairingSuccessPage);
-
+    ui::drawTextPage(display.getU8g2(), page);
     endPage();
 }
 
-void drawPairingFailed() {
-    showHeaderIcons = true;
+// ---------------------------------------------------------------------------
+// The sign-in after a start
+// ---------------------------------------------------------------------------
 
-    if (!beginPage()) {
+// When it runs, and when MQTT comes up: lib/OSSMLogic/src/sign_in_schedule.h.
+// Owned by the armed timer or by the running task, never by both.
+static sign_in_schedule::Schedule signInSchedule;
+static esp_timer_handle_t signInTimer = nullptr;
+
+static void followPlan(const sign_in_schedule::Plan &plan) {
+    if (plan.startMqtt) requestMqttStart();
+    if (plan.action != sign_in_schedule::Action::LookAgain) return;
+    if (signInTimer != nullptr &&
+        esp_timer_start_once(signInTimer, static_cast<uint64_t>(plan.delayMs) * 1000) == ESP_OK) {
         return;
     }
+    ESP_LOGE("PAIRING", "No timer for the sign-in: MQTT starts without it");
+    requestMqttStart();
+}
 
-    ui::TextPage page = ui::pages::pairingFailedPage;
-    page.subtitle = networkErrorReason(networkStatus.error);
-    ui::drawTextPage(display.getU8g2(), page);
+static bool pageAtWork() {
+    portENTER_CRITICAL(&windowLock);
+    const bool atWork = pairingWorker.running();
+    portEXIT_CRITICAL(&windowLock);
+    return atWork;
+}
 
-    endPage();
+static bool pageWaits() {
+    portENTER_CRITICAL(&windowLock);
+    const bool waits = pageAwaitsSignIn;
+    portEXIT_CRITICAL(&windowLock);
+    return waits;
+}
+
+// False when the pairing page has opened since the timer looked.
+static bool beginSignIn() {
+    portENTER_CRITICAL(&windowLock);
+    const bool pageFirst = pairingWorker.running();
+    signInRunning = !pageFirst;
+    portEXIT_CRITICAL(&windowLock);
+    return !pageFirst;
+}
+
+static void endSignIn() {
+    portENTER_CRITICAL(&windowLock);
+    signInRunning = false;
+    const bool startPage = pageAwaitsSignIn;
+    pageAwaitsSignIn = false;
+    portEXIT_CRITICAL(&windowLock);
+    if (startPage) startPairingTask();
+}
+
+// True when asking again on this boot would change nothing.
+static bool signIn() {
+    TlsSession budget("sign-in", /*pauseMqtt=*/false);
+    if (!budget.ok()) return false;
+    const HttpsHeaders headers = provenanceHeaders();
+    HttpsRequest request;
+    request.url = String(RAD_SERVER) + "/api/ossm/auth";
+    request.body = deviceReport();
+    request.headers = &headers;
+    // A page that opens meanwhile waits for it.
+    request.timeoutMs = pairing_session::kOpenTimeoutMs;
+    // Gives way to the pairing page and to an update.
+    LastCall lastCall;
+    request.context = &lastCall;
+    request.keepWaiting = [](void *context) {
+        if (!mqttPausedForTls() && !pageWaits()) return true;
+        return static_cast<LastCall *>(context)->goOn(millis());
+    };
+    HttpsAnswer reply;
+    HttpsJsonClient https;
+    const bool answered = https.post(request, reply);
+    ESP_LOGW("PAIRING", "Sign-in: HTTP %d %s", reply.status, reply.error.c_str());
+    if (!answered) return false;
+    if (reply.status == 200) {
+        JsonDocument body;
+        deserializeJson(body, reply.body);
+        const auto answer = pairing_answers::signIn(body.as<JsonVariantConst>());
+        if (!answer.understood) return false;
+        takeBrokerLogin(body.as<JsonVariantConst>());
+        rememberOwner(answer.isPaired);
+    }
+    return sign_in_schedule::isAnswer(reply.status);
+}
+
+static void signInTask(void *) {
+    sign_in_schedule::Plan next;
+    next.delayMs = sign_in_schedule::kLookMs;
+    if (beginSignIn()) {
+        const bool neverAnswered = ownerMemory.stored() == Stored::Unknown;
+        const bool answered = signIn();  // its connection and strings are gone now
+        ESP_LOGW("PAIRING", "Sign-in task: stack left=%u of %u",
+                 (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                 (unsigned)OSSM_SIGN_IN_STACK_BYTES);
+        endSignIn();
+        next = signInSchedule.ended(answered, neverAnswered, millis());
+    }
+    radHilTlsJob(false);
+    followPlan(next);
+    vTaskDelete(nullptr);
+}
+
+static void lookForSignIn(void *) {
+    const size_t freeBytes = heap_caps_get_free_size(internalRam);
+    const size_t largestBlock = heap_caps_get_largest_free_block(internalRam);
+    // What the sign-in waits for. A foreground TLS job has paused MQTT and
+    // needs the heap itself. A homing run needs its own task stacks: a request
+    // that took internal RAM down meanwhile left the second homing pass unable
+    // to start (Test Rig, 2026-12-09). MQTT's own handshake is about to take
+    // the heap, which the readings above cannot see coming.
+    const char *busyWith = pageAtWork()                   ? "the pairing page"
+                           : mqttPausedForTls()           ? "another TLS job"
+                           : motorHomingSessionActive()   ? "homing"
+                           : streaming::drawnPatternBusy() ? "a drawn pattern"
+                           : bluetoothUpdateRunning()     ? "an update over Bluetooth"
+                           : mqttStartingUp()             ? "MQTT's handshake"
+                                                          : nullptr;
+    sign_in_schedule::Look look;
+    look.nowMs = millis();
+    look.wifiUp = WiFi.status() == WL_CONNECTED;
+    look.busy = busyWith != nullptr;
+    look.fits = tls_budget::workerFits(freeBytes, largestBlock, OSSM_SIGN_IN_STACK_BYTES,
+                                       OSSM_TLS_MIN_FREE_BACKGROUND);
+    look.pageAnswered = pageAnswered.load();
+    look.neverAnswered = ownerMemory.stored() == Stored::Unknown;
+    look.phoneLinked =
+        NimBLEDevice::getServer() != nullptr && NimBLEDevice::getServer()->getConnectedCount() > 0;
+    const sign_in_schedule::Plan plan = signInSchedule.look(look);
+
+    if (plan.action == sign_in_schedule::Action::LookAgain) {
+        // Said once, not at every look.
+        static const char *said = nullptr;
+        const char *reason = !look.wifiUp ? "Wi-Fi" : look.busy ? busyWith : "room";
+        if (reason != said) {
+            said = reason;
+            ESP_LOGW("PAIRING",
+                     "Sign-in waits for %s: internal free=%u largest=%u, needs %u for its task "
+                     "and %u more",
+                     reason, (unsigned)freeBytes, (unsigned)largestBlock,
+                     (unsigned)OSSM_SIGN_IN_STACK_BYTES, (unsigned)OSSM_TLS_MIN_FREE_BACKGROUND);
+        }
+    }
+    if (plan.action != sign_in_schedule::Action::SignIn) return followPlan(plan);
+
+    feedbackTimingMilestone(feedback_timing::Milestone::PairingRound);
+    // The staging observer's internet probe stands aside until the task has
+    // released its TLS session.
+    radHilTlsJob(true);
+    if (xTaskCreatePinnedToCore(signInTask, "signInTask", OSSM_SIGN_IN_STACK_BYTES, nullptr, 1,
+                                nullptr, 0) == pdPASS) {
+        return;
+    }
+    radHilTlsJob(false);
+    ESP_LOGW("PAIRING", "Could not create the sign-in task: internal free=%u largest=%u",
+             (unsigned)freeBytes, (unsigned)largestBlock);
+    followPlan(signInSchedule.notStarted(millis()));
+}
+
+void startSignIn() {
+    if (signInTimer != nullptr) return;  // already scheduled
+    loadStoredOwner();
+    // Read here, on the boot task, so the MQTT service never reads NVS.
+    loadDeviceIdentity();
+    esp_timer_create_args_t timerArgs = {};
+    timerArgs.callback = lookForSignIn;
+    timerArgs.dispatch_method = ESP_TIMER_TASK;
+    timerArgs.name = "signIn";
+    if (esp_timer_create(&timerArgs, &signInTimer) != ESP_OK) signInTimer = nullptr;
+    sign_in_schedule::Plan first;
+    first.delayMs = sign_in_schedule::kFirstLookMs;
+    followPlan(first);
 }
 
 }  // namespace pages
