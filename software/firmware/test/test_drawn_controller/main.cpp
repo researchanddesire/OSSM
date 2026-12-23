@@ -92,7 +92,9 @@ State read(uint64_t ticket, bool) {
 void readFiniteState(State &out, bool checkQueue) {
     ++finiteReads;
     out.moving = motor.moving;
-    if (!out.moving) out.position = restAtEntry ? curve.nativeTarget(0, lower, upper) : motor.position;
+    // Before the first drawing there is no entry to rest at.
+    const bool loaded = std::isfinite(curve.authoredStart());
+    if (!out.moving) out.position = restAtEntry && loaded ? curve.nativeTarget(0, lower, upper) : motor.position;
     if (checkQueue) {
         ++legacyQueueReads;
         out.queued = motor.queued;
