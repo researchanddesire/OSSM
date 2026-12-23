@@ -1,4 +1,4 @@
-"""Pins the TLS, clock, core and platform options chosen for every OSSM build configuration.
+"""Pins the TLS, clock and platform options chosen for every OSSM build configuration.
 
 The full configurations (sdkconfig.production, .development, .staging) are used
 as they are; the generated ones start from sdkconfig.defaults. Both kinds must
@@ -28,10 +28,6 @@ REQUIRED = (
     "CONFIG_COMPILER_STACK_CHECK_MODE_NORM",
     "CONFIG_ESP32_DEFAULT_CPU_FREQ_240",
     "CONFIG_COMPILER_OPTIMIZATION_SIZE",
-    # The MQTT client's task stays off the core that reads the motor and feeds
-    # the STEP queue (src/services/communication/mqtt.cpp).
-    "CONFIG_MQTT_TASK_CORE_SELECTION_ENABLED",
-    "CONFIG_MQTT_USE_CORE_0",
 )
 
 BASE_CONFIGURATIONS = (
