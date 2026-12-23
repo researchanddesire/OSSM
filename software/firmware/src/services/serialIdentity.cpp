@@ -26,6 +26,7 @@
 #include "services/communication/ble_pairing.h"
 #endif
 #include "services/ossmHealth.h"
+#include "services/serialKnob.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include "services/telemetryStream.h"
@@ -371,6 +372,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (telemetryStream::command(command)) {}
+            else if (serial_knob::consoleCommand(command)) {}  // BENCH ONLY
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -436,6 +438,7 @@ void console(void*) {
         teach::consolePoll();
         find_depth::consolePoll();
         registerScan::consolePoll();
+        serial_knob::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
