@@ -401,6 +401,26 @@ void test_a_body_in_warm_up_is_still_governed() {
     TEST_ASSERT_TRUE(r.lowestLimit < 60);
 }
 
+// The firmware's governor is a global object, and before the scheduler starts
+// the floating-point unit can still be off: a calculation there crashed the
+// first boot in the emulator. `constexpr` proves that there is none, and the
+// defaults have to be what sanitized() would make of them.
+constexpr Governor atStart;
+
+void test_the_defaults_need_no_check() {
+    const Tuning &d = atStart.tuning(), s = sanitized(d);
+    const float is[] = {d.leadMm, d.gainPerSecond, d.engageRoomMm, d.trailSecondsOfSpeed, d.creepMmS,
+                        d.floorShare, d.marginShare, d.fallMmS2, d.riseMmS2, d.speedSmoothingSeconds,
+                        d.freeShare, d.learnSeconds, d.maxFreeLeadMm};
+    const float checked[] = {s.leadMm, s.gainPerSecond, s.engageRoomMm, s.trailSecondsOfSpeed, s.creepMmS,
+                             s.floorShare, s.marginShare, s.fallMmS2, s.riseMmS2, s.speedSmoothingSeconds,
+                             s.freeShare, s.learnSeconds, s.maxFreeLeadMm};
+    TEST_ASSERT_EQUAL_FLOAT_ARRAY(checked, is, sizeof(is) / sizeof(is[0]));
+    TEST_ASSERT_EQUAL_UINT32(s.turnExcuseMs, d.turnExcuseMs);
+    TEST_ASSERT_EQUAL_UINT32(s.staleMs, d.staleMs);
+    TEST_ASSERT_EQUAL_UINT32(s.graceMs, d.graceMs);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_free_carriage_is_never_governed);
@@ -418,5 +438,6 @@ int main() {
     RUN_TEST(test_a_free_carriage_that_trails_far_is_learned_not_governed);
     RUN_TEST(test_a_capped_warm_up_carriage_is_not_stopped_and_started);
     RUN_TEST(test_a_body_in_warm_up_is_still_governed);
+    RUN_TEST(test_the_defaults_need_no_check);
     return UNITY_END();
 }

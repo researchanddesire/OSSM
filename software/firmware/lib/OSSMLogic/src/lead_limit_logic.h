@@ -184,7 +184,11 @@ struct Output {
 
 class Governor {
   public:
-    explicit Governor(Tuning tuning = {}) : tuning_(sanitized(tuning)) {}
+    // The defaults are sane as they stand (tested), so this one computes
+    // nothing. The firmware's own governor is a global object, and before the
+    // scheduler starts the floating-point unit can still be off.
+    constexpr Governor() = default;
+    explicit Governor(const Tuning &tuning) : tuning_(sanitized(tuning)) {}
 
     void setTuning(const Tuning &tuning) { tuning_ = sanitized(tuning); }
     const Tuning &tuning() const { return tuning_; }
