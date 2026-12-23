@@ -38,6 +38,11 @@ inline bool isSpeedChangeSignificant(float oldSpeed, float newSpeed,
     return std::abs(newSpeed - oldSpeed) > 5 * deadZonePercentage;
 }
 
+/// The repair's helper (pen/repair.patch): after Speed 0, wait while the carriage still brakes.
+inline bool stopStillRuns(bool stopped, bool moving) {
+    return stopped && moving;
+}
+
 /// Calculate the target position for the next stroke.
 /// simple_penetration.cpp lines 77-82
 inline int32_t calculateTarget(bool isForward, float strokePercent,

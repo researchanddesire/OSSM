@@ -13,6 +13,7 @@
 #include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "services/quickTurn.h"
 #include "services/tasks.h"
 
 namespace sml = boost::sml;
@@ -89,9 +90,15 @@ static void startSimplePenetrationTask(void *pvParameters) {
             stopped = true;
             vTaskDelay(100);
             continue;
-        } else if (stopped) {
+        } else if (stopped && !quick_turn::repaired()) {  // BENCH ONLY: today's code
             stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
             stopped = false;
+        }
+
+        // BENCH ONLY: the repair, switched on over USB.
+        if (quick_turn::repaired() && simple_pen_logic::stopStillRuns(stopped, stepper->isRunning())) {
+            vTaskDelay(1);
+            continue;
         }
 
         // If the speed is greater than the dead-zone, and the speed has changed
@@ -101,6 +108,10 @@ static void startSimplePenetrationTask(void *pvParameters) {
             lastSpeed = speed;
             stepper->setAcceleration(acceleration);
             stepper->setSpeedInHz(speed);
+        }
+        if (stopped) {  // only with the repair
+            stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
+            stopped = false;
         }
 
         // Past the force ceiling on the way out: this stroke ends here.
