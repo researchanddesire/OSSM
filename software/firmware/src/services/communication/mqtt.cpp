@@ -501,9 +501,10 @@ void mqttResume() {
 
 // Runs in the client's task, once per boot: the core it is fixed to, read from
 // the task itself. The Test Rig's log shows the line, and a build whose task is
-// free to choose never reports ready there (radHil.cpp).
+// free to choose never reports ready there (radHil.cpp). The handle is spelled
+// out: without one, ESP-IDF 4.4 answers for the task that runs on CPU0.
 static void reportTaskCore() {
-    const BaseType_t core = xTaskGetAffinity(nullptr);
+    const BaseType_t core = xTaskGetAffinity(xTaskGetCurrentTaskHandle());
     taskMisplaced = core != 0;
     if (core == 0) {
         ESP_LOGW("MQTT", "MQTT task is fixed to core 0");
