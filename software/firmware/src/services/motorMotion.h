@@ -10,6 +10,10 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper);
 // the ALT telemetry reader's pulse counter.
 FastAccelStepper *getMotorPulseStepper();
 
+// The library still works out pulses for a target. What already waits in its
+// queue, a few ms of travel, runs out by itself.
+bool motorPulsesPlanned();
+
 // Timed, already acceleration-limited points from an owned pattern curve.
 // Retry never advances the player's phase.
 drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, uint16_t crossing,

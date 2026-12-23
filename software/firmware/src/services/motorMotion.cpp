@@ -35,6 +35,19 @@ public:
         if (result == 0 && moves) needsPulseRamp_ = false;
         return result;
     }
+    // Asks for the owner under the lock that every stop takes: a stop that came
+    // first refuses this target, and one that comes later stops it.
+    int8_t moveToForOwner(int32_t logical, uint64_t revision, bool (*validator)(uint64_t),
+                          bool blocking = false) override {
+        if (validator == nullptr) return moveTo(logical, blocking);
+        int8_t result = -1;
+        runMotorPatternCommand(revision, [&] {
+            if (validator(revision)) result = moveTo(logical);
+            return result == 0;
+        });
+        while (blocking && result == 0 && pulse_->isRunning()) vTaskDelay(1);
+        return result;
+    }
     drawn_pattern::FrameResult patternFrame(int32_t logical, uint64_t owner, uint16_t crossing,
                                             unsigned followingHolds, bool appendSeparateTail) {
         using drawn_pattern::Frame;
@@ -101,7 +114,17 @@ public:
     void stopMove() override { pulse_->stopMove(); }
     void forceStop() override {
         if (pulseQueue_.owned() || primingPulse_) stopPulsesNow();
-        else { drawn_pattern::stopPulseRamp(*pulse_); needsPulseRamp_ = true; }
+        else {
+            drawn_pattern::stopPulseRamp(*pulse_);
+            // A look on the other core that is just taking over a target drops
+            // this stop, and with an empty queue never ends. That moment lasts
+            // some 10 us and the target is gone now, so a second stop holds.
+            // On an idle ramp its flag stays until the next ramp, which
+            // needsPulseRamp_ puts before any raw pulse.
+            delayMicroseconds(100);
+            pulse_->forceStop();
+            needsPulseRamp_ = true;
+        }
     }
     void forceStopAndNewPosition(int32_t logical) override {
         pulse_->forceStopAndNewPosition(logical);
@@ -137,6 +160,8 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper) {
 }
 
 FastAccelStepper *getMotorPulseStepper() { return pulseEngine; }
+
+bool motorPulsesPlanned() { return pulseEngine != nullptr && pulseEngine->isRampGeneratorActive(); }
 
 drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, uint16_t crossing,
                                            unsigned followingHolds, bool appendSeparateTail) {
