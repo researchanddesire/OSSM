@@ -74,10 +74,16 @@ on a machine yet**: see the bench checklist.
 | Alarm | What it means | What the Error page says | Code |
 | --- | --- | --- | --- |
 | 0x10 battery | The encoder's battery is empty. The motor keeps running; homing finds the position. | nothing (Motor Health and BLE only) | |
-| 0x12 overflow | The motor fell too far behind its target. | "The motor stopped with an alarm. Turn its power off and on, then restart." | A12 |
+| 0x12 overflow | Not certain, see below. | "The motor stopped with an alarm. Turn its power off and on, then restart." | A12 |
 | 0x14 stall | A stall alarm. The firmware writes 0x18 with units digit 0, so this should never appear. | the same | A14 |
 | 0x15 over-voltage | The supply went too high while braking. A bigger supply or a brake resistor helps. | "The motor's power went too high. Restart, then play slower or with a bigger power supply." | A15 |
 | anything else | See the servo's manual. | the same as 0x12 | A and the number |
+
+The motor's manual names 0x12 only "overflow alarm" and doesn't explain it, and
+we know of no machine that has shown it. Motor Health and BLE say that the motor
+fell too far behind its target. It may as well mean too much current: the
+manual's list is translated badly (over-voltage is "overpressure" there). The
+Error page names no cause, so its step is right either way.
 
 The Error page follows the rule for customer texts: one sentence, one step and a
 code (`motor_safety_text::forAlarm`). Motor Health, BLE `motor.health` and the
