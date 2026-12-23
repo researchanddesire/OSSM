@@ -123,8 +123,6 @@ const radble::Resource RESOURCES[] = {
     {"metric", "setting.displayMetric", "setting", "bool", "", RW, ""},
     {"home_position", "setting.afterHomingPosition", "setting", "float", "mm",
      RW, "{\"min\":0,\"max\":100}"},
-    {"mqtt_rate", "setting.mqttPublishFrequency", "setting", "float", "Hz",
-     RW, "{\"min\":1,\"max\":100}"},
     {"device_name", "device.name", "setting", "string", "", RWP,
      "{\"maxBytes\":24,\"emptyResets\":true}"},
     {"firmware_provenance", "device.firmwareProvenance", "setting", "object",
@@ -265,8 +263,6 @@ radble::Result settingValue(const String& path) {
         document["value"] = UserConfig::displayMetric;
     else if (path == "setting.afterHomingPosition")
         document["value"] = UserConfig::afterHomingPositionMm.load();
-    else if (path == "setting.mqttPublishFrequency")
-        document["value"] = UserConfig::mqttPublishFrequencyHz;
     else if (path == "device.name") {
         Preferences preferences;
         preferences.begin("UserConfig", true);
@@ -683,17 +679,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return radble::Result::failure("invalid_value",
                                                "Home position must be 0..100 mm");
             UserConfig::afterHomingPositionMm.store(value);
-            return settingValue(path);
-        }
-        if (path == "setting.mqttPublishFrequency") {
-            if (!args["value"].is<float>())
-                return radble::Result::failure("invalid_value",
-                                               "A numeric MQTT frequency is required");
-            const float value = args["value"] | 0.0f;
-            if (value < 1.0f || value > 100.0f)
-                return radble::Result::failure("invalid_value",
-                                               "MQTT frequency must be 1..100 Hz");
-            UserConfig::mqttPublishFrequencyHz = value;
             return settingValue(path);
         }
         switch (motion_link::dispatchLeasedSpeed(path.c_str(), args["value"],
