@@ -48,7 +48,7 @@ constexpr size_t kModes = 8;
 constexpr size_t kModeName = 28;
 constexpr uint32_t kPsramEvery = 6;
 constexpr int kFramesPerReport = 2;
-constexpr size_t kTasksPerReport = 10;
+constexpr size_t kTasksPerReport = 8;
 constexpr uint32_t kPauseMicros = 1000000;
 constexpr size_t kLine = 640;
 // What FreeRTOS fills a new stack with (tskSTACK_FILL_BYTE).
@@ -224,8 +224,16 @@ void reportTasks(char* line, uint32_t bootId, unsigned long long uptime, const R
         if (unusedBytes < 0) continue;
         const bool first = used == 0;
         if (first) used = append(line, begin(line, "tasks", bootId, uptime), ",\"tasks\":[");
-        used = append(line, used, "%s[\"%s\",%lu,%ld]", first ? "" : ",", listed.name,
-                      static_cast<unsigned long>(listed.stackBytes), unusedBytes);
+        // Bench only, never merged: a fourth value, the microseconds this task has
+        // run since boot. With IDLE0 and IDLE1 that is the idle time of each core.
+        uint32_t ran = 0;
+        if (const TaskHandle_t task = xTaskGetHandle(listed.name)) {
+            TaskStatus_t info;
+            vTaskGetInfo(task, &info, pdFALSE, eReady);
+            ran = info.ulRunTimeCounter;
+        }
+        used = append(line, used, "%s[\"%s\",%lu,%ld,%lu]", first ? "" : ",", listed.name,
+                      static_cast<unsigned long>(listed.stackBytes), unusedBytes, static_cast<unsigned long>(ran));
     }
     if (used != 0) finish(line, used, "]}\n");
 }

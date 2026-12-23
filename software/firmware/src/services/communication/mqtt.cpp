@@ -20,6 +20,7 @@
 #include "services/ossmHealth.h"
 #include "pattern_sync.h"
 #include "tls_budget_logic.h"
+#include "bench_net.h"
 
 // The client's task must stay on CPU0. The broker's TLS handshake keeps it
 // computing for up to 0.3 s at a stretch, and its priority of 5 does not hold
@@ -570,6 +571,7 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    benchNetRegister(client);
     // After the handlers above: it reads which login the session has.
     patternSyncRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
