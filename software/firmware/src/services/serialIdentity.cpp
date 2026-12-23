@@ -9,6 +9,7 @@
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
+#include "services/communication/bench_net.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/heapDiag.h"
@@ -343,6 +344,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
+            else if (benchNetCommand(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
 #endif
