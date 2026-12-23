@@ -469,6 +469,15 @@ void logNoStop(const Pass &pass, const char *why, const Load &highest) {
              Config::Driver::sensorlessCurrentLimit, highest.amps, Config::Hat::homingCurrentAmps);
 }
 
+// The step count starts at zero where the carriage stands now.
+bool countFromHere(const HomingTaskContext &context) {
+    return runMotorHomingCommand(context.ticket, [] {
+        stepper->forceStopAndNewPosition(0);
+        stepperFrame = StepperFrame::Native;
+        return true;
+    });
+}
+
 // Stops the command where it stands. stopMove() would ramp down behind the
 // pulses already queued: the command went on for 35 to 60 ms, 0.85 to 1.55 mm
 // further into the stop (bench, 2026-12-13). The next move is a fast one.
@@ -639,11 +648,7 @@ void runHomingPass(const HomingTaskContext &context) {
     }
     if (!motorHomingTicketCurrent(pass.ticket)) return;
 #ifdef AJ_DEVELOPMENT_HARDWARE
-    if (!runMotorHomingCommand(pass.ticket, [] {
-        stepper->forceStopAndNewPosition(0);
-        stepperFrame = StepperFrame::Native;
-        return true;
-    })) return;
+    if (!countFromHere(pass)) return;
     stateMachine->process_event(HomingPassDone{pass.ticket, pass.pass});
     return;
 #endif
@@ -679,17 +684,21 @@ void runHomingPass(const HomingTaskContext &context) {
         failHomingForSafety(pass);
         return;
     }
-    if (pass.useHat) {
-        // A servo that was left pressing on a stop is stepped off it first:
-        // the pass takes its start reading from a carriage that stands free.
-        // The supply is judged then too, because a press pulls it down.
-        if (!unloadRestingPress(pass) || !supplyAllows(pass)) return;
-        if (!beginMotorFeedbackHomingPass(pass.ticket)) {
-            failWithoutReadings(pass, "to start from");
-            return;
-        }
-    }
+    // A servo that was left pressing on a stop is stepped off it first: the
+    // pass takes its start reading from a carriage that stands free. The
+    // supply is judged then too, because a press pulls it down.
+    if (pass.useHat && (!unloadRestingPress(pass) || !supplyAllows(pass))) return;
     const bool backward = pass.pass == 2;
+    // The first pass goes back by its own count, fast, to where it starts now.
+    // An older count need not fit the carriage any more: the motor lost its
+    // supply while this board ran on, somebody moved the rod, or the press
+    // above had the command behind a stop. The way back would then end in a
+    // stop. The second pass measures the stroke with the first one's count.
+    if (!backward && !countFromHere(pass)) return;
+    if (pass.useHat && !beginMotorFeedbackHomingPass(pass.ticket)) {
+        failWithoutReadings(pass, "to start from");
+        return;
+    }
     const int16_t sign = backward ? 1 : -1;
     const float parkExtensionMm = UserConfig::afterHomingPositionMm.load();
     StopFound found;
@@ -711,11 +720,7 @@ void runHomingPass(const HomingTaskContext &context) {
         return true;
     })) return;
     if (pass.useHat) finishMotorFeedbackHomingPass(pass.ticket);
-    if (!runMotorHomingCommand(pass.ticket, [] {
-        stepper->forceStopAndNewPosition(0);
-        stepperFrame = StepperFrame::Native;
-        return true;
-    })) return;
+    if (!countFromHere(pass)) return;
     if (pass.useHat && !rebaseMotorFeedbackAtHome(pass.ticket) && backward) {
         failHoming(pass, motor_safety_text::Homing::NoReference);
         return;

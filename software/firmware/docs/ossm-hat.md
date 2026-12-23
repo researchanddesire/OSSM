@@ -277,6 +277,15 @@ it stands in two readings in a row (code A and the alarm's number,
 [drive-guard.md](drive-guard.md#alarms-0x0e)). The encoder battery's warning
 (0x10) does not.
 
+**The first pass counts from where it starts.** It sets the step count to zero
+once the carriage stands free, and after it has found the far stop it goes back
+to that place, fast and by that count alone. An older count need not fit the
+carriage: the motor lost its supply while the board ran on, or somebody moved
+the rod. The way back then ended in a stop at 250 mm/s.
+
+`test_homing_rail` runs the real homing code on a simulated OSSM: this, and
+normal homes with and without a HAT.
+
 **The supply is judged at rest only**, once in each pass before its seek: the
 servo has to read 18 V or more within a second, or the home ends with H1. While
 the carriage moves or presses nothing looks at it. Meeting a stop pulls a 19 V
@@ -709,7 +718,7 @@ helper for its existing numeric position field.
 Run native suites `test_step_dir_interlock`, `test_motor_authority`,
 `test_motor_safety_text`, `test_ossm_hat`, `test_hat_discovery`,
 `test_motor_feedback`, `test_homing_logic`, `test_homing_session`,
-`test_home_reference`, `test_drive_cap`, `test_force_limit`,
+`test_homing_rail`, `test_home_reference`, `test_drive_cap`, `test_force_limit`,
 `test_feedback_timing` and `test_state_json`. They cover the interlock in every
 state, who may use the motor, independent fixed protocol vectors, leading zeroes,
 CRC errors, incomplete and mismatched replies, other masters, noise recovery,
