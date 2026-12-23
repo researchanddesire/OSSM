@@ -64,6 +64,32 @@ inline bool validPatternName(const char *name, size_t length) {
     return true;
 }
 
+// Names what a slot holds: equal content gives an equal number however the slot
+// is stored, and 0 means an empty slot. CRC-32 over the curve, the name and the
+// effects.
+inline uint32_t patternFingerprint(const SavedPattern &value, const char *name, uint16_t effectCount,
+                                   drawn_pattern::StoredModifiers::Version effectVersion,
+                                   const uint8_t *effects) {
+    uint32_t crc = 0xffffffff;
+    const auto add = [&crc](const void *data, size_t length) {
+        static constexpr uint32_t table[16] = {
+            0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+            0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c, 0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c};
+        const auto *bytes = static_cast<const uint8_t *>(data);
+        for (size_t i = 0; i < length; ++i) {
+            crc = table[(crc ^ bytes[i]) & 15] ^ (crc >> 4);
+            crc = table[(crc ^ (bytes[i] >> 4)) & 15] ^ (crc >> 4);
+        }
+    };
+    const uint32_t head[] = {value.version, value.periodMs, value.length, uint32_t(std::strlen(name)),
+                             effectCount, uint32_t(effectVersion)};
+    add(head, sizeof(head));
+    add(value.samples, value.length);
+    add(name, head[3]);
+    if (effectCount) add(effects, drawn_pattern::StoredModifiers::bytes(effectCount));
+    return ~crc ? ~crc : 1;
+}
+
 struct PatternStorageState {
     bool homing = false;
     bool pulsesRunning = false;
@@ -80,6 +106,7 @@ struct PatternSlotInfo {
     uint32_t periodMs = 0;
     char name[maxPatternNameBytes + 1] = {};
     uint16_t modifierCount = 0;
+    uint32_t fingerprint = 0;  // patternFingerprint()
 };
 struct PatternCatalog {
     uint8_t selected = 0;
@@ -122,6 +149,7 @@ class SavedPatternLibrary {
     uint8_t damaged_ = 0;
     Encoded::Version versions_[patternSlotCount]{};
     uint16_t counts_[patternSlotCount]{};
+    uint32_t fingerprints_[patternSlotCount]{};
     std::unique_ptr<uint8_t[]> blobs_[patternSlotCount];
 
     bool occupied(int index) const {
@@ -142,6 +170,11 @@ class SavedPatternLibrary {
     const uint8_t *encoded(int slot) const {
         return blobs_[slot] ? blobs_[slot].get() + sizeof(SlotHeader) : nullptr;
     }
+    // Slots of the whole-library records have no effects.
+    static uint32_t plainFingerprint(const Slot &slot) {
+        return patternFingerprint(slot.value, slot.name, 0, Encoded::Version::V4, nullptr);
+    }
+    struct NothingBefore { bool operator()(uint32_t) const { return true; } };
 
     template <typename Read>
     void loadLegacy(Read read) {
@@ -174,6 +207,8 @@ class SavedPatternLibrary {
         for (auto &blob : blobs_) blob.reset();
         std::memset(counts_, 0, sizeof(counts_));
         loadLegacy(read);
+        for (unsigned i = 0; i < patternSlotCount; ++i)
+            fingerprints_[i] = occupied(i) ? plainFingerprint(record_.slots[i]) : 0;
         const bool legacySelected = any();
         uint32_t choice = 0;
         const size_t selectionSize = read("selected4", nullptr, 0);
@@ -189,6 +224,7 @@ class SavedPatternLibrary {
             // A present but corrupt override must never revive an old waveform
             // from the fallback snapshot. Independently addressed siblings survive.
             record_.slots[i].value.length = 0;
+            fingerprints_[i] = 0;
             damaged_ |= uint8_t(1u << i);
             if (size < sizeof(SlotHeader) ||
                 size > sizeof(SlotHeader) + Encoded::bytes(Modifiers::capacity))
@@ -216,6 +252,8 @@ class SavedPatternLibrary {
             record_.slots[i] = header.slot;
             counts_[i] = header.count;
             versions_[i] = version;
+            fingerprints_[i] = patternFingerprint(header.slot.value, header.slot.name, header.count, version,
+                                                  data.get() + sizeof(header));
             if (header.count && (retain == allSlots || retain == int(i) ||
                                  (retain == selectedPatternSlot && record_.selected == i)))
                 blobs_[i] = std::move(data);
@@ -248,14 +286,17 @@ class SavedPatternLibrary {
             if (!occupied(i)) continue;
             result.slots[i].periodMs = record_.slots[i].value.periodMs;
             result.slots[i].modifierCount = counts_[i];
+            result.slots[i].fingerprint = fingerprints_[i];
             std::memcpy(result.slots[i].name, record_.slots[i].name, sizeof(result.slots[i].name));
         }
         return result;
     }
 
-    template <typename Write>
+    // `before` is told the fingerprint of the new content just before the slot is
+    // written; false leaves the slot as it was.
+    template <typename Write, typename Before = NothingBefore>
     bool save(int index, const char *name, size_t nameLength, const SavedPattern &value, Write write,
-              const Modifiers &effects = drawn_pattern::noModifiers()) {
+              const Modifiers &effects = drawn_pattern::noModifiers(), Before before = {}) {
         const bool namedRepair = index != selectedPatternSlot && name != nullptr;
         if (index == selectedPatternSlot) {
             if (!selectionKnown_) return false;
@@ -276,17 +317,22 @@ class SavedPatternLibrary {
             slot.value.length == value.length && slot.value.periodMs == value.periodMs &&
             !std::memcmp(slot.value.samples, value.samples, value.length) &&
             std::strlen(slot.name) == nameLength && !std::memcmp(slot.name, name, nameLength))
-            return true;
+            return before(fingerprints_[index]);
 
         Slot replacement{};
         replacement.value = value;
         std::memcpy(replacement.name, name, nameLength);
         if (!extended_ && !effects.count) {
+            const uint32_t fingerprint = plainFingerprint(replacement);
+            if (!before(fingerprint)) return false;
             const Slot previous = slot;
             const auto selected = record_.selected;
             if (!any()) record_.selected = index;
             slot = replacement;
-            if (write("libraryV3", &record_, sizeof(record_))) return true;
+            if (write("libraryV3", &record_, sizeof(record_))) {
+                fingerprints_[index] = fingerprint;
+                return true;
+            }
             slot = previous;
             record_.selected = selected;
             return false;
@@ -302,7 +348,9 @@ class SavedPatternLibrary {
                                 uint16_t(first || initial_ == index), replacement};
         std::memcpy(blob.get(), &header, sizeof(header));
         Encoded::encode(blob.get() + sizeof(header), effects);
-        if (!write(key(index), blob.get(), size)) return false;
+        const uint32_t fingerprint = patternFingerprint(replacement.value, replacement.name, effects.count,
+                                                        version, blob.get() + sizeof(header));
+        if (!before(fingerprint) || !write(key(index), blob.get(), size)) return false;
         // First selection is part of the first slot itself: power loss leaves
         // either the entire prior state or the new slot with its true default.
         if (first) {
@@ -313,6 +361,7 @@ class SavedPatternLibrary {
         extended_ = true;
         counts_[index] = effects.count;
         versions_[index] = version;
+        fingerprints_[index] = fingerprint;
         blobs_[index] = std::move(blob);
         slot = replacement;
         return true;
