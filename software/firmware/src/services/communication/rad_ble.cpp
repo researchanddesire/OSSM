@@ -600,14 +600,12 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         }
         else if (path == "motion.teach") {
             // Teach by hand (docs/teach-by-hand.md): the phase, whether the
-            // drive's output is off, the recording and the taught pattern.
+            // motor is disabled, the recording and the taught pattern.
             const auto t = teach::status();
             document["running"] = t.running;
             document["phase"] = teach::phaseName(t.phase);
             document["method"] = teach::methodName(t.method);
             document["enableOff"] = t.enableOff;
-            document["outputOff"] = t.outputOff;
-            document["outputOffRefused"] = t.outputOffRefused;
             document["gainsSoft"] = t.gainsSoft;
             document["capKnown"] = t.capKnown;
             document["stopCause"] = teach::stopCauseName(t.stopCause);

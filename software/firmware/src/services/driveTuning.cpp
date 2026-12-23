@@ -72,8 +72,7 @@ bool allBack(const drive_tuning::Record &record, const OssmHatTuning &tuning) {
     for (size_t i = 0; i < drive_tuning::registerCount; ++i) {
         if (!record.has(i)) continue;
         const auto &entry = tuning.registers[i];
-        if (!entry.known || !drive_tuning::holds(entry.reg, entry.value, record.values[i]) || entry.requested)
-            return false;
+        if (!entry.known || entry.value != record.values[i] || entry.requested) return false;
     }
     return true;
 }
@@ -180,9 +179,7 @@ bool openSession(uint32_t timeoutMs, uint8_t registerMask) {
 }  // namespace
 
 bool beginSession(uint32_t timeoutMs, Owner owner, uint8_t registerMask) {
-    if (owner == Owner::None || (registerMask & (allRegisters | outputEnableBit)) == 0) return false;
-    // Only teach by hand switches the drive's output off.
-    if ((registerMask & outputEnableBit) && owner != Owner::Teach) return false;
+    if (owner == Owner::None || (registerMask & allRegisters) == 0) return false;
     if (!claim(owner)) {
         ESP_LOGW(tag, "Another tuning session is open");
         return false;
@@ -250,9 +247,7 @@ void restore() {
     if (!restoreOwed.load()) return;
     const auto record = recordSnapshot();
     for (size_t i = 0; i < drive_tuning::registerCount; ++i)
-        if (record.has(i))
-            requestOssmHatTuning(drive_tuning::registers[i],
-                                 drive_tuning::restoreValue(drive_tuning::registers[i], record.values[i]), true);
+        if (record.has(i)) requestOssmHatTuning(drive_tuning::registers[i], record.values[i], true);
 }
 
 bool restoreAndWait(uint32_t timeoutMs) {
