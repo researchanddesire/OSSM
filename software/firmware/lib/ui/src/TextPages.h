@@ -105,7 +105,7 @@ namespace ui {
         static const TextPage wifiConnectedPage = {
             .title = wifiSetup,
             .body = wifiConnected,
-            .bottomText = longPressReset,
+            .bottomText = wifiBottom,
         };
 
         // The code is the subtitle, and the footer counts down its time

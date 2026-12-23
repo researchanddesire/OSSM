@@ -4,6 +4,9 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
+#include <climits>
+#include <cstring>
+
 // Builder for the state payload shared by MQTT telemetry and the BLE state
 // characteristic. Kept free of hardware includes so it is unit-tested
 // natively (test/test_state_json). The base keys are a contract with the
@@ -34,6 +37,16 @@ struct StateJsonInput {
     // Force Limit, 0-100 % (100 = off), and is only sent with a HAT.
     bool hat = false;
     int force = 100;
+    // Stiffness, 0-100 (100 = the drive's own gains), sent with `force`.
+    // Left out in an image without the setting (hat_features.h).
+    int stiffness = INT32_MIN;
+    // The drive guard (services/driveGuard.h), sent with `force`: the
+    // servo's temperature in whole degrees (left out while unknown), what
+    // the guard is doing (`guard`, left out when "ok") and a servo alarm
+    // code (left out when 0; text in the motor.health sensor).
+    int tempC = INT32_MIN;
+    const char *guard = nullptr;
+    int alarm = 0;
 };
 
 // includePairingCode false leaves `pairingCode` out: MQTT telemetry does not
@@ -60,10 +73,14 @@ inline String buildStateJson(const StateJsonInput& in,
     if (in.hat) {
         doc["hat"] = true;
         doc["force"] = in.force;
+        if (in.stiffness != INT32_MIN) doc["stiffness"] = in.stiffness;
+        if (in.tempC != INT32_MIN) doc["tempC"] = in.tempC;
+        if (in.guard != nullptr && strcmp(in.guard, "ok") != 0) doc["guard"] = in.guard;
+        if (in.alarm != 0) doc["alarm"] = in.alarm;
     }
     // Fixed buffer: serializing straight into an Arduino String needs
     // Print::write, which the native test harness's String lacks.
-    char out[416];
+    char out[512];
     serializeJson(doc, out, sizeof(out));
     return String(out);
 }

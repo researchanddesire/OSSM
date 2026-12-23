@@ -20,6 +20,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "utils/alloc_watch.h"
+
 // ESP-IDF 4.4.7 (espressif32@6.12.0) keeps the list of heaps and the TLSF
 // pool private. These mirror components/heap/heap_private.h, multi_heap.c and
 // heap_tlsf.h of that release, so the block walk below reads the allocator's
@@ -487,6 +489,7 @@ std::atomic<uint32_t> failures{0};
 
 void onAllocFailed(size_t size, uint32_t caps, const char *function) {
     failures++;
+    noteFailedAllocation();
     // ROM printing only: this runs in whatever task asked, and must not
     // allocate or take the Serial driver's lock.
     const char *task = pcTaskGetTaskName(nullptr);

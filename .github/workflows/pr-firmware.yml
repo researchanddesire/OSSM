@@ -131,6 +131,10 @@ jobs:
           - environment: production-16mb
             track: production
             variant: 16mb
+          # Not on the rig and not released yet: this only shows that it still builds.
+          - environment: ossm-alt
+            track: alt
+            variant: 8mb
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
