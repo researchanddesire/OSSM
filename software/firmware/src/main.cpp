@@ -12,6 +12,7 @@
 #include "press_pair.h"
 #include "services/board.h"
 #include "services/radHil.h"
+#include "services/communication/bench_rig.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/nimble.h"
 #include "services/communication/queue.h"
@@ -226,7 +227,7 @@ void __attribute__((weak)) setup() {
             while (true) {
                 waitsForDoubleClick = pageHasDoubleClick();
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
-                button.tick();
+                benchRigTick(button);   // bench only, never merged
                 encoderClick.update(button.isIdle());
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
