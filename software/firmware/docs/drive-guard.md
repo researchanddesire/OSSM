@@ -119,7 +119,10 @@ second one in a row. Elsewhere it is shown on Motor Health and in BLE.
   holds 509 bytes (`lib/OSSMLogic/src/hat_answers_json.h`). The state
   characteristic (and MQTT state) adds `tempC`, `guard` (when not "ok":
   `alarm`, `hot`, `derating`, `softDecel`, `lowSupply`, `warm`, `topSpeed`)
-  and `alarm` (when not 0), only with a HAT.
+  and `alarm` (when not 0), only with a HAT. That text has to fit into one
+  message too: next to an update's version or a pairing code it leaves out
+  `tempC` and `alarm` when it gets too long (`src/ossm/state_json.hpp`).
+  `motor.health` always has them.
 - **USB serial.** `guard` prints one `RAD_DRIVE_GUARD {...}` line (readings,
   limits, the reach fit, thresholds). `guard stream <hz>` prints
   `DRIVE_GUARD,ms,playing,tempC,thermal,volts,peakVolts,alarm,ceilingMmS,supplyTopMmS,accelShare,capPercent,notice,simulated`
