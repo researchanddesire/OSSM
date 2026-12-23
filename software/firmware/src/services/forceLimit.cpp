@@ -380,7 +380,7 @@ OSSM_FAST_CODE void watch(void *) {
         leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
                         in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
                         counter && frame == StepperFrame::StrokeEngine);
-        const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
+        const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm, out.lagMm);
         holdCount = capController.holds();
         const bool armed = capArmed.load() && original != 0;
         // Without a reading of where the carriage is, a held carriage cannot

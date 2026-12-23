@@ -49,7 +49,7 @@ constexpr uint32_t consoleStackBytes = 6656; // Includes development screen enco
 std::atomic<void (*)(const char*)> developmentCommand{nullptr};
 std::atomic<void (*)()> developmentPoll{nullptr};
 #else
-constexpr uint32_t consoleStackBytes = 3584;
+constexpr uint32_t consoleStackBytes = 5120;
 #endif
 
 void announce() {
