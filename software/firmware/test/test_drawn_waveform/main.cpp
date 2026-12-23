@@ -1,9 +1,11 @@
 #include <unity.h>
+#include <algorithm>
 #include <array>
 #include <vector>
 #include "drawn_modifier_motion.h"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include "drawn_waveform.h"
 #include "drawn_phase_rate.h"
@@ -1318,8 +1320,167 @@ void test_cached_pause_horizon_matches_exact_braking_on_both_frame_clocks() {
     }
 }
 
+// Random drawings with dwells, long falls and small dips, in each wire format.
+static bool randomDrawing(Waveform &curve, unsigned round, std::vector<int> &knots) {
+    using drawn_pattern::SampleFormat;
+    static const SampleFormat formats[] = {SampleFormat::Q8, SampleFormat::Q16, SampleFormat::RunsQ16};
+    const auto format = formats[round % 3];
+    const unsigned values = 2 + std::rand() % 30, size = format == SampleFormat::RunsQ16 ? values : 16;
+    std::string hex;
+    char text[9];
+    knots.clear();
+    int value = 0;
+    for (unsigned i = 0; i < size; ++i) {
+        // A quarter of the neighbours are equal, some only just differ.
+        const int top = format == SampleFormat::Q8 ? 255 : 65535;
+        if (!i || std::rand() % 4) value = std::rand() % 5 ? std::rand() % (top + 1) : std::min(top, value + 1);
+        if (format == SampleFormat::RunsQ16) {
+            const unsigned end = i + 1 == size ? 1023 : (i + 1) * (1024 / size) - 1 - std::rand() % 12;
+            std::snprintf(text, sizeof(text), "%04x%04x", end, value);
+            knots.resize(end + 1, value);
+        } else {
+            std::snprintf(text, sizeof(text), format == SampleFormat::Q8 ? "%02x" : "%04x", value);
+            knots.push_back(value);
+        }
+        hex += text;
+    }
+    if (!curve.decode(hex.c_str(), hex.size(), 2000, format)) return false;
+    std::rotate(knots.begin(), knots.begin() + std::lround(curve.authoredStart() * knots.size()), knots.end());
+    return true;
+}
+
+// The searches for the turn and for the place to rejoin give what a plain
+// walk over every knot of the drawing gives, wherever they are asked from.
+void test_the_way_out_and_the_way_back_match_a_walk_over_every_knot() {
+    std::srand(2970);
+    unsigned drawings = 0, outs = 0, backs = 0;
+    for (unsigned round = 0; round < 1500; ++round) {
+        Waveform curve;
+        std::vector<int> y;
+        if (!randomDrawing(curve, round, y)) continue;
+        ++drawings;
+        const int n = int(y.size());
+        const double scale = round % 3 ? 65535 : 255;
+        const auto knot = [&](int i) { return y[((i % n) + n) % n]; };
+        TEST_ASSERT_EQUAL_DOUBLE(*std::min_element(y.begin(), y.end()) / scale, curve.lowest());
+        for (unsigned ask = 0; ask < 60; ++ask) {
+            // Between two knots, just past one and exactly on one.
+            const double phase = ask % 3 ? std::rand() / (RAND_MAX + 1.) : double(std::rand() % n) / n;
+            const int cell = std::min(n - 1, int(phase * n));
+            // Which way did it go last, here or before?
+            int last = cell;
+            while (last > cell - n && knot(last + 1) == knot(last)) --last;
+            const bool rising = knot(last + 1) > knot(last);
+            const auto out = curve.wayOut(phase);
+            TEST_ASSERT_EQUAL(rising, out.out);
+            if (rising) {
+                ++outs;
+                int turn = cell + 1, begin = cell;
+                while (knot(turn + 1) >= knot(turn)) ++turn;
+                for (int i = cell; knot(i + 1) >= knot(i); --i)
+                    if (knot(i + 1) > knot(i)) begin = i;
+                TEST_ASSERT_DOUBLE_WITHIN(1e-9, double(turn) / n - phase, out.turn);
+                TEST_ASSERT_DOUBLE_WITHIN(1e-9, phase - double(begin) / n, out.since);
+                TEST_ASSERT_EQUAL_DOUBLE(knot(turn) / scale, out.top);
+            } else {
+                TEST_ASSERT_EQUAL_DOUBLE(0, out.turn);
+                TEST_ASSERT_EQUAL_DOUBLE(curve.position(phase), out.top);
+            }
+            const double height = std::rand() % 8 ? std::rand() / double(RAND_MAX) : curve.lowest();
+            const auto back = curve.wayBack(phase, height);
+            TEST_ASSERT_EQUAL(height > curve.lowest(), back.found);
+            if (!back.found) continue;
+            ++backs;
+            double turn = phase, top = curve.position(phase), rest = phase, bottom = top;
+            bool up = rising;
+            for (int i = cell; up || knot(i + 1) < knot(i) || bottom >= height; ++i) {
+                if (knot(i + 1) != knot(i)) up = knot(i + 1) > knot(i);
+                rest = double(i + 1) / n;
+                bottom = knot(i + 1) / scale;
+                if (up) {
+                    turn = rest;
+                    top = bottom;
+                }
+            }
+            TEST_ASSERT_DOUBLE_WITHIN(1e-9, turn - phase, back.turn);
+            TEST_ASSERT_EQUAL_DOUBLE(top, back.top);
+            TEST_ASSERT_DOUBLE_WITHIN(1e-9, rest - phase, back.rest);
+            TEST_ASSERT_EQUAL_DOUBLE(bottom, back.bottom);
+            TEST_ASSERT_TRUE(back.rest <= 1 + 1. / n);
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_UINT(1000, drawings);
+    TEST_ASSERT_GREATER_THAN_UINT(10000, outs);
+    TEST_ASSERT_GREATER_THAN_UINT(10000, backs);
+}
+
+// The estimate of when the drawing will be somewhere against the row by row
+// clock: speed changes under way, pause points on the way and at that place,
+// and Speed zero.
+void test_the_time_until_a_place_of_the_drawing_is_close_to_its_own_clock() {
+    using namespace drawn_pattern;
+    std::srand(2894);
+    unsigned within = 0, later = 0;
+    double worst = 0;
+    for (unsigned round = 0; round < 3000; ++round) {
+        Modifiers marks;
+        TEST_ASSERT_TRUE(marks.reserve(4));
+        const unsigned pauses = round % 3;
+        for (unsigned i = 0; i < pauses; ++i) {
+            const uint16_t at = 100 + 400 * i + std::rand() % 300;
+            marks.entries[marks.count++] = {at, at, uint16_t(20 + std::rand() % 400)};
+        }
+        MarkerIndex index;
+        TEST_ASSERT_TRUE(index.reset(marks, 0));
+        const auto someLimits = [] {
+            const double rate = .1 + (std::rand() % 1000) / 400.;
+            return PhaseLimits{rate, 2 * rate * (1 + std::rand() % 3), 8 * rate * (1 + std::rand() % 3)};
+        };
+        // Somewhere on the way from one speed to another.
+        MarkedPhase clock;
+        clock.phase = (std::rand() % 1000) / 1000.;
+        const double strength = (std::rand() % 5) * .25;
+        PhaseLimits limits = someLimits();
+        for (unsigned i = std::rand() % 400; i; --i) clock.advance(.002, limits, index, strength);
+        limits = someLimits();
+        PauseBrakeBounds bounds;
+        bounds.reset(limits);
+        for (unsigned i = std::rand() % 60; i; --i) clock.advance(.002, limits, index, strength);
+
+        const double horizon = std::rand() % 2 ? .25 : .9;
+        const double cycles = (std::rand() % 1000) / 1000. * (std::rand() % 2 ? .2 : .02);
+        MarkedPhase ahead = clock;
+        const double seconds = secondsUntil(ahead, cycles, limits, index, strength, &bounds, horizon);
+        double gone = 0, exact = 0;
+        for (; exact < horizon; exact += .001) {
+            const double before = clock.phase;
+            clock.advance(.001, limits, index, strength);
+            gone += cyclesBetween(before, clock.phase);
+            if (gone > cycles + 1e-9) break;
+        }
+        exact = std::min(exact, horizon);
+        TEST_ASSERT_TRUE(seconds >= 0 && seconds <= horizon);
+        worst = std::max(worst, std::abs(seconds - exact));
+        if (exact < horizon) ++within;
+        else ++later;
+    }
+    char text[60];
+    std::snprintf(text, sizeof(text), "worst difference %.1f ms", worst * 1000);
+    TEST_ASSERT_TRUE_MESSAGE(worst < .012, text);
+    TEST_ASSERT_GREATER_THAN_UINT(300, within);
+    TEST_ASSERT_GREATER_THAN_UINT(300, later);
+
+    // A drawing that stands never gets there; one that is there leaves at once.
+    MarkedPhase still;
+    TEST_ASSERT_EQUAL_DOUBLE(.25, secondsUntil(still, .1, {0, 1, 4}, {}, 0, nullptr, .25));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-12, .1, cyclesBetween(.95, .05));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-12, .1, cyclesBetween(.4, .5));
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_the_way_out_and_the_way_back_match_a_walk_over_every_knot);
+    RUN_TEST(test_the_time_until_a_place_of_the_drawing_is_close_to_its_own_clock);
     RUN_TEST(test_crossing_prediction_only_changes_how_the_original_grid_is_searched);
     RUN_TEST(test_plain_step_crossing_preserves_launch_changes_holds_reversals_and_seams);
     RUN_TEST(test_raw_watermark_recovers_between_measured_size_service_gaps);
