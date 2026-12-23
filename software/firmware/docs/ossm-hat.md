@@ -429,22 +429,20 @@ electronic gear ratio is in `0x0A/0x0B` and the input function in `0x19`.
   percentage of travel. `extensionMm` has the same source as `positionMm`,
   named by `positionSource`.
 
-Homing uses the servo's current when the HAT is detected. The first reading over
-`Config::Hat::homingCurrentAmps` (1.2 A) is the end stop, and the carriage turns
-round at once: pulses that were already sent keep pressing until they are taken
-back. A board without a HAT compares the analog sensor's average with six ADC
-percentage points (`Config::Driver::sensorlessCurrentLimit`); the two limits are
-not interchangeable.
+With a HAT, homing looks at the servo's current and at the board's own sensor side
+by side ([Homing with the readings](#homing-with-the-readings)). Their limits,
+`Config::Hat::homingCurrentAmps` (1.2 A) and `Config::Driver::sensorlessCurrentLimit`
+(six ADC percentage points above the level at rest), are not interchangeable. A
+board without a HAT has the second one only.
 
 At the backed-off zero, homing waits for at least three fresh encoder readings
 spanning 60 ms with less than half a native step of shaft movement before
 recording the physical origin. Stroke and Depth use this origin. A failed
 final zero reference requires a new home.
 
-Homing requires samples no older than 100 ms, supply at least 18 V, and no fatal
-alarm (AIM battery warning `0x10` is permitted). Lost feedback stops pulses and
-disables output, including during retreat and final reposition. A run touches
-each end once. A pass that finds no stop ends after 40 s.
+Feedback that stays lost stops pulses and disables output, including during
+retreat and final reposition. So does a fatal alarm (the AIM battery warning
+`0x10` is permitted). A pass that finds no stop ends after 40 s.
 
 ### A servo left pressing on a stop
 
