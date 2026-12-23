@@ -1065,9 +1065,11 @@ and the speed setting is never lowered:
 1. **The clock never waits.** What changes while something holds the carriage
    is where the command is, never when. Pause points keep their time.
 2. **Hold.** When the command is 3 mm ahead of a held carriage it stops within
-   40 ms and waits there. The carriage goes on pressing at the cap for as long
-   as the drawing is on its way out. If what holds it gives way, the command
-   goes on 2.5 mm ahead of the carriage, never past the drawing.
+   40 ms, comes back to 2.5 mm ahead of the carriage and waits there. The
+   carriage goes on pressing at the cap for as long as the drawing is on its
+   way out. If what holds it gives way, the command goes on with the same lead,
+   never past the drawing. If the obstacle is gone all of a sudden, those
+   2.5 mm are all that the carriage makes up at once.
 3. **Before the turn.** Just before the drawing turns round the command is
    taken back to 0.25 mm ahead of the carriage, as for a held stroke.
 4. **Rejoin.** The way back is the drawing's own, scaled to the distance the
@@ -1083,11 +1085,12 @@ Effects (vibration) fade out while the command waits and come back with the
 drawing. The way to the drawing's first point has no timing to keep: it waits
 while the carriage is held there and then goes on.
 
-How far the command runs past a held carriage before it waits depends on the
+How far the command runs past a held carriage before it stops depends on the
 speed: about 6 mm at 36 mm/s, 15 mm at 110 mm/s, 39 mm at 290 mm/s and 62 mm at
 580 mm/s (calculated for a wall in the middle of a 120 mm window). The servo
-never pushes harder for it, because the cap is what limits the push. Up to about
-60 % speed all of it is taken out before the turn. At 80 and 100 % the hold is
+never pushes harder for it, because the cap is what limits the push, and about
+0.2 s after the hold began the command is back at 2.5 mm. Up to about 60 %
+speed all of the lead is taken out before the turn. At 80 and 100 % the hold is
 noticed too late for that: the command is still 15 and 41 mm ahead when the
 drawing turns, so the carriage leaves the obstacle later and is pulled off it
 harder than by a slower drawing.

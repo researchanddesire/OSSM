@@ -17,8 +17,10 @@
 //   1. The drawing is played as it was drawn until the carriage meets
 //      something. The command then stops within brakeSeconds and waits there
 //      while the drawing goes on out, and the carriage presses at the cap
-//      (Held). If what holds it gives way, the command follows a short lead
-//      ahead of the carriage, never past the drawing.
+//      (Held). It waits a short lead ahead of the carriage: more would not
+//      press harder, and it is how far the carriage jumps when the obstacle
+//      is gone all of a sudden. If the obstacle gives way, the command
+//      follows with the same lead, never past the drawing.
 //   2. Just before the drawing turns round the lead is taken out, so that the
 //      way back starts at the carriage and not ahead of it.
 //   3. The way back is the drawing's own, scaled to the distance the carriage
@@ -356,7 +358,7 @@ class Watch {
             // Seen too late: the drawing is on its way back already and would
             // pick the carriage up at speed.
             if (now.mode != Mode::Rejoin && known && carriage.pressing && lead > tuning_.lateLeadMm * mm)
-                return ease(now, carriage, machine);
+                return ease(now, carriage, machine, tuning_.held.restLeadMm);
             return {};
         }
         peak_ = std::max(peak_, now.speed);
@@ -370,7 +372,7 @@ class Watch {
                     now.height - std::max(0., now.speed) * (tuning_.queuedSeconds + tuning_.held.readingAgeSeconds),
                     tuning_.leastGlideSeconds};
         if (!load.yield && !(known && (carriage.pressing || slowed))) return {};
-        const Choice toCarriage = ease(now, carriage, machine);
+        const Choice toCarriage = ease(now, carriage, machine, tuning_.held.restLeadMm);
         if (load.yield) {
             const double needed = toCarriage.seconds + tuning_.brakeSeconds + margin();
             if (!now.zero && !(turnWithin(needed) < needed)) return {Step::Brake, 0, 0};
@@ -396,16 +398,17 @@ class Watch {
         return tuning_.held.readingAgeSeconds + tuning_.keptSeconds + tuning_.queuedSeconds;
     }
 
-    // Just ahead of the carriage, or of where it will be when it still creeps
-    // out: there the way back can start.
-    Choice ease(const Moment &now, const held_stroke::Carriage &carriage, const Machine &machine) const {
+    // Back to `leadMm` ahead of the carriage, or of where it will be when it
+    // still creeps out.
+    Choice ease(const Moment &now, const held_stroke::Carriage &carriage, const Machine &machine,
+                double leadMm) const {
         const double creep = creeping(carriage);
         const double least = held_stroke::unwindSeconds(static_cast<float>(now.waySeconds), tuning_.held);
         const Pace pace = machine.pace(tuning_.aloneShare, tuning_);
         Choice choice{Step::Wait, now.height, least};
         for (int pass = 0; pass < 2; ++pass) {
             choice.held = std::min(now.height, std::ceil(carriage.steps + creep * (latency() + choice.seconds) +
-                                                         tuning_.held.restLeadMm * machine.stepsPerMm));
+                                                         leadMm * machine.stepsPerMm));
             choice.seconds = glideSeconds(now.height - choice.held, now.speed, least, pace);
         }
         return choice;
@@ -420,7 +423,7 @@ class Watch {
                      const Turn &turnWithin) {
         const double mm = machine.stepsPerMm;
         const auto &carriage = load.carriage;
-        const Choice toCarriage = known ? ease(now, carriage, machine) : Choice{};
+        const Choice toCarriage = known ? ease(now, carriage, machine, tuning_.held.restLeadMm) : Choice{};
         const double needed = margin() + (eased_ ? tuning_.stayEasedSeconds : 0) +
                               (known ? toCarriage.seconds
                                      : held_stroke::unwindSeconds(static_cast<float>(now.waySeconds), tuning_.held));
@@ -436,7 +439,13 @@ class Watch {
         if (!load.limited) return {Step::Join, now.drawing, tuning_.leastGlideSeconds};
         if (!known) return {};
         const double ahead = carriage.steps + creeping(carriage) * latency();
-        if (!(now.held - ahead < tuning_.held.followBelowMm * mm)) return {};
+        const double lead = now.held - ahead;
+        if (!(lead < tuning_.held.followBelowMm * mm)) {
+            // It ran on while it stopped.
+            if (carriage.pressing && lead > (tuning_.held.followLeadMm + tuning_.held.retargetMm) * mm)
+                return ease(now, carriage, machine, tuning_.held.followLeadMm);
+            return {};
+        }
         // It gave way: on out with it. A carriage that is not held any more
         // goes back to the drawing.
         const double held = std::min(std::floor(ahead + tuning_.held.followLeadMm * mm + 0.5), now.drawing);

@@ -564,6 +564,27 @@ void test_a_waiting_command_follows_a_carriage_that_gives_way() {
     TEST_ASSERT_TRUE(watch.choose(now, load, machine, later).step == Step::Join);
 }
 
+void test_a_command_that_ran_on_comes_back_to_a_short_lead() {
+    Load load;
+    load.limited = true;
+    Watch watch;
+    Moment now = movingOut(80, 0);
+    now.mode = Mode::Held;
+    now.height = now.held = 46 * stepsPerMm;
+    load.carriage = carriageAt(31, true);
+    const auto choice = watch.choose(now, load, machine, later);
+    TEST_ASSERT_TRUE(choice.step == Step::Wait);
+    TEST_ASSERT_DOUBLE_WITHIN(1.01, 33.5 * stepsPerMm, choice.held);
+    // Once: a small move of the carriage is not followed back.
+    now.height = now.held = choice.held;
+    load.carriage = carriageAt(30.7, true);
+    TEST_ASSERT_FALSE(bool(watch.choose(now, load, machine, later)));
+    // A carriage that is free is on its way to the command.
+    now.height = now.held = 46 * stepsPerMm;
+    load.carriage = carriageAt(31, false);
+    TEST_ASSERT_FALSE(bool(watch.choose(now, load, machine, later)));
+}
+
 void test_the_lead_comes_out_before_the_turn_and_stays_out() {
     Load load;
     load.limited = true;
@@ -628,6 +649,23 @@ void test_a_drawing_plays_on_against_a_wall_and_keeps_its_time() {
         // Whenever the drawing is at its lowest, the command is there too.
         for (size_t i = 0; i < play.heights.size(); ++i)
             if (play.drawings[i] < .5) TEST_ASSERT_DOUBLE_WITHIN(1, play.drawings[i], play.heights[i]);
+    }
+}
+
+void test_a_waiting_command_stays_close_to_the_carriage() {
+    // The lead is how far the carriage jumps when the wall is gone at once.
+    for (double fraction : {.05, .15, .4}) {
+        Rig rig(Play(simple, 120, fraction));
+        rig.obstacle = 50;
+        rig.run(20);
+        unsigned waited = 0, checked = 0;
+        for (size_t i = 0; i < rig.play.modes.size(); ++i) {
+            waited = rig.play.modes[i] == Mode::Held ? waited + 1 : 0;
+            if (waited * rowSeconds < .25) continue;
+            ++checked;
+            TEST_ASSERT_TRUE(rig.play.heights[i] < (50 + 3.1) * stepsPerMm);
+        }
+        TEST_ASSERT_TRUE(checked > 100);
     }
 }
 
@@ -723,9 +761,11 @@ int main() {
     RUN_TEST(test_a_free_carriage_changes_nothing);
     RUN_TEST(test_a_carriage_that_is_only_slowed_gets_its_lead_out_before_the_turn);
     RUN_TEST(test_a_waiting_command_follows_a_carriage_that_gives_way);
+    RUN_TEST(test_a_command_that_ran_on_comes_back_to_a_short_lead);
     RUN_TEST(test_the_lead_comes_out_before_the_turn_and_stays_out);
     RUN_TEST(test_a_free_carriage_plays_the_drawing_as_it_is);
     RUN_TEST(test_a_drawing_plays_on_against_a_wall_and_keeps_its_time);
+    RUN_TEST(test_a_waiting_command_stays_close_to_the_carriage);
     RUN_TEST(test_the_way_back_starts_at_the_carriage_not_ahead_of_it);
     RUN_TEST(test_something_soft_is_followed_and_never_faster_than_the_drawing);
     RUN_TEST(test_without_the_wall_the_command_is_the_drawing_again_within_a_cycle);
