@@ -11,6 +11,7 @@
 #include "constants/Config.h"
 #include "forceLimit.h"
 #include "motor.h"
+#include "motor_safety_text.h"
 #include "ossmHat.h"
 
 namespace driveGuard {
@@ -45,7 +46,7 @@ std::atomic<int> appliedCapPercent{100};
 
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 Status shared;            // under mux
-char alarmPage[160] = {}; // under mux
+char alarmPage[motor_safety_text::alarmTextSize] = {}; // under mux
 bool resetAsked = false;  // under mux
 
 // Development builds: readings replaced for a scripted test (guard sim).
@@ -159,7 +160,7 @@ void tick(void *) {
         alarmCode = r.alarm;
         if (news && isPlaying) {
             char text[sizeof(alarmPage)];
-            alarmPageText(alarmCode, text, sizeof(text));
+            motor_safety_text::forAlarm(alarmCode, text, sizeof(text));
             portENTER_CRITICAL(&mux);
             memcpy(alarmPage, text, sizeof(alarmPage));
             portEXIT_CRITICAL(&mux);

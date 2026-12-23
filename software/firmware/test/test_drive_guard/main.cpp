@@ -57,15 +57,6 @@ void test_the_recovery_steps_say_what_the_brief_asks() {
     TEST_ASSERT_NOT_NULL(std::strstr(describeAlarm(0x14).recovery, "report"));
 }
 
-void test_page_text_names_an_unknown_code() {
-    char text[160];
-    alarmPageText(0x2A, text, sizeof(text));
-    TEST_ASSERT_NOT_NULL(std::strstr(text, "0x2A"));
-    alarmPageText(0x15, text, sizeof(text));
-    TEST_ASSERT_NOT_NULL(std::strstr(text, "0x15"));
-    TEST_ASSERT_NOT_NULL(std::strstr(text, "brake resistor"));
-}
-
 void test_a_halting_alarm_is_news_once_until_it_clears() {
     AlarmWatch watch;
     TEST_ASSERT_FALSE(watch.update(0));
@@ -315,7 +306,6 @@ int main(int, char **) {
     RUN_TEST(test_each_manual_alarm_has_a_message_and_a_recovery);
     RUN_TEST(test_battery_is_information_and_the_rest_halt);
     RUN_TEST(test_the_recovery_steps_say_what_the_brief_asks);
-    RUN_TEST(test_page_text_names_an_unknown_code);
     RUN_TEST(test_a_halting_alarm_is_news_once_until_it_clears);
     RUN_TEST(test_cool_motor_is_left_alone);
     RUN_TEST(test_bad_reads_are_ignored);

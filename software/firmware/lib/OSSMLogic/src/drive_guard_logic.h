@@ -42,7 +42,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 
 #include "drive_cap_logic.h"
 
@@ -60,6 +59,8 @@ struct AlarmInfo {
     uint16_t code = 0;
     AlarmKind kind = AlarmKind::None;
     const char *id = "none";       // for BLE and serial
+    // For BLE and the docs. The Error page has a shorter text of its own,
+    // with a code (motor_safety_text::forAlarm).
     const char *title = "";        // short, for a header
     const char *message = "";      // what happened, in plain words
     const char *recovery = "";     // what to do
@@ -116,14 +117,6 @@ inline AlarmInfo describeAlarm(uint16_t code) {
             a.rehome = true;
             return a;
     }
-}
-
-// The error page's text for a halting alarm: message, code and recovery.
-inline void alarmPageText(uint16_t code, char *out, size_t size) {
-    const AlarmInfo a = describeAlarm(code);
-    if (std::strcmp(a.id, "unknown") == 0)
-        snprintf(out, size, "Motor alarm 0x%02X. %s", static_cast<unsigned>(code), a.recovery);
-    else snprintf(out, size, "%s %s", a.message, a.recovery);
 }
 
 // Watches 0x0E. A halting alarm is reported once when it appears; the same
