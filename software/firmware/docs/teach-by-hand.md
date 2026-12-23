@@ -205,6 +205,10 @@ rod; the script prompts and waits for `TEACH,stopped`.
    Stiffness settings apply as for any drawn pattern. Save four times: the
    fifth save replaces a "Taught" slot, never a named one, never the
    selected one.
+   Once more with a Guided recording and the knob at zero before the press
+   (Streaming then opens without its preflight page): the stroke plays with
+   the servo's own force, `capPercent` of `motion.forceLimit` equal to
+   `ownCapPercent`.
 
 10. **Rehome after a doubted home.**
     Steps: record (Free); while recording, power-cycle only the drive's

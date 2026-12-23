@@ -166,7 +166,7 @@ class Mode {
     void restoreDrive();
     void review();
     void synthesize(const Synth &synth);
-    bool saveAndOpen(bool unhome);
+    void saveAndOpen(bool unhome);
     void handleMethodEncoder();
     void draw(bool force);
     void page(const char *title, const char *a, const char *b, const char *c);
@@ -343,8 +343,9 @@ void Mode::stepRecording(uint32_t now) {
 
 // The gains this mode changed go back; the cap stays at its least until the
 // next play mode or homing hands it back (forceLimit::restart, releaseDriveCap).
+// After "save & play" Streaming has it already.
 void Mode::restoreDrive() {
-    forceLimit::setPressureCapPercent(config_.slackCapPercent);
+    forceLimit::endPressureCap(config_.slackCapPercent);
     if (status_.enableOff) {
         // Never left disabled by a path that skipped finishRecording.
         if (here()) enableMotorOutputs();
@@ -482,15 +483,14 @@ void Mode::synthesize(const Synth &synth) {
 }
 
 // Leave for the menu, save there (a slot is written only in the menu, with
-// the motor stopped, as the Dashboard's save is) and open Streaming. True
-// once saved.
-bool Mode::saveAndOpen(bool unhome) {
+// the motor stopped, as the Dashboard's save is) and open Streaming.
+void Mode::saveAndOpen(bool unhome) {
     stateMachine->process_event(TeachLeft{revision_, unhome || status_.needsRehome});
     const uint32_t start = millis();
     while (!stateMachine->is("menu.idle"_s)) {
         if (millis() - start > 3000) {
             Serial.println("TEACH,save,refused,menu not reached");
-            return false;
+            return;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -519,9 +519,9 @@ bool Mode::saveAndOpen(bool unhome) {
                   selected ? 1 : 0);
     status_.savedSlot = written ? slot : -1;
     status_.saveFailed = !written;
-    status_.phase = written ? Phase::Saved : Phase::Review;
+    phase_ = status_.phase = written ? Phase::Saved : Phase::Review;
     publish(status_);
-    if (!written) return false;
+    if (!written) return;
     portENTER_CRITICAL(&patternMux);
     windowPending = true;
     windowSlot = slot;
@@ -531,7 +531,6 @@ bool Mode::saveAndOpen(bool unhome) {
     // Streaming, as a remote would press it: its preflight, then a double
     // press plays the taught pattern (homing first if the home was doubted).
     if (selected && stateMachine->is("menu.idle"_s)) pressMenuEntryForRemote(Menu::Streaming);
-    return true;
 }
 
 void Mode::handleMethodEncoder() {
@@ -649,7 +648,6 @@ void Mode::run() {
     lastTargetMm_ = commandedDepth();
     ScreenPacer pacer;
     bool postLeft = true;
-    bool saved = false;
     while (here()) {
         displayStats::loop();
         const uint32_t now = millis();
@@ -705,12 +703,12 @@ void Mode::run() {
                     status_.outcome = Outcome::Ok;
                 } else if (pressed && status_.outcome == Outcome::Ok) {
                     postLeft = false;
-                    saved = saveAndOpen(false);
+                    saveAndOpen(false);
                 }
                 break;
             default: break;
         }
-        if (saved || !postLeft) break;
+        if (!postLeft) break;
         status_.phase = phase_;
         status_.capKnown = capKnownNow();
         status_.capInForce = forceLimit::pressureCapInForce();

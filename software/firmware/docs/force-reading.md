@@ -183,7 +183,7 @@ its square (the 2026-12-07 rig fit, `(0.0468 x (cap - 6.3))^2`, is a square).
 `stalltest` presses the rear end stop at standstill at chosen caps and logs
 what the drive reports.
 
-- `stalltest [cap,cap,...] [holdMs]`: default `20,40,60` and 2000 ms. Caps
+- `stalltest [cap,cap,...] [holdMs]`: default `20,35,50` and 2000 ms. Caps
   are whole percents from 5 to 50 (at 60 the bench carriage went 3.4 mm
   past the stop, likely belt stretch or a skipped tooth; never above the
   drive's own); hold 200 to 2500 ms from contact (the drive

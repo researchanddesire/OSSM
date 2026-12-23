@@ -152,7 +152,7 @@ class Mode {
     bool here() const { return inMode(revision_); }
     bool prepare();
     void finish() {
-        forceLimit::setPressureCapPercent(slackCapPercent);
+        forceLimit::endPressureCap(slackCapPercent);
         status_.running = false;
         status_.phase = phase_;
         publish(status_);

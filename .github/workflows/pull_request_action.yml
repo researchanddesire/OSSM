@@ -17,14 +17,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pretended-wall, sha: "115272f9d988f463404253ad6f167a26ff791daf", environment: staging-16mb }
-          - { name: final, sha: "5769a188a3d4ff541555ba3c7a3ee7b5c37eff2e", environment: staging-16mb }
-          - { name: stophome, sha: "29eb4f23229c02a410bbad38fdfe54c0e19fbc56", environment: staging-16mb }
-          - { name: load-blocks, sha: "cc15d653366417130c52ccb9097650dad6b6c4cc", environment: staging-16mb }
-          - { name: thailand, sha: "5769a188a3d4ff541555ba3c7a3ee7b5c37eff2e", environment: production-16mb }
-          - { name: size-p4, sha: "5769a188a3d4ff541555ba3c7a3ee7b5c37eff2e", environment: production-4mb }
-          - { name: size-s4, sha: "5769a188a3d4ff541555ba3c7a3ee7b5c37eff2e", environment: staging-4mb }
-          - { name: size-alt, sha: "5769a188a3d4ff541555ba3c7a3ee7b5c37eff2e", environment: ossm-alt }
+          - { name: pretended-wall, sha: "d8613faf86d4b3c961eb560cec27298b62be55b6", environment: staging-16mb }
+          - { name: final, sha: "fc1536b9ffb4c72df4884d3d9a18ce52fd03093b", environment: staging-16mb }
+          - { name: stophome, sha: "aeda93ba2ba4e03fd0b28b0fd8cd0558b730c2b2", environment: staging-16mb }
+          - { name: load-blocks, sha: "6c3ce35bfee97a747729cd94b9dc774c9953cc76", environment: staging-16mb }
+          - { name: thailand, sha: "fc1536b9ffb4c72df4884d3d9a18ce52fd03093b", environment: production-16mb }
+          - { name: size-p4, sha: "fc1536b9ffb4c72df4884d3d9a18ce52fd03093b", environment: production-4mb }
+          - { name: size-s4, sha: "fc1536b9ffb4c72df4884d3d9a18ce52fd03093b", environment: staging-4mb }
+          - { name: size-alt, sha: "fc1536b9ffb4c72df4884d3d9a18ce52fd03093b", environment: ossm-alt }
+          - { name: dev, sha: "fc1536b9ffb4c72df4884d3d9a18ce52fd03093b", environment: development-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -44,7 +45,7 @@ jobs:
       - name: Verify development console inclusion
         env:
           PIO_ENV: ${{ matrix.environment }}
-        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect disabled
+        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect "$(case "$PIO_ENV" in development*) echo enabled;; *) echo disabled;; esac)"
       - name: Package the images and their checksums
         env:
           PIO_ENV: ${{ matrix.environment }}

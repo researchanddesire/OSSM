@@ -777,6 +777,14 @@ void setPressureCapPercent(float referencePercent) {
 #endif
 }
 
+void endPressureCap(float referencePercent) {
+#if OSSM_HAT_SERIAL_BACKEND
+    if (std::isfinite(pressureReference.load())) setPressureCapPercent(referencePercent);
+#else
+    (void)referencePercent;
+#endif
+}
+
 uint16_t pressureCapRegister() {
 #if OSSM_HAT_SERIAL_BACKEND
     return std::isfinite(pressureReference.load()) ? pressureRegister.load() : 0;

@@ -6,7 +6,7 @@
 // test"). At a stall the winding current rises in step with the cap and the
 // supply current with its square.
 //
-// `stalltest [cap%,cap%,...] [holdMs]` (default 20,40,60 and 2000 ms, hold
+// `stalltest [cap%,cap%,...] [holdMs]` (default 20,35,50 and 2000 ms, hold
 // at most 2500 ms: the drive halves its output after 3 s of stall),
 // `stalltest stop`. Runs only from the menu with the machine homed, an OSSM
 // HAT as the bus's only master and the drive on STEP/DIR. 0x18 is written
