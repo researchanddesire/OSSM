@@ -17,10 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final, sha: "c440033abd8f2f199b31ae3878cd1148e8d6afed", environment: staging-16mb }
-          - { name: brake, sha: "c0918f5e24a4ee9dc40ad4195b153080ca72c78c", environment: staging-16mb }
-          - { name: thailand, sha: "c440033abd8f2f199b31ae3878cd1148e8d6afed", environment: production-16mb }
-          - { name: small, sha: "c440033abd8f2f199b31ae3878cd1148e8d6afed", environment: production-4mb }
+          - { name: final, sha: "3027b409d62dab1cd77bd1fb0f010022ceed608a", environment: staging-16mb }
+          - { name: thailand, sha: "3027b409d62dab1cd77bd1fb0f010022ceed608a", environment: production-16mb }
+          - { name: small, sha: "3027b409d62dab1cd77bd1fb0f010022ceed608a", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
