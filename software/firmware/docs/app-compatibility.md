@@ -24,7 +24,7 @@ Which apps can drive an OSSM with the official R+D firmware, what works in each 
 | **R+D Funscript Player** (web), firmware 1.0.67 | Not used | Partial: a script that starts at 0 ms loses its first move | Supported | Not checked | Messages replayed, 23 November 2026 |
 | **R+D Bluetooth controller** (web, in the user guide), firmware 1.0.67 | Connects and shows the mode. Nobody checked its motion | The same | The same | Not checked | The app itself with a real OSSM, 23 November 2026 |
 
-The 4 MB board (V1) gets its firmware from an older source and is not part of this table.
+The 4 MB board (V1) gets a smaller build of the same firmware. No app was tried on one, so the table is for the 16 MB board.
 
 ## Before you start
 
