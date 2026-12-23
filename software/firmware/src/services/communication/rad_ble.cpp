@@ -987,6 +987,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         } else if (path == "target.guardReset") {
             if (!(args["reviewed"] | false))
                 return radble::Result::failure("review_required", "Review the latched fault before resetting");
+            HomeDropLog dropLog("motor guard reset over Bluetooth");
             if (!resetMotorSafetyAfterReview())
                 return radble::Result::failure("not_ready", "Fresh stopped motor feedback is required");
             calibration.isHomed = false;
@@ -994,6 +995,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = true;
         } else if (path == "target.emergencyStop") {
             // Always apply the stop, including when already in a menu.
+            HomeDropLog dropLog("emergency stop over Bluetooth");
             ossmEmergencyStop();
             disarmMotorSafety();
             calibration.isHomed = false;
