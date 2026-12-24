@@ -122,6 +122,24 @@ void test_strokes_stay_in_place_whatever_changes_on_the_way() {
     }
 }
 
+// Speed 0 at any moment of a fast stroke, then a low speed.
+void test_first_stroke_after_a_stop_is_as_soft_as_its_own_speed() {
+    int tried = 0;
+    for (double at = 300; at < 1000; at += 35) {
+        ossm::begin();
+        ossm::Strokes strokes(80, 100);
+        ossm::runMs(at);
+        strokes.stop();
+        // From here the first stroke, back to 0, reaches its full speed.
+        if (ossm::carriageMm() < 40) continue;
+        ++tried;
+        strokes.start(20);
+        // Speed 20 is 200 mm/s: over 80 mm in thirds of 0.2 s.
+        TEST_ASSERT_DOUBLE_WITHIN(4, msOfRamp(1000), msForFiveMm());
+    }
+    TEST_ASSERT_GREATER_THAN_INT(5, tried);
+}
+
 // The way back from the Force Limit gets a new target on the way, but no new
 // speed or acceleration.
 void test_move_that_only_gets_another_target_keeps_its_brake() {
@@ -284,6 +302,7 @@ int main() {
     RUN_TEST(test_streamed_point_is_not_run_past_when_the_share_drops_on_the_way);
     RUN_TEST(test_stroke_is_not_run_past_when_the_share_drops_on_the_way);
     RUN_TEST(test_strokes_stay_in_place_whatever_changes_on_the_way);
+    RUN_TEST(test_first_stroke_after_a_stop_is_as_soft_as_its_own_speed);
     RUN_TEST(test_move_that_only_gets_another_target_keeps_its_brake);
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);
     RUN_TEST(test_next_move_from_rest_is_softer);

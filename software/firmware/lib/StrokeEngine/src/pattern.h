@@ -149,6 +149,12 @@ class Pattern {
     unsigned int _maxAcceleration = 0;
     unsigned int _stepsPerMM = 0;
 
+    // Strokes play between here and the depth. One that is longer than the
+    // depth is cut off at 0 by StrokeEngine: a pattern that plays a part of
+    // the stroke takes that part of what is left.
+    int _rear() const { return _stroke < _depth ? _depth - _stroke : 0; }
+    int _window() const { return _depth - _rear(); }
+
     /*!
       @brief Start a delay timer which can be polled by calling
       _isStillDelayed(). Uses internally the millis()-function.
@@ -389,7 +395,7 @@ class HalfnHalf : public Pattern {
             // acceleration to meet the profile
             _nextMove.acceleration =
                 int(3.0 * float(_nextMove.speed) / _timeOfInStroke);
-            _nextMove.stroke = (_depth - _stroke) + stroke;
+            _nextMove.stroke = _rear() + (_half ? _window() / 2 : _window());
         }
         _index = index;
         return _nextMove;
@@ -452,22 +458,18 @@ class Deeper : public Pattern {
     }
 
     motionParameter nextTarget(unsigned int index) {
-        // How many steps is each stroke advancing
-        int slope = _stroke / (_countStrokesForRamp);
-
-        // The pattern recycles so we use modulo to get a cycling index.
-        // Factor 2 because index increments with each full stroke twice
-        // add 1 because modulo = 0 is index = 1
-        int cycleIndex = (index / 2) % _countStrokesForRamp + 1;
-
-        // This might be not smooth, as the insertion depth may jump when
-        // sensation is adjusted.
-
-        // Amplitude is slope * cycleIndex
-        int amplitude = slope * cycleIndex;
+        // Every stroke in goes one part deeper than the one before, and after
+        // the deepest the ramp begins again. A new sensation changes the size
+        // of the parts to come: the ramp goes on from the depth it has
+        // reached. The same index once more is still the same stroke.
+        if (index % 2 == 0 && int(index) != _index) {
+            const float part = 1.0f / _countStrokesForRamp;
+            _reached = index == 0 || _reached >= 1.0f ? part : _reached + part;
+            if (_reached > 0.99f) _reached = 1.0f;
+        }
+        int amplitude = int(_stroke * _reached);
 #ifdef DEBUG_PATTERN
-        Serial.println("amplitude: " + String(amplitude) +
-                       " cycleIndex: " + String(cycleIndex));
+        Serial.println("amplitude: " + String(amplitude));
 #endif
 
         // maximum speed of the trapezoidal motion
@@ -482,7 +484,7 @@ class Deeper : public Pattern {
 
             // even stroke is moving in
         } else {
-            _nextMove.stroke = (_depth - _stroke) + amplitude;
+            _nextMove.stroke = _rear() + int(_window() * _reached);
         }
 
         _index = index;
@@ -491,6 +493,9 @@ class Deeper : public Pattern {
 
   protected:
     int _countStrokesForRamp = 2;
+    // The part of the stroke that the last stroke in went. At 1 the next one
+    // begins a ramp.
+    float _reached = 1.0f;
 };
 
 /**************************************************************************/
@@ -608,6 +613,11 @@ class Insist : public Pattern {
         _updateStrokeTiming();
     }
 
+    void setDepth(int depth) {
+        _depth = depth;
+        _updateStrokeTiming();
+    }
+
     void setStroke(int stroke) {
         _stroke = stroke;
         _updateStrokeTiming();
@@ -631,11 +641,11 @@ class Insist : public Pattern {
         } else {
             // odd stroke is moving out
             if (index % 2) {
-                _nextMove.stroke = _depth - _stroke;
+                _nextMove.stroke = _rear();
 
                 // even stroke is moving in
             } else {
-                _nextMove.stroke = (_depth - _stroke) + _realStroke;
+                _nextMove.stroke = _rear() + _realStroke;
             }
         }
 
@@ -659,6 +669,6 @@ class Insist : public Pattern {
             int(3.0 * _nextMove.speed / (_timeOfStroke * _strokeFraction));
 
         // Calculate fractional stroke length
-        _realStroke = int((float)_stroke * _strokeFraction);
+        _realStroke = int((float)_window() * _strokeFraction);
     }
 };

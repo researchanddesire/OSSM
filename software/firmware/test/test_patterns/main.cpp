@@ -493,6 +493,7 @@ void test_deeper_cycle_wraps_around() {
     // index 2: cycleIndex = (2/2)%2+1 = 2, amp=1000
     // index 4: cycleIndex = (4/2)%2+1 = 1, amp=500 (wraps!)
     motionParameter m0 = p.nextTarget(0);
+    TEST_ASSERT_EQUAL_INT(5000, p.nextTarget(2).stroke);
     motionParameter m4 = p.nextTarget(4);
     TEST_ASSERT_EQUAL_INT(m0.stroke, m4.stroke);
 }
@@ -513,6 +514,70 @@ void test_deeper_acceleration_formula() {
     // speed = 750, accel = 3.0 * 750 / 1.0 = 2250
     motionParameter m = p.nextTarget(0);
     TEST_ASSERT_EQUAL_INT(2250, m.acceleration);
+}
+
+// Every stroke in is a part of the travel, whatever its length: with 3, 7 or 11
+// parts the last one ends at the depth.
+void test_deeper_ends_at_the_depth() {
+    for (float sensation : {-100.0f, -80.0f, -40.0f, 0.0f, 40.0f, 100.0f}) {
+        Deeper p("Deeper");
+        setupPattern(p, 1000, 5000, 2.0, sensation);
+        int deepest = 0, strokes = 0;
+        for (int index = 0; deepest < 5000 && index < 100; index += 2, ++strokes) {
+            const int in = p.nextTarget(index).stroke;
+            TEST_ASSERT_GREATER_THAN_INT(deepest, in);
+            deepest = in;
+            TEST_ASSERT_EQUAL_INT(4000, p.nextTarget(index + 1).stroke);
+        }
+        TEST_ASSERT_EQUAL_INT(5000, deepest);
+        TEST_ASSERT_EQUAL_INT(realMap(sensation, sensation < 0 ? -100 : 0, sensation < 0 ? 0 : 100,
+                                      sensation < 0 ? 2 : 11, sensation < 0 ? 11 : 32), strokes);
+    }
+}
+
+// Sensation is turned from end to end in the middle of a ramp: no stroke goes
+// more than one of the new parts deeper than the last, and none goes back
+// before the ramp has reached the depth.
+void test_deeper_goes_on_from_the_depth_it_has_reached() {
+    for (int turnedAt = 2; turnedAt < 20; turnedAt += 2) {
+        Deeper p("Deeper");
+        setupPattern(p, 1000, 5000, 2.0, 0);
+        int last = 4000;
+        for (int index = 0; index < 60; ++index) {
+            const bool turned = index >= turnedAt;
+            if (index == turnedAt) p.setSensation(100);
+            const int in = p.nextTarget(index).stroke;
+            if (index % 2) continue;
+            if (last < 5000) {
+                TEST_ASSERT_GREATER_THAN_INT(last, in);
+                // A rest of less than a hundredth goes with the last part.
+                TEST_ASSERT_LESS_OR_EQUAL_INT(last + 1000 / (turned ? 32 : 11) + 1000 / 100, in);
+            }
+            last = in;
+        }
+    }
+}
+
+// A setting that arrives on the way asks for the same stroke again.
+void test_deeper_asked_again_is_still_the_same_stroke() {
+    Deeper p("Deeper");
+    setupPattern(p, 1000, 5000, 2.0, 0);
+    p.nextTarget(0);
+    p.nextTarget(1);
+    const int in = p.nextTarget(2).stroke;
+    p.setSensation(-100);
+    TEST_ASSERT_EQUAL_INT(in, p.nextTarget(2).stroke);
+    p.setStroke(500);
+    TEST_ASSERT_EQUAL_INT(4500 + (in - 4000) / 2, p.nextTarget(2).stroke);
+}
+
+// A new play begins at the start of the ramp, wherever the last one ended.
+void test_deeper_begins_every_play_with_the_first_stroke() {
+    Deeper p("Deeper");
+    setupPattern(p, 1000, 5000, 2.0, 0);
+    const int first = p.nextTarget(0).stroke;
+    for (int index = 1; index < 7; ++index) p.nextTarget(index);
+    TEST_ASSERT_EQUAL_INT(first, p.nextTarget(0).stroke);
 }
 
 void test_deeper_name() {
@@ -909,6 +974,61 @@ void test_a_long_pattern_name_is_cut_to_the_buffer() {
     TEST_ASSERT_EQUAL_INT(0, strncmp(longName, p.getName(), STRING_LEN - 1));
 }
 
+// ─── A stroke that is longer than the depth ─────────────────────────────
+
+// StrokeEngine cuts it off at 0. The parts that a pattern plays are parts of
+// what is left, so no stroke of theirs is without a way.
+template <typename P>
+static void assertPlaysInTheWindow(const char *name, float sensation) {
+    P p(name);
+    setupPattern(p, 1000, 400, 2.0, sensation);
+    for (int index = 0; index < 70; index += 2) {
+        const int in = p.nextTarget(index).stroke;
+        const int out = std::max(p.nextTarget(index + 1).stroke, 0);
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(400, in, name);
+        TEST_ASSERT_GREATER_THAN_INT_MESSAGE(out + 5, in, name);
+    }
+}
+
+void test_a_stroke_longer_than_the_depth_still_moves() {
+    for (float sensation : {-95.0f, -60.0f, -20.0f, 0.0f, 20.0f, 60.0f, 95.0f}) {
+        assertPlaysInTheWindow<SimpleStroke>("Simple Stroke", sensation);
+        assertPlaysInTheWindow<TeasingPounding>("Teasing or Pounding", sensation);
+        assertPlaysInTheWindow<RoboStroke>("Robo Stroke", sensation);
+        assertPlaysInTheWindow<HalfnHalf>("Half'n'Half", sensation);
+        assertPlaysInTheWindow<Deeper>("Deeper", sensation);
+        assertPlaysInTheWindow<Insist>("Insist", sensation);
+    }
+}
+
+void test_parts_of_a_stroke_longer_than_the_depth() {
+    HalfnHalf half("Half'n'Half");
+    setupPattern(half, 1000, 400, 2.0, 0);
+    TEST_ASSERT_EQUAL_INT(200, half.nextTarget(0).stroke);
+    half.nextTarget(1);
+    TEST_ASSERT_EQUAL_INT(400, half.nextTarget(2).stroke);
+
+    Deeper deeper("Deeper");
+    setupPattern(deeper, 1000, 400, 2.0, -100);
+    TEST_ASSERT_EQUAL_INT(200, deeper.nextTarget(0).stroke);
+    deeper.nextTarget(1);
+    TEST_ASSERT_EQUAL_INT(400, deeper.nextTarget(2).stroke);
+
+    Insist rear("Insist");
+    setupPattern(rear, 1000, 400, 2.0, -75);
+    TEST_ASSERT_EQUAL_INT(100, rear.nextTarget(0).stroke);
+    TEST_ASSERT_EQUAL_INT(0, rear.nextTarget(1).stroke);
+    // A depth that is set later counts too.
+    rear.setDepth(2000);
+    TEST_ASSERT_EQUAL_INT(1250, rear.nextTarget(2).stroke);
+    TEST_ASSERT_EQUAL_INT(1000, rear.nextTarget(3).stroke);
+
+    Insist front("Insist");
+    setupPattern(front, 1000, 400, 2.0, 75);
+    TEST_ASSERT_EQUAL_INT(400, front.nextTarget(0).stroke);
+    TEST_ASSERT_EQUAL_INT(300, front.nextTarget(1).stroke);
+}
+
 // ─── Runner ──────────────────────────────────────────────────────────────
 
 int main() {
@@ -972,6 +1092,10 @@ int main() {
     RUN_TEST(test_deeper_cycle_wraps_around);
     RUN_TEST(test_deeper_speed_formula);
     RUN_TEST(test_deeper_acceleration_formula);
+    RUN_TEST(test_deeper_ends_at_the_depth);
+    RUN_TEST(test_deeper_goes_on_from_the_depth_it_has_reached);
+    RUN_TEST(test_deeper_asked_again_is_still_the_same_stroke);
+    RUN_TEST(test_deeper_begins_every_play_with_the_first_stroke);
     RUN_TEST(test_deeper_name);
 
     // StopNGo (~10 tests)
@@ -1006,6 +1130,8 @@ int main() {
 
     // Before any setting
     RUN_TEST(test_a_fresh_pattern_makes_no_stroke);
+    RUN_TEST(test_a_stroke_longer_than_the_depth_still_moves);
+    RUN_TEST(test_parts_of_a_stroke_longer_than_the_depth);
     RUN_TEST(test_a_long_pattern_name_is_cut_to_the_buffer);
 
     return UNITY_END();

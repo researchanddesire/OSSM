@@ -732,8 +732,10 @@ void StrokeEngine::_stroking() {
                         held_stroke::scaled(currentMotion.acceleration, afterYield.scale.accelerationScale);
                 }
 
-                // Increase deceleration if required to avoid crash
-                if (_servo->getAcceleration() > currentMotion.acceleration) {
+                // Increase deceleration if required to avoid crash. A move
+                // from rest has nothing to brake: it starts as gently as the
+                // pattern asks for, whatever was played before.
+                if (_servo->isRunning() && _servo->getAcceleration() > currentMotion.acceleration) {
 #ifdef DEBUG_CLIPPING
                     Serial.print("Crash avoidance! Set Acceleration from " +
                                  String(currentMotion.acceleration));

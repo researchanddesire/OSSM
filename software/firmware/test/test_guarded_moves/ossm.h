@@ -41,6 +41,10 @@ class Strokes {
 public:
     Strokes(double mm, double speedPercent);
     ~Strokes();
+    // What the play loop does at Speed 0, and how many ms that takes: it goes
+    // on when the carriage stands. Then the first speed after that.
+    double stop();
+    void start(double speedPercent);
     // What the play loop does ten times a second while a remote owns the speed.
     void remoteSpeed(double speedPercent);
 };
