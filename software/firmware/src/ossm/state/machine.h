@@ -64,7 +64,10 @@ struct OSSMStateMachine {
 #ifdef AJ_DEVELOPMENT_HARDWARE
             *"idle"_s + done = "menu"_s,
 #else
-            *"idle"_s + done / drawHello = "homing"_s,
+            // After a restart that nobody asked for the rod stays where it is:
+            // "menu" shows menu.restarted instead (see there).
+            *"idle"_s + done[restsAfterRestart] = "menu"_s,
+            "idle"_s + done / drawHello = "homing"_s,
 #endif
 
             "homing"_s / (drawHoming, startHoming) = "homing.forward"_s,
@@ -114,6 +117,14 @@ struct OSSMStateMachine {
             "menu.beltSlipped"_s + buttonPress[pressedOnDevice] / noteRehomeAfterSlip = "homing"_s,
             "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
             "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            // The same after a restart that nobody asked for (a crash, a dip in
+            // the supply, a power cut in a mode; services/restartRest.h): the
+            // person may still be in place, and a home goes out to the deepest
+            // point. The page stands in for the menu until a home is done.
+            "menu"_s [restsAfterRestart] / (drawRestarted, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.restarted"_s,
+            "menu.restarted"_s + buttonPress[pressedOnDevice] = "homing"_s,
+            "menu.restarted"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
+            "menu.restarted"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },

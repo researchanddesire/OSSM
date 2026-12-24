@@ -50,6 +50,12 @@ namespace ui {
         static const char beltSlippedBody[] PROGMEM =
             "Take your hands away. The rod moves when you click.";
         static const char beltSlippedBottom[] PROGMEM = "Click to home";
+        // After a crash or a power cut in a mode: the page waits for a click,
+        // which homes. It doesn't say why it restarted: the OSSM can't know.
+        static const char restartedTitle[] PROGMEM = "OSSM Restarted";
+        static const char restartedBody[] PROGMEM =
+            "Move clear of the rod. It goes all the way out when you click.";
+        static const char restartedBottom[] PROGMEM = "Click to home";
         // While homing, with the voltage the board reads. The Error page has
         // its own text (motor_safety_text::noPower).
         static const char lowSupplyTitle[] PROGMEM = "Low Power";
