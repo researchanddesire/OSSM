@@ -37,3 +37,8 @@ import sys
 sys.path.insert(0, env.subst("$PROJECT_DIR"))
 from serial_identity_build import install as install_serial_identity
 install_serial_identity(env, "OSSM")
+
+# The Wi-Fi setup page checks a form before it is read.
+sys.path.insert(0, os.path.join(os.path.dirname(env.subst("$PROJECT_DIR")), "scripts"))
+from webserver_boundary import install as install_webserver_boundary
+install_webserver_boundary(env)
