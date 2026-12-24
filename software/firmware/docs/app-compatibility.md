@@ -31,7 +31,10 @@ The 4 MB board (V1) gets a smaller build of the same firmware. No app was tried 
 1. **One app at a time.** The OSSM takes one Bluetooth connection. While the wireless remote, the dashboard or another app is connected, no other app can find it.
 2. **Turn the speed knob on the wired remote to zero** before an app starts a mode. Otherwise the OSSM asks for it on its screen and waits.
 3. **Set the range and a low top speed in the app first.** xToys (Streaming) and Intiface ask the OSSM for its whole travel. xToys starts with a speed limit of 100, and Intiface sets Speed 100 for Streaming.
-4. **Know how to stop without the app.** A long press on the wired remote's encoder ends every mode at once. Don't count on the speed knob: xToys and Intiface switch its limit off until the OSSM restarts. It then only takes the speed back until the app sends the next one.
+4. **Know how to stop without the app.** To stop, press the wired remote's encoder long: that ends whatever an app plays at once. The speed knob only slows down what an app plays, and it can't be turned down when it already stands at zero.
+   - **Turn it down,** and the OSSM goes no faster than the knob. Stroke Engine follows at once. Simple Penetration follows from its next stroke, and at zero it stops at once. Streaming follows from its next target: a move that is already running goes to its end, also at zero.
+   - **To give the app its speed back,** turn the knob all the way up. A worn knob may no longer get that far: then start the mode with the button on the wired remote.
+   - **Homing, the belt test, Find Depth and Teach don't use the knob.** The long press stops the first two at once. Find Depth and Teach end in their own time after one long press, and at once after a second one.
 5. **An OSSM that hasn't homed yet needs a second try.** It homes when an app asks for a mode, and then waits in its menu. Start the mode in the app once more.
 6. **Intiface: Stop depends on the version.** Engine 5.0.4 ends a position move at once and leaves the OSSM in Stroke Engine at Speed 0. Central 3.2.2 no longer changes the mode, so after Stop the running move still goes to its end. We checked the first one, and only read the published code of the second.
 7. **A Windows PC takes about 3 seconds to end a connection.** When the app closes or crashes there, the OSSM keeps moving until Windows has really hung up, and then stops at once.
@@ -43,7 +46,7 @@ Rows with a star come from the published code of both sides. The others were als
 | What you notice | Why | What closes it |
 | --- | --- | --- |
 | The app doesn't find an OSSM that has another name * | Both apps look for the exact name `OSSM` | A change in the app: look for the OSSM's Bluetooth service |
-| The knob no longer limits the speed * | Both apps switch the limit off | A change in the app: leave the setting alone, or ask first |
+| The knob doesn't limit the speed until you turn it down * | Both apps switch the limit off | A change in the app: leave the setting alone, or ask first |
 | Position moves reach further than you like * | Both apps ask for full depth and stroke in Streaming | A change in the app: take over the depth and stroke that are set |
 | The first moves in Streaming are cut short | The OSSM takes its first targets as going the same way, so each one replaces the one before | A change in the firmware. Until then an app can send its first target alone and wait |
 | A slider that changes direction reacts late | A target that turns back waits until the running move has ended | A firmware command that replaces the running move, and apps that use it |
@@ -60,12 +63,19 @@ Look for the Bluetooth service `522b443a-4f53-534d-0001-420badbabe69` and not fo
 | Characteristic `522b443a-4f53-534d-XXXX-420badbabe69` | What it does |
 | --- | --- |
 | `1000` | Takes one text command for each write |
-| `1010` | `true` or `false`: whether the knob limits the speed. `false` lasts until the OSSM restarts |
+| `1010` | `true` or `false`: whether the knob limits the speed. `false` lasts while your app is connected; write it again after a new connection. A read says what counts now (see "The speed knob") |
 | `2000` | The state as JSON, on every change and about once a second. Subscribe to it |
 
 **Modes.** `go:strokeEngine`, `go:streaming`, `go:simplePenetration` and `go:menu`. A mode opens only from the menu. Wait until the state is `strokeEngine.idle` or `streaming.idle` before you send settings or targets, because opening a mode resets them. Compare the whole word: `streaming.preflight` means that the OSSM still waits for the knob. A mode request during homing is dropped, and homing ends in the menu.
 
 **Settings.** `set:speed:N`, `set:depth:N`, `set:stroke:N`, `set:sensation:N` and `set:pattern:N`. Except for the pattern, N is a percentage from 0 to 100. Speed 100 is 1,000 mm/s.
+
+**The speed knob.** With `false` in `1010` your app has the speed alone, wherever the knob stands. These rules stand above that, so that the person at the machine can slow down what your app plays:
+
+- When the person turns the knob down (by 5 % or more) while your app plays, the limit is back: the machine then runs at N percent of the knob, N being the last `set:speed:N`. The OSSM shows `Knob limits speed`, a read of `1010` says `true`, and `speed` in the state is the speed the machine really has. Writing `false` again, starting the mode again or connecting again doesn't change that. It ends when the person turns the knob all the way up or starts a mode with the button. A mode that your app starts while the knob still holds the speed waits for the knob at zero, and then stands still until your app sends `set:speed:N`: turning the knob up doesn't move it. Show the `speed` from the state, and tell the person to turn the knob all the way up, or to start the mode with the button, when it stays below what you asked for. Keep the speed you asked for apart from the reported one, so that a pause and a new start don't make it smaller and smaller.
+- The knob never takes the machine above the speed your app asked for, on its way down or up.
+- When the last app that wrote `false` disconnects, the limit is back.
+- `false` counts at once, also while another app plays with the limit on: the speed then rises to all that was asked for. Write it before a mode starts.
 
 **Targets.** `stream:P:T` moves to position P (0 to 100) in T milliseconds (0 to 60,000).
 
