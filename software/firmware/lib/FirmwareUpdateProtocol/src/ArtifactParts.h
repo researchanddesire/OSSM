@@ -16,6 +16,7 @@
 // connection and the flash are in FirmwareUpdateRuntime.h.
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -58,6 +59,18 @@ struct Range {
 constexpr Range nextRange(std::uint32_t offset, std::uint32_t size,
                           std::uint32_t total) {
     return {offset, total - offset > size ? offset + size - 1 : total - 1};
+}
+
+// The names of an answer's headers come in any case. strcasecmp() would need
+// <strings.h>, which on a Mac is the ui library's Strings.h.
+inline bool sameText(const char *left, const char *right) {
+    for (; *left != '\0' || *right != '\0'; ++left, ++right) {
+        if (std::tolower(static_cast<unsigned char>(*left)) !=
+            std::tolower(static_cast<unsigned char>(*right))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Instead of an HTTP status.
