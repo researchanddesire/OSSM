@@ -8,6 +8,7 @@
 #include <atomic>
 #include <esp_timer.h>
 
+#include "services/setup_portal.h"
 #include "wifi_keeper.h"
 
 WiFiManager wm;
@@ -73,6 +74,21 @@ void startKeeper() {
 }
 }  // namespace
 
+// The web server answers a request with the first handler that matches it,
+// upload callbacks included, so these win over WiFiManager's own routes, which
+// it registers after this callback.
+static void refuseSetupRoutes() {
+    for (const char *route : setup_portal::REFUSED_ROUTES) {
+        wm.server->on(
+            route, HTTP_ANY,
+            []() {
+                wm.server->sendHeader("Connection", "close");
+                wm.server->send(404, "text/plain", "Not available");
+            },
+            []() {});
+    }
+}
+
 void initWM() {
     WiFi.useStaticBuffers(false);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
@@ -80,6 +96,14 @@ void initWM() {
     wm.setSaveConfigCallback([]() {
         ESP_LOGI("WM", "WiFi credentials saved to NVS");
     });
+
+    const char *menu[setup_portal::MENU_SIZE];
+    for (std::size_t i = 0; i < setup_portal::MENU_SIZE; ++i)
+        menu[i] = setup_portal::MENU[i];
+    wm.setMenu(menu, setup_portal::MENU_SIZE);
+    wm.setShowInfoUpdate(false);
+    wm.setShowInfoErase(false);
+    wm.setWebServerCallback(refuseSetupRoutes);
 
 #if defined(WIFI_SSID) && defined(WIFI_PASSWORD)
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);

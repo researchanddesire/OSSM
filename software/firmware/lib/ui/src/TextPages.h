@@ -82,6 +82,15 @@ namespace ui {
             .bottomText = skip,
         };
 
+        // The dashboard offered something that is not a signed R+D release for
+        // this OSSM. Nothing was downloaded.
+        static const TextPage updateRefusedPage = {
+            .title = updateRefusedTitle,
+            .subtitle = reasonUpdateRefused,
+            .body = updateRefusedBody,
+            .bottomText = skip,
+        };
+
         // Subtitle is the offered version.
         static const TextPage updateAvailablePage = {
             .title = updateAvailableTitle,
