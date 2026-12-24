@@ -1000,7 +1000,8 @@ void test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns() {
     tick(); // guarded finite move
     feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 6400};
     bool again = false;
-    auto turn = [&]() { return serviceDrawnPattern(revision, 0, &again); };
+    uint32_t over = 0;
+    auto turn = [&]() { return serviceDrawnPattern(revision, 0, &again, &over); };
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_TRUE(again);
     const auto entryReads = finiteReads;
@@ -1018,13 +1019,17 @@ void test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns() {
     feedback.queuedUs = 1300;
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_TRUE(again);
+    TEST_ASSERT_EQUAL_UINT32(0, over);
     feedback = {io::Frame::Retry, "pulse_full"};
+    feedback.overUs = 1500;
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_FALSE(again); // no spin when the hardware cannot accept a frame
+    TEST_ASSERT_EQUAL_UINT32(1500, over);
     cancelDrawnPattern();
     const auto atStop = frames.size();
     TEST_ASSERT_FALSE(turn());
     TEST_ASSERT_FALSE(again);
+    TEST_ASSERT_EQUAL_UINT32(0, over);
     TEST_ASSERT_EQUAL_UINT(atStop, frames.size());
     PatternWork stopped;
     TEST_ASSERT_TRUE(stoppedPatternWork(stopped));
