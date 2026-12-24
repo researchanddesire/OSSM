@@ -24,7 +24,8 @@ void test_motion_commands() {
     // it never brakes a drawn pattern another link is playing.
     const char *notMotion[] = {"go:menu",  "go:restart", "go:update",
                                "go:pairing", "set:wifi:a|b", "", "garbage",
-                               "set:force:30", "set:force:100"};
+                               "set:force:30", "set:force:100",
+                               "set:stiffness:0", "set:stiffness:100"};
     for (const char *command : notMotion) {
         TEST_ASSERT_FALSE_MESSAGE(isMotionCommand(command), command);
     }

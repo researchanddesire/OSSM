@@ -6,8 +6,8 @@
 // reading it back costs about 4 us for every 32 bytes. Put it on the
 // definition only.
 //
-// Instruction memory is small. These functions take 14.5 KB of it and leave
-// 3 to 6.5 KB, depending on the image, so measure on hardware before adding
+// Instruction memory is small. These functions take 8.5 KB of it and leave
+// 10 to 14 KB, depending on the image, so measure on hardware before adding
 // one. On the ESP32-S3 it is the same memory as the heap; there the code stays
 // in flash.
 #if defined(ESP_PLATFORM)

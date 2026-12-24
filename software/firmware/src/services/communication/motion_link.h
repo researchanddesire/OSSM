@@ -14,14 +14,14 @@ namespace motion_link {
 constexpr uint16_t kNoConnection = 0xffff;
 
 // Commands that start or change motion. Stops (go:menu) and network jobs
-// do not take ownership. Neither does the force limit: it only caps what the
-// driving link asked for, so a second controller can set it without taking
-// the motor or braking a running drawn pattern.
+// do not take ownership. Neither do the force limit and the stiffness: they
+// only shape what the driving link asked for, so a second controller can set
+// them without taking the motor or braking a running drawn pattern.
 inline bool isMotionCommand(const std::string &command) {
     return command == "go:strokeEngine" || command == "go:simplePenetration" ||
            command == "go:streaming" || command == "go:warmUp" ||
            (command.rfind("set:", 0) == 0 && command.rfind("set:wifi:", 0) != 0 &&
-            command.rfind("set:force:", 0) != 0) ||
+            command.rfind("set:force:", 0) != 0 && command.rfind("set:stiffness:", 0) != 0) ||
            command.rfind("stream:", 0) == 0;
 }
 
