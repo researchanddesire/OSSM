@@ -18,22 +18,25 @@
  * same useBLE hook with a different config.
  *
  * Read:  "MAC;chip;wifiConnected;md5;version"
- *        wifiConnected: "1" = connected, "0" = not connected
+ *        wifiConnected: "1" = connected, "0" = not connected. Also "0" while
+ *        the OSSM tries a network from a write, and for a minute after it
+ *        could not join it: by then it may be back on its old one
+ *        (wifi_window::JoinAnswer).
  *
- * Write: "9;ssid;password"  — provisions WiFi credentials
+ * Write: "9;ssid;password"  — joins this network. The OSSM stores it once it
+ *        is on it; until then it keeps the one it had (services/setup_join.h).
  *        Returns "ok:wifi:connecting" immediately; poll the read characteristic
  *        for wifiConnected=1, or read back "ok:wifi:connected" /
  *        "fail:wifi:connection_failed" once the task completes.
  *        Refused with "fail:wifi:locked" or "fail:wifi:busy_motion" outside
  *        the setup window (lib/OSSMLogic/src/wifi_window.h), and with
- *        "fail:wifi:busy" while the OSSM tries a network from its setup page;
- *        nothing is saved.
+ *        "fail:wifi:busy" while the OSSM tries another network.
  */
 
 class PairingCallbacks : public NimBLECharacteristicCallbacks {
     void onRead(NimBLECharacteristic* pCharacteristic,
                 NimBLEConnInfo& connInfo) override {
-        uint8_t wifiConnected = (WiFi.status() == WL_CONNECTED) ? 1 : 0;
+        uint8_t wifiConnected = bleWifiConnected() ? 1 : 0;
         String info = WiFi.macAddress() + ";" + ESP.getChipModel() + ";" +
                       String(wifiConnected) + ";" + sketchMd5() + ";" +
                       String(VERSION);

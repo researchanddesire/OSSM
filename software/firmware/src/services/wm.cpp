@@ -22,7 +22,6 @@ constexpr uint32_t keeperFirstWaitMs = 30000;
 constexpr uint32_t keeperLongestWaitMs = 300000;
 
 std::atomic<uint32_t> lastStationEventMs{0};
-std::atomic<bool> attemptRunning{false};
 std::atomic<bool> retryRunning{false};
 std::atomic<bool> credentialsChanged{false};
 wifi_keeper::Keeper keeper(keeperFirstWaitMs, keeperLongestWaitMs);
@@ -41,7 +40,7 @@ void wifiRetryTask(void*) {
     // address client asks again by itself, and a new association would only
     // start that wait over.
     wifi_ap_record_t accessPoint = {};
-    if (WiFi.getMode() == WIFI_MODE_STA && WiFi.status() != WL_CONNECTED && !attemptRunning.load() &&
+    if (WiFi.getMode() == WIFI_MODE_STA && WiFi.status() != WL_CONNECTED && !setup_join::running() &&
         esp_wifi_get_config(WIFI_IF_STA, &stored) == ESP_OK && stored.sta.ssid[0] != 0 &&
         esp_wifi_sta_get_ap_info(&accessPoint) != ESP_OK) {
         lastStationEventMs = millis();
@@ -57,7 +56,7 @@ void wifiRetryTask(void*) {
 void keeperTick(void*) {
     wifiCountsAsOffline();  // sees the last moment with Wi-Fi
     if (credentialsChanged.exchange(false)) keeper.fresh();
-    if (!keeper.due(WiFi.status() == WL_CONNECTED, attemptRunning.load(), lastStationEventMs.load(),
+    if (!keeper.due(WiFi.status() == WL_CONNECTED, setup_join::running(), lastStationEventMs.load(),
                     millis()))
         return;
     if (retryRunning.exchange(true)) return;
@@ -167,11 +166,9 @@ void restartOfflineWait() {
     portEXIT_CRITICAL(&offlineMux);
 }
 
-bool wifiJoinRunning() { return attemptRunning || setup_join::running(); }
-
 void lookForOwnNetwork() {
     wifi_config_t stored = {};
-    if (WiFi.status() == WL_CONNECTED || attemptRunning ||
+    if (WiFi.status() == WL_CONNECTED || setup_join::running() ||
         esp_wifi_get_config(WIFI_IF_STA, &stored) != ESP_OK || stored.sta.ssid[0] == 0) {
         return;
     }
@@ -190,45 +187,6 @@ void forgetWiFi() {
     wm.resetSettings();
 }
 
-bool connectWiFi(const String& ssid, const String& password) {
-    credentialsChanged = true;
-
-    // The keeper stays out of an attempt that is running, and counts its
-    // wait from the attempt's end.
-    struct Attempt {
-        Attempt() { attemptRunning = true; }
-        ~Attempt() {
-            lastStationEventMs = millis();
-            attemptRunning = false;
-        }
-    } attempt;
-
-    // Disconnect if already connected
-    if (WiFi.status() == WL_CONNECTED) {
-        WiFi.disconnect();
-        delay(100);
-    }
-
-    // Begin connection
-    WiFi.begin(ssid.c_str(), password.c_str());
-
-    // Wait for connection (timeout after 10 seconds)
-    int attempts = 0;
-    while (WiFi.status() != WL_CONNECTED && attempts < 20) {
-        delay(500);
-        attempts++;
-        ESP_LOGD("WM", "Connecting... attempt %d/20", attempts);
-    }
-
-    if (WiFi.status() == WL_CONNECTED) {
-        ESP_LOGI("WM", "Connected to WiFi. IP: %s", WiFi.localIP().toString().c_str());
-        return true;
-    } else {
-        ESP_LOGW("WM", "Failed to connect to WiFi. Status: %d", WiFi.status());
-        return false;
-    }
-}
-
 #if defined(RAD_HIL_VARIANT)
 void wifiLeaveForTest() {
     // Reason 8 (ASSOC_LEAVE): the core takes it for a wish and does not
@@ -241,9 +199,9 @@ void wifiLeaveForTest() {
 // Read over Bluetooth (wifi.hpp). Setup needs only whether the station is
 // connected; the network's name, the address and the signal stay on the
 // machine.
-String getWiFiStatus() {
+String getWiFiStatus(bool connected) {
     JsonDocument doc;
-    doc["connected"] = WiFi.status() == WL_CONNECTED;
+    doc["connected"] = connected;
 
     String output;
     serializeJson(doc, output);

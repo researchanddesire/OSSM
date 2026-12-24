@@ -100,7 +100,7 @@ void test_reset_leaves_no_network(void) {
  * getWiFiStatus should return valid JSON with only the "connected" key.
  */
 void test_wifi_status_json_structure(void) {
-    String status = getWiFiStatus();
+    String status = getWiFiStatus(bleWifiConnected());
 
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, status);
@@ -127,7 +127,7 @@ void test_wifi_status_when_disconnected(void) {
         delay(500);
     }
 
-    String status = getWiFiStatus();
+    String status = getWiFiStatus(bleWifiConnected());
     JsonDocument doc;
     deserializeJson(doc, status);
 
@@ -202,17 +202,23 @@ void test_wifi_characteristic_initial_value_is_json(void) {
         "Initial value must contain only 'connected'");
 }
 
-// ─── connectWiFi with bad credentials ──────────────────────
+// ─── A network that cannot be joined ───────────────────────
 
 /**
- * connectWiFi with a bogus SSID should return false (no crash), and leaves no
- * copy of it.
+ * Joining a network that is not there fails, and leaves the machine the
+ * network it had.
  */
-void test_connect_wifi_bad_credentials_returns_false(void) {
-    bool result = connectWiFi("NONEXISTENT_NETWORK_12345", "badpass99");
-    TEST_ASSERT_FALSE_MESSAGE(
-        result,
-        "connectWiFi should return false for nonexistent network");
+void test_a_failed_join_keeps_the_old_network(void) {
+    wifi_config_t before = {}, after = {};
+    esp_wifi_get_config(WIFI_IF_STA, &before);
+    TEST_ASSERT_FALSE(
+        setup_join::join("NONEXISTENT_NETWORK_12345", "badpass99"));
+    TEST_ASSERT_FALSE(setup_join::running());
+    esp_wifi_get_config(WIFI_IF_STA, &after);
+    TEST_ASSERT_EQUAL_MEMORY(before.sta.ssid, after.sta.ssid,
+                             sizeof(before.sta.ssid));
+    TEST_ASSERT_EQUAL_MEMORY(before.sta.password, after.sta.password,
+                             sizeof(before.sta.password));
     TEST_ASSERT_FALSE(hasOldCopy());
 }
 
@@ -262,8 +268,8 @@ void setup() {
     RUN_TEST(test_wifi_characteristic_uuid);
     RUN_TEST(test_wifi_characteristic_initial_value_is_json);
 
-    // Connection attempt (has 10s timeout)
-    RUN_TEST(test_connect_wifi_bad_credentials_returns_false);
+    // Three tries, about ten seconds
+    RUN_TEST(test_a_failed_join_keeps_the_old_network);
 
     // Last: it takes the network away
     RUN_TEST(test_reset_leaves_no_network);
