@@ -44,6 +44,7 @@ bool resumeAfterHoming();
 // session re-homes at once; leaving one without a slip keeps the home
 // (Alex, 2026-12-14).
 bool beltSlippedThisSession();
+void pretendSlip();  // bench only
 
 // The homing that follows shows "belt slipped, re-homing" instead of the
 // usual homing page. takeRehomeNotice() reads and clears the mark.
