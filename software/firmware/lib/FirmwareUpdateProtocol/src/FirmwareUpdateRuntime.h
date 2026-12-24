@@ -113,9 +113,19 @@ inline std::string sha256Hex(const unsigned char digest[32]) {
 }
 
 // The connection that loads an image, part after part. It stays open in
-// between: opening it takes 4 to 6 s (Test Rig, 2026-12-24).
+// between: opening it takes 12 to 14 s at 160 MHz (Test Rig, 2026-12-24).
 class ArtifactConnection {
   public:
+    // Internal RAM that has to be free before a connection is opened, and the
+    // largest block of it. Opening one took 23.6 to 25.8 KB at its peak, and
+    // 30 KB once, when a Bluetooth client connected in the same moment (Test
+    // Rig, 2026-12-24). A failed allocation in the Bluetooth stack can restart
+    // the OSSM, so less than this is not tried, not even after a break. By then
+    // Update holds 4 KB more than before the first connection, and it has no
+    // way to give them back.
+    static constexpr std::size_t FREE_TO_OPEN = 28 * 1024;
+    static constexpr std::size_t BLOCK_TO_OPEN = 4 * 1024;
+
     explicit ArtifactConnection(const std::string &url) {
         config_.url = url.c_str();
         config_.method = HTTP_METHOD_GET;
@@ -134,6 +144,11 @@ class ArtifactConnection {
     ArtifactConnection &operator=(const ArtifactConnection &) = delete;
 
     bool isOpen() const { return client_ != nullptr && !lastAnswer_; }
+
+    bool mayOpen() const {
+        return heap_caps_get_free_size(MEMORY) >= FREE_TO_OPEN &&
+               heap_caps_get_largest_free_block(MEMORY) >= BLOCK_TO_OPEN;
+    }
 
     std::size_t room() const {
         const std::size_t free = heap_caps_get_free_size(MEMORY);
@@ -202,8 +217,13 @@ class ArtifactConnection {
     static constexpr std::size_t KEEP_FREE = 6 * 1024;
 
     static esp_err_t onEvent(esp_http_client_event_t *event) {
-        if (event->event_id != HTTP_EVENT_ON_HEADER) return ESP_OK;
         auto &self = *static_cast<ArtifactConnection *>(event->user_data);
+        // esp_http_client_read() waits until it has all the bytes it was asked
+        // for, and for each of them as long as timeout_ms. When the time for
+        // the whole image is over, it gets only what is there already.
+        if (self.now() - self.started_ >= parts::LONGEST_MS)
+            esp_http_client_set_timeout_ms(event->client, 1);
+        if (event->event_id != HTTP_EVENT_ON_HEADER) return ESP_OK;
         if (parts::sameText(event->header_key, "Content-Range")) {
             snprintf(self.contentRange_, sizeof(self.contentRange_), "%s",
                      event->header_value);
@@ -217,6 +237,7 @@ class ArtifactConnection {
     esp_http_client_handle_t client_ = nullptr;
     char contentRange_[48] = "";
     bool lastAnswer_ = false;  // the server closes after this one
+    const std::uint32_t started_ = now();
 };
 
 inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
@@ -235,7 +256,10 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                 // by then: it needs the memory more than Update's buffer does.
                 if (total == 0 &&
                     !Update.begin(artifact.sizeBytes, updateCommand)) {
-                    error = "update partition rejected artifact";
+                    // It names every reason but one: no block for its buffer.
+                    error = Update.hasError()
+                                ? "update partition rejected artifact"
+                                : "low-memory: no block for Update's buffer";
                     return false;
                 }
                 if (total + read > artifact.sizeBytes ||
@@ -286,8 +310,8 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
 inline bool installSignedApplication(const Decision &decision,
                                      const std::string &signedApplicationSha256,
                                      String &error) {
-    const Artifact *application = offeredApplication(decision);
-    if (application == nullptr) {
+    const Artifact *offered = offeredApplication(decision);
+    if (offered == nullptr) {
         error = "release has no application artifact";
         return false;
     }
@@ -295,12 +319,15 @@ inline bool installSignedApplication(const Decision &decision,
         error = "release has a file its signature does not cover";
         return false;
     }
+    // A copy: what is checked here is what is downloaded and compared, even
+    // if the offer changes in the meantime.
+    const Artifact application = *offered;
     if (!isSha256(signedApplicationSha256) ||
-        application->sha256 != signedApplicationSha256) {
+        application.sha256 != signedApplicationSha256) {
         error = "application image is not the signed image";
         return false;
     }
-    return installStreamedArtifact(*application, U_FLASH, error);
+    return installStreamedArtifact(application, U_FLASH, error);
 }
 
 }  // namespace firmware

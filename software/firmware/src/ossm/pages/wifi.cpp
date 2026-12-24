@@ -77,10 +77,9 @@ void serviceSetupPortal(void *) {
         vTaskDelay(50);
     }
 
-    // Only stop portal if user left the screen, not on successful connection.
-    // WiFiManager must not be asked to stop one that is closed already.
-    if (WiFiClass::status() != WL_CONNECTED && wm.getConfigPortalActive()) {
-        wm.stopConfigPortal();
+    // Only stop portal if user left the screen, not on successful connection
+    if (WiFiClass::status() != WL_CONNECTED) {
+        setup_portal::close(wm);
     }
     Tasks::wmTaskH = nullptr;
     vTaskDelete(nullptr);
@@ -94,7 +93,7 @@ void startSetupPortal() {
     for (int attempt = 0; attempt < setupNetworkAttempts; attempt++) {
         if (attempt > 0) {
             logInternalRam("OSSM Setup network did not start; retrying");
-            wm.stopConfigPortal();
+            setup_portal::close(wm);
             vTaskDelay(pdMS_TO_TICKS(500));
         }
         wm.startConfigPortal(ui::strings::ossmSetup);
@@ -107,7 +106,7 @@ void startSetupPortal() {
     if (!Tasks::startOperation(serviceSetupPortal, "wmProcessTask",
                                4 * configMINIMAL_STACK_SIZE, &Tasks::wmTaskH)) {
         // Without the service task the setup page can never load.
-        wm.stopConfigPortal();
+        setup_portal::close(wm);
     }
 }
 

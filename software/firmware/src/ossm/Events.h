@@ -50,6 +50,10 @@ struct UpdateInstalling {};
 struct UpdateAvailable {};
 // Posted by the OTA task on any failure; networkStatus.error holds the code.
 struct UpdateFailed {};
+// Posted by every update task as the last thing it does. Update may have been
+// opened again after it gave its answer, and only one task runs at a time: a
+// state machine that still waits for an answer starts the next check now.
+struct UpdateTaskEnded {};
 
 // Posted by the setup page's task when the page closed by itself because
 // nobody used it.
@@ -69,5 +73,6 @@ static auto updateUnavailable = sml::event<UpdateUnavailable>;
 static auto updateInstalling = sml::event<UpdateInstalling>;
 static auto updateAvailable = sml::event<UpdateAvailable>;
 static auto updateFailed = sml::event<UpdateFailed>;
+static auto updateTaskEnded = sml::event<UpdateTaskEnded>;
 static auto wifiSetupClosed = sml::event<WifiSetupClosed>;
 #endif  // OSSM_SOFTWARE_EVENTS_H

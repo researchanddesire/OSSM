@@ -9,6 +9,10 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 
+#include <atomic>
+#include <memory>
+#include <new>
+
 #include "FirmwareUpdateRuntime.h"
 #include "RefusedUpdate.h"
 #include "constants/LogTags.h"
@@ -110,12 +114,21 @@ void failUpdate(const char *code, const String &detail) {
 // largest free block is below the measured TLS budget. Every exit is a state
 // machine event so the display and the BLE state characteristic always show
 // what happened; motor control is never invoked by this task.
-// Decision the last check offered; consumed by the install task.
-firmware::Decision offeredDecision;
-bool offeredDecisionValid = false;
-// The image hash the release's signature vouches for. Set only by a check
-// that accepted the offer; the installer takes no other image.
-std::string offeredApplicationSha256;
+
+// A release the OSSM may install: the dashboard's answer, and the image hash
+// that the release's signature vouches for.
+struct SignedOffer {
+    firmware::Decision decision;
+    std::string applicationSha256;
+};
+
+// The release on the update page. Only a check that accepted it puts it here,
+// and the install takes it away. Both do so while they hold updateTaskRuns.
+std::unique_ptr<SignedOffer> offer;
+
+// One update task at a time. The page can be left while its check still runs,
+// and opened again before the check has ended.
+std::atomic<bool> updateTaskRuns{false};
 
 // The board the dashboard picks releases for (hardwareVariantFor).
 std::string boardVariant(const firmware::DeviceReport &report) {
@@ -135,14 +148,6 @@ void refuseUpdate(const firmware::UpdateRefusal refusal,
     failUpdate("update-refused", firmware::describeUpdateRefusal(refusal));
 }
 
-// A function of its own, so that the empty decision (about 1 KB) is on the
-// task's stack only while nothing else is.
-__attribute__((noinline)) void dropOffer() {
-    offeredDecisionValid = false;
-    offeredDecision = firmware::Decision{};
-    offeredApplicationSha256.clear();
-}
-
 // HTTPS check only. TlsSession pauses MQTT for the duration (its TLS session
 // would otherwise compete with the update client for heap) and refuses to
 // start when the largest free block is below the measured TLS budget. Every
@@ -153,7 +158,7 @@ void runCheck() {
     TlsSession tls("update-check");
     networkStatus.clearError();
     networkStatus.clearUpdate();
-    dropOffer();
+    offer.reset();
     ESP_LOGW(UPDATE_TAG, "Update check started: %s %s (%s)", VERSION,
              FIRMWARE_BUILD_SHA, FIRMWARE_TRACK);
 
@@ -167,9 +172,14 @@ void runCheck() {
         return;
     }
 
-    // Kept where the install task finds it, so the answer is in memory once.
-    // It is not offered to anybody before offeredDecisionValid is set.
-    firmware::Decision &decision = offeredDecision;
+    // Not on the stack: it takes about 1 KB. This check's own until it is
+    // accepted, and gone with everything in it when it isn't.
+    std::unique_ptr<SignedOffer> found(new (std::nothrow) SignedOffer());
+    if (found == nullptr) {
+        failUpdate("low-memory", "no memory for the answer");
+        return;
+    }
+    firmware::Decision &decision = found->decision;
     String error;
     const firmware::DeviceReport report = makeDeviceReport();
     if (!firmware::postCheck(RAD_SERVER, report, decision, error)) {
@@ -186,7 +196,7 @@ void runCheck() {
     // Before anything is downloaded: only a release signed by Research +
     // Desire for exactly this offer and this board goes on.
     const firmware::UpdateRefusal refusal = firmware::provenance::stageUpdate(
-        report, decision, boardVariant(report), offeredApplicationSha256);
+        report, decision, boardVariant(report), found->applicationSha256);
 
     ESP_LOGW(UPDATE_TAG,
              "Resolver assigned track=%s shouldUpdate=%s target=%s next=%s reason=%s",
@@ -196,7 +206,6 @@ void runCheck() {
              decision.reason.c_str());
     if (refusal != firmware::UpdateRefusal::NONE) {
         refuseUpdate(refusal, decision);
-        dropOffer();
         return;
     }
     firmware::refusedUpdate().forget();
@@ -209,12 +218,18 @@ void runCheck() {
         return;
     }
 
-    offeredDecisionValid = true;
     networkStatus.targetVersion = decision.nextHopVersion.empty()
                                       ? decision.targetVersion.c_str()
                                       : decision.nextHopVersion.c_str();
-    stateMachine->process_event(UpdateAvailable{});
+    offer = std::move(found);
+    // The page was left: nobody can choose this release any more.
+    if (!stateMachine->process_event(UpdateAvailable{})) offer.reset();
 }
+
+static_assert(
+    OSSM_TLS_MIN_FREE_INSTALL == firmware::ArtifactConnection::FREE_TO_OPEN &&
+        OSSM_TLS_MIN_LARGEST_INSTALL == firmware::ArtifactConnection::BLOCK_TO_OPEN,
+    "the first connection of a download and the ones after a break need the same memory");
 
 // Download + install of the offered decision, after confirmation. Same TLS
 // rules as the check. Reboots on success.
@@ -223,7 +238,9 @@ void runInstall() {
     TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL,
                    OSSM_TLS_MIN_LARGEST_INSTALL);
     networkStatus.clearError();
-    if (!offeredDecisionValid) {
+    // Taken away from the page: from here on nothing can exchange it.
+    const std::unique_ptr<SignedOffer> chosen = std::move(offer);
+    if (chosen == nullptr) {
         failUpdate("install-failed", "no update was offered");
         return;
     }
@@ -238,8 +255,8 @@ void runInstall() {
     }
 
     String error;
-    if (!firmware::installSignedApplication(offeredDecision,
-                                            offeredApplicationSha256, error)) {
+    if (!firmware::installSignedApplication(chosen->decision,
+                                            chosen->applicationSha256, error)) {
         failUpdate("install-failed", error);
         return;
     }
@@ -248,14 +265,22 @@ void runInstall() {
     esp_restart();
 }
 
-void updateTask(void *pvParameters) {
-    runCheck();  // TlsSession restores MQTT when this returns
+void endUpdateTask() {
+    updateTaskRuns = false;
+    stateMachine->process_event(UpdateTaskEnded{});
     vTaskDelete(nullptr);
 }
 
+void updateTask(void *pvParameters) {
+    runCheck();  // TlsSession restores MQTT when this returns
+    endUpdateTask();
+}
+
 void installTask(void *pvParameters) {
+    // The check that offered the release ends right after its answer.
+    while (updateTaskRuns.exchange(true)) vTaskDelay(pdMS_TO_TICKS(10));
     runInstall();
-    vTaskDelete(nullptr);
+    endUpdateTask();
 }
 
 }  // namespace
@@ -283,11 +308,15 @@ void ossmConfirmRunningImage() {
 // 2026-09-09), smaller than these tasks' stacks. Pausing MQTT first frees
 // its TLS buffers; the TlsSession inside the task adopts the pause.
 void ossmStartUpdate() {
+    // The one that runs answers this page too, or starts the next check when
+    // it ends (UpdateTaskEnded).
+    if (updateTaskRuns.exchange(true)) return;
     pauseMqttForTls();
     if (xTaskCreatePinnedToCore(updateTask, "updateTask",
                                 20 * configMINIMAL_STACK_SIZE, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
+        updateTaskRuns = false;
         failUpdate("low-memory", "could not create update task");
     }
 }

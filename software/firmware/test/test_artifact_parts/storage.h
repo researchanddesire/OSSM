@@ -42,7 +42,11 @@ class Storage {
 
     std::vector<unsigned char> image;
     std::size_t memory = 6 * 1024;  // the largest free block
+    std::size_t idle = 36 * 1024;   // free without a connection
     std::uint32_t answerMs = 45;
+    std::uint32_t openMs = 0;    // for a new connection
+    std::uint32_t breakMs = 0;   // until a break is noticed
+    std::uint32_t trickleMs = 0;  // sends one byte at a time, so far apart
 
     // What came of it.
     int connections = 0;
@@ -51,6 +55,7 @@ class Storage {
     std::size_t largestBlock = 0;
 
     bool isOpen() const { return open_ && !last_; }
+    bool mayOpen() const { return !open_ && idle >= 28 * 1024; }
     std::size_t room() const { return memory; }
     std::uint32_t now() const { return clock_; }
     void close() { open_ = false; }
@@ -60,6 +65,7 @@ class Storage {
             ++connections;
             open_ = true;
             pieces_ = 0;
+            clock_ += openMs;
         } else {
             // The next answer would start in the middle of the last one.
             TEST_ASSERT_EQUAL_UINT32(0, piece_ + left_);
@@ -88,9 +94,16 @@ class Storage {
     }
 
     int read(unsigned char *bytes, std::size_t size) {
-        if (breaks_ == 0) return 0;
+        if (breaks_ == 0) {
+            clock_ += breakMs;
+            return 0;
+        }
         if (piece_ == 0 && !nextPiece()) return -1;
         std::uint32_t count = std::min<std::size_t>(size, piece_);
+        if (trickleMs != 0) {
+            clock_ += trickleMs;
+            count = 1;
+        }
         if (breaks_ > 0) {
             count = std::min<std::int64_t>(count, breaks_);
             breaks_ -= count;
@@ -100,6 +113,8 @@ class Storage {
         piece_ -= count;
         return count;
     }
+
+    void wait(std::uint32_t ms) { clock_ += ms; }
 
     void pause(std::uint32_t ms, const firmware::parts::Result &result) {
         TEST_ASSERT_NOT_NULL(result.error);
