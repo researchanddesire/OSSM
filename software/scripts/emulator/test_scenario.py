@@ -246,6 +246,7 @@ class Validation(unittest.TestCase):
             self.base(machine={"stop_percent": 0}),
             self.base(machine={"stop_percent": "weak"}),
             self.base(machine={"stops": 4}),
+            self.base(boot={"primed": False, "stored_drawing": True}),
         ]
         for sc in bad:
             with self.subTest(sc=sc):

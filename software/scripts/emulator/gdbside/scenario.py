@@ -86,6 +86,9 @@ def validate(sc):
                 raise ScenarioError(f"{here}: times and gap_ms go with press")
             if act.get("times", 1) not in (1, 2, 3):
                 raise ScenarioError(f"{here}: times is 1, 2 or 3")
+    boot = sc.get("boot", {})
+    if boot.get("stored_drawing") and not boot.get("primed", True):
+        raise ScenarioError("boot.stored_drawing needs a normal start (boot.primed)")
     limits = sc.get("limits", {})
     for key in ("firmware_ms", "wall_s"):
         if key in limits and (not isinstance(limits[key], (int, float)) or limits[key] <= 0):

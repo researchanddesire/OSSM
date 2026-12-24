@@ -58,12 +58,12 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     // Running from boot.
     {"radHil", 5120},                                    // observerStack, radHil.cpp (RAD_HIL_BROKER_ONLY)
     {"serialIdentity", rad_perf_tasks::serialIdentity},  // serialIdentity.cpp
-    {"buttonTask", 4 * configMINIMAL_STACK_SIZE},        // main.cpp
+    {"buttonTask", 4096},                                // buttonTaskStackBytes, main.cpp
     {"headerBar", 4 * configMINIMAL_STACK_SIZE},         // components/HeaderBar.cpp
     {"nimbleLoop", 5 * configMINIMAL_STACK_SIZE},        // communication/nimble.cpp
     {"rad-ble-v1", 12288},       // radble::DEFAULT_TASK_STACK_BYTES; rad_ble.cpp asks for the default
-    {"motorSafety", 4096},       // motorSafety.cpp
-    {"motorSafetyRepo", 4096},   // "motorSafetyReport", motorSafety.cpp
+    {"motorSafety", 2048},       // monitorStackBytes, motorSafety.cpp
+    {"motorSafetyRepo", 3584},   // "motorSafetyReport", reportStackBytes, motorSafety.cpp
     {"ossmHat", rad_perf_tasks::hatReader},
     {"StepperTask", 2000},       // STACK_SIZE, FastAccelStepper pd_esp32/esp32_queue.cpp (ESP-IDF 4)
 
@@ -96,7 +96,7 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"pairingTask", 9 * configMINIMAL_STACK_SIZE},       // OSSM_PAIRING_PAGE_STACK_BYTES, pages/pairing.cpp
     {"signInTask", 9 * configMINIMAL_STACK_SIZE},        // OSSM_SIGN_IN_STACK_BYTES, pages/pairing.cpp
     {"updateTask", 20 * configMINIMAL_STACK_SIZE},       // utils/update.cpp
-    {"installTask", 20 * configMINIMAL_STACK_SIZE},      // utils/update.cpp
+    {"installTask", 12 * configMINIMAL_STACK_SIZE},      // utils/update.cpp
     {"wmProcessTask", 4 * configMINIMAL_STACK_SIZE},     // pages/wifi.cpp
     {"wifiConnect", 4 * configMINIMAL_STACK_SIZE},       // communication/wifi_join.hpp
     {"rad-net-ota", 2048},      // communication/rad_ble.cpp
