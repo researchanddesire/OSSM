@@ -31,6 +31,7 @@ object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
 """
 import base64
 import json
+import os
 import struct
 import time
 
@@ -100,7 +101,36 @@ class Hook(gdb.Breakpoint):
             if result is not True:
                 gdb.execute(f"set $a2 = {int(result)}")
             gdb.execute(f"set $pc = {self.ret_addr:#x}")
-        return W.ended
+        return W.ended or W.unplug_now
+
+
+def connect(port):
+    for attempt in range(40):                     # QEMU may still be opening its GDB port
+        try:
+            gdb.execute(f"target remote 127.0.0.1:{port}")
+            return
+        except gdb.error:
+            if attempt == 39:
+                raise
+            time.sleep(0.5)
+
+
+def power_cycle(out_dir, port):
+    """Have emulator.py end this QEMU and start a new one from the same flash;
+    then go on with that one. The breakpoints stay."""
+    asked = f"{out_dir}/power-cut"
+    with open(asked, "w"):
+        pass
+    give_up = time.time() + 60
+    while os.path.exists(asked):
+        if time.time() > give_up:
+            raise gdb.error("no new QEMU after the power cut")
+        time.sleep(0.2)
+    try:
+        gdb.execute("disconnect")
+    except gdb.error:                             # the old QEMU is gone already
+        pass
+    connect(port)
 
 
 class World:
@@ -190,7 +220,8 @@ class World:
                    moving=self.tick() - self.last_step_ms < 10)
 
     def unplug(self):
-        """A power cut: the whole machine starts again from the flash as it is."""
+        """A power cut: the driver stops here and starts the machine again from
+        the flash as it is (power_cycle)."""
         self.power_cuts += 1
         self.unplug_now = True
         self.event("power cut", x=round(self.phys / STEPS_PER_MM, 2),
@@ -373,11 +404,6 @@ class World:
         if self.crash_now:
             self.crash_now = False
             gdb.execute(f"set $pc = {addr_of('abort'):#x}")
-            return None
-        if self.unplug_now:
-            self.unplug_now = False
-            gdb.execute("monitor system_reset")
-            gdb.execute("maintenance flush register-cache")
             return None
         if wall - self.speed_wall >= 1.0:
             self.emit("v", now, wall=round(wall - self.wall_start, 1),

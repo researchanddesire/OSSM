@@ -168,7 +168,8 @@ class Session:
                 "-drive", f"file={self.work}/efuse.bin,if=none,format=raw,id=efuse",
                 "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse",
                 "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
-                "-nic", "user,model=open_eth", "-serial", f"file:{self.out}/serial.log", "-monitor", "none",
+                "-nic", "user,model=open_eth", "-monitor", "none", "-serial", "chardev:serial",
+                "-chardev", f"file,id=serial,path={self.out}/serial.log,append=on",
                 "-qmp", f"unix:{self.work}/qmp.sock,server=on,wait=off",
                 "-gdb", f"tcp:127.0.0.1:{self.port}", "-S"]
         if self.icount:
@@ -179,7 +180,8 @@ class Session:
 
     def start(self):
         os.makedirs(self.out, exist_ok=True)
-        for name in ("world.jsonl", "tasks.jsonl", "symbols.json", "result.json", "serial.log", "heartbeat", "stall.txt"):
+        for name in ("world.jsonl", "tasks.jsonl", "symbols.json", "result.json", "serial.log", "heartbeat", "stall.txt",
+                     "qemu.log", "power-cut"):
             path = os.path.join(self.out, name)
             if os.path.exists(path):
                 os.remove(path)
@@ -189,12 +191,7 @@ class Session:
             f.write(blank_efuse())
         with open(os.path.join(self.work, "config.json"), "w") as f:
             json.dump(self.config, f)
-        self.qemu = subprocess.Popen([self.tools["qemu"]] + self.qemu_args(), stdin=subprocess.DEVNULL,
-                                     stdout=open(os.path.join(self.out, "qemu.log"), "w"),
-                                     stderr=subprocess.STDOUT, start_new_session=True)
-        time.sleep(1.0)
-        if self.qemu.poll() is not None:
-            raise EmulatorError(f"QEMU exited at once; see {self.out}/qemu.log")
+        self.power_on()
         env = dict(os.environ, OSSM_EMU_CONFIG=os.path.join(self.work, "config.json"))
         self.gdb = subprocess.Popen([self.tools["gdb"], "-q", "-batch", "-nx", "-x",
                                      os.path.join(HERE, "gdbside", "driver.py")], env=env,
@@ -204,15 +201,34 @@ class Session:
         self.started = time.time()
         return self
 
+    def power_on(self):
+        self.qemu = subprocess.Popen([self.tools["qemu"]] + self.qemu_args(), stdin=subprocess.DEVNULL,
+                                     stdout=open(os.path.join(self.out, "qemu.log"), "a"),
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+        time.sleep(1.0)
+        if self.qemu.poll() is not None:
+            raise EmulatorError(f"QEMU exited at once; see {self.out}/qemu.log")
+
+    def cut_power(self, asked):
+        """The scenario's power cut: this QEMU ends in the middle of what it
+        does, and a new one starts from the flash it left. The driver waits
+        until the file is gone (world.power_cycle)."""
+        self._kill(self.qemu)
+        self.power_on()
+        os.remove(asked)
+
     def wait(self, margin_s=300):
         """Wait for the driver to finish. The run ends itself at its firmware
         or wall limit; this only stops one in which the firmware hangs or never
         runs. A hang leaves stall.txt: where both processors stand."""
         deadline = self.started + self.wall_s + margin_s
         asked = None
+        power_cut = os.path.join(self.out, "power-cut")
         try:
             while self.gdb.poll() is None:
                 now = time.time()
+                if os.path.exists(power_cut):
+                    self.cut_power(power_cut)
                 if now > deadline or self.qemu.poll() is not None:
                     break
                 if asked is None and self.stalled(now):

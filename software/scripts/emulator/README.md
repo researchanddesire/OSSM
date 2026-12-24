@@ -227,8 +227,8 @@ milliseconds after the milestone.
   (`"down"`, `"up"`), `end`. `"times": 2` (with `gap_ms`, 150 by default) makes a press a double
   press. `retry_until` repeats a click or double press the firmware did not take, up to four times.
 - `"crash": true` sends the task that feeds the stepper into `abort()`: the firmware's own panic
-  handler runs and the processor restarts. `"unplug": true` is a power cut: the whole machine starts
-  again from the flash as it is at that moment. The run goes on after either of them on the same timeline; the time the
+  handler runs and the processor restarts. `"unplug": true` is a power cut: QEMU ends there and a
+  new one starts from the flash it left. The run goes on after either of them on the same timeline; the time the
   restart itself takes is not on it. `"still": 12000` fails the run if the rod gets a step pulse in
   that many milliseconds. Record such a run without `--tasks`: blocks from before the restart would
   count as still in use.

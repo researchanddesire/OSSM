@@ -36,14 +36,7 @@ gdb.execute("set confirm off")
 gdb.execute("set trust-readonly-sections on")     # flash code is not mapped at reset
 gdb.execute(f"file {CFG['elf']}")
 gdb.execute("set breakpoint always-inserted on")  # otherwise breakpoints are missed on the second core
-for attempt in range(40):                         # QEMU may still be opening its GDB port
-    try:
-        gdb.execute(f"target remote 127.0.0.1:{CFG['gdb_port']}")
-        break
-    except gdb.error:
-        if attempt == 39:
-            raise
-        time.sleep(0.5)
+world.connect(CFG["gdb_port"])
 
 # For looking into the tooling itself: extra GDB commands, e.g. OSSM_EMU_GDB_EXTRA="set debug remote 1"
 # writes every packet between GDB and QEMU to gdb.log.
@@ -114,6 +107,11 @@ t0 = time.time()
 lost = None
 try:
     gdb.execute("continue")
+    while W.unplug_now and not W.ended:
+        W.unplug_now = False
+        log("the scenario cuts the power")
+        world.power_cycle(OUT, CFG["gdb_port"])
+        gdb.execute("continue")
 except (gdb.error, KeyboardInterrupt) as e:
     lost = str(e) or "interrupted"
     log(f"continue ended: {lost}")
