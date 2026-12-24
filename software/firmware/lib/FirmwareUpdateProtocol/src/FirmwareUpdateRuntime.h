@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include <Update.h>
+#include "bench_update.h"
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
@@ -139,7 +140,8 @@ class ArtifactConnection {
     std::size_t room() const {
         const std::size_t free = heap_caps_get_free_size(MEMORY);
         const std::size_t largest = heap_caps_get_largest_free_block(MEMORY);
-        return std::min(largest, free > KEEP_FREE ? free - KEEP_FREE : 0);
+        const std::size_t keep = bench::keep(KEEP_FREE);
+        return bench::thrown.room(std::min(largest, free > keep ? free - keep : 0));
     }
 
     parts::Answer ask(const parts::Range &range) {
@@ -147,7 +149,7 @@ class ArtifactConnection {
         std::optional<IdleBreaks> breaks;
         if (!isOpen()) {
             close();
-            breaks.emplace();
+            if (bench::rests) breaks.emplace();
             client_ = esp_http_client_init(&config_);
             if (client_ == nullptr) return answer;
             esp_http_client_set_header(client_, "Accept-Encoding", "identity");
@@ -235,12 +237,12 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                 // Not before the first answer is right. The connection is open
                 // by then: it needs the memory more than Update's buffer does.
                 if (total == 0 &&
-                    !Update.begin(artifact.sizeBytes, updateCommand)) {
+                    !bench::thrown.begin(artifact.sizeBytes, updateCommand)) {
                     error = "update partition rejected artifact";
                     return false;
                 }
                 if (total + read > artifact.sizeBytes ||
-                    Update.write(buffer, read) != read) {
+                    bench::thrown.write(buffer, read) != read) {
                     error = "artifact write failed";
                     return false;
                 }
@@ -264,15 +266,15 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                                                    : parts::INCOMPLETE) +
                     " (HTTP " + String(result.status) + ")";
         }
-        Update.abort();
+        bench::thrown.abort();
         return false;
     }
     if (sha256Hex(digest) != artifact.sha256) {
         error = "artifact SHA-256 mismatch";
-        Update.abort();
+        bench::thrown.abort();
         return false;
     }
-    if (!Update.end(true)) {
+    if (!bench::thrown.end(true)) {
         error = "artifact finalization failed";
         return false;
     }
