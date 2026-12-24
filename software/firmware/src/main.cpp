@@ -9,6 +9,7 @@
 #include "ossm/OSSM.h"
 #include "ossm/pages/pairing.h"
 #include "ossm/state/state.h"
+#include "services/bench_belt.h"
 #include "press_pair.h"
 #include "services/board.h"
 #include "services/radHil.h"
@@ -222,6 +223,7 @@ void __attribute__((weak)) setup() {
                 waitsForDoubleClick = pageHasDoubleClick();
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
+                benchBeltButton();
                 encoderClick.update(button.isIdle());
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.

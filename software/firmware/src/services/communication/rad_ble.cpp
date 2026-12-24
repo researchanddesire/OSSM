@@ -1195,6 +1195,15 @@ void releaseDiagnosticOutputs(void*) {
 
 radble::Server radBleServer;
 
+void benchRadBle(const char *json) {  // bench only
+    JsonDocument request;
+    deserializeJson(request, json);
+    const radble::Result result = handleCommandOnServerTask(request.as<JsonObjectConst>());
+    const char *path = request["path"] | "";
+    Serial.printf("RAD_BENCH_BELT asked %s: %s %s\n", path, result.ok ? "ok" : result.code.c_str(),
+                  result.message.c_str());
+}
+
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {
         .identity = {
