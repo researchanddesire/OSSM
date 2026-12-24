@@ -17,8 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: stillall-small, sha: "525c6be06db84f64ac8e28ee9f429dca56da6af1", environment: production-4mb }
-          - { name: stillall-thailand, sha: "525c6be06db84f64ac8e28ee9f429dca56da6af1", environment: production-16mb }
+          - { name: ceilall-small, sha: "052602598258a10e274ad76452a7a7bc83ec578e", environment: production-4mb }
+          - { name: ceilall-final, sha: "052602598258a10e274ad76452a7a7bc83ec578e", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
