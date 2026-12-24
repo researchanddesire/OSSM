@@ -12,9 +12,8 @@ namespace setup_portal {
 inline constexpr const char *MENU[] = {"wifi", "exit"};
 inline constexpr std::size_t MENU_SIZE = sizeof(MENU) / sizeof(MENU[0]);
 
-// WiFiManager registers every route it has, whatever the menu shows. Setup
-// needs only the root page, the network form (`/wifi`, `/0wifi`), its save
-// and exit; these routes are answered with 404 before WiFiManager's own
+// Setup needs the root page, the network form (`/wifi`, `/0wifi`), its save
+// and exit. WiFiManager's other routes are answered with 404 before its own
 // handlers. Firmware installs only through the verified update. The Lockbox
 // and the RADR refuse the same routes.
 inline constexpr const char *REFUSED_ROUTES[] = {
