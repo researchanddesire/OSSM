@@ -70,7 +70,8 @@ namespace ui {
             .bottomText = restartedBottom,
         };
 
-        // Subtitle is filled at draw time with the reason (see Strings reason*).
+        // Subtitle is filled at draw time with the reason (see Strings reason*),
+        // and the body with what to do about it.
         static const TextPage updateFailedPage = {
             .title = updateFailedTitle,
             .bottomText = skip,
