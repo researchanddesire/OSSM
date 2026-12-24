@@ -101,6 +101,19 @@ struct OSSMStateMachine {
             "beltSlipAlert"_s + event<ReturnToMenu> / clearBeltSlip = "menu"_s,
             "beltSlipAlert"_s + emergencyStopEvent / (emergencyStop, clearBeltSlip) = "menu"_s,
 
+            // After a slip in the belt tension test every way back to the menu
+            // ends on a page of its own until a homing is done: a skipped
+            // tooth moved the carriage against the motor's frame, and somebody
+            // may still have a hand at the tension screw. The page says that
+            // the rod moves next, and only the OSSM's own button starts it. A
+            // remote can't, not even with a home command: the released RADR
+            // asks for its mode again each time it connects, and the menu of
+            // an unhomed OSSM would home for that. The page's name begins with
+            // "menu" because a remote asks for the menu until the name does.
+            "menu"_s [beltTensionSlipped] / (drawBeltSlipped, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.beltSlipped"_s,
+            "menu.beltSlipped"_s + buttonPress[pressedOnDevice] / noteRehomeAfterSlip = "homing"_s,
+            "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
+            "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },
@@ -234,16 +247,16 @@ struct OSSMStateMachine {
             // done.
             "beltTension"_s [isNotHomed] / markBeltTensionAfterHoming = "homing"_s,
             "beltTension"_s / startBeltTension = "beltTension.idle"_s,
-            "beltTension.idle"_s + buttonPress / beltTensionPress,
-            // Leaving keeps the home unless the belt slipped in this session:
-            // a skipped tooth moved the carriage against the motor's frame, so
-            // it re-homes at once with a note on screen (Alex, 2026-12-14).
-            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            // Only the OSSM's own button moves the rod here, and there is no
+            // row for a home command: somebody has a hand at the tension screw.
+            "beltTension.idle"_s + buttonPress[pressedOnDevice] / beltTensionPress,
+            // Leaving keeps the home unless the belt slipped in this session.
+            // After a slip "menu" shows its own page first (see there).
+            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed) = "menu"_s,
             "beltTension.idle"_s + longPress / emergencyStop = "menu"_s,
-            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed) = "menu"_s,
             "beltTension.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
             "beltTension.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
-            "beltTension.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
             "beltTension.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
             "beltTension.idle"_s + event<ThermalStop> / (emergencyStop, setNotHomed) = "coolDown"_s,
 

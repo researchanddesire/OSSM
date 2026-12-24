@@ -78,11 +78,26 @@ so "Belt" was dropped.
   in NVS (`beltTension`/`slope100`) and blended with each new session's, so
   the next session on this machine starts from it. The relationship is not
   linear; the newest pair steers, so it adapts as the screw gets tighter.
-- Leaving (long press, a remote's menu request) keeps the home unless the
-  belt slipped in that session. After a slip it re-homes at once, showing
-  "Belt Slipped / Re-homing" (a skipped tooth moves the carriage against the
-  motor's frame), then returns to the menu. An emergency stop still drops
+- Leaving (long press, a remote's menu request, its link dropping) keeps the
+  home unless the belt slipped in that session. An emergency stop still drops
   the home (Alex, 2026-12-14). Both tension tests work this way.
+- After a slip the OSSM has to home again, because a skipped tooth moves the
+  carriage against the motor's frame. It never does that by itself: a remote
+  can fall asleep while somebody turns the tension screw. However the test
+  ends, the OSSM stops, forgets its home and shows "Belt Slipped / Take your
+  hands away. The rod moves when you click." (state `menu.beltSlipped`). A
+  click on the OSSM's own button homes, with "Belt Slipped / Re-homing" on the
+  screen. The page takes the menu's place until that homing is done: after a
+  homing that somebody stopped it is there again, and holding the button does
+  nothing.
+- A push counts as slipped until the test has judged that the belt held. So a
+  test that ends in the middle of a push, and Tension Test Simple without a
+  decision or without a stop, ask for the click that homes too.
+- Nothing that comes over Bluetooth starts that homing, not even a home
+  command, and only a restart leaves the page. The released RADR asks for
+  Stroke Engine up to four times each time it connects, and an OSSM that rests
+  in its menu without a home would home for that. In the test itself a mode, a
+  home command and an app's virtual button do nothing either.
 
 ## Screen while it runs
 
@@ -125,8 +140,8 @@ file. Keep a hand near the power switch for the first runs.
 
 1. **Entry and refusal.** Boot, let it home, open the menu. Belt Tension sits
    under Get Help. On a board with `hat off`, the entry is not listed.
-   Expect: a long press on the intro page returns to the menu and the next
-   mode homes first.
+   Expect: a long press on the intro page returns to the menu and the home is
+   kept.
 2. **Direction and contact.** Start the test (short press). Watch the first
    moves: a 5 mm move away from the rear stop and back, then a slow creep
    towards the rear stop. Expect a `polarity` line with `ratio` near 1.00 and
@@ -156,9 +171,12 @@ file. Keep a hand near the power switch for the first runs.
    until the belt holds the servo's own cap. Keep every result line. With the
    `turnsBefore` and `tension` columns these give the tension curve for this
    machine; please repeat on a second machine if you can.
-8. **Exit and home.** Long-press on any page. Expected: back in the menu, and
-   the next mode homes first. Run Simple Penetration briefly to confirm the
-   servo's own cap is back (full speed works, strokes are not cut short).
+8. **Exit and home.** Long-press on any page. Expected without a slip: back in
+   the menu with the home kept. Expected after a slip: the rod stays where it
+   is, the "Belt Slipped" page asks for a click, and the click homes. Do the
+   same once by switching the remote off instead of the long press. Run Simple
+   Penetration briefly to confirm the servo's own cap is back (full speed
+   works, strokes are not cut short).
 9. **Mid-push stop.** Start a run and long-press while it pushes. Expected:
    the motor stops (ENA high). On the next homing run the firmware frees a
    servo left pressing (`unloadRestingPress`); check the homing completes.
@@ -172,9 +190,10 @@ Values to tune from these runs: `contactPercent`, `startPercent`,
 - The press at the servo's own cap is a full-force static push on the rear
   stop (about 5 A for 0.3 s on a 56 % servo at 19 V). The homing run only
   touches the stops at 1.2 A.
-- Bluetooth: a remote's menu request (or its link dropping) ends the test;
-  a mode request is ignored while the test runs. The test has no Bluetooth
-  target.
+- Bluetooth: a remote's menu request (or its link dropping) ends the test,
+  after a slip on the page that waits for a click. Modes, a home command and
+  an app's virtual button are refused while the test runs. The test has no
+  Bluetooth target.
 - The servo halves its output after 3 s on a stall; each press holds 0.3 s
   after the command arrives, about 0.6 s in all.
 
@@ -219,9 +238,10 @@ the board's analog current (CSENSE) shows where the belt skips a tooth.
    more than 0.5 mm ahead of the command between two steps, or its lag
    turning negative from 0.3 mm or more) is printed beside
    it as `hatSkipAtMm`, for validation only. Press to run again; hold to
-   leave (re-homes if the belt slipped in the session). There is no
-   screw-turn dial for now (Alex, 2026-12-14); `turnsBefore`/`totalTurns`
-   log 0. The page is headed "TENSION CHECK", in the normal small font.
+   leave (after a slip in the session, a page asks for the click that homes).
+   There is no screw-turn dial for now (Alex, 2026-12-14);
+   `turnsBefore`/`totalTurns` log 0. The page is headed "TENSION CHECK", in the
+   normal small font.
    Both tests' result screens share one layout: "Tension: N%", then
    "Tighten tension screw" and "1/4", "1/2" or "3/4 turn", or "Belt held
    full force".
@@ -259,7 +279,7 @@ tooth shows on the HAT as `lagMm` dropping by about 2 mm (one tooth) between
 steps; compare that against the board current around it.
 
 A run after a skip starts from the home's stop, which the skip moved by a
-tooth: leave and re-enter (it homes again) for a clean reference.
+tooth: leave, click to home and enter again for a clean reference.
 
 ### Tension estimate
 
