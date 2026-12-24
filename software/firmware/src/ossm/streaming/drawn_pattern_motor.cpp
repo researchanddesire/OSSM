@@ -53,6 +53,8 @@ State read(uint64_t revision, bool annotated) {
     return state;
 }
 
+void noteSlowed() { driveGuard::noteSlowed(); }
+
 void readFiniteState(State &state, bool checkQueue) {
     state.moving = stepper->isRunning();
     // Entry completion consumes the position only after the move stops.

@@ -50,6 +50,9 @@ bool braking();
 // Changes whenever either of the above changes, so a move can tell whether
 // its speed must be put again.
 uint32_t limitsGeneration();
+// A move or a drawing of the running play goes slower than it was asked to,
+// because of the ceiling. The header says "slowed" while these come in.
+void noteSlowed();
 
 enum class Stop : uint8_t { None, CoolDown, Alarm };
 // Once per cause: play has to end now. For Alarm, alarmText() is the error
@@ -100,7 +103,8 @@ struct Status {
 Status status();
 
 // The play screen's header while the guard has something to say; empty
-// otherwise. At most 21 characters.
+// otherwise. At most 21 characters. The play screen lets it take turns with
+// the mode's own header (drive_guard::guardHasHeader).
 void headerText(char *out, unsigned size);
 
 // USB serial (services/serialIdentity.cpp): `guard` prints RAD_DRIVE_GUARD
