@@ -17,10 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mine-port, sha: "19d5c888ac055ad5ec676f59e4f0d9868ed4c200", environment: staging-16mb }
-          - { name: s168-port, sha: "8cb6c9658b023d47b7546dc049d24c49afd54fd3", environment: staging-16mb }
-          - { name: base-port, sha: "95516e8ae54ca2877e4a2921a0f090dba153b71a", environment: staging-16mb }
-          - { name: where, sha: "8cd531470ec4ec9fa98222b8f1e227c8048609f3", environment: staging-16mb }
+          - { name: mine-stop, sha: "869d61cd1a8e0717b3e2e4dfd303698e2a862577", environment: staging-16mb }
+          - { name: s168-stop, sha: "79591ac9cec284591c0ee97c019c540e6a96241f", environment: staging-16mb }
+          - { name: base-stop, sha: "6d5ea9913fc28691d63283b4b550ef4de97fb568", environment: staging-16mb }
+          - { name: where-stop, sha: "b1d62c61ddc9f4f095e4720a8f14c3c4cb697466", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
