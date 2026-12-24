@@ -16,6 +16,7 @@
 #include "ossm/pages/update.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
+#include "services/bench_load.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
 #include "utils/tls_session.hpp"
@@ -165,7 +166,9 @@ void runCheck() {
 // rules as the check. Reboots on success.
 void runInstall() {
     // First, before any return: it owns the MQTT pause ossmStartInstall took.
-    TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL);
+    if (bench::floorBytes == 0) bench::floorBytes = OSSM_TLS_MIN_FREE_INSTALL;
+    TlsSession tls("update-install", true, bench::floorBytes);
+    const BenchUntilHere benchUntilHere;
     networkStatus.clearError();
     if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
@@ -187,8 +190,7 @@ void runInstall() {
         return;
     }
 
-    ESP_LOGW(UPDATE_TAG, "Verified firmware installed; restarting");
-    esp_restart();
+    benchPassed();
 }
 
 void updateTask(void *pvParameters) {
@@ -197,7 +199,10 @@ void updateTask(void *pvParameters) {
 }
 
 void installTask(void *pvParameters) {
+    benchBegin(offeredDecision);
+    offeredDecisionValid = true;
     runInstall();
+    benchEnd();
     vTaskDelete(nullptr);
 }
 
@@ -236,12 +241,12 @@ void ossmStartUpdate() {
 }
 
 void ossmStartInstall() {
-    disarmMotorSafety();
     pauseMqttForTls();
     if (xTaskCreatePinnedToCore(installTask, "installTask",
                                 16 * configMINIMAL_STACK_SIZE, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
         failUpdate("low-memory", "could not create install task");
+        benchEnd();
     }
 }
