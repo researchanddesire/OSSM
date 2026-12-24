@@ -12,6 +12,8 @@
 #include "state_fingerprint.h"
 #include "structs/SettingPercents.h"
 
+struct StateJsonInput;
+
 /**
  * OSSM class - Minimal backward compatibility shim
  *
@@ -43,6 +45,8 @@ class OSSM {
     // Get current state as JSON string (includes timestamp). MQTT passes
     // false: the pairing code goes only to Bluetooth readers.
     String getCurrentState(bool includePairingCode = true);
+    // The fields of it (ossm/state_json.hpp).
+    StateJsonInput stateInput();
     static void writeStateName(String &output);
 
     // True when the state a Bluetooth client was last told about has changed
