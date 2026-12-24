@@ -17,12 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: development-4mb, sha: "5a25a149a47486d113b435ae66c1d3a112959cac", environment: development-4mb }
-          - { name: development-16mb, sha: "5a25a149a47486d113b435ae66c1d3a112959cac", environment: development-16mb }
-          - { name: production-16mb, sha: "5a25a149a47486d113b435ae66c1d3a112959cac", environment: production-16mb }
-          - { name: production-4mb, sha: "5a25a149a47486d113b435ae66c1d3a112959cac", environment: production-4mb }
-          - { name: ossm-alt, sha: "5a25a149a47486d113b435ae66c1d3a112959cac", environment: ossm-alt }
-          - { name: after, sha: "d7102f246c1e59675a07a7124b52d3672d3f348a", environment: staging-16mb }
+          - { name: development-4mb, sha: "9de0139011c59c05e5e646bee8e0f4e98def6b88", environment: development-4mb }
+          - { name: development-16mb, sha: "9de0139011c59c05e5e646bee8e0f4e98def6b88", environment: development-16mb }
+          - { name: production-16mb, sha: "9de0139011c59c05e5e646bee8e0f4e98def6b88", environment: production-16mb }
+          - { name: production-4mb, sha: "9de0139011c59c05e5e646bee8e0f4e98def6b88", environment: production-4mb }
+          - { name: ossm-alt, sha: "9de0139011c59c05e5e646bee8e0f4e98def6b88", environment: ossm-alt }
+          - { name: after, sha: "8b21833c8100e63281bc0fe47512e5a5b3854cfd", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
