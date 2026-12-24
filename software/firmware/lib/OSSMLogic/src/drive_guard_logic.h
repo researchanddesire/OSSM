@@ -34,9 +34,8 @@
 //
 // NOT MEASURED YET: every threshold below is a starting point named so the
 // bench can replace it (docs/drive-guard.md). The over-voltage alarm level
-// is not in the manual; it gives 24-36 V as the supply range, and the serial
-// guard already treats more than 36 V as unhealthy (motor_supply.h), so
-// softening starts well below that.
+// is not in the manual. It gives 24-36 V as the supply range, so the alarm
+// comes somewhere above 36 V, and the brake is at its softest there.
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +43,7 @@
 #include <cstdio>
 
 #include "drive_cap_logic.h"
+#include "motor_supply.h"
 
 namespace drive_guard {
 
@@ -247,10 +247,12 @@ struct SupplyConfig {
     // Never cap the top speed below this, whatever the supply reads.
     float topSpeedFloorMmS = 300.0f;
     // Turn-round peaks: acceleration softens from 1 at softenFromVolts to
-    // minAccelShare at softenFullVolts. 36 V is where the serial guard
-    // (motor_supply::maximumVolts) calls the supply unhealthy.
-    float softenFromVolts = 30.0f;
-    float softenFullVolts = 34.0f;
+    // minAccelShare at softenFullVolts, where the motor's supply range ends.
+    // The start leaves a 24 V supply alone: on the Test Rig one of 23.3 V
+    // rose to 29.3 V at Speed 80, which makes about 33 V at Speed 100
+    // (calculated).
+    float softenFromVolts = 33.0f;
+    float softenFullVolts = motor_supply::maximumVolts;  // 36 V
     float minAccelShare = 0.4f;
     // The share comes back by this much per second once peaks are lower.
     float recoverSharePerS = 0.1f;

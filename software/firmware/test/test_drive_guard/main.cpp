@@ -201,14 +201,33 @@ void test_pumps_far_from_the_alarm_change_nothing() {
     TEST_ASSERT_FALSE(guard.softening());
 }
 
+void test_pumps_of_a_24_volt_supply_change_nothing() {
+    SupplyGuard guard;
+    uint32_t now = 0;
+    // The Test Rig's supply rose from 23.3 to 29.3 V at Speed 80. At Speed
+    // 100 that makes 32.7 V (calculated).
+    for (int i = 0; i < 100; ++i) {
+        hold(guard, 32.7f, now, 50);
+        hold(guard, 23.3f, now, 100);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, guard.accelShare());
+    TEST_ASSERT_FALSE(guard.softening());
+}
+
+void test_braking_is_softest_where_the_motors_supply_range_ends() {
+    // Nobody knows the alarm's level, but it has to be above that range.
+    const SupplyGuard guard;
+    TEST_ASSERT_EQUAL_FLOAT(guard.config().minAccelShare, guard.shareForPeak(motor_supply::maximumVolts));
+}
+
 void test_pumps_near_the_alarm_soften_braking_and_it_comes_back_slowly() {
     SupplyGuard guard;
     uint32_t now = 0;
     hold(guard, 28.0f, now, 1000);
-    hold(guard, 32.0f, now, 50);  // halfway from 30 to 34 V
+    hold(guard, 34.5f, now, 50);  // halfway from 33 to 36 V
     TEST_ASSERT_FLOAT_WITHIN(0.02f, 0.7f, guard.accelShare());
     TEST_ASSERT_TRUE(guard.softening());
-    hold(guard, 35.0f, now, 50);
+    hold(guard, 37.0f, now, 50);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.4f, guard.accelShare());
     // Back to 28 V: the peak decays at 1 V/s, then the share returns at
     // 0.1 a second.
@@ -448,6 +467,8 @@ int main(int, char **) {
     RUN_TEST(test_turn_round_pumps_do_not_raise_the_top_speed);
     RUN_TEST(test_a_bad_reading_never_caps_and_a_low_supply_warns);
     RUN_TEST(test_pumps_far_from_the_alarm_change_nothing);
+    RUN_TEST(test_pumps_of_a_24_volt_supply_change_nothing);
+    RUN_TEST(test_braking_is_softest_where_the_motors_supply_range_ends);
     RUN_TEST(test_pumps_near_the_alarm_soften_braking_and_it_comes_back_slowly);
     RUN_TEST(test_share_for_peak_is_monotonic);
     RUN_TEST(test_reach_fit_counts_only_saturated_fast_samples);
