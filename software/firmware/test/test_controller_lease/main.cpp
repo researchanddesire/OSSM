@@ -67,6 +67,8 @@ public:
     bool drawnMoves = false;   // a client's drawing plays, or still brakes
     bool menuAfterBrake = false;
     int menuRequests = 0;
+    uint32_t menuRequestedAt = 0;
+    uint32_t commandMs = 0;  // how long the OSSM takes for a command
     motion_link::Owner owner;
     motion_link::DisconnectSpeed ramp;
     BoundedQueue<std::string, 64> queue;
@@ -120,12 +122,20 @@ public:
         }
     }
 
-    // Sends a request; returns "ok" or the error's code.
-    std::string send(uint16_t connection, const std::string &fields) {
+    // Queues a request, until the server task wakes up; returns its id.
+    uint32_t write(uint16_t connection, const std::string &fields) {
         const uint32_t id = ++lastId;
         requests->clientWrites(connection,
                                R"({"v":1,"id":)" + std::to_string(id) + "," + fields + "}");
+        return id;
+    }
+    // Sends a request; returns "ok" or the error's code.
+    std::string send(uint16_t connection, const std::string &fields) {
+        const uint32_t id = write(connection, fields);
         host::runServerTask();
+        return codeOf(connection, id);
+    }
+    std::string codeOf(uint16_t connection, uint32_t id) {
         std::string code = "no answer";
         for (const auto &received : host::answers) {
             JsonDocument json;
@@ -185,6 +195,7 @@ public:
     // What the state machine makes of these events (test_state_table).
     void requestMenu() {
         ++menuRequests;
+        menuRequestedAt = host::nowMs;
         if (remote_request::menuRequest(state) == remote_request::MenuRequest::Leave &&
             state != "menu.beltSlipped")
             state = "menu.idle";
@@ -215,6 +226,7 @@ public:
 
 private:
     radble::Result command(JsonObjectConst request) {
+        host::nowMs += commandMs;
         const uint16_t connection = server.currentRequestConnection();
         const std::string path = request["path"] | "";
         const auto speed = motion_link::dispatchLeasedSpeed(
@@ -298,6 +310,51 @@ void test_a_page_that_renews_goes_on() {
         EXPECT_CODE("ok", ossm.renew(PAGE, lease));
         TEST_ASSERT_TRUE(ossm.strokes());
     }
+    TEST_ASSERT_EQUAL_INT(0, ossm.menuRequests);
+}
+
+// The page goes quiet with slow commands still in the queue. The one that runs
+// is finished; the others are refused and don't put off the stop.
+void test_commands_left_in_the_queue_do_not_put_off_the_stop() {
+    Ossm ossm;
+    const std::string lease = ossm.acquire(PAGE, 5, true);
+    const uint32_t end = host::nowMs + 5000;
+    ossm.drive(PAGE, lease);
+    ossm.wait(4000);
+    ossm.commandMs = 1500;
+    const std::string faster =
+        R"("op":"setting.write","path":"motion.speed","args":{"value":60})" + lease;
+    const uint32_t running = ossm.write(PAGE, faster);
+    std::vector<uint32_t> waiting;
+    for (int command = 0; command < 8; ++command) waiting.push_back(ossm.write(PAGE, faster));
+    host::runServerTask();
+    EXPECT_CODE("ok", ossm.codeOf(PAGE, running));
+    for (const uint32_t id : waiting) EXPECT_CODE("lease_required", ossm.codeOf(PAGE, id));
+    TEST_ASSERT_EQUAL_STRING("menu.idle", ossm.state.c_str());
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(1000, ossm.menuRequestedAt - end);
+    ossm.wait(3000);
+    TEST_ASSERT_TRUE(ossm.rests());
+}
+
+// The page is there and renews in time: its slow commands before that don't
+// cost it the lease, and all of them count.
+void test_a_renewal_behind_slow_commands_keeps_the_ossm_going() {
+    Ossm ossm;
+    const std::string lease = ossm.acquire(PAGE, 5, true);
+    ossm.drive(PAGE, lease);
+    ossm.wait(4000);
+    ossm.commandMs = 1500;
+    std::vector<uint32_t> sent;
+    for (const char *value : {"50", "60"})
+        sent.push_back(ossm.write(
+            PAGE, R"("op":"setting.write","path":"motion.speed","args":{"value":)" +
+                      std::string(value) + "}" + lease));
+    sent.push_back(ossm.write(PAGE, R"("op":"control.renew","args":{"ttl":5})" + lease));
+    host::runServerTask();
+    for (const uint32_t id : sent) EXPECT_CODE("ok", ossm.codeOf(PAGE, id));
+    ossm.wait(4000);
+    TEST_ASSERT_TRUE(ossm.strokes());
+    TEST_ASSERT_EQUAL_FLOAT(60, *ossm.speedBLE);
     TEST_ASSERT_EQUAL_INT(0, ossm.menuRequests);
 }
 
@@ -503,6 +560,8 @@ int main(int, char **) {
     RUN_TEST(test_a_frozen_page_stops_the_ossm);
     RUN_TEST(test_the_page_can_drive_again_after_it_wakes_up);
     RUN_TEST(test_a_page_that_renews_goes_on);
+    RUN_TEST(test_commands_left_in_the_queue_do_not_put_off_the_stop);
+    RUN_TEST(test_a_renewal_behind_slow_commands_keeps_the_ossm_going);
     RUN_TEST(test_without_the_argument_the_ossm_goes_on_as_before);
     RUN_TEST(test_a_lease_that_its_page_gives_back_stops_nothing);
     RUN_TEST(test_homing_goes_on_when_the_page_freezes);
