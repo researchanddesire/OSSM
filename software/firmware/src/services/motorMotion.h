@@ -13,6 +13,10 @@ bool motorMotionSerialLatched();
 // Raw pulse engine for the ALT telemetry reader's PCNT observer.
 FastAccelStepper *getMotorPulseStepper();
 
+// The library still works out pulses for a target. What already waits in its
+// queue, a few ms of travel, runs out by itself.
+bool motorPulsesPlanned();
+
 // Timed, already acceleration-limited points from an owned pattern curve.
 // Retry never advances the player's phase. The serial backend enforces
 // feedback, following distance, verified drive limits and absolute bounds.
