@@ -4,6 +4,7 @@
 #include <atomic>
 
 #include "drawn_waveform.h"
+#include "planned_acceleration.h"
 #include "ossm/state/calibration.h"
 #include "services/motorSafety.h"
 
@@ -25,13 +26,23 @@ public:
     bool enableOutputs() override { return pulse_->enableOutputs(); }
     bool disableOutputs() override { return pulse_->disableOutputs(); }
     int8_t setSpeedInHz(uint32_t value) override { return pulse_->setSpeedInHz(value); }
-    int8_t setAcceleration(int32_t value) override { return pulse_->setAcceleration(value); }
+    int8_t setAcceleration(int32_t value) override {
+        const int8_t result = pulse_->setAcceleration(value);
+        if (result == 0) planned_.set(value);
+        return result;
+    }
     uint32_t getAcceleration() override { return pulse_->getAcceleration(); }
     uint32_t getSpeedInMilliHz() override { return pulse_->getSpeedInMilliHz(); }
-    void applySpeedAcceleration() override { pulse_->applySpeedAcceleration(); }
+    uint32_t runningAcceleration() override { return planned_.value(); }
+    uint32_t runningSpeedInMilliHz() override { return std::abs(pulse_->getCurrentSpeedInMilliHz()); }
+    void applySpeedAcceleration() override {
+        pulse_->applySpeedAcceleration();
+        planned_.moved(pulse_->getAcceleration());
+    }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
         const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
+        if (result == 0) planned_.moved(pulse_->getAcceleration());
         if (result == 0 && moves) needsPulseRamp_ = false;
         return result;
     }
@@ -147,6 +158,7 @@ private:
     drawn_pattern::PulseQueue pulseQueue_;
     drawn_pattern::PulsePrimeWait primeWait_;
     std::atomic_bool primingPulse_{false}, needsPulseRamp_{true};
+    PlannedAcceleration planned_;
 };
 OssmMotionAxis axis;
 }  // namespace

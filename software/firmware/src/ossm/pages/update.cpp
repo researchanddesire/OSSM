@@ -52,6 +52,9 @@ void drawUpdateFailed() {
     if (beginPage()) {
         ui::TextPage page = ui::pages::updateFailedPage;
         page.subtitle = ui::networkErrorReason(networkStatus.error.c_str());
+        if (networkStatus.error == "low-memory") {
+            page.body = ui::strings::updateLowMemoryBody;
+        }
         ui::drawTextPage(display.getU8g2(), page);
         endPage();
     }

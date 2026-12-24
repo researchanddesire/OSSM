@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -221,16 +222,19 @@ inline uint32_t brakeAcceleration(uint32_t speedHz, uint32_t currentAcceleration
 }
 
 // Ends the move that is running with a short (brakeMs), step-accurate ramp and puts
-// the axis's own acceleration back. `keepWaiting` sleeps one tick and returns
-// false to give up. The caller then issues its next move.
+// the axis's own acceleration back. The brake is never gentler than the one that
+// move was planned with, even where that is above the machine's limit, so the
+// move ends at or before its own target. `keepWaiting` sleeps one tick and
+// returns false to give up. The caller then issues its next move.
 constexpr uint32_t brakeMs = 40;
 template <class Axis, class KeepWaiting>
 void endStroke(Axis &axis, uint32_t maximumAcceleration, uint64_t owner,
                bool (*validator)(uint64_t), KeepWaiting keepWaiting) {
     if (!axis.isRunning()) return;
     const uint32_t ramp = axis.getAcceleration();
-    axis.setAcceleration(static_cast<int32_t>(brakeAcceleration(
-        axis.getSpeedInMilliHz() / 1000, ramp, brakeMs, maximumAcceleration)));
+    const uint32_t speed = std::max(axis.getSpeedInMilliHz(), axis.runningSpeedInMilliHz()) / 1000;
+    axis.setAcceleration(static_cast<int32_t>(std::max(
+        axis.runningAcceleration(), brakeAcceleration(speed, ramp, brakeMs, maximumAcceleration))));
     axis.applySpeedAcceleration();
     axis.stopMoveForOwner(owner, validator);
     while (axis.isRunning() && keepWaiting()) {}
