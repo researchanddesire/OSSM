@@ -24,6 +24,11 @@ patch_sdk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patch_sdk)
 patch_sdk.install(env)
 
+# BENCH ONLY: what the crash handler sees, a crash handler that hangs, and pulses that go nowhere.
+env.Append(LINKFLAGS=["-Wl,--wrap=panic_print_registers", "-Wl,--wrap=panic_print_backtrace"])
+if os.getenv("CRASH_COUNT_PIN"):
+    env.Append(CPPDEFINES=[("CRASH_COUNT_PIN", os.environ["CRASH_COUNT_PIN"]), "OSSM_HAT_INSPECT_BOOT"])
+
 # Staging hardware observation uses the ordinary application and normal updates.
 profile = env.subst("$PIOENV")
 if profile == "staging" or profile.startswith("staging-") or profile == "hat-validation-16mb":

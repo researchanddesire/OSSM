@@ -92,7 +92,11 @@ namespace Pins {
 
         // Pin that pulses on servo/stepper steps - likely labelled PUL on
         // drivers.
+#ifdef CRASH_COUNT_PIN  // BENCH ONLY: the pulses go to a pin that leads nowhere
+        constexpr int motorStepPin = CRASH_COUNT_PIN;
+#else
         constexpr int motorStepPin = 14;
+#endif
         // Pin connected to driver/servo step direction - likely labelled DIR on
         // drivers. N.b. to iHSV57 users - DIP switch #5 can be flipped to
         // invert motor direction entirely
