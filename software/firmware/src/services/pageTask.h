@@ -47,8 +47,8 @@ class PageTask {
 // the meantime must not start or speed up the machine by itself when the
 // memory comes back, minutes later perhaps. The speed then only falls, on this
 // page and the next ones of the mode, until it is asked for anew: the knob has
-// been at zero, or the app sends another value. The knob does not count while an
-// app sets the speed alone.
+// been at zero. While an app sets the speed alone, the knob does not count, and
+// the app has to send another value.
 class PageSpeed {
   public:
     explicit PageSpeed(uint32_t screen) : screen_(screen) {}

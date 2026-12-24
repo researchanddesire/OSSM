@@ -51,7 +51,8 @@ float PageSpeed::use(float asked, float knob) {
     const float speed = settings.speed;
     if (!ownsScreen(screen_)) return std::min(asked, speed);
 
-    // With the knob in charge both count; without it only who spoke last.
+    // With the knob in charge the app's value is a limit, and another limit
+    // asks for no motion. Without it only who spoke last counts.
     const std::optional<float> app = settings.speedBLE;
     const bool appCounts = app.has_value() && (USE_SPEED_KNOB_AS_LIMIT || wasLastSpeedCommandFromBLE());
     const bool knobCounts = !appCounts || USE_SPEED_KNOB_AS_LIMIT;
@@ -62,7 +63,7 @@ float PageSpeed::use(float asked, float knob) {
         // A knob at rest reads up to 1 % differently.
         untouched = asked <= speed || (speed > 0 && asked < speed + 1);
     }
-    const bool anew = (appCounts && app != waiting_) ||
+    const bool anew = (!knobCounts && app != waiting_) ||
                       (knobCounts && knob < Config::Advanced::commandDeadZonePercentage);
     if (untouched || anew) {
         speedUnreadSince.compare_exchange_strong(since, 0);

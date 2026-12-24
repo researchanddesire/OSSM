@@ -365,16 +365,30 @@ void test_an_app_that_waited_starts_nothing() {
     }
 }
 
-// With the knob in charge as well: the app asks for something new.
-void test_a_new_limit_counts_after_a_late_page() {
-    setBLEConnectionStatus(true);
-    send("set:speed:50");
-    memoryFree = false;
-    start(strokeEngine);
-    knob = 80;
-    pageComesLate();
-    runPage({[] { EXPECT_SPEED(0); send("set:speed:60"); }});
-    EXPECT_SPEED(48);
+// With the knob in charge an app's value is a limit: a lower one, a higher one,
+// or the first one of an app that has just connected starts nothing.
+void test_a_new_limit_starts_nothing_after_a_late_page() {
+    for (const Mode &mode : modes) {
+        for (const char *before : {"set:speed:60", ""}) {
+            inTheMenu();
+            if (*before) setBLEConnectionStatus(true);
+            send(before);
+            memoryFree = false;
+            start(mode);
+            knob = 80;
+            pageComesLate();
+            runPage({[] {
+                         EXPECT_SPEED(0);
+                         setBLEConnectionStatus(true);
+                         send("set:speed:40");
+                     },
+                     [] { EXPECT_SPEED(0); send("set:speed:90"); },
+                     [] { EXPECT_SPEED(0); send("set:speed:50"); },
+                     [] { EXPECT_SPEED(0); knob = 0; },
+                     turnKnob(80)});
+            EXPECT_SPEED(40);
+        }
+    }
 }
 
 void strokesAt(float speed) {
@@ -541,7 +555,7 @@ int main() {
     RUN_TEST(test_a_page_that_was_left_is_not_asked_for_any_more);
     RUN_TEST(test_a_knob_turned_up_without_a_page_starts_nothing);
     RUN_TEST(test_an_app_that_waited_starts_nothing);
-    RUN_TEST(test_a_new_limit_counts_after_a_late_page);
+    RUN_TEST(test_a_new_limit_starts_nothing_after_a_late_page);
     RUN_TEST(test_the_way_back_from_the_pattern_page_speeds_nothing_up);
     RUN_TEST(test_a_late_pattern_page_speeds_nothing_up);
     RUN_TEST(test_a_knob_left_alone_or_turned_down_goes_on_working);
