@@ -25,8 +25,11 @@ inline bool isMotionCommand(const std::string &command) {
            command.rfind("stream:", 0) == 0;
 }
 
-// The text command that stops: a speed of zero. The parser takes only "0".
-inline bool isZeroSpeed(const std::string &command) { return command == "set:speed:0"; }
+// The text command that stops: a speed of zero. The parser takes "00" and "000"
+// as well.
+inline bool isZeroSpeed(const std::string &command) {
+    return command.rfind("set:speed:0", 0) == 0 && command.find_first_not_of('0', 10) == std::string::npos;
+}
 
 // The motion commands that make their sender the one that drives: a mode, a
 // target and a speed above zero. Depth, stroke, sensation, pattern and buffer

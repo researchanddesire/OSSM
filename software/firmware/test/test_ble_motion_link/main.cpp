@@ -235,6 +235,23 @@ void test_a_stop_counts_with_the_next_command_right_behind_it() {
     TEST_ASSERT_EQUAL_FLOAT(25, link.speed);
 }
 
+// The parser takes leading zeros: "00" stops, "05" is a speed.
+void test_every_spelling_of_zero_is_a_stop() {
+    for (const char *zero : {"set:speed:0", "set:speed:00", "set:speed:000"}) {
+        TextLink link;
+        link.owner.onMotionCommand(1);
+        TEST_ASSERT_TRUE(link.send(2, zero));
+        TEST_ASSERT_EQUAL_MESSAGE(1, link.owner.owner(), zero);
+        link.send(2, "go:streaming");  // a takeover right behind it
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, link.speed, zero);
+    }
+    for (const char *speed : {"set:speed:05", "set:speed:010", "set:speed:100"}) {
+        Owner owner;
+        owner.onMotionCommand(1);
+        TEST_ASSERT_TRUE_MESSAGE(owner.takeCommand(2, speed, [] {}), speed);
+    }
+}
+
 // A speed that waits from the client before is void when another one takes
 // over. A stop that waits isn't, whoever sent it and whatever came after it.
 void test_a_takeover_forgets_speeds_and_keeps_a_stop() {
@@ -365,6 +382,7 @@ int main(int, char **) {
     RUN_TEST(test_a_zero_speed_stops_without_taking_the_motion);
     RUN_TEST(test_a_setting_does_not_take_the_motion);
     RUN_TEST(test_a_stop_counts_with_the_next_command_right_behind_it);
+    RUN_TEST(test_every_spelling_of_zero_is_a_stop);
     RUN_TEST(test_a_takeover_forgets_speeds_and_keeps_a_stop);
     RUN_TEST(test_a_full_queue_changes_nothing_but_lets_the_menu_through);
     RUN_TEST(test_a_controller_that_goes_leads_to_the_menu);
