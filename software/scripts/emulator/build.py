@@ -5,6 +5,7 @@ A build lives outside the repository, in <home>/builds/<sha12>-<env>/:
                     with a negative length in its debug info is set to zero (debuginfo.py)
   flash.bin         bootloader 0x1000, partitions 0x8000, OTA data 0xe000, firmware 0x10000
   flash-primed.bin  the same image after one boot, so a run from it is a normal start
+  flash-drawing-primed.bin  the same with one drawing in its storage, for a scenario that asks for it
   build.json        where it came from
 """
 import datetime
@@ -17,6 +18,7 @@ import subprocess
 
 import debuginfo
 import emulator
+import storage
 
 FLASH_SIZE = 16 << 20
 FIRMWARE_DIRS = ("software/firmware", "Software")     # the second is the layout before the move
@@ -148,9 +150,9 @@ def build(ref="HEAD", env="staging", jobs=2, repo=None, source=None, ref_name=No
     core = os.environ.get("PLATFORMIO_CORE_DIR") or os.path.expanduser("~/.platformio")
     merge_image(pio_out, core, os.path.join(out, "flash.bin"))
     shutil.copyfile(os.path.join(pio_out, "firmware.elf"), os.path.join(out, "firmware.elf"))
-    primed = os.path.join(out, "flash-primed.bin")
-    if os.path.exists(primed):
-        os.remove(primed)
+    for name in ("flash-primed.bin", "flash-drawing-primed.bin"):
+        if os.path.exists(os.path.join(out, name)):
+            os.remove(os.path.join(out, name))
     pio_version = (subprocess.run([tools["pio"], "--version"], capture_output=True, text=True).stdout.strip()
                    .replace("PlatformIO Core, version ", "platformio "))
     platform = ""
@@ -208,24 +210,31 @@ def check_debug_info(path, log=print):
     return path
 
 
-def prime(path, log=print):
+def prime(path, log=print, stored_drawing=False):
     """Boot the image once so the firmware stores the new image's hash in NVS,
     and keep the flash. A run from it is a normal start: communication starts
-    during homing instead of after it."""
+    during homing instead of after it. With stored_drawing a second primed image
+    is kept, of an OSSM that has one drawing in its storage (storage.py)."""
     info = load(check_debug_info(path, log))
-    if os.path.exists(info["flash_primed"]):
-        return info["flash_primed"]
+    flash, primed, raw = info["flash"], info["flash_primed"], os.path.join(path, "prime")
+    if stored_drawing:
+        flash, raw = os.path.join(path, "flash-drawing.bin"), raw + "-drawing"
+        primed = os.path.join(path, "flash-drawing-primed.bin")
+    if os.path.exists(primed):
+        return primed
+    if stored_drawing:
+        shutil.copyfile(info["flash"], flash)
+        storage.put_drawing(flash)
     log(f"priming {path} (one boot of {PRIME_MS / 1000:.1f} firmware seconds)")
-    raw = os.path.join(path, "prime")
-    session = emulator.Session(emulator.find_tools(), info["flash"], info["elf"], raw, scenario=None,
-                               end_tick=PRIME_MS, wall_s=1800, keep_flash=info["flash_primed"] + ".tmp")
+    session = emulator.Session(emulator.find_tools(), flash, info["elf"], raw, scenario=None,
+                               end_tick=PRIME_MS, wall_s=1800, keep_flash=primed + ".tmp")
     result = session.start().wait()
     if result.get("outcome") != "firmware time limit":
-        if os.path.exists(info["flash_primed"] + ".tmp"):
-            os.remove(info["flash_primed"] + ".tmp")
+        if os.path.exists(primed + ".tmp"):
+            os.remove(primed + ".tmp")
         raise BuildError(f"priming ended early ({result.get('outcome')}); see {raw}/gdb.log")
-    os.replace(info["flash_primed"] + ".tmp", info["flash_primed"])
+    os.replace(primed + ".tmp", primed)
     with open(os.path.join(raw, "serial.log"), errors="replace") as f:
         if "MD5 cached" not in f.read():
             log("note: the firmware did not report caching the image hash; the next start may still be a first start")
-    return info["flash_primed"]
+    return primed
