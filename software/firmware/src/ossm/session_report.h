@@ -33,6 +33,7 @@ struct Counts {
     uint32_t playingMs = 0;
     uint32_t strokes = 0;          // changes of direction: out and in are two
     uint64_t pathHundredths = 0;   // of a millimetre
+    uint8_t topSpeed = 0;          // the highest Speed, 0 to 100, it moved at
 };
 
 // Follows the carriage from one look to the next. Looks come every 10 ms: at
@@ -48,7 +49,7 @@ class Counter {
         furthest_ = confirmed_ = hundredths(atMm);
     }
 
-    void look(uint32_t nowMs, float atMm) {
+    void look(uint32_t nowMs, float atMm, uint8_t speed = 0) {
         if (isnan(atMm)) return;
         const int32_t at = hundredths(atMm);
         const int32_t play = hundredths(kPlayMm);
@@ -65,6 +66,7 @@ class Counter {
         furthest_ = at;
         if (abs32(at - confirmed_) < play) return;
         confirmed_ = at;
+        if (speed > counts_.topSpeed) counts_.topSpeed = speed;
         if (moved_) {
             const uint32_t gap = nowMs - movedAtMs_;
             if (gap <= kLongestGapMs) counts_.playingMs += gap;
@@ -208,7 +210,7 @@ class Session {
     // Every 10 ms.
     void look(const Point &point) {
         newest_ = point;
-        counter_.look(point.atMs, point.positionMm);
+        counter_.look(point.atMs, point.positionMm, point.speed);
         const bool moved = counter_.moved() &&
                            static_cast<int32_t>(counter_.movedAtMs() - journal_.lastPointMs()) > 0;
         if (journal_.wants(point.atMs, moved)) journal_.keep(point);
@@ -275,7 +277,7 @@ class Session {
 };
 
 // Room for what addToState puts behind the state.
-constexpr size_t kReportRoom = 136 + kMostPoints * 48;
+constexpr size_t kReportRoom = 152 + kMostPoints * 48;
 
 // Adds to `out`. Once something does not fit, `length` stays at `room`.
 inline void __attribute__((format(printf, 4, 5))) append(char *out, size_t room, size_t &length,
@@ -305,9 +307,9 @@ inline size_t addToState(char *out, size_t room, const char *state, const Report
            static_cast<unsigned long>(report.sentMs - report.point[report.points - 1].atMs),
            static_cast<unsigned long>(report.sentMs - report.beganMs),
            static_cast<unsigned long>(counts.playingMs));
-    append(out, room, length, ",\"strokes\":%lu,\"pathMm\":%lu.%02u}",
+    append(out, room, length, ",\"strokes\":%lu,\"pathMm\":%lu.%02u,\"topSpeed\":%u}",
            static_cast<unsigned long>(counts.strokes), static_cast<unsigned long>(counts.pathHundredths / 100),
-           static_cast<unsigned>(counts.pathHundredths % 100));
+           static_cast<unsigned>(counts.pathHundredths % 100), unsigned{counts.topSpeed});
     for (uint8_t n = 0; n + 1 < report.points; n++) {
         const Point &point = report.point[n];
         const long at = lroundf(point.positionMm * kPerMm);

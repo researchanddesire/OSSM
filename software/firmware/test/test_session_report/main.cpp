@@ -317,6 +317,31 @@ static void test_a_play_without_a_connection_is_reported_at_its_end() {
     TEST_ASSERT_EQUAL_UINT32(640000, report.sentMs);
 }
 
+// That one point is from the end, when it had slowed down. So the OSSM counts how
+// fast it went. A Speed that somebody only turned to while it stood still is no
+// speed it moved at, and a pattern's own pause takes nothing away.
+static void test_a_play_without_a_connection_keeps_its_top_speed() {
+    Session session;
+    session.begin(kId, session_report::intervalMs(2), pointAt(0, 0));
+    const auto play = [&session](uint32_t from, uint32_t to, uint8_t speed, bool moves) {
+        for (uint32_t now = from; now < to; now += 10) {
+            Point point = pointAt(now, moves ? sine(now) : 0);
+            point.speed = speed;
+            session.look(point);
+        }
+    };
+    play(0, 2000, 100, false);
+    play(2000, 40000, 80, true);
+    play(40000, 58000, 30, true);
+    play(58000, 60000, 0, false);
+    session.end();
+    session_report::Report report;
+    session.take(70000, report);
+    TEST_ASSERT_EQUAL(1, report.points);
+    TEST_ASSERT_EQUAL(0, report.point[0].speed);
+    TEST_ASSERT_EQUAL(80, report.counts.topSpeed);
+}
+
 // Sends the last report whenever it is due, and says how often that was. Every
 // one has to tell the same.
 static size_t lastReports(Session &session, uint32_t &now, uint32_t until) {
@@ -411,6 +436,7 @@ static void test_the_message_is_the_state_with_counts_and_points() {
     report.counts.playingMs = 4294967295u;
     report.counts.strokes = 4294967295u;
     report.counts.pathHundredths = 8640000000ull;  // a day at full speed: 86.4 km
+    report.counts.topSpeed = 100;
     report.points = session_report::kMostPoints;
     for (uint8_t n = 0; n < report.points; n++) {
         report.point[n] = pointAt(4294966295u + n * 100, n % 2 ? -163.3f : 0.05f);
@@ -436,6 +462,7 @@ static void test_the_message_is_the_state_with_counts_and_points() {
     TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["playingMs"].as<uint32_t>());
     TEST_ASSERT_EQUAL_UINT32(4294967295u, read["counts"]["strokes"].as<uint32_t>());
     TEST_ASSERT_TRUE(read["counts"]["pathMm"].as<double>() == 86400000.0);
+    TEST_ASSERT_EQUAL(100, read["counts"]["topSpeed"].as<int>());
     const JsonArrayConst earlier = read["earlier"].as<JsonArrayConst>();
     TEST_ASSERT_EQUAL(session_report::kMostPoints - 1, earlier.size());
     TEST_ASSERT_EQUAL_UINT32(4294966295u, earlier[0][0].as<uint32_t>());
@@ -478,6 +505,7 @@ int main() {
     RUN_TEST(test_the_last_report_goes_out_again_for_a_while);
     RUN_TEST(test_time_without_a_connection_uses_up_no_repeat);
     RUN_TEST(test_a_play_without_a_connection_is_reported_at_its_end);
+    RUN_TEST(test_a_play_without_a_connection_keeps_its_top_speed);
     RUN_TEST(test_a_mode_that_was_only_opened_is_left_out);
     RUN_TEST(test_the_message_is_the_state_with_counts_and_points);
     return UNITY_END();
