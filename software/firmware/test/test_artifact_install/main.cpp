@@ -2,6 +2,8 @@
 // to this file stand in for the HTTP client, the flash and SHA-256, and the
 // storage of test_artifact_parts answers.
 
+#include "arduino_core.h"
+
 #include <unity.h>
 
 #include <map>
