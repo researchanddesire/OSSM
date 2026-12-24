@@ -4,9 +4,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import MagicMock
 
 from webserver_boundary import (CHECK_DEFINITION, CHECK_FUNCTION, bound_multipart_boundary,
-                                verify_link_map)
+                                install, verify_link_map)
 
 
 # Excerpt of arduino-esp32 2.0.17 libraries/WebServer/src/Parsing.cpp.
@@ -98,6 +99,27 @@ int main() {
                                     text=True).stdout.split()
         self.assertEqual(output, ["0:0", "1:1", "2:1", "69:1", "70:1", "71:0", "72:0",
                                   "200:0", "8192:0"])
+
+
+class InstallTests(unittest.TestCase):
+    def test_build_compiles_the_checked_copy(self):
+        with tempfile.TemporaryDirectory(prefix="webserver-install-") as directory:
+            original = Path(directory) / "Parsing.cpp"
+            original.write_text(SOURCE, encoding="utf-8")
+            env = MagicMock()
+            env.get.side_effect = lambda key, default=None: default
+            env.subst.side_effect = lambda text: text.replace("$BUILD_DIR", directory)
+            node = MagicMock()
+            node.srcnode().get_abspath.return_value = str(original)
+
+            install(env)
+            configure_node, pattern = env.AddBuildMiddleware.call_args[0]
+            configure_node(env, node)
+
+            compiled = Path(env.Object.call_args[0][0])
+            self.assertEqual(pattern, "*/WebServer/src/Parsing.cpp")
+            self.assertNotEqual(compiled, original)
+            self.assertEqual(compiled.read_text(encoding="utf-8"), bound_multipart_boundary(SOURCE))
 
 
 class LinkMapTests(unittest.TestCase):

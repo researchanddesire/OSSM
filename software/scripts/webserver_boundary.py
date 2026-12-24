@@ -108,7 +108,7 @@ def install(env):
         destination = Path(build_env.subst("$BUILD_DIR")) / "configured-webserver" / "Parsing.cpp"
         destination.parent.mkdir(parents=True, exist_ok=True)
         if not destination.exists() or destination.read_text(encoding="utf-8") != source:
-            destination.write_text(source, encoding="utf-8", newline="\n")
+            destination.write_text(source, encoding="utf-8")
         if "espidf" in env.get("PIOFRAMEWORK", []):
             # The ESP-IDF build of the Arduino component compiles its own
             # WebServer archive, searched after the project libraries. Request
