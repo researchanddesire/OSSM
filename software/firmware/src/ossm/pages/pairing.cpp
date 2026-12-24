@@ -41,15 +41,16 @@ using namespace sml;
 
 // Task stacks: the deepest use measured on the Test Rig plus about a quarter.
 // The page used up to 5,196 bytes and a sign-in 4,948 with a P-384 certificate
-// chain, 3,736 and 3,512 with the dashboard's own (2026-12-24). Every byte here
-// is missing for the handshake: with 9,216 bytes each, a machine with an OSSM
-// HAT had no room for a sign-in and rarely for the page. Both log what they had
-// left.
+// chain, 3,736 and 3,512 with the dashboard's own (2026-12-24). A chain that
+// ends at an elliptic-curve root goes about 520 bytes deeper: with 6,144 bytes
+// a sign-in would have had fewer than 700 left. Every byte here is missing for
+// the handshake: with 9,216 bytes each, a machine with an OSSM HAT had no room
+// for a sign-in and rarely for the page. Both log what they had left.
 #ifndef OSSM_PAIRING_PAGE_STACK_BYTES
 #define OSSM_PAIRING_PAGE_STACK_BYTES (9 * configMINIMAL_STACK_SIZE)
 #endif
 #ifndef OSSM_SIGN_IN_STACK_BYTES
-#define OSSM_SIGN_IN_STACK_BYTES (8 * configMINIMAL_STACK_SIZE)
+#define OSSM_SIGN_IN_STACK_BYTES (9 * configMINIMAL_STACK_SIZE)
 #endif
 
 namespace pages {
