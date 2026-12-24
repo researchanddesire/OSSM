@@ -17,6 +17,7 @@
 #include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "services/bench_parts.h"
 #include "services/tasks.h"
 
 namespace sml = boost::sml;
@@ -69,8 +70,10 @@ static void startStreamingTask(void *pvParameters) {
     streaming_logic::ExtensionHold extensionHold;
     const char *exitReason = "mode_exit";
     for (;;) {
+        benchMark(BenchPart::Checks);
         const uint32_t wakeUs = patternServiceMicros();
         if (!isInCorrectState()) break;
+        benchMark(BenchPart::Guard);
         if (!calibration.isHomed) {
             exitReason = "reference_lost";
             stateMachine->process_event(PatternReferenceLost{safetyRevision});
@@ -78,7 +81,9 @@ static void startStreamingTask(void *pvParameters) {
         }
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
         bool refillNow;
+        benchMark(BenchPart::Enter);
         if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
+            benchMark(BenchPart::Limit);
             // Past the force ceiling, or held at the motor's own cap: the
             // drawing's clock runs on while the carriage waits there, and it
             // joins in again when the drawing comes back.
@@ -87,14 +92,17 @@ static void startStreamingTask(void *pvParameters) {
             load.yield = forceLimit::takeYield();
             load.waits = load.yield && forceLimit::yieldWaits();
             load.carriage = forceLimit::heldCarriage();
+            benchMark(BenchPart::Hold);
             loadDrawnPattern(load);
+            benchMark(BenchPart::Rest);
             extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
             // A depleted raw queue gets another separately guarded turn.
             // All other paths, including driver retries, yield a full tick.
-            if (!refillNow) vTaskDelay(1);
+            benchMark(BenchPart::Asleep);
+            if (!refillNow) vTaskDelay(benchPace == 2 && benchDriverFull ? 2 : 1);
             continue;
         }
         // Past the force ceiling, or held at the motor's own cap: stop the
