@@ -16,6 +16,9 @@ void drawWiFi();
 void drawPairingWiFi();
 void drawUpdateWiFi();
 
+/** The setup page closed by itself because nobody used it. */
+void drawWiFiClosed();
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_WIFI_H

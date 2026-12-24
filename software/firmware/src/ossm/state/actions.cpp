@@ -244,6 +244,10 @@ void ossmDrawUpdateWiFi() {
     pages::drawUpdateWiFi();
 }
 
+void ossmDrawWiFiClosed() {
+    pages::drawWiFiClosed();
+}
+
 void ossmDrawUpdate() {
     pages::drawUpdate();
 }

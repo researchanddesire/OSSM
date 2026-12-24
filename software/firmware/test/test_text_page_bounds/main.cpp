@@ -408,6 +408,18 @@ void test_update_refused_says_what_to_do() {
     TEST_ASSERT_EQUAL(3, lines);
 }
 
+void test_closed_setup_page_says_what_happened() {
+    const ui::TextPage page = ui::pages::wifiClosedPage;
+    assertFooterStandsAlone(page, page.body);
+    u8g2_SetFont(&display, ui::Font::medium);
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, page.subtitle));
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_EQUAL_STRING("Nobody used it for\na few minutes.", page.body);
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, "Nobody used it for"));
+}
+
 // With no Wi-Fi, Pairing and Update show the setup page under their own title
 // and say why: the same QR code and footer as Wi-Fi Setup, and every pixel of
 // the body beside the QR code and above the footer.
@@ -524,6 +536,7 @@ int main(int, char **) {
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_update_failed_for_memory_says_what_to_do);
     RUN_TEST(test_update_refused_says_what_to_do);
+    RUN_TEST(test_closed_setup_page_says_what_happened);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);

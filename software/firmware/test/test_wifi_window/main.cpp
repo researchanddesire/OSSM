@@ -59,7 +59,7 @@ void test_setup_pages_by_state_name() {
          {"", "idle", "menu", "menu.idle", "homing.forward", "help.idle",
           "update.idle", "error.idle", "pairing.failed", "pairing.success.idle",
           "savedPatterns.idle", "strokeEngine.idle", "streaming.idle",
-          "simplePenetration.idle"}) {
+          "simplePenetration.idle", "wifi.closed"}) {
         TEST_ASSERT_FALSE_MESSAGE(isSetupPage(state), state);
     }
 }

@@ -139,6 +139,10 @@ namespace ui {
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
+        // The setup network closed because nobody used it.
+        static const char wifiClosed[] PROGMEM = "Setup has closed";
+        static const char wifiClosedBody[] PROGMEM =
+            "Nobody used it for\na few minutes.";
         static const char wifiConnected[] PROGMEM =
             "You are now connected to Wi-Fi!";
         static const char longPressReset[] PROGMEM =
