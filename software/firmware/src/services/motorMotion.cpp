@@ -12,6 +12,7 @@
 #include "services/motorSafety.h"
 #include "services/ossmHat.h"
 #include "services/stepper.h"
+#include "services/bench_stop.h"
 
 namespace {
 static_assert(drawn_pattern::pulseQueueFrames + 2 < QUEUE_LEN,
@@ -127,11 +128,18 @@ public:
             // Asks for the owner under the lock that every stop takes: a stop
             // that came first refuses this target, and one that comes later
             // stops it.
+            const bool fresh = pulse_->isQueueRunning() && pulse_->targetPos() != logical;
+            if (bench_stop::today) {
+                const int8_t given = ownerValidator(ownerRevision) ? moveTo(logical, blocking) : -1;
+                if (given == 0) bench_stop::targetGiven(logical, fresh);
+                return given;
+            }
             int8_t result = -1;
             runMotorPatternCommand(ownerRevision, [&] {
                 if (ownerValidator(ownerRevision)) result = moveTo(logical);
                 return result == 0;
             });
+            if (result == 0) bench_stop::targetGiven(logical, fresh);
             while (blocking && result == 0 && pulse_->isRunning()) vTaskDelay(1);
             return result;
         }
@@ -377,7 +385,13 @@ public:
     }
     void forceStop() override {
         if (pulseQueue_.owned() || primingPulse_) stopPulsesNow();
+        else if (bench_stop::today) {
+            if (pulse_->isQueueRunning() || !pulse_->isQueueEmpty()) pulse_->forceStop();
+            else pulse_->forceStopAndNewPosition(pulse_->getCurrentPosition());
+            needsPulseRamp_ = true;
+        }
         else drawn_pattern::stopPulseRamp(*pulse_);
+        if (bench_stop::today) return;
         // A look on the other core that is just taking over a target can drop
         // this stop, put that target back, and with an empty queue never end.
         // That moment lasts some 10 us, and no other target waits any more: a
