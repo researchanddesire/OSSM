@@ -152,6 +152,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Serial identity
 
 - All firmware tracks expose the read-only boot/`info` identity described in docs/serial-identity.md.
+- Wi-Fi updates install only releases signed for exactly this OSSM, and release builds take none over Bluetooth: docs/firmware-updates.md. Tests sign with keys made for one run. Never use a release key in a test, and never add a test key to `FirmwareProvenance.h`.
 - Keep one serial input reader; development screen commands register with it.
 - Report target memory and measured memory separately; a label never authorizes flashing or motion.
 - The only serial setting is the HAT switch (`hat off` / `hat auto`, next boot). Keep it serial-only; no BLE or app setting.

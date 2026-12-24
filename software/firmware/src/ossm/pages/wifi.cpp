@@ -9,6 +9,7 @@
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/display.h"
+#include "services/setup_portal.h"
 #include "services/tasks.h"
 #include "services/wm.h"
 #include "ui.h"
@@ -59,7 +60,7 @@ void serviceSetupPortal(void *) {
 
     // Only stop portal if user left the screen, not on successful connection
     if (WiFiClass::status() != WL_CONNECTED) {
-        wm.stopConfigPortal();
+        setup_portal::close(wm);
     }
     Tasks::wmTaskH = nullptr;
     vTaskDelete(nullptr);
@@ -73,7 +74,7 @@ void startSetupPortal() {
     for (int attempt = 0; attempt < setupNetworkAttempts; attempt++) {
         if (attempt > 0) {
             logInternalRam("OSSM Setup network did not start; retrying");
-            wm.stopConfigPortal();
+            setup_portal::close(wm);
             vTaskDelay(pdMS_TO_TICKS(500));
         }
         wm.startConfigPortal(ui::strings::ossmSetup);
@@ -86,7 +87,7 @@ void startSetupPortal() {
     if (!Tasks::startOperation(serviceSetupPortal, "wmProcessTask",
                                4 * configMINIMAL_STACK_SIZE, &Tasks::wmTaskH)) {
         // Without the service task the setup page can never load.
-        wm.stopConfigPortal();
+        setup_portal::close(wm);
     }
 }
 

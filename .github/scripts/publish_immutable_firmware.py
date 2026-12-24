@@ -314,14 +314,22 @@ def select_release_artifacts(
         raise RuntimeError(
             "exactly one non-installable web-installer artifact is required"
         )
-    if any(
-        artifact.role not in {"application", "filesystem"}
-        for artifact in installable
-    ):
-        raise RuntimeError("only application and filesystem may be installable")
+    # The signature names one file. An OSSM refuses an offer with a second one.
+    if len(installable) != 1:
+        raise RuntimeError("only the signed application may be installable")
     return installable, sorted(
         [*installable, *web_installers], key=lambda artifact: artifact.install_order
     )
+
+
+# An OSSM loads a release from these two storages only (isHttpsArtifactUrl).
+def require_release_address(track: str, device_type: str, url: str) -> None:
+    release_folder = (
+        f"https://{PROJECT_REFS[track]}.supabase.co"
+        f"/storage/v1/object/public/{device_type}-firmware/releases/"
+    )
+    if not url.startswith(release_folder):
+        raise RuntimeError("the release would not be in the release storage")
 
 
 def upload_request_payload(
@@ -474,6 +482,8 @@ def publish(args: argparse.Namespace) -> str:
             f"{upload_base_url}/api/internal/firmware/v1/uploads", token, upload_request
         )
     by_name = {artifact.filename: artifact for artifact in all_artifacts}
+    for upload in signed["uploads"]:
+        require_release_address(args.track, args.device_type, upload["publicUrl"])
     for upload in signed["uploads"]:
         artifact = by_name[upload["filename"]]
         content_type = "application/json" if artifact.path.suffix == ".json" else "application/octet-stream"

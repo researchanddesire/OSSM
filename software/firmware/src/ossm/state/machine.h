@@ -293,6 +293,7 @@ struct OSSMStateMachine {
             "update.checking"_s + updateUnavailable / drawNoUpdate = "update.idle"_s,
             "update.checking"_s + updateAvailable / drawUpdateAvailable = "update.available"_s,
             "update.checking"_s + updateFailed / drawUpdateFailed = "update.failed"_s,
+            "update.checking"_s + updateTaskEnded / startUpdate,
             "update.available"_s + buttonPress / (drawUpdating, startInstall) = "update.installing"_s,
             "update.available"_s + longPress = "menu"_s,
             "update.available"_s + returnToMenu = "menu"_s,

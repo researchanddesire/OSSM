@@ -10,6 +10,7 @@
 #include <utils/getEfuseMac.h>
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
+#include "RefusedUpdate.h"
 #include "broker_identity.h"
 #include "utils/firmware_md5.h"
 #include "constants/Version.h"
@@ -136,6 +137,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
     document["track"] = FIRMWARE_TRACK;
     document["version"] = VERSION;
     document["buildSha"] = FIRMWARE_BUILD_SHA;
+    firmware::refusedUpdate().addTo(document);
     String payload;
     serializeJson(document, payload);
     const String topic = mqttTopic() + "/firmware";
