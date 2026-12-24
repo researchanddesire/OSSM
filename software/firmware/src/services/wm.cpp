@@ -1,10 +1,10 @@
 #include "wm.h"
 
 #include <ArduinoJson.h>
-#include <Preferences.h>
 #include "WiFi.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include <atomic>
 #include <esp_timer.h>
 
@@ -14,7 +14,6 @@
 #include "wifi_window.h"
 
 WiFiManager wm;
-Preferences wifiPrefs;
 
 // Asks the station to connect again when nobody else does (wifi_keeper.h).
 namespace {
@@ -79,6 +78,22 @@ void startKeeper() {
         esp_timer_start_periodic(timer, static_cast<uint64_t>(keeperTickMs) * 1000);
     }
 }
+
+// A network beside the driver's own memory. Nothing reads it: the Wi-Fi driver
+// is the one place that stores a network.
+void removeOldCopy() {
+    nvs_handle_t old;
+    // Only to look: a namespace that is not there is not made for it.
+    if (nvs_open("wifi", NVS_READONLY, &old) != ESP_OK) return;
+    size_t length = 0;
+    const bool there = nvs_get_str(old, "ssid", nullptr, &length) == ESP_OK ||
+                       nvs_get_str(old, "password", nullptr, &length) == ESP_OK;
+    nvs_close(old);
+    if (!there || nvs_open("wifi", NVS_READWRITE, &old) != ESP_OK) return;
+    const bool removed = nvs_erase_all(old) == ESP_OK && nvs_commit(old) == ESP_OK;
+    nvs_close(old);
+    if (!removed) ESP_LOGE("WM", "The old copy of the Wi-Fi network was not removed");
+}
 }  // namespace
 
 static std::atomic<bool> setupExit{false};
@@ -113,6 +128,7 @@ static void prepareSetupRoutes() {
 }
 
 void initWM() {
+    removeOldCopy();
     WiFi.useStaticBuffers(false);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
 
@@ -135,23 +151,6 @@ void initWM() {
     setup_join::begin();
 
     ESP_LOGI("WM", "WiFi initialization complete, status: %d", WiFi.status());
-}
-
-bool setWiFiCredentials(const String& ssid, const String& password) {
-    // Open preferences in read/write mode
-    if (!wifiPrefs.begin("wifi", false)) {
-        ESP_LOGE("WM", "Failed to open preferences for writing");
-        return false;
-    }
-
-    // Save credentials to NVS
-    wifiPrefs.putString("ssid", ssid);
-    wifiPrefs.putString("password", password);
-    wifiPrefs.end();
-    credentialsChanged = true;
-
-    ESP_LOGI("WM", "WiFi credentials saved to NVS");
-    return true;
 }
 
 bool wifiCountsAsOffline() {
@@ -183,23 +182,16 @@ void lookForOwnNetwork() {
 
 bool setupExitChosen() { return setupExit; }
 
-bool connectWiFi() {
-    // Read credentials from NVS
-    if (!wifiPrefs.begin("wifi", true)) {
-        ESP_LOGE("WM", "Failed to open preferences for reading");
-        return false;
-    }
+void forgetWiFi() {
+    setup_join::drop();
+    // The driver also keeps a list of the last networks it was told to join.
+    // Only this clears it; resetSettings() removes the network in use.
+    if (!WiFi.eraseAP()) ESP_LOGE("WM", "The Wi-Fi settings were not cleared");
+    wm.resetSettings();
+}
 
-    String ssid = wifiPrefs.getString("ssid", "");
-    String password = wifiPrefs.getString("password", "");
-    wifiPrefs.end();
-
-    if (ssid.length() == 0) {
-        ESP_LOGW("WM", "No SSID found in NVS");
-        return false;
-    }
-
-    ESP_LOGI("WM", "Attempting to connect to WiFi: %s", ssid.c_str());
+bool connectWiFi(const String& ssid, const String& password) {
+    credentialsChanged = true;
 
     // The keeper stays out of an attempt that is running, and counts its
     // wait from the attempt's end.

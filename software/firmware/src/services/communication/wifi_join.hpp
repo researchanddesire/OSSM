@@ -6,6 +6,8 @@
 #include <esp_heap_caps.h>
 
 #include <atomic>
+#include <memory>
+#include <new>
 #include <string>
 
 #include "Arduino.h"
@@ -39,29 +41,41 @@ inline wifi_window::Verdict bleWifiWriteVerdict() {
 // One connect attempt at a time, from either characteristic.
 inline std::atomic<bool> bleWifiJoinRunning{false};
 
+// The network for the connect task. It is in RAM only: the Wi-Fi driver is the
+// one place that stores a network, and Reset Wi-Fi clears it there.
+struct BleWifiJoin {
+    String ssid;
+    String password;
+    // The characteristic whose value takes the outcome, or nullptr to leave
+    // every characteristic alone.
+    NimBLECharacteristic *answerTo;
+};
+
 // connectWiFi() waits up to 10 s for the station, so it runs here and not on
-// the host task. `answerTo` is the characteristic whose value takes the
-// outcome, or nullptr to leave every characteristic alone.
+// the host task.
 inline void bleWifiJoinTask(void *pvParameters) {
-    auto *answerTo = static_cast<NimBLECharacteristic *>(pvParameters);
-    const bool connected = connectWiFi();
-    if (connected) {
-        ESP_LOGI("BLE_WIFI", "WiFi connected");
-    } else {
-        ESP_LOGW("BLE_WIFI", "WiFi connection failed");
-    }
-    if (answerTo != nullptr) {
-        answerTo->setValue(connected ? "ok:wifi:connected"
-                                     : "fail:wifi:connection_failed");
+    {
+        const std::unique_ptr<BleWifiJoin> join(
+            static_cast<BleWifiJoin *>(pvParameters));
+        const bool connected = connectWiFi(join->ssid, join->password);
+        if (connected) {
+            ESP_LOGI("BLE_WIFI", "WiFi connected");
+        } else {
+            ESP_LOGW("BLE_WIFI", "WiFi connection failed");
+        }
+        if (join->answerTo != nullptr) {
+            join->answerTo->setValue(connected ? "ok:wifi:connected"
+                                               : "fail:wifi:connection_failed");
+        }
     }
     bleWifiJoinRunning = false;
     vTaskDelete(nullptr);
 }
 
-// Saves the credentials and starts the connect task. Call only after
+// Starts the connect task with this network. Call only after
 // bleWifiWriteVerdict() allowed the write. Answers on `answer`:
 // "ok:wifi:connecting" (set before the task exists), "fail:wifi:busy" while
-// another attempt runs (nothing saved), "fail:wifi:save_failed", or
+// another attempt runs, "fail:wifi:save_failed" without the memory for it, or
 // "fail:wifi:connection_failed" when the task cannot be created. With
 // `taskAnswers` the task sets the outcome on `answer` too.
 inline void startBleWifiJoin(const String &ssid, const String &password,
@@ -71,7 +85,10 @@ inline void startBleWifiJoin(const String &ssid, const String &password,
         answer->setValue("fail:wifi:busy");
         return;
     }
-    if (!setWiFiCredentials(ssid, password)) {
+    std::unique_ptr<BleWifiJoin> join(new (std::nothrow) BleWifiJoin{
+        ssid, password, taskAnswers ? answer : nullptr});
+    // A String that finds no memory for its copy stays empty.
+    if (join == nullptr || join->ssid != ssid || join->password != password) {
         bleWifiJoinRunning = false;
         answer->setValue("fail:wifi:save_failed");
         return;
@@ -79,8 +96,11 @@ inline void startBleWifiJoin(const String &ssid, const String &password,
     answer->setValue("ok:wifi:connecting");
     // One look only: the host task must not wait for internal RAM.
     if (xTaskCreate(bleWifiJoinTask, "wifiConnect",
-                    4 * configMINIMAL_STACK_SIZE,
-                    taskAnswers ? answer : nullptr, 1, nullptr) != pdPASS) {
+                    4 * configMINIMAL_STACK_SIZE, join.get(), 1, nullptr) ==
+        pdPASS) {
+        // The task has it now, and frees it.
+        join.release();
+    } else {
         ESP_LOGE("BLE_WIFI",
                  "Could not create wifiConnect: internal free=%u largest=%u",
                  static_cast<unsigned>(heap_caps_get_free_size(

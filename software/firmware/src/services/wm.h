@@ -7,8 +7,11 @@
 extern WiFiManager wm;
 
 void initWM();
-bool setWiFiCredentials(const String& ssid, const String& password);
-bool connectWiFi();
+// Connects to this network and waits for it, 10 seconds at most. The Wi-Fi
+// driver stores it; the OSSM keeps no copy of its own.
+bool connectWiFi(const String& ssid, const String& password);
+// Reset Wi-Fi: nothing of any network stays stored.
+void forgetWiFi();
 // Without Wi-Fi for long enough to take a new network over Bluetooth
 // (wifi_window::OfflineWait).
 bool wifiCountsAsOffline();

@@ -31,6 +31,9 @@ the old network is the one in use again, and the OSSM connects to it as soon as
 the setup page has closed. A network that arrives over Bluetooth is still stored
 before the OSSM tries it.
 
+A network is stored in one place, the Wi-Fi driver's own settings, whichever way
+it came.
+
 ## The setup page closes by itself
 
 The setup network closes five minutes after the last page a browser asked for,
@@ -69,8 +72,8 @@ closed (`guard_rejected` for `input.emit`), and Pairing and Update show their
 page for a missing Wi-Fi.
 
 Looking for networks (`wifi.scan`) and reading the connection (`wifi.status`)
-are always answered. Holding the button on the Wi-Fi page forgets the network,
-and only the OSSM's own button does that.
+are always answered. Holding the button on the Wi-Fi page forgets the network
+and the driver's list of the last ones, and only the OSSM's own button does that.
 
 ## Tests
 
