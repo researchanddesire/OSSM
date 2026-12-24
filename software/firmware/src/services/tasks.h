@@ -40,8 +40,12 @@ namespace Tasks {
     // Why the mode that opened does not move yet, for the play page.
     extern std::atomic<mode_start::State> modeStart;
 
-    // Start a motion mode's task. Internal RAM fragments while TLS sessions
-    // come and go, so retry briefly before giving up; logs and returns false
+    // Internal RAM fragments while TLS sessions come and go, so a mode asks for
+    // a task this often, with this pause, before it gives up.
+    constexpr int startAttempts = 20;
+    constexpr uint32_t startPauseMs = 250;
+
+    // Start a motion mode's task, with those attempts; logs and returns false
     // if the task never starts.
     bool startOperation(TaskFunction_t task, const char *name,
                         uint32_t stackSize, TaskHandle_t *handle = nullptr,

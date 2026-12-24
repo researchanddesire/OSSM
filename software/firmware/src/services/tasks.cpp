@@ -23,12 +23,12 @@ bool Tasks::startOperation(TaskFunction_t task, const char *name,
                            uint32_t stackSize, TaskHandle_t *handle, void *context,
                            BaseType_t core, UBaseType_t priority) {
     if (mode_start::start(
-            20,
+            startAttempts,
             [&] {
                 return xTaskCreatePinnedToCore(task, name, stackSize, context,
                                                priority, handle, core) == pdPASS;
             },
-            [] { vTaskDelay(pdMS_TO_TICKS(250)); },
+            [] { vTaskDelay(pdMS_TO_TICKS(startPauseMs)); },
             [](mode_start::State state) { modeStart = state; }))
         return true;
     ESP_LOGE("Tasks", "Could not create %s: internal free=%u largest=%u", name,
