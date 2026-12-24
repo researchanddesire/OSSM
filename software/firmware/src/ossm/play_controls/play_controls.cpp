@@ -162,6 +162,7 @@ static void drawPlayControlsTask(void *pvParameters) {
     showHeaderIcons = true;
     vTaskDelay(100);
 
+    PageSpeed pageSpeed(screen);
     knob_filter::TurnDetector knobTurn;
     knobTurn.reset(settings.speedKnob, millis());
     ShownPlay shown;
@@ -205,6 +206,7 @@ static void drawPlayControlsTask(void *pvParameters) {
                                       ::wasLastSpeedCommandFromBLE());
 
         requestedSpeed = next.speed;
+        next.speed = pageSpeed.use(next.speed, next.speedKnob);
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
 
@@ -282,6 +284,7 @@ static void drawPlayControlsTask(void *pvParameters) {
         wanted.seconds = isStreaming ? 0 : (now - session.startTime) / 1000;
 
         // Why it does not move yet, over any other header.
+        if (pageSpeed.hint()) wanted.header = headerText = pageSpeed.hint();
         const auto modeStart = Tasks::modeStart.load();
         if (modeStart != mode_start::State::Ready)
             wanted.header = headerText = modeStart == mode_start::State::Waiting

@@ -52,6 +52,7 @@ static void drawPatternControlsTask(void *pvParameters) {
     encoder.setEncoderValue(nextPattern * 3);
 
     showHeaderIcons = true;
+    PageSpeed pageSpeed(screen);
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
@@ -61,6 +62,7 @@ static void drawPatternControlsTask(void *pvParameters) {
         float speed = app_speed::asked(settings.speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
                                        ::wasLastSpeedCommandFromBLE());
 
+        speed = pageSpeed.use(speed, settings.speedKnob);
         speed *= forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
