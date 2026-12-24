@@ -52,34 +52,34 @@ void serviceSetupPortal(void *) {
                stateMachine->is("update.wifi.idle"_s);
     };
 
+    auto next = setup_portal::Next::Stay;
     while (isInCorrectState()) {
         wm.setConfigPortalTimeout(setup_portal::idleLimitSeconds(
             wifiJoinRunning(), WiFi.softAPgetStationNum()));
         wm.process();
 
-        if (WiFiClass::status() == WL_CONNECTED) {
-            stateMachine->process_event(Done{});
-            break;
-        }
-
-        // Closed by Exit in the browser or by the time limit. The page must not
-        // go on asking for a network that is gone.
-        if (!wm.getConfigPortalActive()) {
-            if (setupExitChosen()) {
-                stateMachine->process_event(ReturnToMenu{});
-            } else {
-                ESP_LOGI("WiFi", "OSSM Setup closed: nobody used it");
-                stateMachine->process_event(WifiSetupClosed{});
-            }
-            break;
-        }
-
+        next = setup_portal::look(wm, WiFiClass::status() == WL_CONNECTED,
+                                  setupExitChosen());
+        if (next != setup_portal::Next::Stay) break;
         vTaskDelay(50);
     }
 
-    // Only stop portal if user left the screen, not on successful connection
-    if (WiFiClass::status() != WL_CONNECTED) {
-        setup_portal::close(wm);
+    // The page must not go on asking for a network that is gone.
+    switch (next) {
+        case setup_portal::Next::Online:
+            stateMachine->process_event(Done{});
+            break;
+        case setup_portal::Next::Exit:
+            stateMachine->process_event(ReturnToMenu{});
+            break;
+        case setup_portal::Next::Closed:
+            ESP_LOGI("WiFi", "OSSM Setup closed: nobody used it");
+            stateMachine->process_event(WifiSetupClosed{});
+            break;
+        case setup_portal::Next::Stay:
+            // The page was left on the OSSM, online or not.
+            setup_portal::close(wm);
+            break;
     }
     Tasks::wmTaskH = nullptr;
     vTaskDelete(nullptr);

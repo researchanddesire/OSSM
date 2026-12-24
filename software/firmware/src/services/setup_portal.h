@@ -54,4 +54,24 @@ void close(Manager &manager) {
     if (manager.getConfigPortalActive()) manager.stopConfigPortal();
 }
 
+// What the open page's task does next.
+enum class Next {
+    Stay,    // the page is open
+    Online,  // the OSSM is on Wi-Fi, set here, over Bluetooth or by itself
+    Exit,    // Exit was chosen in the browser
+    Closed,  // nobody used the page
+};
+
+// One look at the page. For every answer but Stay the setup network is off
+// already, so it never outlives its page.
+template <typename Manager>
+Next look(Manager &manager, bool online, bool exitChosen) {
+    if (online) {
+        close(manager);
+        return Next::Online;
+    }
+    if (manager.getConfigPortalActive()) return Next::Stay;
+    return exitChosen ? Next::Exit : Next::Closed;
+}
+
 }  // namespace setup_portal

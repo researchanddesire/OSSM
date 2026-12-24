@@ -70,11 +70,34 @@ void test_a_page_is_closed_once() {
     TEST_ASSERT_EQUAL_INT(1, exitChosen.closed);
 }
 
+void test_the_network_never_outlives_its_page() {
+    using setup_portal::look;
+    using setup_portal::Next;
+    Manager open;
+    TEST_ASSERT_TRUE(look(open, false, false) == Next::Stay);
+    TEST_ASSERT_TRUE(open.open);
+
+    // The dashboard, the app or a remote set the network while the page is open.
+    TEST_ASSERT_TRUE(look(open, true, false) == Next::Online);
+    TEST_ASSERT_FALSE(open.open);
+    TEST_ASSERT_EQUAL_INT(1, open.closed);
+
+    // The form set it: WiFiManager closed the page itself.
+    Manager form;
+    form.open = false;
+    TEST_ASSERT_TRUE(look(form, true, false) == Next::Online);
+    TEST_ASSERT_EQUAL_INT(0, form.closed);
+
+    TEST_ASSERT_TRUE(look(form, false, true) == Next::Exit);
+    TEST_ASSERT_TRUE(look(form, false, false) == Next::Closed);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_network_form_and_its_steps_are_served);
     RUN_TEST(test_the_menu_shows_nothing_that_is_refused);
     RUN_TEST(test_the_page_closes_when_nobody_uses_it);
     RUN_TEST(test_a_page_is_closed_once);
+    RUN_TEST(test_the_network_never_outlives_its_page);
     return UNITY_END();
 }
