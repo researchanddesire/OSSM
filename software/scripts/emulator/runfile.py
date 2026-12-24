@@ -119,8 +119,9 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     """The numbers a reviewer compares between two builds, and a verdict.
 
     pass        the scenario reached its end and nothing below was seen
-    fail        a finding: panic, restart, failed homing, failed allocation,
-                or an `expect` of the scenario not met
+    fail        a finding: panic or restart that the scenario did not ask for,
+                failed homing, failed allocation, a rod that moved while it had
+                to rest, or an `expect` of the scenario not met
     incomplete  the scenario did not reach its end (a click was not taken, a
                 limit was reached, the emulator stopped) and there is no finding
     """
@@ -172,8 +173,11 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     if result.get("panic"):
         frames = " <- ".join(result.get("panic_bt", [])[:4])
         findings.append(f"firmware panic{': ' + frames if frames else ''}")
-    if s["restarts"]:
-        findings.append(f"the firmware restarted {s['restarts']} time(s)")
+    unasked = s["restarts"] - result.get("crashes", 0)      # the scenario's own `crash` actions restart it too
+    if unasked > 0:
+        findings.append(f"the firmware restarted {unasked} time(s)")
+    if "the rod moved while it had to rest" in msgs:
+        findings.append("the rod moved while it had to rest")
     expect = (scenario or {}).get("expect", {})
     if s["homing"] == "failed" and expect.get("homing", "ok") != "failed":
         findings.append("homing failed")

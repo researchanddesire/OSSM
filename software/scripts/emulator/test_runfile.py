@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import pack  # noqa: E402
 import runfile  # noqa: E402
 
 PAGE = base64.b64encode(bytes(1024)).decode()
@@ -68,6 +69,29 @@ class Summary(unittest.TestCase):
         self.assertEqual(run_of(facts={"tasks_recorded": True, "boots": 2})["summary"]["verdict"], "fail")
         s = run_of(packed(failures=[{"t": 9000, "task": "wifi", "size": 4096}]))["summary"]
         self.assertEqual((s["verdict"], s["failed_allocs"]), ("fail", 1))
+
+    def test_a_crash_the_scenario_asked_for_is_no_finding(self):
+        facts = {"tasks_recorded": True, "boots": 2}
+        asked = run_of(facts=facts, result={"finished": True, "restarts": 1, "crashes": 1})["summary"]
+        self.assertEqual((asked["verdict"], asked["restarts"]), ("pass", 1))
+        facts = {"tasks_recorded": True, "boots": 3}
+        twice = run_of(facts=facts, result={"finished": True, "restarts": 1, "crashes": 1})["summary"]
+        self.assertEqual(twice["verdict"], "fail")
+
+    def test_a_rod_that_moves_while_it_has_to_rest_fails(self):
+        d = packed(events=[{"t": 9000, "msg": "the rod moved while it had to rest"}])
+        self.assertEqual(run_of(d, result={"finished": False})["summary"]["verdict"], "fail")
+
+    def test_the_log_goes_on_after_a_restart(self):
+        lines = ["rst:0x1 (POWERON_RESET),boot:0x13", "[  5000][I][a.cpp:1] f(): before",
+                 "rst:0xc (SW_CPU_RESET),boot:0x13", "[   700][I][a.cpp:1] f(): after",
+                 'RAD_HEALTH {"uptime_ms": 5000}']
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "serial.log")
+            with open(path, "w") as f:
+                f.write("\n".join(lines))
+            health, rows, _, boots = pack.parse_serial(path, [20000])
+        self.assertEqual(([r[0] for r in rows], health[0]["uptime_ms"], boots), ([5000, 20700], 25000, 2))
 
     def test_failed_homing_fails_unless_the_scenario_expects_it(self):
         d = packed(events=[{"t": 1000, "msg": "homing pass 1"}, {"t": 9000, "msg": "homing failed"}])

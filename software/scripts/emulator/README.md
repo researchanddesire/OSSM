@@ -119,6 +119,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | --- | --- | --- |
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
+| `crash-mid-stroke` | home, Stroke Engine at 40 %, a crash in the middle of a stroke; after the restart the rod has to rest until a press homes it | about 65 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 
 ### The summary
@@ -136,8 +137,9 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 ### Verdict
 
 - `pass`: the scenario reached its end and nothing below was seen.
-- `fail`: a finding. A firmware panic, a restart, failed homing, a failed allocation or task creation,
-  or an `expect` of the scenario that was not met.
+- `fail`: a finding. A firmware panic or a restart that the scenario did not ask for, failed homing, a
+  failed allocation or task creation, a rod that moved while it had to rest, or an `expect` of the
+  scenario that was not met.
 - `incomplete`: the scenario did not reach its end (a click the firmware never took, a limit, the
   emulator stopped) and there is no finding. Run it again before reading anything into it.
 
@@ -222,6 +224,11 @@ milliseconds after the milestone.
   (percent), `knob_ramp`, `press` (held milliseconds; 120 is a click, 1300 a long press), `button`
   (`"down"`, `"up"`), `end`. `"times": 2` (with `gap_ms`, 150 by default) makes a press a double
   press. `retry_until` repeats a click or double press the firmware did not take, up to four times.
+- `"crash": true` sends the task that feeds the stepper into `abort()`: the firmware's own panic
+  handler runs and the processor restarts. The run goes on after it on the same timeline; the time the
+  restart itself takes is not on it. `"still": 12000` fails the run if the rod gets a step pulse in
+  that many milliseconds. Record such a run without `--tasks`: blocks from before the restart would
+  count as still in use.
 - Give every page change its own step. The firmware does not take every scripted click (one of two
   hosted runs missed the double press): a step that waits for the page's milestone, with
   `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens

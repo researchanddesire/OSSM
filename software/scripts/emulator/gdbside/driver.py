@@ -68,11 +68,15 @@ if recorder.get("stacks") or recorder.get("heap"):
     import taskrec
     REC = taskrec.install(OUT, heap=bool(recorder.get("heap")))
 
-panic = {"hit": False, "bt": []}
+panic = {"hit": False, "bt": [], "count": 0}
 
 
 class Panic(gdb.Breakpoint):
     def stop(self):
+        panic["count"] += 1
+        if panic["count"] <= W.crashes:
+            log("panic handler reached, as the scenario asked")
+            return False
         log("panic handler reached")
         panic["hit"] = True
         try:
@@ -113,6 +117,7 @@ result = {
     "panic": panic["hit"],
     "panic_bt": panic["bt"],
     "restarts": W.restarts,
+    "crashes": W.crashes,
     "tick": tick,
     "wall_s": round(time.time() - t0, 1),
     "contacts_ms": W.contacts,
