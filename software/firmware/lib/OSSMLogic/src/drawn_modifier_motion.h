@@ -154,7 +154,7 @@ namespace drawn_pattern {
     // brake. The slow path remains authoritative near every marker.
     struct PauseBrakeBounds {
         double cruise = 0, far = 0;
-        static constexpr double horizon = .020;  // longest serial or STEP frame
+        static constexpr double horizon = .020;  // at least the longest frame (2 ms now)
 
         void reset(const PhaseLimits &limits) {
             PhaseClock atCruise;
