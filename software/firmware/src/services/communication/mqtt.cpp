@@ -121,6 +121,9 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
     const String topic = mqttTopic() + "/firmware";
     esp_mqtt_client_publish(mqttClient, topic.c_str(), payload.c_str(),
                             payload.length(), 1, true);
+    String told;
+    serializeJson(document["updateRefused"], told);
+    Serial.printf("\nRAD_BENCH_REPORT %s\n", told.c_str());
 
     const bool own = activeOwn.load();
     ownRefusals = broker_identity::refusalsAfter(ownRefusals.load(), own, true, 0);
