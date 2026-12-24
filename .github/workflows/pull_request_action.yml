@@ -17,12 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: all-cure, sha: "a72e2d320b9d58ddf3ac0d97613cc77b85a04075", environment: staging-16mb }
-          - { name: all-more, sha: "ec3a325bc9571c7935e32399103a40ae26618fb0", environment: staging-16mb }
-          - { name: all-more-release, sha: "ec3a325bc9571c7935e32399103a40ae26618fb0", environment: production-16mb }
-          - { name: all-more-small, sha: "ec3a325bc9571c7935e32399103a40ae26618fb0", environment: production-4mb }
-          - { name: all-more-dev, sha: "ec3a325bc9571c7935e32399103a40ae26618fb0", environment: development-16mb }
-          - { name: all-more-alt, sha: "ec3a325bc9571c7935e32399103a40ae26618fb0", environment: ossm-alt }
+          - { name: ceiling-dev, sha: "24cf849c0c695ed647057e5def7f38df0058566d", environment: development-16mb }
+          - { name: ceiling-final, sha: "24cf849c0c695ed647057e5def7f38df0058566d", environment: staging-16mb }
+          - { name: ceiling-small, sha: "24cf849c0c695ed647057e5def7f38df0058566d", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
