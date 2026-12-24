@@ -4,6 +4,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <atomic>
+
+#include "mode_start.h"
+
 namespace Tasks {
     // Declare variables as extern
     extern TaskHandle_t drawHelloTaskH;
@@ -32,6 +36,9 @@ namespace Tasks {
     // Above the refill it rebuilt state notifications every 20 ms during
     // playback and starved the STEP queue after live Speed edits.
     constexpr UBaseType_t bleLoopPriority = streamingPriority - 1;
+
+    // Why the mode that opened does not move yet, for the play page.
+    extern std::atomic<mode_start::State> modeStart;
 
     // Start a motion mode's task. Internal RAM fragments while TLS sessions
     // come and go, so retry briefly before giving up; logs and returns false
