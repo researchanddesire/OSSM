@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "constants/Config.h"
+#include "fast_code.h"
 #include "hat_features.h"
 #include "ossm/state/session.h"
 #include "services/driveGuard.h"
@@ -32,15 +33,17 @@ portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 // Written on the esp_timer task (tick), read by the console task (under mux).
 lead_limit::Governor governor;
 Status snapshot;
-// Off in an image without the feature: the lead is still measured and shown.
+// The last pass worked the lead out (esp_timer task only).
+bool measuring = false;
+// Off in an image without the feature, which can only show the lead.
 std::atomic<bool> enabledFlag{hat_features::image.leadLimit};
 std::atomic<bool> clearStatsOwed{false};
 // A tuning change from the console, taken by the next tick.
 lead_limit::Tuning pendingTuning;
 std::atomic<bool> tuningOwed{false};
 
-// Stream (console task only).
-uint32_t streamIntervalMs = 0;
+// Stream: the console task's own, but for whether one runs.
+std::atomic<uint32_t> streamIntervalMs{0};
 uint32_t streamedAtMs = 0;
 uint32_t streamedSequence = 0;
 
@@ -58,7 +61,29 @@ bool simSpent = false;
 uint32_t simEngagedAtMs = 0;
 #endif
 
+bool needed() {
+    return lead_limit::needed(session.warmUp, hat_features::image.leadLimit, streamIntervalMs.load() != 0);
+}
+
+// What `lead` and the stream show. The governor's record outlives the session.
+void publish(Status s) {
+    s.enabled = enabledFlag.load();
+    s.freeLeadMm = governor.freeLeadMm();
+    s.engagements = governor.engagements();
+    s.peakLeadMm = governor.peakLeadMm();
+    s.tuning = governor.tuning();
+    portENTER_CRITICAL(&mux);
+    snapshot = s;
+    portEXIT_CRITICAL(&mux);
+}
+
 }  // namespace
+
+// Until the axis itself has no limit: a mode that was just setting its own
+// speed can still have put one there after the last pass took it back.
+OSSM_FAST_CODE_WHOLE bool due() {
+    return needed() || measuring || tuningOwed.load() || clearStatsOwed.load() || motorLeadLimited();
+}
 
 void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, float measuredMm, uint32_t measuredAtMs,
           float lagScale, bool strokeFrame) {
@@ -69,11 +94,15 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
         governor.setTuning(tuning);
     }
     if (clearStatsOwed.exchange(false)) governor.clearStats();
+    const bool wasMeasuring = measuring;
+    measuring = needed();
+    if (!measuring) {
+        setMotorLeadLimitHz(0);
+        publish(Status{});
+        return;
+    }
     // A new Warm Up session learns its free lead afresh.
-    static bool wasWarmUp = false;
-    const bool warmUp = session.warmUp;
-    if (warmUp && !wasWarmUp) governor.restart();
-    wasWarmUp = warmUp;
+    if (!wasMeasuring) governor.restart();
 
     FastAccelStepper *pulse = getMotorPulseStepper();
     lead_limit::Input in;
@@ -85,8 +114,8 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     in.measuredAtMs = measuredAtMs;
     in.lagScale = lagScale;
     const float stepsPerMm = Config::Driver::stepsPerMM;
-    const bool active = warmUp && strokeFrame && pulse != nullptr && pulse->isRampGeneratorActive() &&
-                        !pulse->isStopping() && !driveGuard::braking();
+    const bool active = strokeFrame && pulse != nullptr && pulse->isRampGeneratorActive() && !pulse->isStopping() &&
+                        !driveGuard::braking();
     // `lead off` still reports the lead, for comparison.
     in.enabled = active && enabledFlag.load();
     if (pulse != nullptr) {
@@ -104,7 +133,6 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     setMotorLeadLimitHz(limitHz);
 
     Status s;
-    s.enabled = enabledFlag.load();
     s.active = active;
     s.governing = out.governing;
     s.leadMm = out.leadMm;
@@ -113,22 +141,16 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
     s.commandedMmS = in.commandedMmS;
     s.wantedMmS = in.wantedMmS;
     s.carriageMmS = out.carriageMmS;
-    s.freeLeadMm = governor.freeLeadMm();
     s.measuredMm = sampleValid ? measuredMm : NAN;
     s.sequence = sampleValid ? sequence : 0;
-    s.engagements = governor.engagements();
-    s.peakLeadMm = governor.peakLeadMm();
-    s.tuning = governor.tuning();
 #if defined(VERSIONDEV)
     s.simCap = simEngaged ? simCapRegister.load() : 0;
 #endif
-    portENTER_CRITICAL(&mux);
-    snapshot = s;
-    portEXIT_CRITICAL(&mux);
+    publish(s);
 }
 
-uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm) {
 #if defined(VERSIONDEV)
+uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm) {
     const uint16_t reg = simCapRegister.load();
     const float from = simFromMm.load();
     if (reg == 0 || !std::isfinite(from) || !session.warmUp || !sampleValid || !std::isfinite(measuredMm)) {
@@ -153,13 +175,8 @@ uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm) {
         return 0;
     }
     return reg;
-#else
-    (void)nowMs;
-    (void)sampleValid;
-    (void)measuredMm;
-    return 0;
-#endif
 }
+#endif
 
 Status status() {
     portENTER_CRITICAL(&mux);
@@ -356,9 +373,10 @@ bool consoleCommand(const char *command) {
 }
 
 void consolePoll() {
-    if (streamIntervalMs == 0) return;
+    const uint32_t intervalMs = streamIntervalMs.load();
+    if (intervalMs == 0) return;
     const uint32_t now = millis();
-    if (now - streamedAtMs < streamIntervalMs) return;
+    if (now - streamedAtMs < intervalMs) return;
     const Status s = status();
     if (s.sequence == 0 || s.sequence == streamedSequence) return;
     streamedSequence = s.sequence;

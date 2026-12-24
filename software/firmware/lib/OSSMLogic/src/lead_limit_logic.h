@@ -55,6 +55,11 @@
 
 namespace lead_limit {
 
+// Whether the lead is worked out at all. Only Warm Up Mode has a lead limit,
+// and an image without it (hat_features.h) has no use for the lead but to show
+// it (`lead stream`).
+constexpr bool needed(bool warmUp, bool hasLimit, bool streaming) { return warmUp && (hasLimit || streaming); }
+
 struct Tuning {
     // How far the command may lead the carriage, beyond its free trail.
     float leadMm = 4.0f;

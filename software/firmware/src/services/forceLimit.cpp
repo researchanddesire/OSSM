@@ -292,6 +292,11 @@ OSSM_FAST_CODE_WHOLE drive_cap::Controller::Output capTick(const drive_cap::Cont
 }
 #endif
 
+OSSM_FAST_CODE_WHOLE force_estimate::Estimate estimateForce(const force_estimate::Constants &constants,
+                                                            const force_estimate::Input &in) {
+    return force_estimate::estimate(constants, in);
+}
+
 // One reading every 5 ms, every 50 ms at rest, from the shared esp_timer task:
 // no task or stack of its own, because internal RAM is what this firmware runs
 // short of. Nothing here blocks or allocates.
@@ -378,9 +383,10 @@ OSSM_FAST_CODE void watch(void *) {
         lagNow = out.lagMm;
         // Warm Up Mode's lead limit eases the pulses while the carriage is
         // behind them (services/leadLimit.h), from this same reading.
-        leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
-                        in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
-                        counter && frame == StepperFrame::StrokeEngine);
+        if (leadLimit::due())
+            leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
+                            in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
+                            counter && frame == StepperFrame::StrokeEngine);
         const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
         holdCount = capController.holds();
         const bool armed = capArmed.load() && original != 0;
@@ -481,7 +487,7 @@ OSSM_FAST_CODE void watch(void *) {
         in.followingErrorSpeedMmS = reading.followingErrorSpeedMmS;
         in.positionShare = positionShareNow.load();
         in.speedShare = speedShareNow.load();
-        const auto estimate = force_estimate::estimate(constants, in);
+        const auto estimate = estimateForce(constants, in);
         blendLoad = estimate.valid ? estimate.heldAmps : NAN;
         const float load = source == force_estimate::Source::Blend && estimate.valid ? estimate.heldAmps
                                                                                      : supplyLoad;
