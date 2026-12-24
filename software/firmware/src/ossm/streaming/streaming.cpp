@@ -5,6 +5,7 @@
 #include <queue>
 #include <chrono>
 #include <new>
+#include "force_limit_logic.h"
 #include "streaming_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
@@ -67,6 +68,20 @@ static void startStreamingTask(void *pvParameters) {
     PositionTime targetPositionTime{};
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
+    // A streamed move was started, and nothing has ended it early since.
+    bool underWay = false;
+    // Brakes within Sensation, but never softer than the move's own ramp: it
+    // always stops before the target it had.
+    auto endRunningMove = [&] {
+        if (!underWay) return;
+        underWay = false;
+        const uint32_t ramp = stepper->getAcceleration();
+        const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
+        stepper->setAcceleration(force_limit::brakeAcceleration(
+            stepper->getSpeedInMilliHz() / 1000, ramp, force_limit::brakeMs, max(accelLimit, ramp)));
+        stepper->applySpeedAcceleration();
+        stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
+    };
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -90,6 +105,7 @@ static void startStreamingTask(void *pvParameters) {
             loadDrawnPattern(load);
             extensionHold.clear();
             haveTarget = false;
+            underWay = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
             // A depleted raw queue gets another separately guarded turn.
@@ -103,6 +119,7 @@ static void startStreamingTask(void *pvParameters) {
         // speed that is set.
         if (forceLimit::takeYield()) {
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
+            underWay = false;
             extensionHold.yielded();
         } else if (extensionHold.held() && !forceLimit::active()) {
             // The limit was switched off while the carriage waited.
@@ -110,6 +127,8 @@ static void startStreamingTask(void *pvParameters) {
         }
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
+        PositionTime next;
+        if (haveTarget && targetQueue.peek(next) && next.now) haveTarget = false;
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
         if (!haveTarget) {
             vTaskDelay(1);
@@ -117,7 +136,9 @@ static void startStreamingTask(void *pvParameters) {
         }
         const int delta = targetPositionTime.position - lastPositionTime.position;
         targetPositionTime.direction = streaming_logic::waypointDirection(delta, lastPositionTime.direction);
-        if (targetPositionTime.direction != lastPositionTime.direction && stepper->isRunning()) {
+        const bool running = stepper->isRunning();
+        if (targetPositionTime.direction != lastPositionTime.direction && running) {
+            if (targetPositionTime.now) endRunningMove();
             vTaskDelay(1);
             continue;
         }
@@ -132,7 +153,7 @@ static void startStreamingTask(void *pvParameters) {
             int16_t mincomp =  min(int(settings.buffer * 2),int(lastPositionTime.inTime));
             int16_t offset = mincomp - currentBuffer;
             int16_t lag = std::chrono::duration_cast<std::chrono::milliseconds>(targetPositionTime.setTime - best).count();
-            if (lag < 0 || lag > mincomp * 10){
+            if (lag < 0 || lag > mincomp * 10 || targetPositionTime.now){
                 best = targetPositionTime.setTime;
                 lag = 0;
                 offset = 0;
@@ -161,6 +182,12 @@ static void startStreamingTask(void *pvParameters) {
             streaming_logic::scaleStreamPosition(targetPositionTime.position, maxStroke, depth),
             calibration.measuredStrokeSteps);
         const int32_t currentPosition = stepper->getCurrentPosition();
+        // Which way the carriage really goes from where it stands. The first
+        // target has none before it, and a move can end short of its target.
+        if (!running) {
+            lastPositionTime.direction = streaming_logic::waypointDirection(
+                requestedPosition - currentPosition, lastPositionTime.direction);
+        }
         // The point is consumed either way, so the stream's timing carries on.
         if (!extensionHold.allows(currentPosition, requestedPosition, static_cast<int32_t>(1_mm))) {
             vTaskDelay(1);
@@ -175,12 +202,16 @@ static void startStreamingTask(void *pvParameters) {
             stepper->setAcceleration(move.acceleration);
             stepper->setSpeedInHz(move.speed);
             stepper->moveToForOwner(move.targetPosition, safetyRevision, motorSafetyEventCurrent, false);
+            underWay = true;
 
             ESP_LOGI("Streaming", "P(%d): %ld -> %ld = %ld, T: %.3f, S: %lu, A: %lu, Q: %zu",
                      targetPositionTime.position, static_cast<long>(currentPosition),
                      static_cast<long>(move.targetPosition), static_cast<long>(move.distance),
                      timeSeconds, static_cast<unsigned long>(move.speed),
                      static_cast<unsigned long>(move.acceleration), targetQueue.size());
+        } else if (targetPositionTime.now && running) {
+            // It can't move (Speed 0, no time), but the running move is over.
+            endRunningMove();
         }
         vTaskDelay(1);
     }

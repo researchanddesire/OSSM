@@ -78,12 +78,18 @@ void test_grammar_accepts_set_stream_and_wifi() {
     TEST_ASSERT_TRUE(isValidBleCommand("set:speed:50"));
     TEST_ASSERT_TRUE(isValidBleCommand("set:pattern:3"));
     TEST_ASSERT_TRUE(isValidBleCommand("stream:40:250"));
+    TEST_ASSERT_TRUE(isValidBleCommand("stream:40:250:now"));
     TEST_ASSERT_TRUE(isValidBleCommand("set:wifi:MySSID|MyPass"));
 }
 
 void test_grammar_rejects_junk() {
     const char* rejected[] = {"go:unknown", "go:", "update", "go:update ",
                               "set:speed:abc", "set:speed:", "stream:40",
+                              "stream:40:now", "stream:now", "stream::250:now",
+                              "stream:40::now", "stream:40:250:", "stream:40:250:no",
+                              "stream:40:250:later", "stream:40:250:now ",
+                              "stream:40:250:NOW", "stream:40:250:now:now",
+                              "stream:40:250now", "stream:40:250:1:now",
                               "restart", ""};
     for (const char* cmd : rejected) {
         TEST_ASSERT_FALSE_MESSAGE(isValidBleCommand(cmd), cmd);
@@ -170,6 +176,20 @@ void test_streamCommandValue_valid() {
     TEST_ASSERT_EQUAL(Commands::streamPosition, result.command);
     TEST_ASSERT_EQUAL(50, result.value);
     TEST_ASSERT_EQUAL(200, result.time);
+}
+
+// The word at the end: this target instead of the running move.
+void test_streamCommandValue_now() {
+    TEST_ASSERT_FALSE(streamCommandValue(String("stream:50:200")).now);
+    const std::string longest = "stream:100:60000:now";
+    TEST_ASSERT_EQUAL_MESSAGE(20, longest.size(), "fits the smallest Bluetooth packet");
+    auto result = commandFromString(String(longest.c_str()));
+    TEST_ASSERT_EQUAL(Commands::streamPosition, result.command);
+    TEST_ASSERT_EQUAL(100, result.value);
+    TEST_ASSERT_EQUAL(60000, result.time);
+    TEST_ASSERT_TRUE(result.now);
+    for (const char* cmd : {"stream:101:200:now", "stream:50:60001:now", "stream:50:now"})
+        TEST_ASSERT_EQUAL_MESSAGE(Commands::ignore, commandFromString(String(cmd)).command, cmd);
 }
 
 void test_streamCommandValue_zeroBoundary() {
@@ -374,6 +394,7 @@ int main(int argc, char** argv) {
 
     // streamCommandValue
     RUN_TEST(test_streamCommandValue_valid);
+    RUN_TEST(test_streamCommandValue_now);
     RUN_TEST(test_streamCommandValue_zeroBoundary);
     RUN_TEST(test_streamCommandValue_pos101_returnsIgnore);
     RUN_TEST(test_streamCommandValue_posNegative_returnsIgnore);
