@@ -43,7 +43,8 @@ static void startSimplePenetrationTask(void *pvParameters) {
     }
 
     int fullStrokeCount = 0;
-    static int32_t targetPosition = 0;
+    // Every session begins at the start of the stroke.
+    int32_t targetPosition = 0;
 
     auto isInCorrectState = [safetyRevision]() {
         if (!motorSafetyEventCurrent(safetyRevision)) return false;
@@ -54,7 +55,7 @@ static void startSimplePenetrationTask(void *pvParameters) {
 
     double lastSpeed = 0;
 
-    bool stopped = false;
+    bool stopped = true;
     // After the force limit stopped a stroke that is pressing at the motor's
     // own cap: the turn-around waits until the stroke would have been back.
     bool holding = false;
@@ -90,6 +91,11 @@ static void startSimplePenetrationTask(void *pvParameters) {
             vTaskDelay(100);
             continue;
         } else if (stopped) {
+            // The first move already goes at this session's own speed.
+            if (lastSpeed == 0) {
+                stepper->setAcceleration(acceleration);
+                stepper->setSpeedInHz(speed);
+            }
             stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
             stopped = false;
         }

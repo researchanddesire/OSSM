@@ -1,7 +1,18 @@
 #include "motorSafety.h"
 
+#include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "saved_pattern_library.h"
+
+namespace {
+// Stops the pulses and stays until they are off for certain. The caller holds
+// the lock for commands, so no new target can come in between.
+void stopPulsesForCertain(void (*stop)()) {
+    if (!drawn_pattern::stopUntilIdle(stop, motorPulsesPlanned,
+                                      [] { vTaskDelay(pdMS_TO_TICKS(1)); }))
+        ESP_LOGE("Motor", "Pulses were still planned 10 ms after a stop");
+}
+}  // namespace
 
 #if OSSM_HAT_SERIAL_BACKEND
 
@@ -1232,7 +1243,7 @@ MotorHomingTicket beginMotorHomingSession() {
     setHomingActive(true, false);
     GPIO.out_w1ts = 1UL << Pins::Driver::motorEnablePin;
     portEXIT_CRITICAL(&guardMux);
-    runMotorHomingCommand(ticket, [] { disableNow(); return true; });
+    runMotorHomingCommand(ticket, [] { stopPulsesForCertain(disableNow); return true; });
     return ticket;
 }
 
@@ -1265,7 +1276,7 @@ static void cancelAndFlushHoming(bool disarm) {
     // A submission already in progress completes with ENA HIGH, then is
     // flushed before this Stop acknowledges completion.
     if (homingCommandMutex != nullptr) xSemaphoreTake(homingCommandMutex, portMAX_DELAY);
-    disableNow();
+    stopPulsesForCertain(disableNow);
     portENTER_CRITICAL(&guardMux);
     homingSession.finishCancel();
     GPIO.out_w1ts = 1UL << Pins::Driver::motorEnablePin;
@@ -2182,6 +2193,7 @@ portMUX_TYPE legacyMux = portMUX_INITIALIZER_UNLOCKED;
 homing_session::Gate legacyHoming;
 SemaphoreHandle_t legacyCommandMutex = nullptr;
 uint64_t legacyRevision = 0;
+void stopLegacyPulses() { if (stepper != nullptr) stepper->forceStop(); }
 void cancelLegacyHoming() {
     portENTER_CRITICAL(&legacyMux);
     ++legacyRevision;
@@ -2190,7 +2202,7 @@ void cancelLegacyHoming() {
     if (abandoned) { calibration.isHomed = false; setHomingActive(false, false); }
     portEXIT_CRITICAL(&legacyMux);
     if (legacyCommandMutex != nullptr) xSemaphoreTake(legacyCommandMutex, portMAX_DELAY);
-    if (stepper != nullptr) stepper->forceStop();
+    stopPulsesForCertain(stopLegacyPulses);
     portENTER_CRITICAL(&legacyMux);
     legacyHoming.finishCancel();
     portEXIT_CRITICAL(&legacyMux);
@@ -2230,10 +2242,7 @@ MotorHomingTicket beginMotorHomingSession() {
     calibration.isHomed = false;
     setHomingActive(true, false);
     portEXIT_CRITICAL(&legacyMux);
-    runMotorHomingCommand(ticket, [] {
-        if (stepper != nullptr) stepper->forceStop();
-        return true;
-    });
+    runMotorHomingCommand(ticket, [] { stopPulsesForCertain(stopLegacyPulses); return true; });
     return ticket;
 }
 bool motorHomingTicketCurrent(MotorHomingTicket ticket) {
@@ -2310,7 +2319,7 @@ bool prepareMotorSafetyExternalControlAfterReview() { return false; }
 #endif
 
 
-// Serialize pattern submissions with the stop flush on both board families.
+// Serialize pattern submissions and the modes' targets with the stop flush on both board families.
 // A concurrent stop revokes first, cuts output, then takes this same mutex.
 bool runMotorPatternCommand(uint64_t owner, MotorHomingAction action, void *context) {
 #if OSSM_HAT_SERIAL_BACKEND
