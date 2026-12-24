@@ -13,6 +13,7 @@
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
+#include "services/knobLimit.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -59,10 +60,7 @@ static void drawPatternControlsTask(void *pvParameters) {
         displayStats::loop();
         settings.speedKnob = pollSpeedKnobPercent();
         // The same speed as on the play page.
-        float speed = app_speed::asked(settings.speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
-                                       ::wasLastSpeedCommandFromBLE());
-
-        speed *= forceLimit::speedScale();
+        const float speed = knobLimit::speed(settings.speedKnob) * forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
 

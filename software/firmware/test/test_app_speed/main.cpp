@@ -23,6 +23,7 @@
 
 #include "app_speed.h"
 #include "guard_logic.h"
+#include "knob_limit.h"
 #include "ossm/Events.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/error.h"
@@ -240,8 +241,13 @@ void stop(uint16_t connection) {
 
 // What the play page and the pattern page make of the knob.
 float speedAt(float knob) {
-    return app_speed::asked(knob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
-                            wasLastSpeedCommandFromBLE());
+    return knob_limit::machineSpeed({
+        .knob = knob,
+        .asked = settings.speedBLE,
+        .capped = USE_SPEED_KNOB_AS_LIMIT,
+        .heldLevel = std::nullopt,
+        .controllerSpokeLast = wasLastSpeedCommandFromBLE(),
+    });
 }
 
 struct Mode {
@@ -449,19 +455,46 @@ void test_a_limit_does_not_turn_into_a_speed() {
 }
 
 // ---------------------------------------------------------------------------
-// The speed both pages ask for
+// The limit of an app, and the knob's cap that a controller switched off
+// (knob_limit.h)
 // ---------------------------------------------------------------------------
 
-void test_asked_speed() {
-    using app_speed::asked;
-    TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, true, true));
-    TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, false, true));
-    TEST_ASSERT_EQUAL_FLOAT(35, asked(70, 50, true, true));
-    TEST_ASSERT_EQUAL_FLOAT(35, asked(70, 50, true, false));
-    TEST_ASSERT_EQUAL_FLOAT(50, asked(70, 50, false, true));
-    // The knob was turned down and has the speed: the pattern page used to
-    // jump back to the app's.
-    TEST_ASSERT_EQUAL_FLOAT(20, asked(20, 50, false, false));
+// A controller that drove without the cap has gone while its drawing still
+// brakes: the cap comes back only once that stands. What the next app sends
+// until then is already a limit, as nimble.cpp's knobInChargeLocked() has it.
+void test_a_limit_sent_while_the_cap_comes_back_holds() {
+    inEveryMode(false, [](const Mode &mode) {
+        knob_limit::Requests requests;
+        TEST_ASSERT_TRUE(requests.switchOff(remote));
+        TEST_ASSERT_FALSE(requests.comingBack());
+        appSpeedLimit.left(remote);
+        requests.disconnected(remote);
+        TEST_ASSERT_TRUE(requests.comingBack());
+        appSpeedLimit.set(app, 40, USE_SPEED_KNOB_AS_LIMIT || requests.comingBack());
+        writeBleSpeed(40, true);
+        TEST_ASSERT_TRUE(requests.comesBack());
+        TEST_ASSERT_FALSE(requests.comingBack());
+        USE_SPEED_KNOB_AS_LIMIT = true;
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
+        mode.open();
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
+    });
+}
+
+// The person holds a controller back with the knob, and the mode opens again:
+// the speed the controller had is no limit and no speed any more. The knob
+// alone counts until the controller asks again, and then it only gets less.
+void test_a_controller_held_back_by_the_knob_leaves_no_limit_behind() {
+    inEveryMode(false, [](const Mode &mode) {
+        send(remote, 60);
+        mode.open();  // the check before the start has seen the knob at zero
+        TEST_ASSERT_FALSE_MESSAGE(settings.speedBLE.has_value(), mode.name);
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, speedAt(0), mode.name);
+        send(remote, 60);
+        const float held = knob_limit::machineSpeed({
+            .knob = 50, .asked = settings.speedBLE, .capped = false, .heldLevel = 50.0f, .controllerSpokeLast = true});
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(30, held, mode.name);
+    });
 }
 
 int main() {
@@ -479,6 +512,7 @@ int main() {
     RUN_TEST(test_a_mode_a_remote_opens_starts_as_before);
     RUN_TEST(test_a_speed_does_not_turn_into_a_limit);
     RUN_TEST(test_a_limit_does_not_turn_into_a_speed);
-    RUN_TEST(test_asked_speed);
+    RUN_TEST(test_a_limit_sent_while_the_cap_comes_back_holds);
+    RUN_TEST(test_a_controller_held_back_by_the_knob_leaves_no_limit_behind);
     return UNITY_END();
 }

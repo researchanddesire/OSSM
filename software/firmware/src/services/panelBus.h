@@ -20,4 +20,11 @@ namespace panelBus {
 // of anything that sends holds displayMutex, as for every drawing call.
 void install(u8x8_t *u8x8);
 
+// How many transfers the panel has taken, and whether it missed the last one.
+// The panel sits in the wired remote, on the speed knob's cable: without it
+// the knob's pin reads nothing that means anything. The header bar sends a
+// row four times a second even when the picture stands still.
+uint32_t answers();
+bool missing();
+
 }  // namespace panelBus

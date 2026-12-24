@@ -24,6 +24,7 @@
 #include "guard_logic.h"
 #include "knob_filter.h"
 #include "services/encoder.h"
+#include "services/knobLimit.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
 #include "services/tasks.h"
@@ -205,9 +206,7 @@ static void drawPlayControlsTask(void *pvParameters) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
-        next.speed = app_speed::asked(next.speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
-                                      ::wasLastSpeedCommandFromBLE());
-
+        next.speed = knobLimit::speed(next.speedKnob);
         requestedSpeed = next.speed;
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
@@ -277,6 +276,10 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
+        // The controller goes on showing the speed it asked for: say why the
+        // machine stays below it. The Force page keeps its own header.
+        if (headerText != forceHeader && knobLimit::holdsControllerBack())
+            headerText = ui::strings::knobLimitsSpeed;
         // While the drive guard has something to say (hot, slowed, soft
         // braking, low supply), it takes the header, except on the Force
         // page, whose header is the setting. Ten times a second is enough.
