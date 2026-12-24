@@ -237,15 +237,25 @@ struct OSSMStateMachine {
             "beltTension.idle"_s + buttonPress / beltTensionPress,
             // Leaving keeps the home unless the belt slipped in this session:
             // a skipped tooth moved the carriage against the motor's frame, so
-            // it re-homes at once with a note on screen (Alex, 2026-12-14).
-            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            // the OSSM has to home again. Never by itself: somebody may have a
+            // hand at the tension screw, and a menu request can be a remote's
+            // link that dropped. The page says that the rod moves next, and
+            // waits for a press on the OSSM's own button or a home command.
+            // Its name begins with "menu" because a remote asks for the menu
+            // until the state's name does.
+            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed, drawBeltSlipped) = "menu.beltSlipped"_s,
             "beltTension.idle"_s + longPress / emergencyStop = "menu"_s,
-            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed, noteRehomeAfterSlip) = "homing"_s,
+            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed, drawBeltSlipped) = "menu.beltSlipped"_s,
             "beltTension.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
             "beltTension.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "beltTension.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
             "beltTension.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
             "beltTension.idle"_s + event<ThermalStop> / (emergencyStop, setNotHomed) = "coolDown"_s,
+            "menu.beltSlipped"_s + buttonPress[pressedOnDevice] / noteRehomeAfterSlip = "homing"_s,
+            "menu.beltSlipped"_s + home / noteRehomeAfterSlip = "homing"_s,
+            "menu.beltSlipped"_s + longPress[pressedOnDevice] = "menu"_s,
+            "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
+            "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
 
             "pairing"_s / checkPairing = "pairing.idle"_s,
             "pairing.idle"_s + done = "pairing.success"_s,

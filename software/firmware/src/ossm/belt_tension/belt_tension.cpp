@@ -242,7 +242,7 @@ Screen resultScreen(const char *title, const char *tension, int quarters) {
     return screenOf(title, a, "Belt held full force", "", "", "Hold: exit", "Press: retry");
 }
 
-// Set when a test session saw the belt slip: leaving it then re-homes.
+// Set when a test session saw the belt slip: leaving it then drops the home.
 std::atomic<bool> slippedThisSession{false};
 
 // ---------------------------------------------------------------- the run

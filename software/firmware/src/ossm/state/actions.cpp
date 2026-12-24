@@ -196,6 +196,8 @@ bool ossmBeltTensionAfterHoming() { return belt_tension_test::resumeAfterHoming(
 
 bool ossmBeltTensionSlipped() { return belt_tension_test::beltSlippedThisSession(); }
 
+void ossmDrawBeltSlipped() { pages::drawBeltSlipped(); }
+
 void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
 void ossmResetSettingsSimplePen() {
