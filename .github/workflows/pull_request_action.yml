@@ -17,7 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: cpu-screen, sha: "7b8494f43b4861aba0e332f2002809ad00bfa0ec", environment: staging-16mb }
+          - { name: ceilscreen-dev, sha: "fa815d8af10cfb72d71d1833855f2d74e3b235dc", environment: development-16mb }
+          - { name: ceilscreen-final, sha: "fa815d8af10cfb72d71d1833855f2d74e3b235dc", environment: staging-16mb }
+          - { name: ceilscreen-small, sha: "fa815d8af10cfb72d71d1833855f2d74e3b235dc", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
