@@ -35,6 +35,7 @@
 #include "services/encoder.h"
 #include "services/board.h"
 #include "services/communication/remote_request.h"
+#include "services/communication/remote_surface.h"
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
@@ -178,28 +179,28 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"emergency", "target.emergencyStop", "target", "event", "", RWS, ""},
     {"return_to_menu", "event.returnToMenu", "event", "event", "", RW,
      ""},
-    {"done", "event.done", "event", "event", "", RW, ""},
-    {"error", "event.error", "event", "event", "", RW, ""},
     {"home_event", "event.home", "event", "event", "", RWS, ""},
     {"emergency_event", "event.emergencyStop", "event", "event", "", RWS,
      ""},
-    {"update_unavailable", "event.updateUnavailable", "event", "event", "",
-     RW, ""},
 };
 
-// The rows of features that this image offers (hat_features.h), picked while
-// compiling: a feature on trial is not listed in a release image at all.
+// The rows that this image offers (hat_features.h, remote_surface.h), picked
+// while compiling: a feature on trial is not listed in a release image at all,
+// and neither is what only the test bench may use.
+constexpr bool offersPath(const char *path) {
+    return hat_features::offersPath(path) && remote_surface::offersPath(path);
+}
 constexpr size_t offeredResources() {
     size_t count = 0;
     for (const auto &resource : ALL_RESOURCES)
-        if (hat_features::offersPath(resource.path)) ++count;
+        if (offersPath(resource.path)) ++count;
     return count;
 }
 constexpr auto pickResources() {
     std::array<radble::Resource, offeredResources()> picked{};
     size_t count = 0;
     for (const auto &resource : ALL_RESOURCES)
-        if (hat_features::offersPath(resource.path)) picked[count++] = resource;
+        if (offersPath(resource.path)) picked[count++] = resource;
     return picked;
 }
 constexpr auto RESOURCES = pickResources();
@@ -452,6 +453,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
     const String path = request["path"] | "";
     const JsonObjectConst args = request["args"].as<JsonObjectConst>();
 
+    if (!remote_surface::offersPath(path.c_str()))
+        return radble::Result::failure("unknown_path", "Unknown path");
     if (operation == "sensor.read" && path == "pattern.modifiers") {
         JsonDocument capabilities;
         streaming::addModifierCapabilities(capabilities);
@@ -798,16 +801,10 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                                "Unknown button event");
         } else if (operation == "event.emit" && path == "event.returnToMenu")
             handled = stateMachine->process_event(ReturnToMenu{});
-        else if (operation == "event.emit" && path == "event.done")
-            handled = stateMachine->process_event(Done{});
-        else if (operation == "event.emit" && path == "event.error")
-            handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home")
             handled = stateMachine->process_event(Home{});
         else if (operation == "event.emit" && path == "event.emergencyStop")
             handled = stateMachine->process_event(EmergencyStop{});
-        else if (operation == "event.emit" && path == "event.updateUnavailable")
-            handled = stateMachine->process_event(UpdateUnavailable{});
         else
             return radble::Result::failure("unknown_path", "Unknown event path");
         if (!handled)
