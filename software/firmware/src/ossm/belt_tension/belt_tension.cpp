@@ -1294,7 +1294,7 @@ void start() {
     }
 }
 
-void press() { presses.fetch_add(1); }
+void press() { Serial.println("RAD_BENCH_BELT the test never starts in this build"); }
 
 namespace {
 std::atomic<bool> resumeAfterHomingFlag{false};
@@ -1305,6 +1305,8 @@ void setResumeAfterHoming(bool resume) { resumeAfterHomingFlag.store(resume); }
 bool resumeAfterHoming() { return resumeAfterHomingFlag.load(); }
 
 bool beltSlippedThisSession() { return slippedThisSession.load(); }
+
+void pretendSlip() { slippedThisSession.store(true); }
 
 void forgetSlip() { slippedThisSession.store(false); }
 
