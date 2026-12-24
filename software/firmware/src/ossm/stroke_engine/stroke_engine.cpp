@@ -26,6 +26,34 @@ namespace stroke_engine {
 
 static void startStatePublisherWhenUseful();
 
+static void setEnginePattern(StrokePatterns pattern) {
+    switch (pattern) {
+        case StrokePatterns::SimpleStroke:
+            Stroker.setPattern(new SimpleStroke("Simple Stroke"), false);
+            break;
+        case StrokePatterns::TeasingPounding:
+            Stroker.setPattern(new TeasingPounding("Teasing Pounding"), false);
+            break;
+        case StrokePatterns::RoboStroke:
+            Stroker.setPattern(new RoboStroke("Robo Stroke"), false);
+            break;
+        case StrokePatterns::HalfnHalf:
+            Stroker.setPattern(new HalfnHalf("Half'n'Half"), false);
+            break;
+        case StrokePatterns::Deeper:
+            Stroker.setPattern(new Deeper("Deeper"), false);
+            break;
+        case StrokePatterns::StopNGo:
+            Stroker.setPattern(new StopNGo("Stop'n'Go"), false);
+            break;
+        case StrokePatterns::Insist:
+            Stroker.setPattern(new Insist("Insist"), false);
+            break;
+        default:
+            break;
+    }
+}
+
 static void startStrokeEngineTask(void *pvParameters) {
     const uint64_t safetyRevision = *static_cast<uint64_t *>(pvParameters);
     delete static_cast<uint64_t *>(pvParameters);
@@ -68,7 +96,7 @@ static void startStrokeEngineTask(void *pvParameters) {
         stepperTranslateFrame(StepperFrame::StrokeEngine);
     }
 
-    Stroker.setStrokeYield(forceLimit::takeYield, forceLimit::yieldWaits);
+    Stroker.setStrokeYield(forceLimit::takeYield, forceLimit::yieldWaits, forceLimit::heldCarriage);
     Stroker.begin(&strokingMachine, &servoMotor, stepper);
     Stroker.thisIsHome(5.0f, atHome);
 
@@ -76,6 +104,8 @@ static void startStrokeEngineTask(void *pvParameters) {
 
     Stroker.setDepth(0.01f * settings.depth * abs(measuredStrokeMm), true);
     Stroker.setStroke(0.01f * settings.stroke * abs(measuredStrokeMm), true);
+    // An app or a remote may have chosen another one before the mode started.
+    setEnginePattern(lastSetting.pattern);
 
     auto isInCorrectState = [safetyRevision]() {
         if (!motorSafetyEventCurrent(safetyRevision)) return false;
@@ -126,37 +156,9 @@ static void startStrokeEngineTask(void *pvParameters) {
         }
 
         if (lastSetting.pattern != settings.pattern) {
-            ESP_LOGD("UTILS", "change pattern: %d", settings.pattern);
-
-            switch (settings.pattern) {
-                case StrokePatterns::SimpleStroke:
-                    Stroker.setPattern(new SimpleStroke("Simple Stroke"),
-                                       false);
-                    break;
-                case StrokePatterns::TeasingPounding:
-                    Stroker.setPattern(new TeasingPounding("Teasing Pounding"),
-                                       false);
-                    break;
-                case StrokePatterns::RoboStroke:
-                    Stroker.setPattern(new RoboStroke("Robo Stroke"), false);
-                    break;
-                case StrokePatterns::HalfnHalf:
-                    Stroker.setPattern(new HalfnHalf("Half'n'Half"), false);
-                    break;
-                case StrokePatterns::Deeper:
-                    Stroker.setPattern(new Deeper("Deeper"), false);
-                    break;
-                case StrokePatterns::StopNGo:
-                    Stroker.setPattern(new StopNGo("Stop'n'Go"), false);
-                    break;
-                case StrokePatterns::Insist:
-                    Stroker.setPattern(new Insist("Insist"), false);
-                    break;
-                default:
-                    break;
-            }
-
             lastSetting.pattern = settings.pattern;
+            ESP_LOGD("UTILS", "change pattern: %d", lastSetting.pattern);
+            setEnginePattern(lastSetting.pattern);
         }
 
         if (bleState.hasActiveConnection) {

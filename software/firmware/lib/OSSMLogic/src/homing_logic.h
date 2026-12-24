@@ -18,14 +18,12 @@ inline bool isCurrentOverLimit(float currentReading, float offset,
 
 enum class SeekResult { Seeking, Contact, TravelEnded, TimedOut };
 
-// Legacy ADC homing only recognizes contact during a live seek. Current that
-// rises after the last step cannot establish an end-stop position.
-inline SeekResult evaluateSensorlessSeek(bool timedOut, bool running,
-                                         float currentRise, float threshold) {
+// A contact counts only while the carriage is still seeking. A load that rises
+// after the last step cannot establish an end-stop position.
+inline SeekResult evaluateSeek(bool timedOut, bool running, bool contact) {
     if (timedOut) return SeekResult::TimedOut;
     if (!running) return SeekResult::TravelEnded;
-    if (isCurrentOverLimit(currentRise, 0, threshold)) return SeekResult::Contact;
-    return SeekResult::Seeking;
+    return contact ? SeekResult::Contact : SeekResult::Seeking;
 }
 
 /// Calculate the measured stroke from the stepper's current position,

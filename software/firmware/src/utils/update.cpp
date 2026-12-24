@@ -186,7 +186,7 @@ void runCheck() {
         if (error == firmware::FOREIGN_ARTIFACT_ADDRESS) {
             refuseUpdate(firmware::UpdateRefusal::FOREIGN_ADDRESS, decision);
         } else {
-            failUpdate("check-failed", error);
+            failUpdate(tls.failure("check-failed"), error);
         }
         return;
     }
@@ -257,7 +257,7 @@ void runInstall() {
     String error;
     if (!firmware::installSignedApplication(chosen->decision,
                                             chosen->applicationSha256, error)) {
-        failUpdate("install-failed", error);
+        failUpdate(tls.failure("install-failed"), error);
         return;
     }
 

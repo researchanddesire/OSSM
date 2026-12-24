@@ -44,6 +44,16 @@ inline Verdict check(size_t freeBytes, size_t largestBlock, bool foreground,
     return Verdict::Ok;
 }
 
+// What a foreground job that failed is called. The heap can run out after the
+// job was let in: with a remote connected the update check passed on its block
+// of 13,312 bytes, the handshake could not get 4,437 bytes, and the page
+// blamed the server (Test Rig, 2026-12-12). An allocation that failed while
+// the job ran is therefore the reason, whatever the request reports.
+inline const char *failureCode(uint32_t failedAllocationsBefore, uint32_t failedAllocationsNow,
+                               const char *otherwise) {
+    return failedAllocationsNow == failedAllocationsBefore ? otherwise : "low-memory";
+}
+
 // Whether a background worker may be created at all: its stack must fit in
 // one block, and the job's own budget must still be free once it has it.
 inline bool workerFits(size_t freeBytes, size_t largestBlock, size_t stackBytes,
