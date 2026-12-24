@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <random>
 
+#include "../../src/services/leadLimit.h"
 #include "force_limit_logic.h"
 #include "unity.h"
 
@@ -199,6 +200,85 @@ void test_force_limits_brake_is_never_softened() {
     TEST_ASSERT_DOUBLE_WITHIN(oneStep, way[0], way[1]);
 }
 
+// ---------------------------------------- Warm Up's lead limit, and its end
+
+namespace {
+// A long move at 100 mm/s, in any mode but Warm Up.
+MotionAxis &longMove() {
+    MotionAxis &axis = ossm::begin();
+    ossm::lookAtLead();  // ends what an earlier test left
+    axis.setSpeedInHz(steps(100));
+    axis.setAcceleration(steps(4000));
+    axis.moveTo(steps(2000));
+    return axis;
+}
+
+// The Force Limit looks every 5 ms. How many of these looks had work to do.
+int lookFor(double ms) {
+    int busy = 0;
+    for (double t = 0; t < ms; t += 5) {
+        ossm::runMs(5);
+        busy += ossm::lookAtLead();
+    }
+    return busy;
+}
+
+double speedMmS() {
+    const double from = ossm::carriageMm();
+    lookFor(100);
+    return (ossm::carriageMm() - from) * 10;
+}
+}  // namespace
+
+void test_lead_limit_has_no_work_outside_warm_up() {
+    longMove();
+    ossm::warmUp(false, 20);
+    TEST_ASSERT_EQUAL_INT(0, lookFor(5000));
+    TEST_ASSERT_DOUBLE_WITHIN(1, 100, speedMmS());
+}
+
+void test_lead_limit_slows_the_pulses_in_warm_up_and_ends_with_it() {
+    longMove();
+    ossm::warmUp(true);
+    TEST_ASSERT_EQUAL_INT(600, lookFor(3000));
+    TEST_ASSERT_DOUBLE_WITHIN(1, 100, speedMmS());
+    ossm::warmUp(true, 20);  // a body gives way
+    lookFor(2000);
+    TEST_ASSERT_LESS_THAN_DOUBLE(30, speedMmS());
+    ossm::warmUp(false, 20);
+    TEST_ASSERT_EQUAL_INT(1, lookFor(1000));
+    TEST_ASSERT_DOUBLE_WITHIN(1, 100, speedMmS());
+    // A mode that was just setting its speed puts the limit on once more.
+    ossm::leadLimit(30);
+    TEST_ASSERT_EQUAL_INT(1, lookFor(1000));
+    TEST_ASSERT_DOUBLE_WITHIN(1, 100, speedMmS());
+}
+
+// `lead` still shows a session's record after it, and nothing that has ended.
+void test_lead_record_stays_until_reset_and_a_new_session_learns_afresh() {
+    longMove();
+    ossm::warmUp(true, 95);
+    lookFor(2500);
+    ossm::warmUp(true, 20);
+    lookFor(1000);
+    TEST_ASSERT_TRUE(leadLimit::status().governing);
+    ossm::warmUp(false);
+    lookFor(5);
+    const auto after = leadLimit::status();
+    TEST_ASSERT_FALSE(after.active || after.governing);
+    TEST_ASSERT_EQUAL_UINT32(0, after.sequence);  // the stream has stopped
+    TEST_ASSERT_GREATER_THAN_FLOAT(1, after.freeLeadMm);
+    TEST_ASSERT_GREATER_THAN_FLOAT(4, after.peakLeadMm);
+    TEST_ASSERT_GREATER_THAN_UINT32(0, after.engagements);
+    leadLimit::consoleCommand("lead reset");
+    TEST_ASSERT_EQUAL_INT(1, lookFor(100));
+    TEST_ASSERT_EQUAL_UINT32(0, leadLimit::status().engagements);
+    TEST_ASSERT_EQUAL_FLOAT(0, leadLimit::status().peakLeadMm);
+    ossm::warmUp(true, 95);
+    lookFor(5);
+    TEST_ASSERT_EQUAL_FLOAT(0, leadLimit::status().freeLeadMm);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_streamed_point_is_not_run_past_when_the_share_drops_on_the_way);
@@ -208,5 +288,8 @@ int main() {
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);
     RUN_TEST(test_next_move_from_rest_is_softer);
     RUN_TEST(test_force_limits_brake_is_never_softened);
+    RUN_TEST(test_lead_limit_has_no_work_outside_warm_up);
+    RUN_TEST(test_lead_limit_slows_the_pulses_in_warm_up_and_ends_with_it);
+    RUN_TEST(test_lead_record_stays_until_reset_and_a_new_session_learns_afresh);
     return UNITY_END();
 }

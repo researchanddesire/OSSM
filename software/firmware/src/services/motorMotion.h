@@ -14,6 +14,8 @@ FastAccelStepper *getMotorPulseStepper();
 // move at most at `hz` pulses a second; 0 gives the mode its own speed back.
 // The speed the mode asked for is never changed. Never blocks.
 void setMotorLeadLimitHz(uint32_t hz);
+// The pulses are held by that limit, or the next move would be.
+bool motorLeadLimited();
 // The speed the mode asked for, under the drive guard's ceiling (pulses a
 // second; 0 before the first move).
 uint32_t motorGuardedSpeedHz();
