@@ -83,6 +83,10 @@ jobs:
               --output "software/firmware/.pio/build/$environment/web-installer.bin"
           done
 
+      - name: Test the headers' names
+        # After a build, which installs the packages whose names it reads.
+        run: python software/scripts/test_header_names.py
+
       - name: Test immutable publisher
         run: |
           python .github/scripts/test_download_verified_release.py
