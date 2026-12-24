@@ -17,8 +17,17 @@ no bus time), and acts through what the firmware already controls:
   stay what they were, and the play screen shows them. A ceiling that lifts
   rises by at most 100 mm/s per second, so the carriage never jumps to a
   speed the user did not see coming. The Force Limit's brake against a body
-  is never softened. Moves the drawn-pattern player streams as pulses are not
-  limited (only the ramp move that starts them).
+  is never softened.
+- **Drawn, saved and taught patterns** send their pulses themselves. They play
+  slower, as if somebody had turned Speed down: the same shape over the same
+  stroke, with its fastest place at the ceiling
+  (`lib/OSSMLogic/src/drawn_pace_ceiling.h`). A drawing that is slower than
+  the ceiling by itself plays as before. A lower ceiling counts at once, a
+  higher one from 3 % more on, so that the small changes of a supply don't
+  make the player plan its pulses again all the time. Speed on the screen and
+  in `pattern.speed` stays; `plannedPeakMmS`, `periodMs` and `phaseRateHz`
+  there show the pace that is played. The braking of a drawing is not
+  softened.
 - **The output cap.** While the motor is hot the Force Limit's setting in
   force is lowered (`forceLimit::setGuardPercent`): the cap comes down by the
   Force Limit's own rules (in the motor: RAM only, units digit 0, never raised
@@ -216,6 +225,15 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    `reachMmSPerVolt` (expected 42-46 on a 19 V supply). If it differs from
    46 by more than 5 %, `guard set reach <value>` and repeat: the cap should
    sit 0-5 % above the fitted reach.
+   Then a drawing, slowly, so that a short rail is enough: Streaming, stroke
+   50 %, depth 70 %, one smooth wave over the whole height, `set:speed:30`
+   (196 mm/s at most on a stroke of 57 mm). 20 s as it is, 20 s with
+   `guard set minspeed 0.1` and `guard sim temp 78` (cap 100 mm/s), 20 s after
+   `guard sim off`. At the end `guard set minspeed 0.5`.
+   Log: `pattern.speed`, `FORCE,` (`force stream 50`).
+   Pass: with the cap `plannedPeakMmS` at most 100 and `speedPct` still 30,
+   the carriage's peak speed below the cap + 8 %, the same ends as without it,
+   no jump when the cap comes and goes, and the first pace again at the end.
 
 6. **Turn-round pumps and softer braking.**
    Steps: `guard reset`; Simple Penetration stroke 100 %, speed 100, 20 s;
