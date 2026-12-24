@@ -10,6 +10,7 @@ QEMU does not model:
   as it does for the real servo drive.
 - Current sensor (ADC1 channel 0, GPIO36): idle level plus a rise while the
   carriage is pushed into a stop, which is what sensorless homing looks for.
+- Motor supply (ADC1 channel 3, GPIO39): a steady 24 V.
 - Speed knob (ADC1 channel 6, GPIO34), encoder position and the encoder
   button (GPIO35): driven by a scenario file or by live input.
 - Screen: the 1024-byte copy of what the OLED shows (display.cpp `shown`) is
@@ -48,8 +49,9 @@ MAX_TRAVEL = int(RAIL_MM * STEPS_PER_MM)
 ADC_FULL = 4096
 CURRENT_IDLE_RAW = 160        # ~3.9 %: zeroCurrent() takes this as the offset
 CURRENT_MOVE_RAW = 20         # +0.5 % while stepping freely
-CURRENT_PRESS_RAW = 500       # +12 % while driven into a stop (limit is 6 %)
+STOP_PERCENT = 12.2           # more while driven into a stop (homing's limit is 6), unless the scenario says otherwise
 PRESS_HOLD_MS = 40
+SUPPLY_RAW = 568              # 24 V through the board's 1:40 divider: 600 mV with the ESP32's default calibration
 
 BUTTON_PIN = 35
 
@@ -121,6 +123,9 @@ class World:
         self.q_running = field_offset("StepperQueue", "_isRunning", 213)
         # carriage
         self.phys = int(START_MM * STEPS_PER_MM)
+        self.target = self.phys   # the servo's: it keeps one behind a stop, and presses until that comes back
+        percent = script.sc.get("machine", {}).get("stop_percent", STOP_PERCENT)
+        self.press_raw = round(percent * ADC_FULL / 100)
         self.queues = {}          # queue address -> entry start (ms, float)
         self.last_step_ms = -1e9
         self.last_press_ms = -1e9
@@ -228,16 +233,15 @@ class World:
         if n <= 0:
             return
         self.steps_total += n
-        target = self.phys + (n if dir_high else -n)
-        clamped = min(max(target, 0), MAX_TRAVEL)
+        self.target += n if dir_high else -n
+        self.phys = min(max(self.target, 0), MAX_TRAVEL)
         self.last_step_ms = now
-        if clamped != target:
+        if self.phys != self.target:
             if self.press_started is None:
                 self.press_started = now
                 self.event("carriage reached a hard stop",
-                           stop="high" if target > MAX_TRAVEL else "low")
+                           stop="high" if self.target > MAX_TRAVEL else "low")
             self.last_press_ms = now
-        self.phys = clamped
 
     def advance(self, q, now):
         """Consume finished queue entries, as the PCNT interrupt would."""
@@ -308,6 +312,8 @@ class World:
         self.last_now = now
         for q in list(self.queues):
             self.advance(q, now)
+        if self.phys != self.target:
+            self.last_press_ms = now
         if self.press_started is not None and now - self.last_press_ms > PRESS_HOLD_MS:
             ms = self.last_press_ms - self.press_started + 1
             self.contacts.append(ms)
@@ -332,13 +338,15 @@ class World:
         if now - self.last_step_ms < 10:
             raw += CURRENT_MOVE_RAW
         if now - self.last_press_ms < PRESS_HOLD_MS:
-            raw += CURRENT_PRESS_RAW
+            raw += self.press_raw
         return raw
 
     def on_adc(self):
         ch = reg("a2")
         if ch == 0:
             return self.current_raw(self.tick())
+        if ch == 3:
+            return SUPPLY_RAW
         if ch == 6:
             return int(self.knob_pct * ADC_FULL / 100.0)
         return 0

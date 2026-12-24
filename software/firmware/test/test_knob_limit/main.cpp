@@ -7,8 +7,18 @@
 #include "knob_filter.h"
 #include "knob_limit.h"
 
+// How every mode opens, as it is in the firmware.
+#include "../../src/ossm/state/ble.cpp"
+#include "../../src/ossm/state/settings.cpp"
+
 using knob_limit::HandOnKnob;
 using knob_limit::Requests;
+
+// services/knobLimit.cpp keeps the hand on the knob in the firmware.
+static bool handOnTheKnob = false;
+namespace knobLimit {
+bool handHolds() { return handOnTheKnob; }
+}  // namespace knobLimit
 
 namespace {
 
@@ -102,15 +112,22 @@ struct Machine {
     bool startOverBluetooth() {
         const bool alone = guard_logic::startsUnderBluetoothSpeed(true, limits());
         if (!guard_logic::isPreflightSafeLogic(average.percent(), 1.0f, alone)) return false;
-        asked.reset();
-        lastFromBluetooth = false;
-        if (alone || knob_limit::opensAtControllerZero(knobIsLimit, hand.holds())) setSpeed(0);
+        openMode(alone);
         return true;
     }
     void startAtMachine() {
         hand.startedAtMachine();
-        asked.reset();
-        lastFromBluetooth = false;
+        openMode(false);
+    }
+    void openMode(bool underBluetoothSpeed) {
+        handOnTheKnob = hand.holds();
+        settings.speedBLE = asked;
+        bleState.lastSpeedCommandWasFromBLE = false;
+        bleState.startingUnderBluetoothSpeed = underBluetoothSpeed;
+        startModeSpeed(knobIsLimit);
+        bleState.startingUnderBluetoothSpeed = false;
+        asked = settings.speedBLE;
+        lastFromBluetooth = wasLastSpeedCommandFromBLE();
     }
     void setSpeed(float percent) {
         asked = percent;
@@ -727,6 +744,45 @@ void test_the_next_controller_starts_with_the_limit_on(void) {
     TEST_ASSERT_FALSE(machine.startOverBluetooth());
 }
 
+// ─── What a mode opens with ───
+
+// Every case of the rule, through the function that every mode opens with.
+// Each of the two reasons is enough by itself.
+void test_a_mode_opens_at_the_controllers_zero_for_either_reason(void) {
+    struct {
+        const char *what;
+        bool underBluetoothSpeed, capped, handHolds, atZero;
+    } const cases[] = {
+        {"nobody drives", false, false, false, false},
+        {"the button, under the cap", false, true, false, false},
+        {"a hand, under the cap", false, true, true, false},
+        {"a hand alone", false, false, true, true},
+        {"a controller alone", true, false, false, true},
+        {"a controller and a hand", true, false, true, true},
+    };
+    for (const auto &one : cases) {
+        TEST_ASSERT_EQUAL_MESSAGE(
+            one.atZero, knob_limit::opensAtControllerZero(one.underBluetoothSpeed, one.capped, one.handHolds), one.what);
+        settings = {};
+        settings.speed = 60;
+        bleState = {};
+        bleState.startingUnderBluetoothSpeed = one.underBluetoothSpeed;
+        handOnTheKnob = one.handHolds;
+        startModeSpeed(one.capped);
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, settings.speed, one.what);
+        const float speed = knob_limit::machineSpeed({
+            .knob = 80,
+            .asked = settings.speedBLE,
+            .capped = one.capped,
+            .heldLevel = one.handHolds ? std::optional<float>(80) : std::nullopt,
+            .controllerSpokeLast = wasLastSpeedCommandFromBLE(),
+        });
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(one.atZero ? 0 : 80, speed, one.what);
+    }
+    bleState = {};
+    handOnTheKnob = false;
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_a_remote_with_the_knob_at_zero_has_the_speed_from_start_to_end);
@@ -766,5 +822,6 @@ int main(int, char **) {
     RUN_TEST(test_switching_the_limit_on_counts_for_everybody);
     RUN_TEST(test_a_full_list_leaves_the_limit_on);
     RUN_TEST(test_the_next_controller_starts_with_the_limit_on);
+    RUN_TEST(test_a_mode_opens_at_the_controllers_zero_for_either_reason);
     return UNITY_END();
 }

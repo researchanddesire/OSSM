@@ -16,9 +16,9 @@ float speed(float knobPercent);
 // says so, because the controller goes on showing the speed it asked for.
 bool holdsControllerBack();
 
-// A mode that opens now starts at the controller's zero, because the person
-// turned the knob down in the last one and nothing has ended that since.
-bool opensAtControllerZero();
+// The person turned the knob down while a controller drove, and nothing has
+// ended that since.
+bool handHolds();
 
 // The person started a mode with the button: the controllers' choice counts
 // again. Never call it for a start over Bluetooth.

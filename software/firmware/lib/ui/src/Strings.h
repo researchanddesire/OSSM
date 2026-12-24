@@ -1,4 +1,9 @@
-#ifndef UI_STRINGS_H
+// On a disk that ignores upper and lower case (macOS, Windows) this file is also
+// what the C library's <strings.h> leads to, from C files as well. So pass that
+// on first, and keep the texts to C++.
+#include_next <strings.h>
+
+#if defined(__cplusplus) && !defined(UI_STRINGS_H)
 #define UI_STRINGS_H
 
 #include "Progmem.h"
@@ -136,8 +141,11 @@ namespace ui {
         static const char noUpdateBottom[] PROGMEM = "Click to exit";
         static const char updatingTitle[] PROGMEM = "Updating OSSM...";
         static const char updatingBody[] PROGMEM =
-            "Update is in progress. This may take up to 60s.";
+            "Update is in progress. This may take a few minutes.";
         static const char updateFailedTitle[] PROGMEM = "Update Failed";
+        // Under reasonLowMemory. The most memory is free after a restart.
+        static const char updateLowMemoryBody[] PROGMEM =
+            "Restart the OSSM\nand try again.";
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";
