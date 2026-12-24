@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: parts-six, sha: "b30f5abee85f9e8211242bfbd249e83debced974", environment: staging-16mb }
+          - { name: parts-six, sha: "6e9d6c1cd1ff398d6ff5f29974bcdb7eaf2a9c8b", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
