@@ -49,21 +49,21 @@ void test_ble_server_starts(void) {
 
 /**
  * The pairing characteristic read value should follow the format:
- *   "MAC;chip;wifiConnected;md5;version"
+ *   "MAC;chip;wifiConnected;md5;version;phase;detail;expiresIn"
  */
 void test_pairing_read_format(void) {
     // Trigger an internal value update by reading the characteristic
     std::string raw = pairingChar->getValue();
     String value = String(raw.c_str());
 
-    // Should contain exactly 4 semicolons (5 fields)
+    // Should contain exactly 7 semicolons (8 fields)
     int semicolons = 0;
     for (unsigned int i = 0; i < value.length(); i++) {
         if (value.charAt(i) == ';') semicolons++;
     }
     TEST_ASSERT_EQUAL_MESSAGE(
-        4, semicolons,
-        "Pairing read should have 5 semicolon-delimited fields");
+        7, semicolons,
+        "Pairing read should have 8 semicolon-delimited fields");
 }
 
 /**
@@ -111,14 +111,15 @@ void test_pairing_read_wifi_status_field(void) {
 }
 
 /**
- * The version field (fifth/last field) should match the VERSION constant.
+ * The version field (the fifth) should match the VERSION constant.
  */
 void test_pairing_read_version_field(void) {
     std::string raw = pairingChar->getValue();
     String value = String(raw.c_str());
 
-    int lastSemicolon = value.lastIndexOf(';');
-    String versionField = value.substring(lastSemicolon + 1);
+    int start = 0;
+    for (int field = 0; field < 4; field++) start = value.indexOf(';', start) + 1;
+    String versionField = value.substring(start, value.indexOf(';', start));
 
     TEST_ASSERT_EQUAL_STRING_MESSAGE(
         VERSION, versionField.c_str(),
@@ -235,6 +236,7 @@ void setup() {
     String info = WiFi.macAddress() + ";" + ESP.getChipModel() + ";" +
                   String(wifiConnected) + ";" + ESP.getSketchMD5() + ";" +
                   String(VERSION);
+    pages::appendPairingFields(info);
     pairingChar->setValue(info);
 
     UNITY_BEGIN();

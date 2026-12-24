@@ -9,6 +9,7 @@
 #include "ossm/state/menu.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
+#include "pairing_session.h"
 #include "state_fingerprint.h"
 #include "structs/SettingPercents.h"
 
@@ -41,6 +42,11 @@ class OSSM {
     // network pages report failures over BLE instead of opening the captive
     // portal. Returns false when the menu could not be reached.
     bool triggerMenuActionFromBle(Menu option);
+
+    // An app or a remote asks this OSSM to pair: opens the pairing page, or
+    // leaves it alone when it has a code already. Refused, never interrupted,
+    // while the machine plays, homes or updates (docs/pairing.md).
+    pairing_session::OpenAction requestPairing();
 
     // Get current state as JSON string (includes timestamp). MQTT passes
     // false: the pairing code goes only to Bluetooth readers.

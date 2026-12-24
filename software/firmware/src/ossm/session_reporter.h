@@ -3,9 +3,10 @@
 
 #include <stdint.h>
 
-// Counts each play of an OSSM that is paired with the dashboard, and reports
-// it there (session_report.h). On any other OSSM nothing runs and nothing is
-// allocated.
+// Counts each play of an OSSM that may have an owner on the dashboard, and
+// reports it there (session_report.h). Once the dashboard has said that there
+// is none, nothing runs and nothing is allocated, and every play that was not
+// reported yet is dropped: whoever pairs this OSSM next must not get it.
 namespace session_reporter {
 
 // A play runs under this control revision (services/motorSafety.h), and the

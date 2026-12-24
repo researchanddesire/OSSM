@@ -3,6 +3,7 @@
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
+#include <atomic>
 #include <mutex>
 
 #include <Preferences.h>
@@ -878,16 +879,23 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing" || path == "target.wifi" ||
-                   path == "target.update" || path == "target.help") {
+        } else if (path == "target.pairing") {
+            if (!remote_request::menuActionAllowed(stateName, false))
+                return radble::Result::failure(
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
+            // Success as well when the page has a code already.
+            if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
+                return radble::Result::failure("busy", "Not while the OSSM plays or updates");
+            handled = true;
+        } else if (path == "target.wifi" || path == "target.update" || path == "target.help") {
             // Opening a menu page leaves the current one, which would
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
                     "Not available while homing, on the error page or after a belt slip");
-            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
-                                       : path == "target.wifi"   ? Menu::WiFiSetup
+            handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
@@ -1171,12 +1179,13 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     return result;
 }
 
-// The library reports the start and every end of a direct update here, also
-// when its client doesn't come back.
-std::atomic<bool> directUpdate{false};
+// An app is writing an update over Bluetooth. The library calls prepareOta with
+// `starting` false however that has ended: finished, failed, given up or its
+// app gone.
+std::atomic<bool> updateOverBluetooth{false};
 
 radble::Result prepareOta(bool starting, const char*, void*) {
-    directUpdate = starting;
+    updateOverBluetooth = starting;
     if (!starting) return radble::Result::success();
     streaming::cancelDrawnPattern();
     disarmMotorSafety();
@@ -1219,11 +1228,13 @@ void releaseDiagnosticOutputs(void*) {
 
 }  // namespace
 
+bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
+
 radble::Server radBleServer;
 
 String stateForLegacyCommands() {
     String name = "update.installing";
-    if (!directUpdate) OSSM::writeStateName(name);
+    if (!updateOverBluetooth) OSSM::writeStateName(name);
     return name;
 }
 
