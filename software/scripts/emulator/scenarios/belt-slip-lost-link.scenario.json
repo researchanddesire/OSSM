@@ -16,7 +16,7 @@
     {"after": "menu", "chapter": "Menu"},
     {"after": "belt test", "timeout_ms": 30000, "chapter": "Belt test"},
     {"after": "connection lost", "timeout_ms": 20000, "chapter": "Connection lost"},
-    {"after": "belt slipped page", "timeout_ms": 15000, "do": [
+    {"after": "belt slipped page", "timeout_ms": 90000, "do": [
       {"at": 61000, "press": 120, "label": "button pressed", "chapter": "Click", "retry_until": "homing pass 1"}
     ]},
     {"after": "homing pass 1", "timeout_ms": 75000, "chapter": "Homing again"},
