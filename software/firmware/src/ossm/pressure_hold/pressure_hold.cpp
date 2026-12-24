@@ -236,13 +236,7 @@ float Mode::readKnob() {
         settings.speedBLE = std::nullopt;
         ::resetLastSpeedCommandWasFromBLE();
     }
-    const auto heldSpeed = knobLimit::heldSpeed(knob);
-    float value = knob;
-    if (settings.speedBLE.has_value()) {
-        if (USE_SPEED_KNOB_AS_LIMIT) value = knob * settings.speedBLE.value() / 100;
-        else if (heldSpeed) value = *heldSpeed;
-        else if (::wasLastSpeedCommandFromBLE()) value = settings.speedBLE.value();
-    }
+    const float value = knobLimit::speed(knob);
     requested_ = value;
     settings.speedKnob = knob;
     if (settings.speed != value) settings.speed = value;

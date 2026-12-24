@@ -205,18 +205,7 @@ static void drawPlayControlsTask(void *pvParameters) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
-        const auto heldSpeed = knobLimit::heldSpeed(next.speedKnob);
-        next.speed = next.speedKnob;
-        if (settings.speedBLE.has_value()) {
-            if (USE_SPEED_KNOB_AS_LIMIT) {
-                next.speed = next.speedKnob * settings.speedBLE.value() / 100;
-            } else if (heldSpeed) {
-                next.speed = *heldSpeed;
-            } else if (::wasLastSpeedCommandFromBLE()) {
-                next.speed = settings.speedBLE.value();
-            }
-        }
-
+        next.speed = knobLimit::speed(next.speedKnob);
         requestedSpeed = next.speed;
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();

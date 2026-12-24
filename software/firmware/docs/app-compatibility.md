@@ -67,9 +67,10 @@ Look for the Bluetooth service `522b443a-4f53-534d-0001-420badbabe69` and not fo
 
 **Settings.** `set:speed:N`, `set:depth:N`, `set:stroke:N`, `set:sensation:N` and `set:pattern:N`. Except for the pattern, N is a percentage from 0 to 100. Speed 100 is 1,000 mm/s.
 
-**The speed knob.** With `false` in `1010` your app has the speed alone, wherever the knob stands. Two rules stand above that, so that the person at the machine can always slow it down:
+**The speed knob.** With `false` in `1010` your app has the speed alone, wherever the knob stands. These rules stand above that, so that the person at the machine can always slow it down:
 
-- When the person turns the knob down (by 5 % or more) while your app plays, the limit is back: `set:speed:N` then gives N percent of the knob. The OSSM shows `Knob limits speed`, a read of `1010` says `true`, and `speed` in the state is the speed the machine really has. Writing `false` again, starting the mode again or connecting again doesn't change that. It ends when the person turns the knob all the way up or starts a mode with the button. Show the `speed` from the state, and tell the person to turn the knob up when it stays below what you asked for.
+- When the person turns the knob down (by 5 % or more) while your app plays, the limit is back: the machine then runs at N percent of the knob, N being the last `set:speed:N`. The OSSM shows `Knob limits speed`, a read of `1010` says `true`, and `speed` in the state is the speed the machine really has. Writing `false` again, starting the mode again or connecting again doesn't change that. It ends when the person turns the knob all the way up or starts a mode with the button. Show the `speed` from the state, and tell the person to turn the knob up when it stays below what you asked for. Keep the speed you asked for apart from the reported one, so that a pause and a new start don't make it smaller and smaller.
+- The knob never takes the machine above the speed your app asked for, on its way down or up.
 - When the last app that wrote `false` disconnects, the limit is back.
 
 **Targets.** `stream:P:T` moves to position P (0 to 100) in T milliseconds (0 to 60,000).

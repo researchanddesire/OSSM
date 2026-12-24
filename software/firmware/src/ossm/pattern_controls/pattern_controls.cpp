@@ -56,21 +56,10 @@ static void drawPatternControlsTask(void *pvParameters) {
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
-        float speed;
         displayStats::loop();
-        float speedKnob = pollSpeedKnobPercent();
+        const float speedKnob = pollSpeedKnobPercent();
         settings.speedKnob = speedKnob;
-        const auto heldSpeed = knobLimit::heldSpeed(speedKnob);
-        if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
-            speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
-        } else if (heldSpeed) {
-            speed = *heldSpeed;
-        } else {
-            speedKnob = settings.speedBLE.value_or(100);
-            speed = settings.speedBLE.value_or(100);
-        }
-
-        speed *= forceLimit::speedScale();
+        const float speed = knobLimit::speed(speedKnob) * forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
 
