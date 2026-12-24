@@ -52,16 +52,15 @@
 #define OSSM_TLS_MIN_FREE_PAIRING_PAGE (37 * 1024)
 #endif
 // Free internal RAM the download of an update must see, with MQTT paused and
-// its own task running, before it opens its connection. Opening it took 22.4 KB
-// at its peak without a Bluetooth client (from 28,984 down to 6,580 bytes) and
-// 24.6 KB with one (from 30,428 down to 5,784). From 25,892 bytes it went down
-// to 1,396 and failed (Test Rig, 2026-12-24). 28 KB leaves the rest of the
-// firmware 4 KB.
+// its own task running, before it opens its connection. Opening it took 22 to
+// 25 KB at its peak, and 30 KB once, when a Bluetooth client connected in the
+// same moment (Test Rig, 2026-12-24, 160 MHz). 28 KB covers the usual case; an
+// opening that finds too little is tried again.
 #ifndef OSSM_TLS_MIN_FREE_INSTALL
 #define OSSM_TLS_MIN_FREE_INSTALL (28 * 1024)
 #endif
-// The largest block it must see. The connection asks for less than 3 KB in one
-// block, and with 4 KB a part of the image still has 2 KB.
+// The largest block it must see: the connection's buffer for the answers takes
+// 4,096 bytes, more than anything else while it opens.
 #ifndef OSSM_TLS_MIN_LARGEST_INSTALL
 #define OSSM_TLS_MIN_LARGEST_INSTALL (4 * 1024)
 #endif
