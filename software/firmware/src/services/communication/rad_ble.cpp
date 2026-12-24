@@ -890,22 +890,22 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             else
                 return radble::Result::failure("invalid_value",
                                                "Unknown button event");
-        } else if (operation == "event.emit" && path == "event.returnToMenu") {
+        } else if (operation == "event.emit" && path == "event.returnToMenu")
             handled = stateMachine->process_event(ReturnToMenu{});
-            noteBleStopRequest(radBleServer.currentRequestConnection());
-        } else if (operation == "event.emit" && path == "event.done")
+        else if (operation == "event.emit" && path == "event.done")
             handled = stateMachine->process_event(Done{});
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home")
             handled = stateMachine->process_event(Home{});
-        else if (operation == "event.emit" && path == "event.emergencyStop") {
+        else if (operation == "event.emit" && path == "event.emergencyStop")
             handled = stateMachine->process_event(EmergencyStop{});
-            noteBleStopRequest(radBleServer.currentRequestConnection());
-        } else if (operation == "event.emit" && path == "event.updateUnavailable")
+        else if (operation == "event.emit" && path == "event.updateUnavailable")
             handled = stateMachine->process_event(UpdateUnavailable{});
         else
             return radble::Result::failure("unknown_path", "Unknown event path");
+        if (path == "event.returnToMenu" || path == "event.emergencyStop")
+            noteBleStopRequest(radBleServer.currentRequestConnection());
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this event");

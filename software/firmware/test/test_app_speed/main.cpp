@@ -31,6 +31,7 @@ Menu ossmGetMenuOption() { return Menu::StrokeEngine; }
 // The speed_limit setting (services/board.cpp).
 bool USE_SPEED_KNOB_AS_LIMIT = true;
 #include "../../src/ossm/state/ble.cpp"
+#include "services/communication/app_speed_command.h"
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/state/actions.cpp"
 

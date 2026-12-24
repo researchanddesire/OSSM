@@ -100,6 +100,7 @@ constexpr auto isRemoteMenuAction = [] { return false; };
 }  // namespace guards
 
 #include "../../src/ossm/state/ble.cpp"
+#include "services/communication/app_speed_command.h"
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/state/actions.cpp"
 #include "ossm/state/machine.h"

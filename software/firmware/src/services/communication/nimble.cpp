@@ -14,6 +14,7 @@
 #include "config.hpp"
 #include "gpio.hpp"
 #include "advertising_watch.h"
+#include "app_speed_command.h"
 #include "ble_pairing.h"
 #include "fts_logic.h"
 #include "motion_link.h"

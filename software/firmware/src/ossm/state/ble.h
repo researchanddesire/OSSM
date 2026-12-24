@@ -1,8 +1,6 @@
 #ifndef OSSM_STATE_BLE_H
 #define OSSM_STATE_BLE_H
 
-#include <string>
-
 #include "app_speed.h"
 
 /**
@@ -30,8 +28,6 @@ void writeBleSpeed(float value, bool selectBleSource);
 // The limit a connected app set. nimble.cpp feeds and reads it under its
 // motion owner lock.
 extern app_speed::Limit appSpeedLimit;
-// What a legacy text command (set:speed:, go:menu) means for it.
-void noteAppCommand(uint16_t connection, const std::string &command, bool knobInCharge);
 
 // The speed a mode starts with: 0, under the limit of a connected app when
 // the knob is in charge, and without any value from Bluetooth when it is not.
