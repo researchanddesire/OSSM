@@ -28,6 +28,23 @@ bool StrokeEngine::bindMotionOwner(uint64_t revision, motion_owner::Validator va
     return validator == nullptr || validator(revision);
 }
 
+bool StrokeEngine::prepare() {
+    if (_taskStrokingHandle != NULL) return true;
+    // It used 1,144 B of stack over every pattern (Test Rig, 2026-12-12).
+    if (xTaskCreatePinnedToCore(
+            this->_strokingImpl,   // Function that should be called
+            "Stroking",            // Name of the task (for debugging)
+            2304,                  // Stack size (bytes)
+            this,                  // Pass reference to this class instance
+            24,                    // Pretty high task priority
+            &_taskStrokingHandle,  // Task handle
+            1                      // Pin to application core
+            ) == pdPASS) return true;
+    ESP_LOGE("StrokeEngine", "Could not create the stroking task");
+    _taskStrokingHandle = NULL;
+    return false;
+}
+
 motion_owner::Ticket StrokeEngine::_ownerSnapshot() {
     portENTER_CRITICAL(&_motionOwnerMux);
     const auto owner = _motionOwner.snapshot();
@@ -325,30 +342,14 @@ bool StrokeEngine::_startPattern(motion_owner::Ticket owner) {
 #endif
 
         if (!_ownerCurrent(owner)) return false;
-        if (_taskStrokingHandle == NULL) {
-            // Create Stroke Task. It used 1,144 B of stack over every pattern
-            // (Test Rig, 2026-12-12); internal RAM is fragmented, so a smaller
-            // block is likelier to be found.
-            if (xTaskCreatePinnedToCore(
-                    this->_strokingImpl,   // Function that should be called
-                    "Stroking",            // Name of the task (for debugging)
-                    2304,                  // Stack size (bytes)
-                    this,                  // Pass reference to this class instance
-                    24,                    // Pretty high task priority
-                    &_taskStrokingHandle,  // Task handle
-                    1                      // Pin to application core
-                    ) != pdPASS) {
-                // Stay ready so the next start can try again.
-                ESP_LOGE("StrokeEngine", "Could not create the stroking task");
-                _taskStrokingHandle = NULL;
-                _state = READY;
-                return false;
-            }
-        } else {
-            // Notifications preserve activation even if it arrives just
-            // before the old iteration starts waiting (no lost resume).
-            xTaskNotifyGive(_taskStrokingHandle);
+        if (!prepare()) {
+            // Stay ready so the next start can try again.
+            _state = READY;
+            return false;
         }
+        // Notifications preserve activation even if it arrives just before
+        // the old iteration starts waiting (no lost resume).
+        xTaskNotifyGive(_taskStrokingHandle);
 
 #ifdef DEBUG_TALKATIVE
         Serial.println("Started motion task");
