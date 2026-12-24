@@ -11,6 +11,7 @@
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
 #include "TlsGroups.h"
+#include "services/bench_roots.h"
 #include "broker_identity.h"
 #include "utils/firmware_md5.h"
 #include "constants/Version.h"
@@ -70,6 +71,7 @@ String mqttTopic() {
 
 void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
+    benchBrokerUp();
     ESP_LOGD("MQTT", "Connected to MQTT broker");
     mqttConnected = true;
     sessionUp = true;
@@ -112,6 +114,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
 void event_error_handler(void* handler_args, esp_event_base_t base, int32_t event_id,
                          void* event_data) {
     const auto event = static_cast<esp_mqtt_event_handle_t>(event_data);
+    benchBrokerFailed(event);
     if (event == nullptr || event->error_handle == nullptr ||
         event->error_handle->error_type != MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
         return;
@@ -133,6 +136,7 @@ void event_error_handler(void* handler_args, esp_event_base_t base, int32_t even
 
 void event_disconnected_handler(void* handler_args, esp_event_base_t base,
                                 int32_t event_id, void* event_data) {
+    benchBrokerFailed(nullptr);
     ESP_LOGD("MQTT", "Disconnected from MQTT broker");
     mqttConnected = false;
     sessionUp = false;
@@ -274,6 +278,7 @@ static esp_mqtt_client_config_t clientConfig(const char *identity, const char *u
         // Only how often a waiting client looks up (half of this), so that
         // a stop does not wait 5 s for it.
         .reconnect_timeout_ms = 1000};
+    benchTrust(mqtt_cfg);
     return mqtt_cfg;
 }
 
@@ -443,6 +448,16 @@ void mqttResume() {
     if (clientRunning && reconnectDue.load()) armService(OSSM_MQTT_RECONNECT_MS);
 }
 
+void benchNewClient() {
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (mqttClient == nullptr || clientRunning) return;
+    esp_mqtt_client_destroy(mqttClient);
+    mqttClient = nullptr;
+    startDue = false;
+    roomSettled.forget();
+    armService(OSSM_MQTT_AFTER_INIT_MS);
+}
+
 // A TLS handshake briefly needs most of the free internal RAM and CPU0 time,
 // both of which drawn-pattern playback depends on. While a pattern plays,
 // hold each reconnect in the MQTT task until it ends; an established session
@@ -469,6 +484,7 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
     const uint32_t now = millis();
     attemptBeganMs = now == 0 ? 1 : now;
     attemptHeld = false;
+    benchBrokerBegins();
 }
 
 bool initMQTT() {
