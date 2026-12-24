@@ -17,19 +17,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: still-final, sha: "efadbd0d844c7af658ce46c775922bcc9d35ca3a", environment: staging-16mb }
-          - { name: still-small, sha: "efadbd0d844c7af658ce46c775922bcc9d35ca3a", environment: production-4mb }
-          - { name: still-thailand, sha: "efadbd0d844c7af658ce46c775922bcc9d35ca3a", environment: production-16mb }
-          - { name: belt-bench, sha: "bb5217fa72b583e44d983ca0ae6e622709cb5f86", environment: staging-16mb }
-          - { name: ceilstill-dev, sha: "2de7cff4cfc40100b2095781b433f01856b63c4c", environment: development-16mb }
-          - { name: ceilstill-final, sha: "2de7cff4cfc40100b2095781b433f01856b63c4c", environment: staging-16mb }
-          - { name: ceilstill-small, sha: "2de7cff4cfc40100b2095781b433f01856b63c4c", environment: production-4mb }
-          - { name: cpu-staging, sha: "2c3c4431e064e26a09e9bc1b93fddcb7a374931a", environment: staging-16mb }
-          - { name: cpu-before, sha: "4d8f1b9e892a31ceee4425c91abdb8c16ca46b65", environment: staging-16mb }
-          - { name: cpu-screen, sha: "7ff3cbb28f1684220d575835663fa7838928c617", environment: staging-16mb }
-          - { name: cpu-all, sha: "023d6116c49383519d5fb9f55e3a4455d9d8cfc9", environment: staging-16mb }
-          - { name: stillall-final, sha: "6e8c8f20085805df18002056fb3bf8e98dd6f9be", environment: staging-16mb }
-          - { name: stillcure-final, sha: "36f8d2d95484349ee99b051ed7d66fba2f005233", environment: staging-16mb }
+          - { name: still-final, sha: "869b0a15c81d289154274a52df5f14ac5dcff329", environment: staging-16mb }
+          - { name: still-small, sha: "869b0a15c81d289154274a52df5f14ac5dcff329", environment: production-4mb }
+          - { name: still-thailand, sha: "869b0a15c81d289154274a52df5f14ac5dcff329", environment: production-16mb }
+          - { name: belt-bench, sha: "028432237b3cca8b802ebede541808af59ddb626", environment: staging-16mb }
+          - { name: ceilstill-dev, sha: "8f6e7da44bc0f04fd0409c34c189da63cf7d800e", environment: development-16mb }
+          - { name: ceilstill-final, sha: "8f6e7da44bc0f04fd0409c34c189da63cf7d800e", environment: staging-16mb }
+          - { name: ceilstill-small, sha: "8f6e7da44bc0f04fd0409c34c189da63cf7d800e", environment: production-4mb }
+          - { name: cpu-staging, sha: "1cb9829ee3f60b722932b3d0980688a438ffcc08", environment: staging-16mb }
+          - { name: cpu-before, sha: "6d20359ed708d929d96e698c2c89e03e00910be8", environment: staging-16mb }
+          - { name: cpu-screen, sha: "4950f0bd37a853254bf6eedc51f6fe0e23fa4dbd", environment: staging-16mb }
+          - { name: cpu-all, sha: "668481fcfc704d7e133a137a9865a3b55c0c1d1c", environment: staging-16mb }
+          - { name: stillall-final, sha: "525c6be06db84f64ac8e28ee9f429dca56da6af1", environment: staging-16mb }
+          - { name: stillcure-final, sha: "9b40551b9f903f7c38e2d2c8d21460cbbdb9ab1d", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
