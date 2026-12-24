@@ -1,0 +1,6 @@
+# The one PlatformIO release every GitHub-hosted workflow installs, through the
+# hash-pinned platformio.txt:
+#   python -m pip install --require-hashes --only-binary :all: -r .github/requirements/platformio.txt
+# After changing the version, regenerate platformio.txt with the command in its
+# first lines.
+platformio==6.2.0
