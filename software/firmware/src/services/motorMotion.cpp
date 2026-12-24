@@ -103,7 +103,16 @@ public:
         portENTER_CRITICAL(&mux_); const uint64_t value = uint64_t{speed_} * 1000; portEXIT_CRITICAL(&mux_);
         return value > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(value);
     }
-    void applySpeedAcceleration() override { if (!serialSelected()) pulse_->applySpeedAcceleration(); }
+    // Over the serial link every waypoint takes the settings as they are.
+    uint32_t runningAcceleration() override { return serialSelected() ? getAcceleration() : planned_.load(); }
+    uint32_t runningSpeedInMilliHz() override {
+        return serialSelected() ? getSpeedInMilliHz() : std::abs(pulse_->getCurrentSpeedInMilliHz());
+    }
+    void applySpeedAcceleration() override {
+        if (serialSelected()) return;
+        pulse_->applySpeedAcceleration();
+        planned_ = pulse_->getAcceleration();
+    }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         return moveToForOwner(logical, 0, nullptr, blocking);
     }
@@ -113,6 +122,7 @@ public:
         if (!serialSelected()) {
             const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
             const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
+            if (result == 0) planned_ = pulse_->getAcceleration();
             if (result == 0 && moves) needsPulseRamp_ = false;
             return result;
         }
@@ -530,6 +540,7 @@ private:
     drawn_pattern::PulseQueue pulseQueue_;
     drawn_pattern::PulsePrimeWait primeWait_;
     std::atomic_bool primingPulse_{false}, needsPulseRamp_{true};
+    std::atomic<uint32_t> planned_{0};  // the running pulse move's acceleration
     bool serialPatternFrame_ = false;
     bool frameValid_ = false;
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
