@@ -17,6 +17,8 @@
 #include <thread>
 #include <vector>
 
+#include "stroke_points_logic.h"  // before Arduino.h, whose abs() is a macro
+
 // ----------------------------------------------------- the pulse library
 // It brings what it needs to run on a computer (TEST), without a clock. Here
 // it gets one, and a queue that lets its pulses out as the ESP32 does.
@@ -225,6 +227,9 @@ std::unique_ptr<Task> strokingTask;
 // ArduinoFake wants a mock for each of these.
 uint32_t simulatedMillis() { return nowMs(); }
 void simulatedDelayUs(uint32_t) {}
+long arduinoMap(long x, long inMin, long inMax, long outMin, long outMax) {
+    return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+}
 struct SilentSerial {
     template <class Value> void println(const Value &) {}
     template <class... Values> void printf(const char *, const Values &...) {}
@@ -273,7 +278,9 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 // ---------------------------------------------------------- the real firmware
 
 #include "../../src/services/motorMotion.cpp"
+#define map arduinoMap
 #include "../../lib/StrokeEngine/src/StrokeEngine.cpp"
+#undef map
 // A release image has no lead limit (hat_features.h). Of the session, the
 // limit only asks whether Warm Up Mode plays.
 #define FIRMWARE_TRACK "staging"
@@ -396,12 +403,35 @@ void streamTo(double mm, double timeMs) {
 }
 
 namespace {
-machineGeometry geometry{200.0f, 6.0f};
+machineGeometry geometry{railMm, keepoutMm};
 motorProperties motorLimits{};
 std::unique_ptr<StrokeEngine> engine;
 }  // namespace
 
-Strokes::Strokes(double mm, double speedPercent) {
+namespace {
+Pattern *patternAt(int pattern) {
+    switch (pattern) {
+        case 1: return new TeasingPounding("Teasing Pounding");
+        case 2: return new RoboStroke("Robo Stroke");
+        case 3: return new HalfnHalf("Half'n'Half");
+        case 4: return new Deeper("Deeper");
+        case 5: return new StopNGo("Stop'n'Go");
+        case 6: return new Insist("Insist");
+        default: return new SimpleStroke("Simple Stroke");
+    }
+}
+}  // namespace
+
+const char *patternName(int pattern) {
+    static const char *const names[patterns] = {"Simple Stroke", "Teasing Pounding", "Robo Stroke", "Half'n'Half",
+                                                "Deeper", "Stop'n'Go", "Insist"};
+    return names[pattern];
+}
+
+Strokes::Strokes(double mm, double speedPercent)
+    : Strokes(0, 0, {0, static_cast<float>(mm)}, speedPercent) {}
+
+Strokes::Strokes(int pattern, float sensation, stroke_points::Span travel, double speedPercent) {
     motorLimits.maxSpeed = static_cast<float>(maxSpeed / stepsPerMm);
     motorLimits.maxAcceleration = static_cast<float>(maxAcceleration / stepsPerMm);
     motorLimits.stepsPerMillimeter = static_cast<float>(stepsPerMm);
@@ -409,10 +439,12 @@ Strokes::Strokes(double mm, double speedPercent) {
     engine->bindMotionOwner(owner, motorSafetyEventCurrent);
     engine->begin(&geometry, &motorLimits, motor);
     engine->thisIsHome(5.0f, false);
-    engine->setStroke(static_cast<float>(mm), false);
-    engine->setDepth(static_cast<float>(mm), false);
+    engine->setStroke(travel.deepest - travel.nearest, false);
+    engine->setDepth(travel.deepest, false);
     engine->setSpeed(static_cast<float>(speedPercent), false);
-    engine->setPattern(new SimpleStroke("Simple Stroke"), false);
+    engine->setPattern(patternAt(pattern), false);
+    engine->setSensation(sensation, false);
+    glide_.start(travel, nowMs());
     engine->startPatternForOwner(owner);
 }
 
@@ -420,6 +452,15 @@ Strokes::~Strokes() {
     if (strokingTask != nullptr) strokingTask->end();
     strokingTask.reset();
     engine.reset();
+}
+
+stroke_points::Span Strokes::follow(stroke_points::Span wanted) {
+    const stroke_points::Span before = glide_.at();
+    const stroke_points::Span now = glide_.step(wanted, nowMs(), stroke_points::growMmPerSecond);
+    if (now.nearest != before.nearest || now.deepest != before.deepest)
+        engine->setWindow(now.deepest, now.deepest - now.nearest, 0.01f * stroke_points::usualStroke * railMm,
+                          now.deepest < before.deepest);
+    return now;
 }
 
 void Strokes::remoteSpeed(double speedPercent) { engine->setSpeed(static_cast<float>(speedPercent), true); }

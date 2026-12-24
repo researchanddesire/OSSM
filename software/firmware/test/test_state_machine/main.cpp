@@ -7,6 +7,7 @@
 
 #include "ossm/streaming/drawn_pattern.h"  // before Arduino's min()
 #include "knob_limit.h"
+#include "stroke_points_logic.h"
 #include "streaming_logic.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "support/firmware_actions.h"
@@ -148,7 +149,8 @@ std::atomic<mode_start::State> modeStart{mode_start::State::Ready};
 namespace streaming {
 DrawnWindowEdit::DrawnWindowEdit() {}
 DrawnWindowEdit::~DrawnWindowEdit() {}
-void DrawnWindowEdit::set(float, float) {}
+void DrawnWindowEdit::set(float, float, bool) {}
+PlayWindow playWindow() { return {settings.stroke, settings.depth, false}; }
 bool hasSavedPattern() { return false; }
 bool drawnPatternActive() { return false; }
 bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }

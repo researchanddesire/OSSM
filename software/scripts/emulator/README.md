@@ -122,6 +122,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 | `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 53 s |
 | `stored-drawing` | home, pick a stored drawing in Saved Patterns, Streaming, double press to play it, knob 30 %, long press back to the menu; no task may use more than 80 % of its stack | about 45 s |
+| `stroke-points` | home, the knob set to Near + Deepest in the menu, Stroke Engine: both points moved while it strokes, from a 2 % travel to the full one. Not in the workflow's default list | about 75 s |
 
 ### The summary
 

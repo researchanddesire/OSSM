@@ -77,6 +77,8 @@ Look for the Bluetooth service `522b443a-4f53-534d-0001-420badbabe69` and not fo
 - When the last app that wrote `false` disconnects, the limit is back.
 - `false` counts at once, also while another app plays with the limit on: the speed then rises to all that was asked for. Write it before a mode starts.
 
+**The two ends of the stroke.** `set:min:N` sets the nearest point and `set:max:N` the deepest one, in percent of the measured travel. One moves and the other stays where it is, which `set:depth` and `set:stroke` can't do. Both only work while Stroke Engine or Streaming is open (in Simple Penetration only `set:max`), so read the state first. A point stops 2 % before the other one. To move the whole stroke deeper, send `set:max` first; to move it back, send `set:min` first. The state message still shows depth and stroke, with the values that say the same. See [stroke-points.md](stroke-points.md).
+
 **Targets.** `stream:P:T` moves to position P (0 to 100) in T milliseconds (0 to 60,000).
 
 - **0 is the deepest point and 100 the shallowest.** Depth and stroke set what lies between them.

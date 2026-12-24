@@ -288,6 +288,44 @@ namespace ui {
         drawStr::multiLine(u8g2, 0, 40, data.warning);
     }
 
+    // Stroke Engine and Streaming while the knob sets the nearest and the
+    // deepest point: the bars stand where they do with Depth and Stroke, and
+    // the travel has one bar instead of two.
+    static void drawPointControls(u8g2_t* u8g2, const PlayControlsData& data) {
+        // Buffer in Streaming, Force on a machine that can limit it.
+        const bool fourth = data.isStreaming || data.showForce;
+        const float fourthValue = data.isStreaming ? data.buffer : data.force;
+        switch (data.activeControl) {
+            case PlayControl::BUFFER:
+            case PlayControl::FORCE:
+                drawShape::settingBar(u8g2, data.isStreaming ? strings::buffer : strings::force, fourthValue, 128, 0,
+                                      RIGHT_ALIGNED, 15);
+                drawShape::settingBarSmall(u8g2, data.sensation, 113);
+                drawShape::travelBar(u8g2, data.nearest, data.deepest, 111, 3);
+                break;
+            case PlayControl::SENSATION: {
+                if (fourth) drawShape::settingBarSmall(u8g2, fourthValue, 125);
+                const int right = fourth ? 123 : 128;
+                drawShape::settingBar(u8g2, data.isStreaming ? strings::max : strings::sensation, data.sensation,
+                                      right, 0, RIGHT_ALIGNED, 10);
+                if (data.isStreaming) {
+                    u8g2_SetFont(u8g2, Font::bold);
+                    u8g2_DrawUTF8(u8g2, 99 - u8g2_GetUTF8Width(u8g2, strings::accel), 36, strings::accel);
+                }
+                drawShape::travelBar(u8g2, data.nearest, data.deepest, right - 12, 3);
+                break;
+            }
+            default: {
+                if (fourth) drawShape::settingBarSmall(u8g2, fourthValue, 125);
+                drawShape::settingBarSmall(u8g2, data.sensation, fourth ? 120 : 125);
+                const bool deepest = data.activeControl == PlayControl::DEPTH;
+                drawShape::travelBarActive(u8g2, deepest ? strings::deepest : strings::nearest, data.nearest,
+                                           data.deepest, deepest, fourth ? 118 : 123, 5);
+                break;
+            }
+        }
+    }
+
     void drawPlayControls(u8g2_t* u8g2, const PlayControlsData& data) {
         clearPage(u8g2, true);
         u8g2_SetMaxClipWindow(u8g2);
@@ -312,7 +350,9 @@ namespace ui {
         const char* strokeLabel =
             data.strokeLabel ? data.strokeLabel : strings::stroke;
 
-        if (data.isStrokeEngine && data.showForce) {
+        if (data.showPoints && (data.isStrokeEngine || data.isStreaming)) {
+            drawPointControls(u8g2, data);
+        } else if (data.isStrokeEngine && data.showForce) {
             // Four bars, laid out like Streaming with Force in Buffer's place.
             switch (data.activeControl) {
                 case PlayControl::FORCE:
@@ -414,8 +454,12 @@ namespace ui {
 
         if (data.isStrokeEngine && data.forceTrace) {
             // Between the Speed label and the bars, above the timer.
-            drawShape::forceChart(u8g2, FORCE_CHART_X, FORCE_CHART_Y,
-                                  FORCE_CHART_W, FORCE_CHART_H,
+            // A point's value stands under its name: the trace starts below.
+            const bool pointShown = data.showPoints && (data.activeControl == PlayControl::STROKE ||
+                                                        data.activeControl == PlayControl::DEPTH);
+            const int top = pointShown ? POINT_CHART_Y : FORCE_CHART_Y;
+            drawShape::forceChart(u8g2, FORCE_CHART_X, top, FORCE_CHART_W,
+                                  FORCE_CHART_Y + FORCE_CHART_H - top,
                                   data.forceTrace, data.forceTraceCount,
                                   data.force);
         }

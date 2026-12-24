@@ -8,10 +8,12 @@
 #include "ossm/state/calibration.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
+#include "ossm/streaming/drawn_pattern.h"
 #include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
 #include "services/tasks.h"
+#include "stroke_points_logic.h"
 #include "structs/SettingPercents.h"
 #include "utils/StrokeEngineHelper.h"
 
@@ -101,6 +103,17 @@ static void startStrokeEngineTask(void *pvParameters) {
     // An app or a remote may have chosen another one before the mode started.
     setEnginePattern(lastSetting.pattern);
 
+    // Once the nearest or the deepest point is set, the travel follows the two
+    // settings from here on: a wider one bit by bit, a narrower one at once.
+    const auto travelNow = [&strokingMachine](const streaming::PlayWindow &window) {
+        return stroke_points::strokeEngineSpan({window.stroke, window.depth}, strokingMachine.physicalTravel,
+                                               strokingMachine.keepoutBoundary);
+    };
+    stroke_points::Glide travel;
+    travel.start(travelNow({settings.stroke, settings.depth, false}), millis());
+    bool widening = false;
+    bool followsPoints = false;
+
     auto isInCorrectState = [safetyRevision]() {
         if (!motorSafetyEventCurrent(safetyRevision)) return false;
         // Add any states that you want to support here.
@@ -131,19 +144,34 @@ static void startStrokeEngineTask(void *pvParameters) {
             lastSetting.speed = settings.speed;
         }
 
-        if (lastSetting.stroke != settings.stroke) {
-            float newStroke = 0.01f * settings.stroke * abs(measuredStrokeMm);
-            ESP_LOGD("UTILS", "change stroke: %f %f", settings.stroke,
-                     newStroke);
-            Stroker.setStroke(newStroke, true);
-            lastSetting.stroke = settings.stroke;
-        }
+        const streaming::PlayWindow window = streaming::playWindow();
+        if (window.gradual) {
+            const stroke_points::Span wanted = travelNow(window);
+            const stroke_points::Span before = travel.at();
+            const stroke_points::Span now =
+                travel.step(wanted, millis(), stroke_points::growMmPerSecond);
+            if (!followsPoints || now.nearest != before.nearest || now.deepest != before.deepest)
+                Stroker.setWindow(now.deepest, now.deepest - now.nearest,
+                                  0.01f * stroke_points::usualStroke * strokingMachine.physicalTravel,
+                                  now.deepest < before.deepest);
+            followsPoints = true;
+            widening = now.nearest != wanted.nearest || now.deepest != wanted.deepest;
+        } else {
+            if (lastSetting.stroke != window.stroke) {
+                float newStroke = 0.01f * window.stroke * abs(measuredStrokeMm);
+                ESP_LOGD("UTILS", "change stroke: %f %f", window.stroke,
+                         newStroke);
+                Stroker.setStroke(newStroke, true);
+                lastSetting.stroke = window.stroke;
+            }
 
-        if (lastSetting.depth != settings.depth) {
-            float newDepth = 0.01f * settings.depth * abs(measuredStrokeMm);
-            ESP_LOGD("UTILS", "change depth: %f %f", settings.depth, newDepth);
-            Stroker.setDepth(newDepth, false);
-            lastSetting.depth = settings.depth;
+            if (lastSetting.depth != window.depth) {
+                float newDepth = 0.01f * window.depth * abs(measuredStrokeMm);
+                ESP_LOGD("UTILS", "change depth: %f %f", window.depth, newDepth);
+                Stroker.setDepth(newDepth, false);
+                lastSetting.depth = window.depth;
+            }
+            travel.start(travelNow(window), millis());
         }
 
         if (lastSetting.sensation != settings.sensation) {
@@ -160,7 +188,9 @@ static void startStrokeEngineTask(void *pvParameters) {
             setEnginePattern(lastSetting.pattern);
         }
 
-        if (bleState.hasActiveConnection) {
+        if (widening) {
+            vTaskDelay(50);
+        } else if (bleState.hasActiveConnection || window.gradual) {
             // When connected to BLE, update more frequently for improved
             // responsiveness
             vTaskDelay(100);

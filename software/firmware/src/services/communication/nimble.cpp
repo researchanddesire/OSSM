@@ -92,7 +92,8 @@ static void noteCommandLocked(uint16_t connection, const std::string &command) {
     // A legacy setting edit brakes a moving drawn pattern like a Stop. A
     // mode or stream command still takes the motor at once.
     const bool setting = command.rfind("set:", 0) == 0;
-    const bool window = command.rfind("set:stroke:", 0) == 0 || command.rfind("set:depth:", 0) == 0;
+    const bool window = command.rfind("set:stroke:", 0) == 0 || command.rfind("set:depth:", 0) == 0 ||
+                        command.rfind("set:min:", 0) == 0 || command.rfind("set:max:", 0) == 0;
     if (!motionOwner.takeCommand(connection, command, [&] {
             if (setting) streaming::brakeDrawnPattern(window ? "window_changed" : "stop");
             else streaming::cancelDrawnPattern();

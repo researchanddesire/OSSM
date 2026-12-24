@@ -36,6 +36,10 @@ enum class Commands {
     setPattern,
     setSpeed,
     setStroke,
+    // The nearest and the deepest point of the stroke, 0-100 % of the rail
+    // (stroke_points_logic.h), under OSSM-Lite's names for them.
+    setMin,
+    setMax,
     setWifi,
     setBuffer,
     // Force Limit, 0-100 %; 100 switches it off. Needs an OSSM HAT.
@@ -92,6 +96,10 @@ inline CommandValue setCommandValue(const String& str,
         return {Commands::setSpeed, value, 0};
     } else if (command == "stroke") {
         return {Commands::setStroke, value, 0};
+    } else if (command == "min") {
+        return {Commands::setMin, value, 0};
+    } else if (command == "max") {
+        return {Commands::setMax, value, 0};
     } else if (command == "buffer") {
         return {Commands::setBuffer, value, 0};
     } else if (command == "force") {

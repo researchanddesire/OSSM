@@ -8,6 +8,7 @@
 #include <new>
 #include "force_limit_logic.h"
 #include "streaming_logic.h"
+#include "stroke_points_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
@@ -84,6 +85,7 @@ static void startStreamingTask(void *pvParameters) {
         stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
     };
     bool drawing = false; // a drawn pattern had the last turn
+    stroke_points::StreamTravel travel;
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -111,6 +113,7 @@ static void startStreamingTask(void *pvParameters) {
         drawing = serviceDrawnPattern(safetyRevision, wakeUs, &refillNow, &overUs);
         if (drawing) {
             extensionHold.clear();
+            travel.forget();
             haveTarget = false;
             underWay = false;
             lastPositionTime = {};
@@ -133,6 +136,9 @@ static void startStreamingTask(void *pvParameters) {
             // The limit was switched off while the carriage waited.
             extensionHold.clear();
         }
+        const PlayWindow window = playWindow();
+        travel.pass({window.stroke, window.depth}, window.gradual,
+                    calibration.measuredStrokeSteps, 1_mm, millis());
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         PositionTime next;
@@ -177,17 +183,13 @@ static void startStreamingTask(void *pvParameters) {
             best = std::chrono::steady_clock::now();
         }
         lastPositionTime = targetPositionTime;
-        int32_t maxStroke = streaming_logic::calculateMaxStroke(
-            settings.stroke, settings.depth,
-            calibration.measuredStrokeSteps);
-        int32_t depth = streaming_logic::calculateDepthOffset(
-            calibration.measuredStrokeSteps, maxStroke, settings.depth);
         const uint32_t speedLimit = maxSpeed * (settings.speed / 100.0);
         const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
         // Never ask for a point outside the homed travel, whatever the
         // stream sent.
         const int32_t requestedPosition = streaming_logic::clampToHomedTravel(
-            streaming_logic::scaleStreamPosition(targetPositionTime.position, maxStroke, depth),
+            streaming_logic::scaleStreamPosition(targetPositionTime.position, travel.length(),
+                                                 travel.nearest()),
             calibration.measuredStrokeSteps);
         const int32_t currentPosition = stepper->getCurrentPosition();
         // Which way the carriage really goes from where it stands. The first

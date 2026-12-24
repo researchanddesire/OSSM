@@ -734,23 +734,36 @@ void test_warm_up_mode_is_listed_only_with_a_hat() {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
         TEST_ASSERT_TRUE(rows[row] != Menu::BeltTension);
     }
-    // Without a HAT the menu is what it was before, plus Tension Test Simple
-    // under Get Help.
+    // Without a HAT the menu is what it was before, plus Knob Choice under
+    // Streaming and Tension Test Simple under Get Help.
+    const int streamingRow = menuRowOf(Menu::Streaming, rows, without);
     const int helpRow = menuRowOf(Menu::Help, rows, without);
-    for (int row = 0; row <= helpRow; ++row) TEST_ASSERT_EQUAL(row, rows[row]);
+    for (int row = 0; row <= streamingRow; ++row) TEST_ASSERT_EQUAL(row, rows[row]);
+    TEST_ASSERT_EQUAL(Menu::KnobChoice, rows[streamingRow + 1]);
+    for (int row = streamingRow + 2; row <= helpRow; ++row) TEST_ASSERT_EQUAL(row - 1, rows[row]);
     TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[helpRow + 1]);
-    for (int row = helpRow + 2; row < without; ++row) TEST_ASSERT_EQUAL(row - 1, rows[row]);
+    for (int row = helpRow + 2; row < without; ++row) TEST_ASSERT_EQUAL(row - 2, rows[row]);
     const int with = visibleMenuOptions(true, rows);
     TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 9, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
     TEST_ASSERT_EQUAL(Menu::StrokeEngine, rows[1]);
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
     TEST_ASSERT_EQUAL(Menu::Streaming, rows[3]);
+    TEST_ASSERT_EQUAL(Menu::KnobChoice, rows[4]);
     TEST_ASSERT_EQUAL_STRING("Warm Up Mode", menuStrings[Menu::WarmUp]);
     TEST_ASSERT_EQUAL(2, menuRowOf(Menu::WarmUp, rows, with));
     // Selected, then the HAT stopped answering: fall back to the first row.
     const int gone = visibleMenuOptions(false, rows);
     TEST_ASSERT_EQUAL(0, menuRowOf(Menu::WarmUp, rows, gone));
+}
+
+void test_only_the_knob_choice_row_says_what_the_knob_sets() {
+    TEST_ASSERT_EQUAL_STRING("Knob: Depth + Stroke", menuLabel(Menu::KnobChoice, false));
+    TEST_ASSERT_EQUAL_STRING("Knob: Near + Deepest", menuLabel(Menu::KnobChoice, true));
+    for (int option = 0; option < Menu::NUM_OPTIONS; ++option) {
+        if (option == Menu::KnobChoice) continue;
+        TEST_ASSERT_EQUAL_STRING(menuStrings[option], menuLabel(static_cast<Menu>(option), true));
+    }
 }
 
 void test_belt_tension_is_listed_under_help_only_with_a_hat() {
@@ -953,6 +966,7 @@ int main() {
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
     RUN_TEST(test_warm_up_mode_is_listed_only_with_a_hat);
+    RUN_TEST(test_only_the_knob_choice_row_says_what_the_knob_sets);
     RUN_TEST(test_belt_tension_is_listed_under_help_only_with_a_hat);
     RUN_TEST(test_bluetooth_rows_follow_wifi_setup_only_when_pairing);
     RUN_TEST(test_drive_lab_sits_under_help_only_when_offered);

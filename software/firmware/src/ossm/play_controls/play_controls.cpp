@@ -2,8 +2,10 @@
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/saved_pattern.h"
 
+#include <atomic>
 #include <cmath>
 #include <mutex>
+#include <nvs.h>
 #include <optional>
 
 #include "Strings.h"
@@ -12,6 +14,7 @@
 #include "constants/Pins.h"
 #include "services/board.h"
 #include "ossm/state/ble.h"
+#include "ossm/state/calibration.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
@@ -76,6 +79,97 @@ static void setWindow(streaming::DrawnWindowEdit &edit, PlayControls control, fl
     edit.set(control == PlayControls::STROKE ? value : settings.stroke,
              control == PlayControls::DEPTH ? value : settings.depth);
 }
+
+// How the running mode makes its travel out of Depth and Stroke.
+static stroke_points::Mode travelMode() {
+    if (stateMachine == nullptr) return stroke_points::Mode::None;
+    if (stateMachine->is("strokeEngine.idle"_s) || stateMachine->is("strokeEngine.pattern"_s))
+        return stroke_points::Mode::StrokeEngine;
+    if (stateMachine->is("streaming.idle"_s)) return stroke_points::Mode::Streaming;
+    if (stateMachine->is("simplePenetration.idle"_s)) return stroke_points::Mode::SimplePenetration;
+    return stroke_points::Mode::None;
+}
+
+static float travelReach() {
+    return stroke_points::strokeEngineReach(
+        std::fabs(calibration.measuredStrokeSteps / Config::Driver::stepsPerMM), Config::Advanced::strokeZeroOffsetMm);
+}
+
+static stroke_points::Points pointsNow(stroke_points::Mode mode) {
+    return stroke_points::pointsOf(mode, {settings.stroke, settings.depth}, travelReach());
+}
+
+static bool placePoint(streaming::DrawnWindowEdit &edit, stroke_points::Mode mode, stroke_points::Point point,
+                       float value) {
+    stroke_points::Travel travel{settings.stroke, settings.depth};
+    if (!stroke_points::place(mode, point, value, travelReach(), travel)) return false;
+    edit.set(travel.stroke, travel.depth, true);
+    return true;
+}
+
+// Depth's page is the one for the deepest point, Stroke's for the nearest.
+static stroke_points::Point pointOf(PlayControls control) {
+    return control == PlayControls::STROKE ? stroke_points::Point::Nearest : stroke_points::Point::Deepest;
+}
+
+bool readPoint(stroke_points::Point point, float &value) {
+    const stroke_points::Mode mode = travelMode();
+    if (!stroke_points::has(mode, point)) return false;
+    const stroke_points::Points now = pointsNow(mode);
+    value = point == stroke_points::Point::Nearest ? now.nearest : now.deepest;
+    return true;
+}
+
+bool setRemotePoint(stroke_points::Point point, float value) {
+    streaming::DrawnWindowEdit edit;
+    std::lock_guard<std::mutex> lock(remoteControlMutex);
+    const stroke_points::Mode mode = travelMode();
+    if (!placePoint(edit, mode, point, value)) return false;
+    session.playControl = mode != stroke_points::Mode::SimplePenetration && point == stroke_points::Point::Deepest
+                              ? PlayControls::DEPTH
+                              : PlayControls::STROKE;
+    ++remoteControlRevision;
+    return true;
+}
+
+static constexpr const char *knobStorage = "playKnob";
+static constexpr const char *knobStorageKey = "points";
+static std::atomic<bool> knobPoints{false};
+
+void loadKnobChoice() {
+    nvs_handle_t handle;
+    if (nvs_open(knobStorage, NVS_READONLY, &handle) != ESP_OK) return;
+    uint8_t stored = 0;
+    knobPoints = nvs_get_u8(handle, knobStorageKey, &stored) == ESP_OK && stored == 1;
+    nvs_close(handle);
+}
+
+bool knobSetsPoints() { return knobPoints.load(); }
+
+void togglePointsKnob() {
+    const bool points = !knobPoints.load();
+    knobPoints = points;
+    nvs_handle_t handle;
+    bool stored = false;
+    if (nvs_open(knobStorage, NVS_READWRITE, &handle) == ESP_OK) {
+        stored = nvs_set_u8(handle, knobStorageKey, points ? 1 : 0) == ESP_OK && nvs_commit(handle) == ESP_OK;
+        nvs_close(handle);
+    }
+    if (!stored) ESP_LOGW("PlayControls", "The knob's choice could not be stored");
+}
+
+// Simple Penetration has one control, and its Stroke is its deepest point.
+static bool showsPoints(stroke_points::Mode mode) {
+    return stroke_points::has(mode, stroke_points::Point::Nearest) && knobSetsPoints();
+}
+
+static float knobValue(PlayControls control, stroke_points::Mode mode) {
+    if (!isWindowControl(control) || !showsPoints(mode)) return stroke_points::knobPercent(controlSetting(control));
+    const stroke_points::Points now = pointsNow(mode);
+    return stroke_points::knobPercent(control == PlayControls::STROKE ? now.nearest : now.deepest);
+}
+
+float knobValue(PlayControls control) { return knobValue(control, travelMode()); }
 
 void setRemoteControl(PlayControls control, float value) {
     std::optional<streaming::DrawnWindowEdit> edit;
@@ -145,7 +239,7 @@ static void drawPlayControlsTask(void *pvParameters) {
     uint32_t lastRemoteControl;
     {
         std::lock_guard<std::mutex> lock(remoteControlMutex);
-        encoder.setEncoderValue(controlSetting(session.playControl));
+        encoder.setEncoderValue(knobValue(session.playControl));
         lastRemoteControl = remoteControlRevision;
     }
 
@@ -223,11 +317,13 @@ static void drawPlayControlsTask(void *pvParameters) {
         // after a click, and commit the sample only while its control owns it.
         PlayControls loopControl;
         std::optional<float> windowValue;
+        const stroke_points::Mode mode = travelMode();
+        const bool showPoints = showsPoints(mode);
         {
             std::lock_guard<std::mutex> lock(remoteControlMutex);
             loopControl = session.playControl;
             if (encoderClick.unchangedAndIdle(click) && isInCorrectState()) {
-                float &value = controlSetting(loopControl);
+                const float value = knobValue(loopControl, mode);
                 if (lastClick != click || lastRemoteControl != remoteControlRevision) {
                     encoder.setEncoderValue(value);
                     lastClick = click;
@@ -237,9 +333,9 @@ static void drawPlayControlsTask(void *pvParameters) {
                 if (encoderClick.unchangedAndIdle(click) && isInCorrectState() &&
                     session.playControl == loopControl) {
                     if (isWindowControl(loopControl)) {
-                        if (value != encoderValue) windowValue = encoderValue;
+                        if (value != encoderValue) windowValue = encoderValue;  // the person turned the knob
                     } else {
-                        value = encoderValue;
+                        controlSetting(loopControl) = encoderValue;
                     }
                 }
             }
@@ -250,8 +346,15 @@ static void drawPlayControlsTask(void *pvParameters) {
             streaming::DrawnWindowEdit edit;
             std::lock_guard<std::mutex> lock(remoteControlMutex);
             if (remoteControlRevision == lastRemoteControl && session.playControl == loopControl &&
-                encoderClick.unchangedAndIdle(click) && isInCorrectState())
-                setWindow(edit, loopControl, *windowValue);
+                encoderClick.unchangedAndIdle(click) && isInCorrectState()) {
+                if (!showPoints) {
+                    setWindow(edit, loopControl, *windowValue);
+                } else if (placePoint(edit, mode, pointOf(loopControl), *windowValue) &&
+                           knobValue(loopControl, mode) != *windowValue) {
+                    // At the other point the knob stops, like at 0 and 100.
+                    encoder.setEncoderValue(knobValue(loopControl, mode));
+                }
+            }
         }
 
         // The drive guard (services/driveGuard.h) ends play on a servo alarm
@@ -300,8 +403,15 @@ static void drawPlayControlsTask(void *pvParameters) {
 
         ShownPlay wanted;
         wanted.speed = barKey(next.speed);
-        wanted.stroke = barKey(settings.stroke);
-        wanted.depth = barKey(settings.depth);
+        const stroke_points::Points points = showPoints ? pointsNow(mode) : stroke_points::Points{};
+        if (showPoints) {
+            // This page spells the value out, so every percent counts.
+            wanted.stroke = 1000 + static_cast<int>(std::lround(points.nearest));
+            wanted.depth = 1000 + static_cast<int>(std::lround(points.deepest));
+        } else {
+            wanted.stroke = barKey(settings.stroke);
+            wanted.depth = barKey(settings.depth);
+        }
         wanted.sensation = barKey(settings.sensation);
         wanted.buffer = barKey(settings.buffer);
         // The Force header also spells the value out.
@@ -362,6 +472,9 @@ static void drawPlayControlsTask(void *pvParameters) {
                 data.sensation = settings.sensation;
                 data.depth = settings.depth;
                 data.buffer = settings.buffer;
+                data.showPoints = showPoints;
+                data.nearest = points.nearest;
+                data.deepest = points.deepest;
                 data.showForce = showForce;
                 data.force = settings.force;
                 data.activeControl = toUiPlayControl(loopControl);
