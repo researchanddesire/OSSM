@@ -173,7 +173,8 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     if result.get("panic"):
         frames = " <- ".join(result.get("panic_bt", [])[:4])
         findings.append(f"firmware panic{': ' + frames if frames else ''}")
-    unasked = s["restarts"] - result.get("crashes", 0)      # the scenario's own `crash` actions restart it too
+    # The scenario's own `crash` and `unplug` actions restart it too.
+    unasked = s["restarts"] - result.get("crashes", 0) - result.get("power_cuts", 0)
     if unasked > 0:
         findings.append(f"the firmware restarted {unasked} time(s)")
     if "the rod moved while it had to rest" in msgs:

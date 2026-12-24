@@ -17,6 +17,8 @@ GDB_RELEASE = "17.1_20260402"
 # 2^3 ns of firmware time per instruction (125 MIPS) on a clock that does not wait for the wall
 # clock. A larger shift does not make runs faster: the time goes into debugger stops (README, "Speed").
 ICOUNT = "shift=3,align=off,sleep=off"
+# A running firmware reaches a hook many times a second. After this long without one it hangs.
+STALL_S = 300
 
 
 class EmulatorError(RuntimeError):
@@ -101,6 +103,39 @@ def free_port():
         return s.getsockname()[1]
 
 
+def chip_lines(path):
+    """What the chip and its bootloader said from just before the last start on.
+    The firmware's own log stays out: this goes to a public build log."""
+    with open(path, errors="replace") as f:
+        lines = [line.rstrip() for line in f]
+    starts = [i for i, line in enumerate(lines) if line.startswith("rst:0x")]
+    lines = lines[max(starts[-1] - 25, 0):] if starts else lines
+    return [line for line in lines if re.match(
+        r"ets |rst:|configsip|clk_drv|mode:|load:|entry |Guru|Core|PC |A\d|EXC|LBEG|Backtrace|abort|Rebooting"
+        r"|[IWE] \(\d+\) (boot|esp_image|cpu_start|app_init|heap_init|spi_flash|sleep|efuse|esp_core_dump)", line)][-90:]
+
+
+def monitor(path, command):
+    """The answer of QEMU's monitor to one command."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(20)
+        s.connect(path)
+        with s.makefile("rw") as f:
+            f.readline()                                    # the greeting
+
+            def ask(execute, **arguments):
+                f.write(json.dumps({"execute": execute, "arguments": arguments}) + "\n")
+                f.flush()
+                while True:
+                    answer = json.loads(f.readline())       # events come in between
+                    if "error" in answer:
+                        raise EmulatorError(answer["error"].get("desc"))
+                    if "return" in answer:
+                        return answer["return"]
+            ask("qmp_capabilities")
+            return ask("human-monitor-command", **{"command-line": command})
+
+
 class Session:
     """One boot of a flash image under QEMU, driven from GDB.
 
@@ -134,6 +169,7 @@ class Session:
                 "-global", "driver=nvram.esp32.efuse,property=drive,value=efuse",
                 "-global", "driver=timer.esp32.timg,property=wdt_disable,value=true",
                 "-nic", "user,model=open_eth", "-serial", f"file:{self.out}/serial.log", "-monitor", "none",
+                "-qmp", f"unix:{self.work}/qmp.sock,server=on,wait=off",
                 "-gdb", f"tcp:127.0.0.1:{self.port}", "-S"]
         if self.icount:
             args += ["-icount", ICOUNT]
@@ -143,7 +179,7 @@ class Session:
 
     def start(self):
         os.makedirs(self.out, exist_ok=True)
-        for name in ("world.jsonl", "tasks.jsonl", "symbols.json", "result.json", "serial.log"):
+        for name in ("world.jsonl", "tasks.jsonl", "symbols.json", "result.json", "serial.log", "heartbeat", "stall.txt"):
             path = os.path.join(self.out, name)
             if os.path.exists(path):
                 os.remove(path)
@@ -170,16 +206,44 @@ class Session:
 
     def wait(self, margin_s=300):
         """Wait for the driver to finish. The run ends itself at its firmware
-        or wall limit; this only stops one that hangs before the firmware runs."""
+        or wall limit; this only stops one in which the firmware hangs or never
+        runs. A hang leaves stall.txt: where both processors stand."""
         deadline = self.started + self.wall_s + margin_s
+        asked = None
         try:
             while self.gdb.poll() is None:
-                if time.time() > deadline or self.qemu.poll() is not None:
+                now = time.time()
+                if now > deadline or self.qemu.poll() is not None:
+                    break
+                if asked is None and self.stalled(now):
+                    asked = now
+                    self.note_registers()
+                    os.kill(self.gdb.pid, signal.SIGINT)    # the driver adds the backtraces and ends
+                if asked is not None and now - asked > 180:
                     break
                 time.sleep(0.5)
         finally:
             self.stop()
         return self.result()
+
+    def stalled(self, now):
+        """No hook for STALL_S. A live session may be paused, so it never counts."""
+        try:
+            return not self.config["live"] and now - os.path.getmtime(os.path.join(self.out, "heartbeat")) > STALL_S
+        except OSError:
+            return False
+
+    def note_registers(self):
+        """The chip's own lines since it last started, and QEMU's view of both
+        processors, for when GDB does not answer."""
+        with open(os.path.join(self.out, "stall.txt"), "a") as f:
+            f.write("\n".join(chip_lines(os.path.join(self.out, "serial.log"))) + "\n")
+            for _ in range(2):
+                try:
+                    f.write(monitor(os.path.join(self.work, "qmp.sock"), "info registers -a") + "\n")
+                except (OSError, ValueError, EmulatorError) as e:
+                    f.write(f"QEMU's registers could not be read: {e}\n")
+                time.sleep(1)
 
     def stop(self):
         if self.qemu and self.qemu.poll() is None and self.gdb and self.gdb.poll() is None:

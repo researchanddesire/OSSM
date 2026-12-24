@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import emulator  # noqa: E402
 import pack  # noqa: E402
 import runfile  # noqa: E402
 
@@ -74,6 +75,8 @@ class Summary(unittest.TestCase):
         facts = {"tasks_recorded": True, "boots": 2}
         asked = run_of(facts=facts, result={"finished": True, "restarts": 1, "crashes": 1})["summary"]
         self.assertEqual((asked["verdict"], asked["restarts"]), ("pass", 1))
+        unplugged = run_of(facts=facts, result={"finished": True, "restarts": 1, "power_cuts": 1})["summary"]
+        self.assertEqual(unplugged["verdict"], "pass")
         facts = {"tasks_recorded": True, "boots": 3}
         twice = run_of(facts=facts, result={"finished": True, "restarts": 1, "crashes": 1})["summary"]
         self.assertEqual(twice["verdict"], "fail")
@@ -81,6 +84,16 @@ class Summary(unittest.TestCase):
     def test_a_rod_that_moves_while_it_has_to_rest_fails(self):
         d = packed(events=[{"t": 9000, "msg": "the rod moved while it had to rest"}])
         self.assertEqual(run_of(d, result={"finished": False})["summary"]["verdict"], "fail")
+
+    def test_a_hang_shows_the_chips_lines_and_not_the_firmwares(self):
+        lines = ["rst:0x1 (POWERON_RESET),boot:0x13", "I (30) boot: first", "[  5000][I][a.cpp:1] f(): private",
+                 "Guru Meditation Error: Core  1 panic'ed"] + ["RAD_X private"] * 30 + [
+                 "Rebooting...", "rst:0xc (SW_CPU_RESET),boot:0x13", "I (31) boot: second", "I (9) wifi:private"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "serial.log")
+            with open(path, "w") as f:
+                f.write("\n".join(lines))
+            self.assertEqual(emulator.chip_lines(path), ["Rebooting...", lines[-3], "I (31) boot: second"])
 
     def test_the_log_goes_on_after_a_restart(self):
         lines = ["rst:0x1 (POWERON_RESET),boot:0x13", "[  5000][I][a.cpp:1] f(): before",

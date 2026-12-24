@@ -30,6 +30,10 @@ class FakeWorld:
         self.crashed_at = self.now
         self.log.append((self.now, "e", "crash"))
 
+    def unplug(self):
+        self.crashed_at = self.now
+        self.log.append((self.now, "e", "power cut"))
+
     def tick(self):
         return self.now
 
@@ -211,9 +215,9 @@ class BuiltInScenarios(unittest.TestCase):
         self.assertEqual([t for t, what in w.events() if what == "encoder: one row down"], [12500])
         self.assertEqual(w.now - 1, 16000)
 
-    def crash_run(self, pulse_at=None, until=90000):
-        """The crash scenario; the rod gets a step pulse `pulse_at` ms after the page opened."""
-        w, p = FakeWorld(), scenario.Player(load("crash-mid-stroke"))
+    def crash_run(self, pulse_at=None, until=90000, name="crash-mid-stroke"):
+        """The crash or the power cut; the rod gets a step pulse `pulse_at` ms after the page opened."""
+        w, p = FakeWorld(), scenario.Player(load(name))
         page_at, homed = [], []
 
         def firmware(world):
@@ -237,11 +241,12 @@ class BuiltInScenarios(unittest.TestCase):
         return play(p, w, firmware, until), p
 
     def test_after_a_crash_the_run_goes_on_and_the_press_homes(self):
-        w, p = self.crash_run()
-        self.assertEqual((w.outcome, p.finished), ("scenario finished", True))
-        seen = [e for _, e in w.events()]
-        self.assertEqual(seen.count("crash"), 1)
-        self.assertLess(seen.index("the rod rested as long as it had to"), seen.index("button pressed: home"))
+        for name, cut in (("crash-mid-stroke", "crash"), ("power-cut-mid-stroke", "power cut")):
+            w, p = self.crash_run(name=name)
+            self.assertEqual((w.outcome, p.finished), ("scenario finished", True))
+            seen = [e for _, e in w.events()]
+            self.assertEqual(seen.count(cut), 1)
+            self.assertLess(seen.index("the rod rested as long as it had to"), seen.index("button pressed: home"))
 
     def test_one_step_pulse_while_the_rod_has_to_rest_ends_the_run(self):
         w, p = self.crash_run(pulse_at=5000)

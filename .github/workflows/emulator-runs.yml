@@ -172,7 +172,9 @@ jobs:
         run: python software/scripts/emulator/ossm_emu.py check emulator-runs --firmware-dir firmware-source
       - name: Show the end of the driver's log
         if: ${{ failure() }}
-        run: tail -n 60 "$RUNNER_TEMP/raw/gdb.log" || true
+        run: |
+          cat "$RUNNER_TEMP/raw/stall.txt" 2>/dev/null || true
+          tail -n 60 "$RUNNER_TEMP/raw/gdb.log" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

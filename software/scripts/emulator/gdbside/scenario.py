@@ -34,7 +34,7 @@ PRESS_MS = 120            # live "press"
 LONG_MS = 1300            # live "long"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
-               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "crash", "still"}
+               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "crash", "unplug", "still"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 
 
@@ -83,8 +83,9 @@ def validate(sc):
                 raise ScenarioError(f"{here}: retry_until goes with press and names a milestone")
             if ("times" in act or "gap_ms" in act) and "press" not in act:
                 raise ScenarioError(f"{here}: times and gap_ms go with press")
-            if "crash" in act and act["crash"] is not True:
-                raise ScenarioError(f"{here}: crash is true")
+            for key in ("crash", "unplug"):
+                if key in act and act[key] is not True:
+                    raise ScenarioError(f"{here}: {key} is true")
             if "still" in act and (isinstance(act["still"], bool) or not isinstance(act["still"], (int, float))
                                    or act["still"] <= 0):
                 raise ScenarioError(f"{here}: still is the time in ms the rod has to rest")
@@ -185,6 +186,8 @@ class Player:
                 fn = lambda: w.set_button(0)
         elif act.get("crash"):
             fn = lambda: w.crash()
+        elif act.get("unplug"):
+            fn = lambda: w.unplug()
         elif "still" in act:
             fn = lambda: self._watch_rest(w, act["still"])
         elif act.get("end"):

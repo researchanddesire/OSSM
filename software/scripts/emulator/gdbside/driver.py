@@ -96,13 +96,30 @@ try:
 except gdb.error as e:
     log(f"no panic breakpoint: {e}")
 
+
+
+def note_stall():
+    """The firmware hangs and emulator.py stopped it: where each processor stands."""
+    with open(f"{OUT}/stall.txt", "a") as f:
+        for command in ("info threads", "thread apply all -c -- backtrace 16", "thread apply all -c -- x/6i $pc",
+                        "print s_cpu_up", "print s_cpu_inited", "print s_resume_cores", "print s_system_inited",
+                        "print s_system_full_inited", "print port_xSchedulerRunning"):
+            try:
+                f.write(f"(gdb) {command}\n{gdb.execute(command, to_string=True)}\n")
+            except gdb.error as e:
+                f.write(f"(gdb) {command}\n{e}\n")
+
+
 t0 = time.time()
 lost = None
 try:
     gdb.execute("continue")
-except gdb.error as e:
-    lost = str(e)
-    log(f"continue ended: {e}")
+except (gdb.error, KeyboardInterrupt) as e:
+    lost = str(e) or "interrupted"
+    log(f"continue ended: {lost}")
+if not W.ended and not panic["hit"] and gdb.selected_thread() is not None:
+    W.outcome = "the firmware hung"
+    note_stall()
 
 try:
     tick = W.tick()
@@ -118,6 +135,7 @@ result = {
     "panic_bt": panic["bt"],
     "restarts": W.restarts,
     "crashes": W.crashes,
+    "power_cuts": W.power_cuts,
     "tick": tick,
     "wall_s": round(time.time() - t0, 1),
     "contacts_ms": W.contacts,

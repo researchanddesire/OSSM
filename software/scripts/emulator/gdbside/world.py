@@ -90,6 +90,7 @@ class Hook(gdb.Breakpoint):
 
     def stop(self):
         self.hits += 1
+        W.beat()
         try:
             result = self.fn()
         except Exception as e:  # keep the target running
@@ -118,6 +119,9 @@ class World:
         self.restarts = 0
         self.crashes = 0              # crashes the scenario asked for
         self.crash_now = False
+        self.power_cuts = 0           # and power cuts
+        self.unplug_now = False
+        self.heartbeat, self.beat_at = f"{out_dir}/heartbeat", 0
         self.tick_base = 0            # firmware ms before the last restart
         self.last_raw_tick = 0
         self.on_restart = []          # called when the firmware starts again
@@ -160,7 +164,7 @@ class World:
         """Firmware ms since the run began. A restart the scenario asked for
         starts the firmware's own count again; the run's goes on."""
         raw = struct.unpack("<I", bytes(self.inf.read_memory(self.tick_addr, 4)))[0]
-        if raw + 1000 < self.last_raw_tick and self.restarts < self.crashes:
+        if raw + 1000 < self.last_raw_tick and self.restarts < self.crashes + self.power_cuts:
             self.firmware_restarted()
         self.last_raw_tick = raw
         return self.tick_base + raw
@@ -184,6 +188,21 @@ class World:
         self.crash_now = True
         self.event("crash", x=round(self.phys / STEPS_PER_MM, 2),
                    moving=self.tick() - self.last_step_ms < 10)
+
+    def unplug(self):
+        """A power cut: the whole machine starts again from the flash as it is."""
+        self.power_cuts += 1
+        self.unplug_now = True
+        self.event("power cut", x=round(self.phys / STEPS_PER_MM, 2),
+                   moving=self.tick() - self.last_step_ms < 10)
+
+    def beat(self):
+        """Tells emulator.py that the firmware still runs."""
+        wall = time.time()
+        if wall - self.beat_at >= 5:
+            self.beat_at = wall
+            with open(self.heartbeat, "w"):
+                pass
 
     def rd(self, addr, n):
         return bytes(self.inf.read_memory(addr, n))
@@ -354,6 +373,11 @@ class World:
         if self.crash_now:
             self.crash_now = False
             gdb.execute(f"set $pc = {addr_of('abort'):#x}")
+            return None
+        if self.unplug_now:
+            self.unplug_now = False
+            gdb.execute("monitor system_reset")
+            gdb.execute("maintenance flush register-cache")
             return None
         if wall - self.speed_wall >= 1.0:
             self.emit("v", now, wall=round(wall - self.wall_start, 1),

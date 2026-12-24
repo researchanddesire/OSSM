@@ -104,7 +104,8 @@ python3 software/scripts/emulator/ossm_emu.py check emulator-runs
 `run` writes `emulator-runs/stroke-engine.radrun.json` (`--gzip` for `.json.gz`) and
 `emulator-runs/index.json`, prints the summary, and exits 0 for a pass, 1 for a fail, 2 for an
 incomplete run. Raw records and logs (`world.jsonl`, `tasks.jsonl`, `serial.log`, `gdb.log`,
-`result.json`) go to `--raw` or under the emulator home; `serial.log` is the firmware's own log, so
+`result.json`) go to `--raw` or under the emulator home. A firmware that hangs ends the run after five
+minutes without a hook, and `stall.txt` says where both processors stand; `serial.log` is the firmware's own log, so
 treat it like any device log.
 
 | Option | Records | Cost |
@@ -120,6 +121,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `crash-mid-stroke` | home, Stroke Engine at 40 %, a crash in the middle of a stroke; after the restart the rod has to rest until a press homes it | about 65 s |
+| `power-cut-mid-stroke` | the same with a power cut instead of the crash | about 65 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 
 ### The summary
@@ -225,7 +227,8 @@ milliseconds after the milestone.
   (`"down"`, `"up"`), `end`. `"times": 2` (with `gap_ms`, 150 by default) makes a press a double
   press. `retry_until` repeats a click or double press the firmware did not take, up to four times.
 - `"crash": true` sends the task that feeds the stepper into `abort()`: the firmware's own panic
-  handler runs and the processor restarts. The run goes on after it on the same timeline; the time the
+  handler runs and the processor restarts. `"unplug": true` is a power cut: the whole machine starts
+  again from the flash as it is at that moment. The run goes on after either of them on the same timeline; the time the
   restart itself takes is not on it. `"still": 12000` fails the run if the rod gets a step pulse in
   that many milliseconds. Record such a run without `--tasks`: blocks from before the restart would
   count as still in use.
