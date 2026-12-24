@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <functional>
 #include <vector>
 #include <thread>
 #include "../../src/ossm/state/ble.cpp"
