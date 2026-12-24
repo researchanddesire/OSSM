@@ -100,13 +100,24 @@ void test_boot_record_fits_its_buffer_with_long_values() {
     TEST_ASSERT_TRUE(size < 400);
 }
 
-void test_wifi_record() {
-    char frame[160];
-    const auto doc = parseRecord(frame, ossm_health::formatWifiConnected(
-        frame, sizeof(frame), UINT32_MAX, ULLONG_MAX, "255.255.255.255"));
-    assertKeys(doc, {"event", "boot_id", "uptime_ms", "ip"});
-    TEST_ASSERT_EQUAL_STRING("wifi_connected", doc["event"]);
-    TEST_ASSERT_EQUAL_STRING("255.255.255.255", doc["ip"]);
+void test_wifi_record_says_only_whether_the_address_is_usable() {
+    // lwIP keeps the first octet in the lowest byte.
+    struct {
+        uint32_t address;
+        const char *reported;
+    } const cases[] = {
+        {0x1401A8C0, "192.0.2.1"},  // 192.168.1.20
+        {0x0103FEA9, "0.0.0.0"},    // 169.254.3.1, which a unit gives itself without an answer
+        {0, "0.0.0.0"},
+    };
+    for (const auto &item : cases) {
+        char frame[160];
+        const auto doc = parseRecord(frame, ossm_health::formatWifiConnected(
+            frame, sizeof(frame), UINT32_MAX, ULLONG_MAX, item.address));
+        assertKeys(doc, {"event", "boot_id", "uptime_ms", "ip"});
+        TEST_ASSERT_EQUAL_STRING("wifi_connected", doc["event"]);
+        TEST_ASSERT_EQUAL_STRING(item.reported, doc["ip"]);
+    }
 }
 
 void test_mqtt_record_reports_the_configured_broker() {
@@ -142,7 +153,7 @@ void test_heartbeat_record_has_exact_fields_and_bools() {
 void test_records_never_truncate() {
     char small[32];
     TEST_ASSERT_EQUAL(0, ossm_health::formatBoot(small, sizeof(small), sampleBoot()));
-    TEST_ASSERT_EQUAL(0, ossm_health::formatWifiConnected(small, sizeof(small), 1, 2, "10.0.0.1"));
+    TEST_ASSERT_EQUAL(0, ossm_health::formatWifiConnected(small, sizeof(small), 1, 2, 0x0400000A));
     TEST_ASSERT_EQUAL(0, ossm_health::formatMqttConnected(small, sizeof(small), 1, 2, "mqtts://x"));
     TEST_ASSERT_EQUAL(0, ossm_health::formatHeartbeat(small, sizeof(small), {}));
 }
@@ -167,7 +178,7 @@ int main(int, char **) {
     RUN_TEST(test_boot_record_has_exact_fields_and_types);
     RUN_TEST(test_boot_record_reports_a_missing_factory_id);
     RUN_TEST(test_boot_record_fits_its_buffer_with_long_values);
-    RUN_TEST(test_wifi_record);
+    RUN_TEST(test_wifi_record_says_only_whether_the_address_is_usable);
     RUN_TEST(test_mqtt_record_reports_the_configured_broker);
     RUN_TEST(test_heartbeat_record_has_exact_fields_and_bools);
     RUN_TEST(test_records_never_truncate);

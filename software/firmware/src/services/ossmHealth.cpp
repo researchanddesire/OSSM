@@ -53,11 +53,9 @@ bool hatDetected() {
 }
 
 void wifiConnected(WiFiEvent_t, WiFiEventInfo_t info) {
-    char ip[16];
-    snprintf(ip, sizeof(ip), IPSTR, IP2STR(&info.got_ip.ip_info.ip));
     char frame[160];
     emit(frame, ossm_health::formatWifiConnected(frame, sizeof(frame), bootId.load(),
-                                                 uptimeMs(), ip));
+                                                 uptimeMs(), info.got_ip.ip_info.ip.addr));
 }
 }  // namespace
 
