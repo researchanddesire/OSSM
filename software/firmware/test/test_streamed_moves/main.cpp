@@ -67,6 +67,7 @@ bool USE_LATENCY_COMPENSATION = false;
 #define OSSM_SOFTWARE_TASKS_H
 #define configMINIMAL_STACK_SIZE 768
 void vTaskDelay(int ms);
+#define pdMS_TO_TICKS(ms) (ms)
 void vTaskDelete(void *) {}
 namespace Tasks {
 constexpr int stepperCore = 1, streamingPriority = 21;
@@ -103,7 +104,7 @@ bool motorSafetyBeginNormalOperation(uint64_t) { return true; }
 namespace streaming {
 void setDrawnPatternReady(uint64_t, bool, const char *) {}
 uint32_t patternServiceMicros() { return 0; }
-bool serviceDrawnPattern(uint64_t, uint32_t, bool *) { return false; }
+bool serviceDrawnPattern(uint64_t, uint32_t, bool *, uint32_t *) { return false; }
 void loadDrawnPattern(const drawn_hold::Load &) {}
 }
 

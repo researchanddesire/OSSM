@@ -728,6 +728,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         unsigned committed = 0;
         uint32_t since = submitStart;
         const auto &last = batch.attempts[batch.count - 1].result;
+        work.lastService.overUs = last.overUs;
         for (unsigned n = 0; n < batch.count; ++n) {
             const auto &attempt = batch.attempts[n];
             const auto &row = attempt.result;
@@ -1142,10 +1143,11 @@ PatternPlannerLifetime drawnPatternPlannerLifetime() {
             RawFramePlanner::workersStarted(), RawFramePlanner::workersExited()};
 }
 namespace {
-bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, unsigned frameLimit,
+bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *overUs, unsigned frameLimit,
                  bool continuing, unsigned &allowance, bool &recharge, bool &mayResumePause) {
     recharge = false;
     if (refillNow) *refillNow = false;
+    if (overUs) *overUs = 0;
     const uint32_t callUs = patternServiceMicros();
     std::unique_lock<std::mutex> guard(lock);
     if (stage == Stage::Idle || owner != revision) return false;
@@ -1178,6 +1180,8 @@ bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, unsigned f
     lastServiceEnd = patternServiceMicros();
     haveServiceEnd = true;
     turn.serviceUs = lastServiceEnd - acquiredUs;
+    // An assist takes time of its own first: look again after one tick then.
+    if (overUs && !assist) *overUs = turn.overUs;
     if (turn.intervalUs() >= work.longestService.intervalUs()) work.longestService = turn;
     // When a zero edit found no prepared braking row, the worker or the
     // assisting feeder can publish it while this mailbox is unlocked.
@@ -1195,7 +1199,7 @@ bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, unsigned f
 }
 } // namespace
 
-bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs, bool *refillNow) {
+bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *overUs) {
     constexpr unsigned ordinaryBatch = 3;
     // The starting work allowance excludes timed intervals spent inside an
     // admitted batch. Hardware admission always uses the live FAS ticks.
@@ -1203,12 +1207,12 @@ bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs, bool *refillNow) {
     bool recharge = false;
     unsigned allowance = maximumBatch;
     bool mayResumePause = true;
-    const bool active = serviceTurn(revision, wakeUs, refillNow, ordinaryBatch, false, allowance, recharge, mayResumePause);
+    const bool active = serviceTurn(revision, wakeUs, refillNow, overUs, ordinaryBatch, false, allowance, recharge, mayResumePause);
     // Refill below the watermark during steady motion as well as at a live
     // retarget. Yield after one bounded visit, at the 14 ms refill
     // watermark, at the first declined write or on new control intent.
     while (recharge)
-        serviceTurn(revision, 0, refillNow, 1, true, allowance, recharge, mayResumePause);
+        serviceTurn(revision, 0, refillNow, overUs, 1, true, allowance, recharge, mayResumePause);
     return active;
 }
 } // namespace streaming
