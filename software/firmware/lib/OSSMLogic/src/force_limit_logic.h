@@ -15,9 +15,8 @@
 // mechanical power (push x speed) plus winding heat (which grows with the
 // square of the push), so a ceiling on it bounds the push at any given speed.
 // It is the only load reading the drive offers. Where the firmware cannot
-// lower the servo's own output cap (drive_cap_logic.h: a shared bus, a drive
-// in serial control, the ALT board), the ceiling is enforced here from those
-// readings, in one way:
+// lower the servo's own output cap (drive_cap_logic.h: a shared bus, the ALT
+// board), the ceiling is enforced here from those readings, in one way:
 //
 //   Retract early. A few consecutive readings above the ceiling while the
 //   carriage is extending end that stroke: the mode brakes and carries on
@@ -234,7 +233,7 @@ void endStroke(Axis &axis, uint32_t maximumAcceleration, uint64_t owner,
     if (!axis.isRunning()) return;
     const uint32_t ramp = axis.getAcceleration();
     const uint32_t speed = std::max(axis.getSpeedInMilliHz(), axis.runningSpeedInMilliHz()) / 1000;
-    axis.setAcceleration(static_cast<int32_t>(std::max(
+    axis.setBrakeAcceleration(static_cast<int32_t>(std::max(
         axis.runningAcceleration(), brakeAcceleration(speed, ramp, brakeMs, maximumAcceleration))));
     axis.applySpeedAcceleration();
     axis.stopMoveForOwner(owner, validator);

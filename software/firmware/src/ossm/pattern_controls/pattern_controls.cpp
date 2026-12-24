@@ -1,5 +1,7 @@
 #include "pattern_controls.h"
 
+#include "ossm/pages/health.h"
+
 #include "Strings.h"
 #include "constants/Pins.h"
 #include "services/board.h"
@@ -10,6 +12,7 @@
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
+#include "services/knobLimit.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -53,20 +56,19 @@ static void drawPatternControlsTask(void *pvParameters) {
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
-        float speed;
         displayStats::loop();
-        float speedKnob = pollSpeedKnobPercent();
+        const float speedKnob = pollSpeedKnobPercent();
         settings.speedKnob = speedKnob;
-        if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
-            speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
-        } else {
-            speedKnob = settings.speedBLE.value_or(100);
-            speed = settings.speedBLE.value_or(100);
-        }
-
-        speed *= forceLimit::speedScale();
+        const float speed = knobLimit::speed(speedKnob) * forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
+
+        // The drive guard ends play here too: the pattern keeps running
+        // while this page is open (services/driveGuard.h).
+        if (pages::endPlayForDriveGuard()) {
+            pacer.wait();
+            continue;
+        }
 
         const uint32_t click = encoderClick.snapshot();
         if (!EncoderClick::isIdle(click) || !isInCorrectState()) {

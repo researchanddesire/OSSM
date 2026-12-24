@@ -1,26 +1,34 @@
-# OSSM V2.3 RS-485 HAT motion and feedback
+# OSSM V2.3 RS-485 HAT
 
-The firmware discovers a live 57AIM30 feedback path at startup, then reads motor
-position, current, supply voltage and alarm through UART2. A detected HAT that
-owns its bus selects absolute RS485 position commands for homing, Simple
-Penetration, Streaming and StrokeEngine. Boards without a detected/remembered HAT
-retain STEP/DIR, and so does a HAT that shares its bus with another master (see
-[Shared PC safety bus](#shared-pc-safety-bus)) or whose drive is in STEP/DIR
-control (see [STEP/DIR drive on an owned bus](#stepdir-drive-on-an-owned-bus)).
-Discovery is read-only; serial motion requires an explicitly armed session and a
-proven independent GPIO or UART timer stop. A HAT that selected serial motion never silently falls back to pulses.
+Every OSSM moves its motor with STEP/DIR pulses, with an OSSM HAT and without
+one. The HAT adds an RS-485 link to the 57AIM30 servo. Over it the firmware
+reads the servo's position, supply current, supply voltage and alarm, and
+writes a few of its settings. It never moves the motor over RS-485.
 
-This serial motion backend applies to classic ESP32 V2 boards. The ESP32-S3
-OSSM ALT build retains its existing read-only HAT telemetry and STEP/DIR motion;
-the classic ESP32 emergency UART/timer peripheral code does not run on the ALT.
-The shared `motor::` API, smaller motion task stacks, start retries and negative
-native Streaming coordinates are preserved from the newer firmware.
+What the readings are for:
 
-The supported serial admission state is already-configured Modbus mode1 with
-output bit0 off, exclusive 115200-baud ownership and fresh feedback. Firmware
-refuses arbitrary mode0-to-mode1 transitions because a stale serial target could
-become active. It does not write gearing, EEPROM, baud or the absolute encoder.
-No firmware command in this feature removes physical motor power.
+- **Homing** finds the end stops by the servo's own current instead of the
+  board's current sensor.
+- **The interlock** allows pulses only while the servo answers and follows them
+  ([When the motor may move](#when-the-motor-may-move)).
+- **The measured position** replaces the step count wherever the firmware
+  reports where the carriage is.
+- **The Force Limit** limits how hard the machine pushes
+  ([Force Limit and Warm Up Mode](#force-limit-and-warm-up-mode)).
+
+Earlier releases could also move the servo by position commands over RS-485,
+with a motor guard, a stop timer and commissioning probes of its own. That only
+worked with a servo already in RS-485 control, and after a qualification at
+every start that no app or remote offers. All of it is gone. What is left of it
+in the settings store is described under
+[A board that remembers its HAT](#a-board-that-remembers-its-hat).
+
+This guide is about the classic ESP32 boards. The ESP32-S3 OSSM ALT has a
+reader of its own (`src/services/ossmHatAlt.cpp`). It looks for the servo at
+boot, at 115200 and 19200 baud, reads it every 5 ms and never writes to it. Its
+readings feed the `motor::` functions only: homing, the measured position and
+the Force Limit's current reading. The ALT has no ENA line and no interlock on
+the readings. A servo in RS-485 control is reported in the serial log at boot.
 
 The pinout, AIM register scaling and leading-zero reply workaround come from
 [Alex Warner's HAT work](https://github.com/KinkyMakers/OSSM-Hardware/tree/faa79768fccbdbec5b236f6c96457b45fcaca74c/Hardware/Servo%20Tools/Gold%20Motor/RS485-Hat-Test).
@@ -70,10 +78,8 @@ never had a HAT is done after one round of probes, in about 0.9 s (7.2 s
 before). One byte heard while listening puts the whole search back on the
 earlier timing (0.7 s of listening per baud rate and a second of silence before
 each probe), so a bus with another master is approached as carefully as before.
-A board that has had a HAT (`requireHat` in the motor guard's store) and gets
-no answer keeps probing for 7.2 s, because a servo powered up together with the
-board may not answer the first probes. Searches after a lost link use the
-earlier timing.
+The search goes on in the background at the earlier timing, so a servo that is
+switched on later is still found.
 
 GPIO2/22/33 stay reserved during discovery and reconnection, even when no HAT
 answers. Both BLE GPIO interfaces reject writes to these pins, and ADC surface
@@ -87,53 +93,97 @@ The serial command `hat off` (see `docs/serial-identity.md` in the repository
 root) makes the next boot run as a board without a HAT, as an
 `OSSM_HAT_DISABLED` build does: no reader task or discovery, DE held LOW so
 nothing is sent on the bus, and homing on the board's analog current sensor.
-GPIO2/22/33 stay reserved. The HAT requirement remembered from earlier boots is
-not applied while the HAT is off, and it is kept for when `hat auto` turns
-detection back on. Builds with `OSSM_HAT_REQUIRE_SAFETY` still require the HAT,
-so they refuse to home with it off. The ALT board skips its HAT probe the same
-way.
+GPIO2/22/33 stay reserved. `hat auto` turns detection back on, also from the
+next boot. The ALT board skips its HAT probe the same way.
 
-## Shared PC safety bus
+## When the motor may move
+
+The rule is in `lib/OSSMLogic/src/step_dir_interlock.h`: with a HAT, the
+firmware sends pulses and holds ENA LOW only while the servo answers and reports
+STEP/DIR control. Register `0x00` holds the control mode: 0 is STEP/DIR, 1 is
+RS-485. A servo in RS-485 control does not run the pulses it gets. It counts
+them, and runs them all when control is handed back. A pulse sent to it is a
+move at a moment nobody chose.
+
+| State | What it means | Pulses |
+| --- | --- | --- |
+| `NoHat` | No servo readings. The board's own sensors do the work. | allowed |
+| `Ready` | Telemetry at most 250 ms old, and register `0x00` = 0, read at most 2 s ago in the same run of telemetry. | allowed |
+| `MonitorSilent` | A HAT was detected, and its telemetry or its control reads stopped. | refused |
+| `DriveNotStepDir` | The servo answers and is not in STEP/DIR control. | refused |
+| `HatMissing` | This board remembers its HAT and none has answered. | refused |
+
+Telemetry alone is not enough: the block at `0x0E` leaves the control mode out,
+and a stream of positions cannot make current and voltage appear fresh.
+
+**Every way to the motor goes through one service** (`src/services/motorSafety.h`):
+
+- `lib/OSSMLogic/src/motor_authority_logic.h` decides who may use the motor: one
+  homing run by its ticket, or one mode by its control revision. A stop or a
+  fault takes that away from both at once.
+- The look at the servo and the change of ENA happen under one lock, which every
+  stop takes too. No enable can slip in between.
+- A stop first raises ENA with one register write, then flushes the pulses that
+  are already queued.
+
+**A task watches while the motor is enabled.** It looks every 5 ms, at the
+highest priority on core 0. When the condition is gone it raises ENA, flushes
+the pulses and latches a fault, which stays until a restart or a reviewed reset.
+
+- **On this board's own bus** it does so while a homing run or a mode uses the
+  motor. In the menu the servo only holds its place, and one that stops
+  answering there was switched off or unplugged. Nothing is moving then, and the
+  next mode homes first
+  ([A servo that lost its reference](#a-servo-that-lost-its-reference)).
+- **On a bus with another master** it does so whenever ENA is LOW, in the menu
+  too. Taking the servo out of STEP/DIR control is how that master stops the
+  motor.
+
+What the task does not watch while a mode runs: the servo's alarm, its current
+and supply voltage, and the distance between the step count and the encoder. The
+Force Limit reads the current for the user's own setting, and the servo has
+limits of its own. Homing looks at the alarm in every reading, and at the supply
+before each pass ([Homing with the readings](#homing-with-the-readings)).
+
+What ends a move is that no more pulses come. ENA (GPIO26) is the servo's enable
+line, not a motor-power switch, and it cannot be relied on alone: a servo may go
+on holding its last target with ENA HIGH
+([A servo left pressing on a stop](#a-servo-left-pressing-on-a-stop)). Nor can
+register `0x01`, the servo's output enable: in STEP/DIR control the servo answers
+a write to it with the register unchanged. Nothing in this firmware removes motor
+power.
+
+### This board as the bus's one master
+
+A HAT that hears nobody else polls the servo itself. The reader task reads ten
+registers from `0x0E` (telemetry) at a nominal 20 ms interval, and once a second
+all 26 registers from `0x00`, which carry the control mode. A gap in the
+telemetry, or a full read that got no answer, brings the next full read forward.
+
+A servo in RS-485 control is refused here. That is not its normal state: a bench
+tool, another controller or a saved servo setting put it there. The firmware
+writes nothing to such a servo, neither the control mode nor the output, because
+handing control back would run the pulses it has stored. Switching the motor's
+power off and on returns the servo to STEP/DIR control, unless RS-485 control
+was saved in the servo itself. The next full read shows it and pulses are allowed
+again. The home is gone by then, so the next mode homes first.
+
+### Shared PC safety bus
 
 Modbus RTU does not arbitrate between masters. A HAT that observes another
 master, such as the Test Rig's independent PC guard, stays receive-only until
-reboot. It correlates that master's FC03 requests and replies, and it can send
-neither a serial target nor a serial stop. The firmware therefore keeps motion on
-STEP/DIR, as on a board without a HAT, with the other master as the independent
-monitor (`lib/OSSMLogic/src/shared_bus_logic.h`):
+reboot. It correlates that master's FC03 requests and replies and sends nothing.
+Motion is STEP/DIR as everywhere else, with the other master as the independent
+monitor:
 
-- The onboard serial guard and its per-boot stop qualification are not required.
-  Homing uses the current and position decoded from the other master's reads.
-- ENA is lowered only while those reads supply fresh telemetry and a fresh
-  register 0 showing STEP/DIR control (`0x00 = 0`). The other master must read
-  register 0 with count 26 at least once a second alongside its telemetry polls;
-  a telemetry-only `0x0E` block omits the control mode. A position-only stream
-  cannot make current and voltage appear fresh.
-- If the reads stop, or the drive leaves STEP/DIR control, while ENA is low, the
-  guard latches `TelemetryStale` or `StopPathUnverified`, stops pulses and raises
-  ENA. A drive in serial control stores pulses and runs them on handback.
-- A latched fault still blocks motion until `target.guardReset`; that reviewed
-  reset accepts the same stopped STEP/DIR evidence.
-- A board whose HAT selected the serial backend before another master appeared
-  never returns to pulses.
-
-### STEP/DIR drive on an owned bus
-
-Polled discovery reads registers 0 through 25, so the reply that detects the HAT
-also carries register 0. If this board is the only master and the drive reports
-STEP/DIR control (`0x00 = 0`), the board latches that classification until reboot.
-Motion stays on STEP/DIR with this board's own polling as the monitor, under the
-same interlock as a shared bus: ENA is lowered only while its reads supply fresh
-telemetry and a fresh register 0 showing STEP/DIR control. Homing uses the HAT's
-current and encoder, and the serial guard and its per-boot qualification are
-not required. A drive reporting serial control (`0x00 = 1`) selects the serial
-backend as before.
-
-A drive in STEP/DIR control answers the register1=0 output-off with register 1
-unchanged, so that write can never verify. In this mode the stop is not sent:
-ENA is the stop for STEP/DIR motion. In any mode, an FC06 reply in this board's
-own reply window is matched on address, function and register, not value, so a
-write the drive declined is never mistaken for another master's request.
+- Homing uses the current and position decoded from the other master's reads.
+- The other master must read register 0 with count 26 at least once a second
+  alongside its telemetry polls. Without that the interlock has no control mode
+  to go by and refuses.
+- If the reads stop, or the drive leaves STEP/DIR control, while ENA is LOW, the
+  board stops the motor and latches G2 or G16 (see the table below).
+- Settings such as the Force Limit's output cap are not written. The Force Limit
+  then works by the current reading.
 
 `motor.driveSafety` reports `stopMethod: external-guard` and the USB `hat` record
 reports `externalGuard: true` in this arrangement. The PR hardware workflow
@@ -141,24 +191,193 @@ flashes the ordinary staging image, which the Test Rig guard's polling keeps
 receive-only. `RAD_HIL_HAT_LISTEN_ONLY=1` builds a diagnostic image that is
 receive-only from its first instruction.
 
-Normal staging and production builds poll the full telemetry block at `0x0E`,
-count 10, plus control/telemetry at register 0, count 26, once a second, with
-a nominal 20 ms interval subject to transaction time. They listen first, require
-a quiet bus before probing, and latch receive-only mode after observing another
-master. Listen-first discovery is not an arbitration guarantee: use the explicit
-listen-only build when sharing any bus with another master.
+An ordinary build listens first, requires a quiet bus before probing, and latches
+receive-only mode after observing another master. Listen-first discovery is not
+an arbitration guarantee: use the explicit listen-only build when sharing any
+bus with another master.
 
-A reply that does not arrive is asked for again after the time the request and
-its whole reply take at the bus's baud rate plus 15 ms (`pollReplyWaitMs`: 32 ms
-for the ten-register read and 48 ms for the 26-register read at 19200 baud),
-not after the 100 ms that other exchanges wait. One lost reply then leaves
-readings 55 to 75 ms apart, inside the 100 ms homing accepts. With the old
-100 ms wait a single lost reply during a homing move failed the homing with
-"OSSM HAT feedback lost". On a 19 V machine replies are lost now and then,
-often in the first seconds after boot, and where they land depends on the
+### What the user sees
+
+The Error page shows one short sentence, one step to take and a code
+(`lib/OSSMLogic/src/motor_safety_text.h`). The serial log keeps the engineering
+reason, as `RAD_GUARD fault=<n> reason=<text>` for a fault. A code keeps its
+meaning for good; the missing numbers belonged to motion over RS-485.
+
+| Code | What happened | What clears it |
+| --- | --- | --- |
+| G2 | The servo's readings stopped while the motor was in use (on a shared bus: while it was enabled). | Motor power off and on, then a restart |
+| G4 | The monitor could not start at boot. The motor stays off. | A restart |
+| G16 | The servo left STEP/DIR control while the motor was in use (on a shared bus: while it was enabled). | Motor power off and on, then a restart |
+| B1 | A homing run or a mode was refused: the readings are stale (`MonitorSilent`). | Motor power off and on, then a restart |
+| B2 | Refused: the servo is in RS-485 control (`DriveNotStepDir`). | Motor power off and on, then a restart |
+| B5 | Refused: this board remembers a HAT and none answers (`HatMissing`). | Motor power on, then a restart; `hat off` if the HAT was removed for good |
+| H0 | A step of homing failed, and nothing was wrong any more when the reason was looked up. | A restart |
+| H1 | The servo read less than 18 V with the carriage at rest. | A 24 V supply, then a restart |
+| H2, H3 | The servo did not take back its own gains (H2) or its own output cap (H3) before the home. | Motor power off and on, then a restart |
+| H4 | A HAT answered for the first time while the home was being set up without one. | A restart |
+| H5 | No reading came to tie the finished home to. | A restart |
+| H6 | The servo pressed on something before the home and could not be taken off it. | Motor power off, free the rail, then a restart |
+| H7 | The board read a motor supply under 10 V. | The power supply, then a restart |
+| H8 | A pass saw no end stop on its whole way: the motor does not turn, a stop hardly raises its current, or it pressed on the front stop from the start ([below](#without-a-hat)). | Motor power off, the wiring checked, then a restart |
+| A and two digits | The servo stopped with this alarm of its own ([drive-guard.md](drive-guard.md#alarms-0x0e)). | Motor power off and on, then a restart |
+
+G codes come from a fault that stopped the motor, B codes from a refusal before
+anything moved, H codes from homing and A codes from the servo.
+
+If G16 or B2 comes back every time you switch the motor's power off and on,
+another tool has saved RS-485 control in the servo itself. This firmware never
+does that. Set the servo back to STEP/DIR control with that tool, and save it.
+
+**No fault is stored in flash.** A restart starts over, and the board homes
+again only if the servo answers and follows STEP/DIR at that moment. Earlier
+releases kept a fault across restarts, but only for a servo in RS-485 control.
+Their stored entries are ignored.
+
+On the test bench a fault can also be cleared without a restart, by the reviewed
+reset over RAD BLE: `target.guardReset` with `reviewed: true`. Only development
+and staging builds offer it (`remote_surface::kBenchImage`); a release image and
+the OSSM ALT answer it like an unknown path. It stops the motor again and then
+wants proof from the HAT that it stands still: 100 ms without movement, less
+than 0.5 A, a supply between 18 and 36 V, no fatal alarm, ENA HIGH and the servo
+in STEP/DIR control. A monitor that never started (G4) cannot be reset this way.
+The reset never enables the motor; the next mode homes first.
+
+After G2 the serial log also has a `RAD_GUARD_RX` line with the UART reader's
+progress. Its uptime fields `tripAt`, `pollAt`, `byteAt` and `publishAt` give
+the time of the fault, the reader's last loop entry, its latest software byte
+read and its most recent snapshot publication, in milliseconds.
+`bytesSinceSample` and `crcSinceSample` count decoded bytes and CRC rejections
+since the most recent accepted telemetry frame. The counters are sampled during
+draining and at publication. Physical byte arrival and UART hardware overruns
+require separate measurements.
+
+### Homing with the readings
+
+The rules are in `lib/OSSMLogic/src/homing_contact_logic.h`; the homing itself is
+`src/ossm/homing/homing.cpp`.
+
+**Two sensors look for the stop.** The servo's own current (limit 1.2 A) arrives
+every 20 to 50 ms. The board's current sensor (limit 6 % above its level at
+rest) is read every millisecond, and counts when three readings in a row are
+over. Whichever shows a push first ends the seek. The command then stops where it
+stands, without the ramp of a normal stop, which used to run 0.85 to 1.55 mm
+further into the stop (bench, 2026-12-13).
+
+**One or two touches.** The first touch comes at 25 mm/s, harder than a loose
+belt holds. The pass then backs off 3 mm and touches the stop again at 5 mm/s.
+A belt that skipped a tooth on the first touch has moved the stop by 2 mm
+([belt-tension-test.md](belt-tension-test.md#belt-slip-during-homing)). When
+nothing is there on the second touch, the first one was no stop, and the pass
+seeks on. On a bench it touches once, because a guard with an eye on the servo
+may allow one short contact per stop:
+
+| `HOMING_CONTACT ... why=` | When | Touches |
+| --- | --- | --- |
+| `normal` | a HAT that is the bus's one master, or no HAT | 2 |
+| `shared-bus` | another master is on the servo's bus, as on the Test Rig | 1 |
+| `hat-off` | switched off with `hat off` over USB; not when only one restart ran without the HAT | 1 |
+
+**A missing reading does not end a home.** For up to 300 ms the board's sensor
+looks alone. In a move the motor interlock is usually first: it stops the pulses
+once the telemetry is 250 ms old (G2). An alarm of the servo ends the home once
+it stands in two readings in a row (code A and the alarm's number,
+[drive-guard.md](drive-guard.md#alarms-0x0e)). The encoder battery's warning
+(0x10) does not.
+
+**The first pass counts from where it starts.** It sets the step count to zero
+once the carriage stands free, and after it has found the far stop it goes back
+to that place, fast and by that count alone. An older count need not fit the
+carriage: the motor lost its supply while the board ran on, or somebody moved
+the rod. The way back then ended in a stop at 250 mm/s.
+
+**A pass that finds no stop goes back before the error shows.** It ends after
+500 mm or 40 s. The carriage may then be pressing on a stop whose load stayed
+under both limits, with the servo's target far behind that stop. The servo
+would go on pressing on the Error page and after a restart
+([below](#a-servo-left-pressing-on-a-stop)), until somebody cuts its power. So
+the pass first takes the target back to where it began, at 100 mm/s. A stop, an
+alarm, lost readings and the motor guard end this way as they end a seek.
+
+**Without a HAT the level at rest can hide a press.** See
+[below](#without-a-hat).
+
+`test_homing_rail` runs the real homing code on a simulated OSSM: all of these,
+and normal homes with and without a HAT. The simulated servo keeps its whole
+way in mind, as its manual says; on a machine a target was seen up to 21 mm
+behind a stop.
+
+**The supply is judged at rest only**, once in each pass before its seek: the
+servo has to read 18 V or more within a second, or the home ends with H1. While
+the carriage moves or presses nothing looks at it. Meeting a stop pulls a 19 V
+supply down to 15 to 16 V for a moment (bench, 2026-12-15), which homing used to
+report as lost feedback.
+
+### The board's own supply reading
+
+From rev 2 on the board reads the motor supply itself, through a 1:40 divider on
+IO39 (`src/services/boardSupply.*`), at boot and every 5 s. Rev 1 has the
+servo's alarm line on that pin; its readings are outside 3 to 60 V and count as
+none (`motor_supply::boardReading`). The menu shows the reading at the top left.
+
+Under 10 V the DC supply is most likely unplugged, or a USB-C adapter did not
+agree a PD voltage:
+
+- The serial log prints `BOARD_SUPPLY low volts=...`.
+- While homing, a "Low Power" page takes the place of the homing page. Homing
+  goes on. A click hides the page until the supply has been good again.
+- Every Error page and every stop of a belt test says that the motor has no
+  power (H7), in place of its own reason. That one goes to the log as
+  `BOARD_SUPPLY ... was="..."`. A supply that cuts out under load silences the
+  HAT and drops the motor current, which otherwise reads as lost feedback or as
+  a slipping belt (bench, 2026-12-15).
+
+### Going on without the HAT
+
+After G2 or B1, a servo that stopped answering, the Error page offers to go on
+without the readings, and says that the Force Limit goes with them. The click
+restarts the board once as `hat off` (`requestOssmHatOffForNextBoot()`, a flag
+in RTC memory). It homes on the board's current sensor and opens the menu. The
+next restart, or switching the power off and on, uses the HAT again.
+
+The page does not offer it after any other fault, while the board reads its
+supply low, with `hat off`, or when another master guards the bus. A restart
+that a remote asks for is a plain one, on this page too.
+
+### A board that remembers its HAT
+
+Releases that could move the servo over RS-485 stored `requireHat` in the NVS
+namespace `motorGuard` once they had found a HAT whose servo was in RS-485
+control at 115200 baud. Nothing writes or clears that flag any more, but it is
+still honoured: such a board does not move until its HAT answers. Without the
+HAT it cannot see whether the servo is still in RS-485 control, where the pulses
+would be stored. A HAT whose servo followed STEP/DIR never set the flag.
+
+At start-up such a board keeps probing for 7.2 s before it calls the bus silent,
+because a servo powered up together with the board may not answer the first
+probes.
+
+If the HAT was removed for good, send `hat off` over the USB console and restart.
+The board then runs as one without a HAT. The flag is kept for when `hat auto`
+turns detection back on.
+
+## Reading and writing the servo
+
+One task owns UART2 (`src/services/ossmHat.cpp`). Everything on the bus goes
+through it.
+
+**Reading.** A reply that does not arrive is asked for again after the time the
+request and its whole reply take at the bus's baud rate plus 15 ms
+(`pollReplyWaitMs`: 32 ms for the ten-register read and 48 ms for the 26-register
+read at 19200 baud), not after the 100 ms that other exchanges wait. One lost
+reply then leaves readings 55 to 75 ms apart, inside the 100 ms homing accepts.
+With the old 100 ms wait a single lost reply during a homing move failed the
+homing with "OSSM HAT feedback lost". On a 19 V machine replies are lost now and
+then, often in the first seconds after boot, and where they land depends on the
 build: released 1.0.76 lost one before homing began in 2 of 16 boots; a build
 whose boot timing differed lost one during the homing move in 6 of 17. With the
-shorter wait that same build homed in 15 of 15 boots (2026-12-08).
+shorter wait that same build homed in 15 of 15 boots (2026-12-08). Since
+2026-12-23 homing also waits for a missing reading
+([Homing with the readings](#homing-with-the-readings)).
 
 The reader takes bytes from the UART driver one hardware FIFO (128 bytes) per
 call, and at most 512 bytes (its receive ring) per pass before it publishes
@@ -169,182 +388,50 @@ from the Test Rig guard's polling, so the pass never ends. On the rig that held
 the guard's snapshot stale for 0.9 to 5.3 s shortly after MQTT started, and the
 guard refused motion on 4 of 20 cold boots.
 
-Once serial position preparation is requested, every existing telemetry poll
-includes register0/count26, through cancellation and final quiet. This supplies
-fresh control-mode evidence during the GPIO stop test without adding a second
-polling transaction or a second UART owner.
+**Writing.** Any task may ask for a setting; the reader sends it between two
+telemetry reads (`writeRegister`). It does so only while this board is the bus's
+one master and the servo is in STEP/DIR control, and only for the registers in
+`ossm_hat::settingRegister()`:
 
-The explicit `hat-validation-16mb` profile uses the ESP32 guard as the primary safety
-monitor instead: pause the PC RTU master before using it. That image requires a
-working HAT and boots into a stopped inspection menu. It cannot fall back to ADC
-homing, and it does not auto-home after flashing. Existing installed PC-based HIL
-gates remain separate; a manual onboard-guard run must not be relabeled as a
-passing PC-guard run.
+| Register | Setting |
+| --- | --- |
+| `0x03` | Acceleration curve |
+| `0x05` to `0x08` | Loop gains |
+| `0x18` | Output cap (the Force Limit) |
 
-Serial motion requires exclusive UART ownership; the HAT cannot send targets
-while the PC is acting as an RTU master.
+None of them moves the motor. The control mode (`0x00`), the output enable
+(`0x01`), the gear (`0x0A`, `0x0B`), a target position (`0x0C`), the save register
+(`0x14`) and everything else are refused, so nothing outlives the motor's power.
+`0x01` is left out on purpose: switching the output back on after the shaft was
+turned by hand is a move that no interlock has seen. A feature that needs it has
+to bring a rule of its own.
+
+The servo confirms a write (FC06) by repeating it. The answer is matched on
+address, function and register, not on the value: a servo that declines a value
+answers with its own, and that must not look like another master's request. Any
+other request on the bus makes the board receive-only. A new setting gets a
+request of its own under `stateMux`, like `requestOssmHatOutputCap()`, and is
+served in the reader's loop.
 
 On a classic ESP32, the read-only USB command `driveconfig` returns
 `RAD_DRIVE_CONFIG <observation uptime in ms> <57-byte reply in hex>` or
 `RAD_DRIVE_CONFIG unavailable`. The reply comes from the most recent fresh,
 correlated FC03 read of registers 0 through 25 and includes the address,
 function, byte count and original CRC. This command adds no traffic to RS485.
-Use the register table in the YZ-AIM manual to interpret the words. Register
+Use the register table in the YZ-AIM manual to interpret the words. Loop gains,
+the acceleration ramp and the output cap can be changed in the drive's RAM
+through the drive tuning layer and measured with the Drive Tuning Lab on
+development builds (`drive-tuning-lab.md`). The Stiffness setting softens 0x05, 0x06 and 0x07
+during play through the same layer (`stiffness.md`). Register
 `0x03` selects the drive's internal acceleration curve below 60000. The
 electronic gear ratio is in `0x0A/0x0B` and the input function in `0x19`.
-
-## Serial position commands and commissioning
-
-`MotionAxis` adapts the existing motion modes to the HAT or FastAccelStepper.
-Logical coordinates remain pulse-equivalent steps. The serial adapter anchors
-them to fresh absolute encoder counts, converts direction/frame changes locally,
-and never re-zeros the motor. A bounded local acceleration planner submits at
-most one waypoint per20ms, requires the preceding request's correlated ACK before
-advancing, and stops advancing beyond a1mm following envelope. The immediate
-FC7B position word need not equal the requested target. Arrival requires fresh,
-quiet FC03 encoder samples; an ACK alone is never physical arrival.
-
-The vendor absolute command is FC0x7B (MSB-first request, low-word-first reply).
-FC0x10 at register0x0C is incremental and is not used for moves. RAM speed/ramp
-limits are written and read back only while serial output is disabled. The initial
-normal cap is37RPM (24.67mm/s with the stock40mm/revolution pulley), with a
-1500RPM/s motor ramp cap; the local trajectory may request less. Ordinary targets
-must use the same verified limits. Enable is a separate final guarded write.
-Stop cancels pending work, asserts GPIO26 HIGH as a best effort, writes only register1=0 and
-verifies mode1/output0 plus physical stationarity. It never changes control mode.
-
-GPIO26 drives the PCB's ENA transistor; it is not a motor-power switch. Its ability
-to stop a serial move must be characterized on the actual connected harness.
-The tested harness did not establish this GPIO stop authority in serial mode.
-Each boot starts with normal serial motion blocked until a separate stop path
-is qualified. The explicit BLE
-`target.guardProbe` commissioning request requires a lease and both
-`reviewed:true` and `positiveCorridorClear:true`. The operator must verify an
-unoccupied positive encoder direction before requesting it. It is one-shot per
-boot and is never automatically run at startup.
-
-The independent safety task supervises this single target of at most+0.5mm at
-1RPM/15RPM/s, bounded to0.25A,2mm/s, a0.75mm envelope and3seconds. After measured
-positive progress, it asserts ENA HIGH while at least0.25mm remains to the target.
-It then requires six unique quiet samples over100ms, after100ms braking, with
-no intervening UART control write and ENA continuously HIGH. UART output-off is
-mandatory within250ms of the GPIO cut, followed by a fresh readback and separate
-physical quiet proof. Any failure blocks ordinary serial operation and latches
-the warning; there is no reverse, retry or automatic homing. Success grants only
-a volatile proof tied to the current telemetry continuity. Fault, mode change,
-bus contention, lost feedback or reboot revokes it. A normal home remains a
-separate explicit action with exactly two allowed contacts.
-
-### UART timer stop qualification
-
-The alternate stop uses an unused UART1 and raw level3 IRAM interrupts on core1.
-It isolates both TX22 and DE2 from the ordinary UART2 owner, waits for a quiet
-RTU bus, and sends only the fixed register1=0 frame. Actual shift-register idle
-ends DE assertion. The stop obligation begins before output enable and survives
-software disarm until fresh output-off and physical quiet are verified.
-Guard silence beyond34ms, coherent telemetry silence beyond80ms, a pending
-off request beyond50ms, or a fault can trigger the alternate path. No task lock,
-normal UART driver or flash code is required to transmit that frame.
-
-Before any enable, reviewed `target.guardTimerPreflight` requests with explicit
-`cacheOff:false` and then `cacheOff:true` must each pass. They never enable the
-drive. The second uses the pinned SDK's shared flash-operation lock and real
-cache-disabled interval; it performs no erase or write. Both require an actual
-interrupt transmission, echo, coherent output-off readback and500ms of measured
-quiet at an observed rate of at least45Hz. GPIO DE LOW/TX HIGH fencing remains
-through full UART2 teardown and reset. Every queued target and old reply loses
-authority before clean transport restoration with a new telemetry continuity.
-
-The separate one-shot `target.guardTimerProbe` then requires `reviewed:true` and
-`positiveCorridorClear:true`. It uses one+0.5mm target at1RPM/15RPM/s, a0.25A
-limit, a0.75mm envelope and3second deadline. It requires measured positive
-progress, a real timer-originated stop while at least0.25mm remains, and fresh
-physical quiet before and after restoration. Powered samples are limited to
-2mm/s. Only after the first coherent output-off sample may passive settling use
-the separate30mm/s ceiling. All nonzero alarms block these non-homing tests,
-including the battery warning otherwise permitted by the homing policy.
-
-Success grants a volatile UART timer proof bound to the restored emergency epoch
-and new telemetry continuity. It does not change `gpioStopVerified`. A fault or
-reboot revokes authority. Genuine fault takeovers never automatically restore
-UART2; only a successful reviewed qualification can do so. Homing and normal
-motion remain separate requests after qualification.
-
-This mechanism assumes bounded level3 interrupt masking and a functioning CPU,
-APB clock, UART, bus and motor controller. It cannot cover a permanently masked
-interrupt, failed processor or broken physical bus. A transmitted stop without
-fresh readback and physical quiet is never reported as a verified stop.
-
-## Independent onboard motor guard
-
-A high-priority FreeRTOS task runs every 5 ms, independently of the UART reader and
-motion tasks. It accepts only coherent physical encoder/current/voltage/alarm
-samples. Before arming, it requires at least 30 Hz observed over 500 ms, samples no
-older than 100 ms, healthy 18..36 V supply/alarm data, GPIO26 HIGH readback, and at
-least 100 ms of measured stationary position with current below0.5A. HAT motion
-requires mode1 and a per-boot GPIO or UART timer stop proof, followed by a disabled,
-verified hold before enabling serial output. Register readback and actual GPIO
-stop authority are distinct checks.
-
-Every firmware output-enable path, including StrokeEngine, goes through the
-guard. Fault/disarm and output enabling share a lock. A separate hardware timer
-asserts ENA HIGH and invokes the qualified UART fallback if the safety task
-misses its34ms deadline. Serial disable is credited only to a proven GPIO path
-or actual fresh register1=0 readback; GPIO HIGH alone is insufficient. The sole
-ordinary UART owner also requests and verifies mode1/output bit0=0 when it owns
-the bus; it refuses to compete with another master.
-
-The initial conservative policy bounds current to 2.2 A (not a motor rating), loaded contact to 200 ms, and actual homing speed
-to 30 mm/s. Only two explicitly sequenced homing contacts are allowed. Homing and
-retreat use 25 mm/s. After the two contacts it learns physical encoder boundaries;
-normal operation enforces 6 mm margins plus conservative velocity projection over
-the telemetry/stop allowance. Unexpected stationary load trips within 50 ms.
-High-speed stopping dynamics require separate physical validation; this policy
-can conservatively reject fast travel before a nominal trajectory reaches an end.
-
-The homing speed limit uses an encoder window spanning at least 60 ms and three
-distinct samples. Individual UART completion intervals vary with reply length
-and scheduler timing; they must not turn a steady 25 mm/s traverse into a false
-overspeed. Instantaneous estimates remain conservative inputs to bounds and
-stopped/contact checks. `motor.guardFault` and USB fault logs freeze the last
-accepted sample, interval and both speed estimates at a live fault. A fault
-restored from NVS can lack that in-memory sample detail.
-
-On the classic board, a stale shared-bus trip also freezes the UART reader's
-progress. The stopped fault reporter prints `RAD_GUARD_RX`. Its uptime fields
-`tripAt`, `pollAt`, `byteAt` and `publishAt` give the monitor's fault time,
-the reader's last loop entry, its latest software byte read and its most
-recent snapshot publication, in milliseconds. `bytesSinceSample` and
-`crcSinceSample` count decoded bytes and CRC rejections since the most recent
-accepted telemetry frame. The counters are sampled during draining and at
-publication. Physical byte arrival and UART hardware overruns require
-separate measurements.
-
-Each commanded homing approach and retreat also starts an encoder-progress
-watchdog. Under-threshold current cannot hide a stalled axis: absent directional
-progress of 0.25 mm trips within 100 ms. Only one contact-qualified retreat marker
-can grant a new 100 ms grace period, with an absolute 200 ms no-progress cap.
-Loaded contact retains its separate 200 ms limit. Oscillation cannot renew the
-progress clock; stopped-reference capture starts before this motion clock.
-The HAT's second pass starts directly from the first retreated zero, so the
-whole uncalibrated traverse is watched. The final parking move uses the normal
-guard with both measured boundaries. Concurrent cached telemetry snapshots are
-ordered by sequence; an older snapshot cannot rewind or refresh the guard.
-
-Faults persist in NVS, including an interrupted armed run. A remembered HAT makes
-later boot failures fail closed rather than selecting ADC homing. Faults show on
-the display/LED, USB and BLE. A reviewed reset requires fresh stopped-motor proof
-and never arms automatically. `target.guardPrepare` prepares the serial hold and
-RAM limits while outputs stay disabled; it is distinct from clearing a fault
-or enabling motion. None of these operations claims physical power removal.
 
 ## Runtime helpers and units
 
 - `getMotorPositionMm()` uses fresh measured feedback after homing establishes
   encoder polarity and a stopped home reference. Otherwise it returns the
   existing command-counter estimate; `motorPositionUsesRs485()` exposes the
-  choice. The serial motion adapter also uses measured position for completion;
-  its requested/acknowledged targets remain separate from physical position.
+  choice.
 - `readMotorCurrentAmps(float&)` and `readMotorVoltageVolts(float&)` return false
   when fresh physical measurements are unavailable. They never invent a voltage
   from an ADC current input or relabel ADC values as amps.
@@ -371,19 +458,20 @@ or enabling motion. None of these operations claims physical power removal.
   percentage of travel. `extensionMm` has the same source as `positionMm`,
   named by `positionSource`.
 
-Homing selects RS-485 current when the HAT is detected. Its separate
-`Config::Hat::sensorlessCurrentLimitAmps` is initially 1.5 A; the legacy threshold
-is six ADC percentage points and is not interchangeable. Contact requires three
-distinct loaded samples over at least 30 ms with less than 0.25 mm encoder travel.
+With a HAT, homing looks at the servo's current and at the board's own sensor side
+by side ([Homing with the readings](#homing-with-the-readings)). Their limits,
+`Config::Hat::homingCurrentAmps` (1.2 A) and `Config::Driver::sensorlessCurrentLimit`
+(six ADC percentage points above the level at rest), are not interchangeable. A
+board without a HAT has the second one only.
+
 At the backed-off zero, homing waits for at least three fresh encoder readings
 spanning 60 ms with less than half a native step of shaft movement before
 recording the physical origin. Stroke and Depth use this origin. A failed
 final zero reference requires a new home.
 
-Homing requires samples no older than 100 ms, supply at least 18 V, and no fatal
-alarm (AIM battery warning `0x10` is permitted). Lost feedback stops pulses and
-disables output, including during retreat and final reposition. The independent
-guard still enforces the two deliberate contacts and their current/duration limits.
+Feedback that stays lost stops pulses and disables output, including during
+retreat and final reposition. So does a fatal alarm (the AIM battery warning
+`0x10` is permitted).
 
 ### A servo left pressing on a stop
 
@@ -392,13 +480,13 @@ holding that target with the enable pin off. A pattern that ended with the
 carriage against a stop therefore leaves the servo pressing: on Test Rig
 Thailand on 2026-12-10 the reading at rest rose from 1.3 A to 2.5 A and the
 motor went from 35 to 66 C in nine minutes. Up to 1.0.78 a homing run could not
-start from there. On STEP/DIR a pass takes the first reading over
+start from there. A pass takes the first reading over
 `Config::Hat::homingCurrentAmps` for the end stop, so both passes "found" a stop
 at once, no traverse taught the encoder's direction, and the run failed with
 "OSSM HAT position reference failed. Re-home before use." A reset repeated it;
 only a motor power cycle cleared it.
 
-A pass on STEP/DIR with an OSSM HAT now frees the carriage first
+A pass with an OSSM HAT now frees the carriage first
 (`unloadRestingPress` in `src/ossm/homing/homing.cpp`, decisions in
 `homing_logic::RestUnload`):
 
@@ -428,10 +516,7 @@ A pass on STEP/DIR with an OSSM HAT now frees the carriage first
   0.3 A with the target where the carriage is (a heavy load, a vertical
   machine) is not a press: the pass starts from where the carriage stood.
 - The pass's start reading for the encoder's direction is taken after this, and
-  the contact thresholds are unchanged. A drive in serial position control
-  (this board as master with register 0 = 1), a build in which the onboard
-  guard is required (it accepts one approach and one retreat per pass) and a
-  board without a HAT home as before.
+  the contact thresholds are unchanged.
 
 Don't go by the current to find the way out. The first version (OSSM#98)
 stepped away from the side the drive's output said it pushed and turned round
@@ -446,6 +531,30 @@ went 20 mm into the stop (at full output the reading is the same however deep
 the target lies), came back, and the pass was let through on the halved
 0.84 A, which is under the homing threshold. Both passes then met a stop at
 once and the run ended on the error page.
+
+#### Without a HAT
+
+Nothing shows such a press on a board without a HAT. The current of the press is
+part of the level that the board measures at rest, a stop has to stand out from
+that level, and none does. Three rules help (`homing_contact::LevelAtRest`,
+`leaveLastStop` in `homing.cpp`):
+
+- When the carriage gets free in a seek, the reading falls. As soon as its
+  average (64 readings) is more than 2 % under the level, it becomes the new
+  level. A carriage that runs free read up to 1.5 % over the level at rest in
+  16 homes (Test Rig, 2026-12-23), so 2 % under it is a press that has ended.
+- The way back of that pass ends where the carriage got free, not where the pass
+  began.
+- A home that was stopped on its way to a stop may have left the motor pressing
+  there. The next home first goes back the way the carriage came, 10 mm at most,
+  and measures the level again. It ends that move at once if a stop is in the
+  way, because somebody has moved the rod since.
+
+So a motor that presses on the rear stop homes again: the first pass goes away
+from it. **One that presses on the front stop doesn't.** The first pass goes
+further into that stop, nothing falls and nothing stands out, and the home ends
+with H8. Only the motor's power can end this press, so the page asks for that
+first. These rules have run on the simulated rail only.
 
 ### A servo that lost its reference
 
@@ -478,13 +587,11 @@ and changes nothing. The rule (`home_reference_logic.h`,
   guard). The mode request then homes first and ends in the menu, like any
   request on a machine that is not homed. Nothing moves until a mode is asked
   for.
-- A pattern that is running is not stopped by this. A gap that long in the
-  middle of a pattern may be a servo that restarted or a reader task that was
-  held up, and the firmware cannot tell them apart; cutting every pattern off
-  for the second would be wrong, and the motion gate already ends a pattern
-  when the servo's controls have not been read for 2 s. The loss stays
-  recorded, so the home goes as soon as the machine is back in its menu, and
-  the next mode homes first.
+- While a mode uses the motor, a gap that long stops it with code G2 ("When the
+  motor may move" above). It may be a servo that restarted or a reader task
+  that was held up, and the firmware cannot tell them apart. Earlier releases
+  ended the pattern on the same gap without saying so: the play screen stayed
+  and nothing moved.
 - A machine without an OSSM HAT, or one started with `hat off`, never has a
   measured home and is not affected. Nor is the ALT board, which follows the
   command counter.
@@ -495,17 +602,94 @@ motor needs (`inMotor`), which until now stayed away until the user homed again.
 
 **The amp threshold, stop dynamics and physical homing behavior require validation
 on the actual fixture before merge.** Native tests establish parsing and math,
-not safe physical contact. A previously detected/required HAT losing feedback
-latches the motion interlock rather than resuming from a position estimate.
+not safe physical contact. A detected HAT that loses its feedback closes the
+interlock; the firmware never carries on from a position estimate instead.
 
 Each homing request owns a generation ticket captured before task creation or
 blocking preparation. Stop/disarm cancels that ticket and asserts disabled output
 before flushing queued homing commands. Delayed work must still own its ticket
-when arming, enabling, submitting a move, publishing a reference or completing a
-pass. The second pass inherits the same ticket. A completed home returns to the
-menu; selecting an operating mode requires a new user action. This cancellation
+when enabling, submitting a move, publishing a reference or completing a pass.
+The second pass inherits the same ticket. A completed home returns to the menu;
+selecting an operating mode requires a new user action. This cancellation
 contract covers homing. Normal-mode task creation captures the control revision;
 stale startup/fault events cannot adopt a newer Home request's revision.
+
+## Temperature, supply and alarms (drive guard)
+
+The servo's temperature (0x12), supply (0x11) and alarm (0x0E) come with every
+telemetry read. The drive guard (`drive-guard.md`) reads them and, during
+play, slows the moves and lowers the Force Limit's setting in force when the
+motor runs hot, caps each move's top speed at what the settled supply can
+reach, softens braking when turn-round pumps near the over-voltage alarm,
+ends play on a cool-down page when the motor is too hot, and ends it on the
+error page with a plain message and recovery step when the servo stops on
+an alarm. It writes nothing to the drive and works on every bus mode. The
+wired remote's Menu > Motor Health (under Help) shows it all; RAD BLE has
+`motor.health`; USB serial has `guard`. Its thresholds are not measured yet.
+
+## Features that wait for a test with a person
+
+Some features act on a body, and neither a test rig nor a free rod shows whether
+they are safe there. Release images leave them out until a person has worked
+through their test list at a machine. Staging and development images have them.
+
+| Feature | What a release image does without it | Test list |
+| --- | --- | --- |
+| Stiffness | the servo keeps its own gains, also when another image has stored a setting | `stiffness.md` |
+| Pressure Hold | no menu entry | `pressure-hold.md` |
+| Teach by Hand | no menu entry | `teach-by-hand.md` |
+| Find Depth | no menu entry | `auto-depth.md` |
+| Warm Up Mode's lead limit | nothing is slowed down, and the lead is measured only for `lead stream` | `warm-up-lead-limit.md` |
+| The motor-side force reading decides | where the motor can't hold the Force Limit itself, the supply current still decides; the gauge shows the motor-side reading | `force-reading.md` |
+
+A feature that is left out looks as if it didn't exist: it is not in the menu, not
+in the RAD BLE list of resources and not in the state report, and its Bluetooth
+command gets the answer of an unknown word (`fail:<command>`). Nothing moves.
+The read-only USB commands stay.
+
+`lib/OSSMLogic/src/hat_features.h` has one switch per feature. To give a feature
+to customers, turn its line in `release()` to `true`, and its row in
+`test/test_hat_features`. An image whose track is neither `staging` nor
+`development` counts as a release. The OSSM ALT's only image does too: it is the
+one its owners run.
+
+## Constant-pressure hold and grind
+
+Menu › Pressure Hold (`pressure-hold.md`): the carriage approaches at a low
+output cap, stops at contact (the hold detection's lag, or the force
+reading), and presses a few millimetres past it at the cap the speed knob
+sets, steady, pulsing or as a slow wave. The pressure is register 0x18,
+written through the Force Limit's cap writer (RAM only, units digit 0, never
+above the servo's own); the drive's 3 s stall halving is kept off by writing
+the same cap again before then. Every way out retracts or drops the cap to
+the least first. Only where this board owns the bus in STEP/DIR. USB serial
+has `pressure`; RAD BLE has `motion.pressureHold`; Bluetooth
+`go:pressureHold` enters it. Its constants are not measured yet.
+
+## Teach by hand
+
+Menu › Teach by Hand (`teach-by-hand.md`): record a stroke by moving the rod,
+save it as a drawn pattern and play it from Streaming. The cap goes to its
+least (confirmed) and then, through the drive tuning layer (RAM only, put
+back on every exit and after a restart), its gains go to the Stiffness
+table's softest; Free also disables the motor on ENA, re-enables it at the
+least cap and homes before the next play.
+While recording the STEP target follows the measured carriage, so nothing
+snaps back when the output returns. Only where this board owns the bus in
+STEP/DIR. USB serial has `teach`; RAD BLE has `motion.teach`; Bluetooth
+`go:teach` enters it. Its constants are not measured yet.
+
+## Find Depth (auto-depth by touch)
+
+Menu › Find Depth (`auto-depth.md`): a press moves the carriage out at
+15 mm/s with Warm Up Mode's cap at that speed (through the Force Limit's
+pressure-cap writer, confirmed before it moves), stops on the constant-pressure
+hold's contact detector, reads the settled following error with a full read
+(`requestOssmHatDriveConfigRead`) for the contact point, and retracts at once.
+Depth (contact less a margin) is kept for the next Stroke Engine and Streaming
+sessions on the same rail. Only where this board owns the bus in STEP/DIR.
+USB serial has `finddepth`; RAD BLE has `motion.findDepth`. Its constants are
+not measured yet.
 
 ## Inspecting the running ESP32
 
@@ -515,9 +699,9 @@ age, position source and fresh measurements. It does not reset or move the motor
 
 ### Shaft feedback timing
 
-When the guard's telemetry snapshot is more than 100 ms old, the firmware opens a
-stall record. The 100 ms is a reporting threshold only. The guard's freshness and
-stop limits do not change. All times use the controller's `millis()` clock.
+When the servo's latest reading is more than 100 ms old, the firmware opens a
+stall record. The 100 ms is a reporting threshold only. The interlock's own
+limits do not change. All times use the controller's `millis()` clock.
 
 The record lists how long ago each stage of the feedback path last happened:
 
@@ -525,10 +709,10 @@ The record lists how long ago each stage of the feedback path last happened:
 2. it took bytes from the UART driver (`uart`)
 3. it decoded the other master's request or sent its own (`request`)
 4. it accepted a CRC-valid reply (`frame`)
-5. it published the sample to the guard (`publish`)
+5. it published the sample to the other tasks (`publish`)
 
 It also records the longest reader-loop gap during the stall and the reader's
-last reported position in its loop. From the guard task on the other core it
+last reported position in its loop. From the monitor task on the other core it
 samples what the reader's core is running: the reader, the idle task, or another
 task, which is named. It also records the most bytes the reader drained in one
 pass. The most upstream stage that stopped is reported as the `finding`:
@@ -538,61 +722,60 @@ pass. The most upstream stage that stopped is reported as the `finding`:
 - `no-uart-bytes`: the reader ran but the UART driver delivered nothing.
 - `no-requests` or `no-replies`: bytes arrived, but no request decoded, or no
   reply was accepted.
-- `not-published`: replies were accepted, but the guard's snapshot did not change.
-- `guard-only`: every reader stage was fresh.
+- `not-published`: replies were accepted, but the published sample did not change.
+- `guard-only`: every reader stage was fresh, and only the monitor saw an old sample.
 
 The firmware writes one `RAD_FEEDBACK {json}` line on USB serial for each stall
-when it ends, at most one a second. When the guard faults (a refusal), it writes
-the stall that was open at that moment, then again when that stall ends. Only the
-first refusal of a boot is kept. The read-only `feedback` command prints the
-latest stall and the refusal. Each line also gives the longest gap since boot for
-every stage, with the time it ended (`longest`). The `last` object gives the last
-time homing finished, MQTT started and connected, a pairing-status round started,
+when it ends, at most one a second. When the monitor latches a fault (a refusal),
+it writes the stall that was open at that moment, then again when that stall
+ends. Only the first refusal of a boot is kept. The read-only `feedback` command
+prints the latest stall and the refusal. Each line also gives the longest gap since
+boot for every stage, with the time it ended (`longest`). The `last` object gives
+the last time homing finished, MQTT started and connected, a pairing-status round started,
 and a BLE central connected. The pull-request harness drops these lines from its
 redacted log, so read them from a raw serial capture.
 
-RAD BLE exposes read-only `motor.guard`, `motor.guardControl`, `motor.hat`, `motor.currentAmps` (A) and
-`motor.voltageVolts` (V) resources. The Analog surface also includes explicitly
-named amp/volt fields, and Motion reports `positionSource`. Existing
-`analog.motorCurrent` and `analog.motorCurrentFiltered` retain their ADC units.
-Absent/stale amp or volt reads return `unavailable`; detailed HAT diagnostics omit
-stale measurements. The MQTT state schema is unchanged and uses the position
-helper for its existing numeric position field.
+### Over Bluetooth
 
-`motor.drive` reports the selected backend and trajectory state;
-`motor.serial` separates queued/acknowledged targets and raw vendor reply words;
-`motor.serialTx` counts actual accepted UART control writes;
-`motor.driveSafety` distinguishes GPIO and UART timer proofs and verified limits;
-`motor.serialProbe` reports the GPIO commissioning result. The separate
-`motor.serialTimerProbe` and `motor.serialEmergency` use3 and5 read-only pages,
-respectively, selected by integer `page`. Match their procedure identities and
-bracket terminal evidence with unchanged summary pages. Raw microsecond timer
-values have their own clock domain; `nowUs`/`capturedAtMs` provide a paired capture.
-None of these
-read-only resources arms or resets anything.
+RAD BLE has these read-only items about the motor:
+
+| Item | What it reports |
+| --- | --- |
+| `motor.hat` | `installed`, `busMode`, `mode`, freshness, baud rate, sample rate, `positionSource`, and the last fresh readings |
+| `motor.guard` | `ready` (pulses are allowed now), `latched`, `fault` (the number in the G code), `outputDisabled` (ENA HIGH), `activeMaster` (this board polls the servo) |
+| `motor.guardControl` | `reason` in words, and registers 0 and 1 as last read (`modbusEnable`, `serialOutputSetting`) |
+| `motor.driveSafety` | `stopMethod`: `external-guard` on a bus with another master, otherwise `gpio-ena` |
+| `motor.drive` | `backend` (always `step-dir`), `moving`, `commandTarget` in steps |
+| `motor.currentAmps`, `motor.voltageVolts` | The servo's supply current and voltage; `unavailable` without a fresh reading |
+
+None of them moves, arms or resets anything. The reviewed reset is
+`target.guardReset`, in bench builds only ([What the user sees](#what-the-user-sees)).
+
+The Analog surface also includes explicitly named amp/volt fields, and Motion
+reports `positionSource`. Existing `analog.motorCurrent` and
+`analog.motorCurrentFiltered` retain their ADC units. Detailed HAT diagnostics
+omit stale measurements. The MQTT state schema is unchanged and uses the position
+helper for its existing numeric position field.
 
 ## Verification
 
-Run native suites `test_ossm_hat`, `test_motor_feedback`, `test_motor_guard`,
-`test_homing_logic`, `test_homing_session`, `test_home_reference`, `test_ossm_hat_position`,
-`test_serial_axis`, `test_serial_interlock_probe`, `test_hat_emergency`,
-`test_serial_timer_probe`, `test_serial_stop_diagnostics` and `test_state_json`.
-They cover independent fixed protocol vectors, leading zeroes,
+Run native suites `test_step_dir_interlock`, `test_motor_authority`,
+`test_motor_safety_text`, `test_ossm_hat`, `test_hat_discovery`,
+`test_motor_feedback`, `test_homing_logic`, `test_homing_session`,
+`test_homing_rail`, `test_home_reference`, `test_drive_cap`, `test_force_limit`,
+`test_feedback_timing` and `test_state_json`. They cover the interlock in every
+state, who may use the motor, independent fixed protocol vectors, leading zeroes,
 CRC errors, incomplete and mismatched replies, other masters, noise recovery,
-freshness/continuity, encoder rollover, polarity, frame conversion and contact
-qualification. Build both staging and production hardware variants through the
-normal PR workflow. Required Test Rig evidence must identify the exact enrolled
+freshness/continuity, encoder rollover, polarity, frame conversion and contact.
+Build both staging and production hardware variants through the normal PR
+workflow. Required Test Rig evidence must identify the exact enrolled
 board, show the PC guard remaining healthy, and compare the ESP32's `hat`/BLE readings
 with independently observed position/current/voltage/alarm while recording the motor and
 remote. Record absence/disconnect behavior separately; do not claim a passing
 motion demonstration if any safety preflight is unavailable.
 
-An explicitly authorized manual run using the onboard-guard inspection profile
-with the PC master paused is supplemental evidence. Label its firmware commit,
-guard mode, actual result and recording timebase separately; it cannot satisfy
-the required Test Rig checks. A failed or incomplete home is not a normal-operation
-demonstration. Keep a fault latched and halt further motion when contact or stop
-behavior needs review.
+A failed or incomplete home is not a normal-operation demonstration. Keep a fault
+latched and halt further motion when contact or stop behavior needs review.
 
 ## Force Limit and Warm Up Mode
 
@@ -638,6 +821,17 @@ power, not force:
 A push shows up as mechanical power (push x speed) plus winding heat, which
 grows with the square of the push. The push itself has not been measured with
 a force gauge; the percentage is not newtons.
+
+Since the force-reading change (`force-reading.md`) the gauge, the play
+screen's trace and the retract-early ceiling no longer use the supply current
+directly. They use an estimate of the push itself, blended from the winding
+current (duty 0x13 x supply 0x11 less back-EMF from speed 0x10, over the
+winding resistance) and, at low speed, the drive's following error
+(0x0C/0x0D) scaled by the loop gains Stiffness applied. The estimate is put
+back on this supply-current scale as the current a carriage held still at
+that push would draw, so the ceilings and the tables below keep their
+meaning. Its constants are not measured yet; development builds can switch
+back to the supply current with `force supply` for comparison.
 
 ### What a free stroke needs
 
@@ -802,18 +996,28 @@ speed.
 A carriage counts as held when the command is more than 1.5 mm + 30 ms of
 travel ahead of the encoder and the encoder is moving at less than a quarter
 of the commanded speed, on two readings in a row. Being held no longer
-changes the cap; it makes the pattern wait.
+changes the cap; it changes what the pattern does next.
 
 What the user sees:
 
-- **A held carriage waits.** When the command gets 3 mm ahead of a held
-  carriage the mode stops feeding steps and waits for as long as the rest of
-  that stroke and its return would have taken (`drive_cap::holdMilliseconds`,
-  at most 10 s), then carries on with the retraction. The servo keeps pushing
-  at the pressing cap meanwhile. Nothing is retracted early.
+- **A held carriage turns round with the pattern, and comes back slower**
+  (Stroke Engine and Warm Up Mode; `lib/OSSMLogic/src/held_stroke_logic.h`,
+  "A held stroke" below). When the command gets 3 mm ahead of a held carriage
+  the mode stops feeding steps. The servo keeps pushing at the pressing cap
+  for as long as the stroke would still have travelled out, and follows if
+  what holds the carriage gives way. When that stroke would have turned
+  round, the carriage turns round too and is brought back from rest, slower
+  than the pattern, so that it is back where and when the pattern's own
+  retraction would have been. Nothing is retracted early.
+- **Simple Penetration still waits.** There the mode stops feeding steps and
+  waits for as long as the rest of that stroke and its return would have
+  taken (`drive_cap::holdMilliseconds`, at most 10 s), then carries on with
+  the retraction at its own speed.
 - **The speed is the user's.** The cap never changes the speed setting.
-- **A drawn or saved pattern** is a timed stream and cannot wait; it brakes
-  (reason `force_limit`) only when the stream is 30 mm ahead of the carriage.
+- **A drawn or saved pattern waits at the obstacle and joins in again.** Its
+  clock runs on, so the drawing keeps its timing; the command waits where the
+  carriage is held and comes back with the drawing. No stop, no error, and the
+  speed setting stays ("A held drawing" below).
 - **The cap is never raised on a held carriage.** Switching the limit off,
   losing the readings or leaving the mode while the carriage is held leaves
   the cap where it is until the carriage is free.
@@ -825,17 +1029,204 @@ What the user sees:
   restart of this board (reset button, USB connection, crash) is recognised
   and put back before homing.
 
+#### A held stroke
+
+Until 2026-12-12 Stroke Engine waited too: steps stopped 3 mm and more ahead
+of the carriage, the mode waited until the pattern's own path had come back
+to that point, and then ran the retraction at the pattern's speed. The
+command first had to come back through the millimetres it was ahead, so it
+was at speed when it reached the carriage, and the carriage was picked up
+from standstill at that speed: a jerk. The wait also ended later than the
+pattern's own stroke, so the rhythm slipped.
+
+The rules now (AJ, 2026-12-12), for a pattern stroke on its way out:
+
+1. It runs at the speed that is set until the carriage meets something.
+2. While the stroke the pattern asked for would still be travelling out, the
+   carriage goes on pressing at the cap. If what holds it gives way, the
+   command goes on ahead of it by 2.5 mm (`followTarget`), at the stroke's
+   own speed and never past the stroke's own end.
+3. When that stroke would have turned round, the carriage turns round too,
+   wherever it is. Just before the turn the command is taken back to 0.25 mm
+   ahead of the carriage (`unwind`), never faster or harder than the stroke
+   itself ran, because the cap is sized by how fast the pattern is. For a
+   carriage that is still creeping out the move is aimed once at where the
+   two will meet, and starts that much later, so the carriage goes on until
+   the turn. While it runs the move is only ever made longer (a carriage
+   that stopped or was pushed back, `unwindRetarget`): a move that is made
+   shorter has to stop inside its own braking distance, and the command then
+   runs past the carriage and comes back.
+4. The way back is shorter than the pattern's, so it is run slower: the
+   pattern's own retraction with its speed scaled by (distance left / the
+   pattern's distance) and its acceleration by the same (`retraction`). It
+   starts from rest at the carriage and ends where and when the pattern's
+   would have. A retraction that starts late (a long lead to take out, or a
+   contact in the last tenth of a second of a fast stroke) is run in the time
+   that is left, but never above the pattern's own speed and acceleration:
+   it then arrives late rather than fast.
+
+A carriage that something slows without stopping it is not held
+(`PressDetector` wants it stalled), and the retraction would meet it the same
+way. It gets the same turn-round (`held_stroke::Slowed`): the lead is taken
+out in time for the turn when, on two readings in a row, the carriage is more
+than 3 mm + 30 ms of travel behind the command, is moving at under half the
+stroke's top speed, and is not picking up speed (under 1,000 mm/s2). The
+last condition is what tells it from a free carriage that cannot keep up
+with a short fast stroke: that one is far behind and slow as well, but the
+servo is at its cap with nothing against it, so it is gaining speed hard.
+A stroke that reaches its end with the carriage still held or slowed short
+of it gets the same treatment at the end.
+
+Only a yield at the motor's cap is treated this way. Where the limit works
+by the current reading (OSSM ALT, a shared bus, no carriage position) the
+stroke still ends early and the pattern's retraction follows at once, as
+before. Simple Penetration is unchanged. A drawn or saved pattern has rules of
+its own that come to the same ("A held drawing" below).
+
+Measured on Test Rig Thailand, 2026-12-12 (19.2 V, bare carriage, Warm Up
+Mode, 81 mm strokes, a Radar-style Bluetooth session owning the speed). The
+rig has no load, so the obstacle was simulated by a bench-only build: once
+the carriage passed 60 mm on its way out, the servo's cap was forced to 5 %
+(the carriage coasts 7 mm and stops: a rigid obstacle) or 9 % (it creeps on
+at 30 to 40 mm/s: one that gives way), until the command came back behind
+the carriage. Accelerations are from the encoder, smoothed over 70 ms.
+
+| Speed | Obstacle | Hardest pull on the way back, before | After | Top speed back, before | After | Stroke period, before | After |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 % (100 mm/s) | none | 320 to 410 mm/s2 | same | 102 to 104 mm/s | same | 2.44 s | same |
+| 10 % | rigid | 970 to 1,030 | 340 to 430 | 102 to 103 | 67 to 76 | 2.60 to 2.62 s | 2.44 to 2.45 s |
+| 10 % | gives way | 1,100 to 1,240 | 320 to 520 | 103 to 107 | 87 to 90 | 2.43 to 2.44 s | 2.44 to 2.46 s |
+| 20 % (200 mm/s) | none | 1,060 to 1,320 | same | 203 to 218 | same | 1.22 to 1.23 s | same |
+| 20 % | rigid | 2,010 to 2,180 | 1,060 to 1,360 | 196 to 203 | 185 to 207 | 1.26 to 1.28 s | 1.28 to 1.32 s |
+| 20 % | gives way | 2,150 to 2,430 | 990 to 1,120 | 202 to 211 | 198 to 218 | 1.22 to 1.27 s | 1.27 to 1.30 s |
+
+So the carriage leaves an obstacle with the acceleration of a free stroke,
+where it was pulled off it two to three times as hard. At 20 % the contact
+came 0.1 s before the turn, with the command 14 to 19 mm ahead: that lead
+cannot be taken out at the stroke's own acceleration in the time that is
+left, so the retraction started late, kept the pattern's own speed, and
+each stroke took 0.04 to 0.10 s longer. A first version aimed the lead-out
+at where a creeping carriage was, again and again as it moved: at 10 % the
+carriage was stopped 0.2 s before the turn and stood still, and a later
+version that started the same move later ran the command past the carriage
+and back (0.13 s longer strokes, 480 to 600 mm/s2).
+
+What that run does not show. A simulated obstacle does not push back: a pad
+or a body that has been compressed returns some of the travel when the
+command comes back, and that was not on the rig. The other six patterns ran
+against the same obstacle at 15 % without a stuck state, and were not
+examined stroke by stroke. Free strokes at 40 to 100 % speed (81 mm) and at
+60 and 100 % (33 mm) were never taken for held or slowed; a first version of
+the slowed test without the "not picking up speed" condition took every
+33 mm stroke at 60 % and above for slowed.
+
+Two things the work turned up. A remote that owns the speed has the running
+stroke applied again about ten times a second (`setSpeed(..., true)` while
+`wasLastSpeedCommandFromBLE()`), with the same values: anything that keeps
+time for a stroke must not start again on each of them, and a retraction
+that was scaled must be scaled again there. And the carriage's position
+against the step counter of now overstates the lead of a moving carriage by
+about 55 ms of travel (the reading's age); the lead at the reading's own
+time is in `held_stroke::Carriage::lagSteps`.
+
+#### A held drawing
+
+A drawn or saved pattern is played from a clock, 2 ms at a time
+([drawn-patterns.md](drawn-patterns.md)). While the carriage was held it used
+to run on, and once the command was 30 mm ahead it braked and playback ended
+with the reason `force_limit`. Now it holds at the obstacle at the cap, joins
+the drawing again when that comes back, and keeps the drawing's timing
+(`lib/OSSMLogic/src/drawn_hold_logic.h`). Nothing stops, there is no error,
+and the speed setting is never lowered:
+
+1. **The clock never waits.** What changes while something holds the carriage
+   is where the command is, never when. Pause points keep their time.
+2. **Hold.** When the command is 3 mm ahead of a held carriage it stops within
+   40 ms, comes back to 2.5 mm ahead of the carriage and waits there. The
+   carriage goes on pressing at the cap for as long as the drawing is on its
+   way out. If what holds it gives way, the command goes on with the same lead,
+   never past the drawing. If the obstacle is gone all of a sudden, those
+   2.5 mm are all that the carriage makes up at once.
+3. **Before the turn.** Just before the drawing turns round the command is
+   taken back to 0.25 mm ahead of the carriage, as for a held stroke.
+4. **Rejoin.** The way back is the drawing's own, scaled to the distance the
+   carriage has to go. It starts when the drawing turns, and ends when and
+   where the drawing next stands still below the carriage. From there on every
+   2 ms row is the one a play without an obstacle has. A dip of the drawing
+   that stays further out than the carriage does not move it.
+5. **Free again before the turn.** The command sets out after the drawing from
+   where it waits, never faster than the drawing's own fastest way out. So
+   after an obstacle the carriage does not come faster than it was drawn. It
+   turns round with the drawing from wherever it is then, and that one stroke
+   can stay a little shorter. The same goes for a limit that is switched off
+   while the carriage waits.
+6. **Stop and Speed zero** end that way out as quickly as a hold begins, within
+   40 ms. The drawing's clock runs out more slowly, over about a quarter of a
+   second at 20 % speed. If the drawing turns round in that time, the carriage
+   goes back with it for the rest, away from the obstacle.
+
+Effects (vibration) fade out while the command waits and come back with the
+drawing. The way to the drawing's first point has no timing to keep: it waits
+while the carriage is held there and then goes on.
+
+How far the command runs past a held carriage before it stops depends on the
+speed: about 6 mm at 36 mm/s, 15 mm at 110 mm/s, 39 mm at 290 mm/s and 62 mm at
+580 mm/s (calculated for a wall in the middle of a 120 mm window). The servo
+never pushes harder for it, because the cap is what limits the push, and about
+0.2 s after the hold began the command is back at 2.5 mm. Up to about 60 %
+speed all of the lead is taken out before the turn. At 80 and 100 % the hold is
+noticed too late for that: the command is still 15 and 41 mm ahead when the
+drawing turns, so the carriage leaves the obstacle later and is pulled off it
+harder than by a slower drawing.
+
+Without a cap in the motor (OSSM ALT, a shared bus, no carriage position) the
+command goes back to where the ceiling was passed and waits there for the rest
+of that way out. It comes back a little faster than it drew, up to 1.3 times
+the drawing's top speed for a few hundredths of a second, so that it does not
+press longer than it has to. Only the way to the first point still ends
+playback with `force_limit` there, because without the carriage's position
+nothing says when the way is free.
+
+For the same reason a fast drawing presses longer on such an OSSM: at 40 %
+speed the command waits 5 to 16 mm past the obstacle, at 20 % less than 6 mm,
+and it stays there until the drawing turns (calculated for a smooth drawing
+over 87 mm). A lower speed shortens that. So does an OSSM HAT, which puts the
+limit into the motor itself.
+
+Checked on a computer at all speeds, with the real planner and hold detection
+and a simulated carriage (`test_drawn_hold`, `test_drawn_controller`), and on
+the Test Rig up to 20 % speed (2026-12-23, 23.3 V). There the wall was a
+pretended one: a bench build told the firmware that the carriage was held at a
+line in the middle of the rail, while the real carriage went on with the
+command. So the runs show how the command and the carriage move and that the
+beat is kept. They do not show a push: the carriage never pressed against
+anything. A smooth drawing over 87 mm, held as on an OSSM without a cap in the
+motor:
+
+| Speed | Top speed of the drawing | Held for | Waits past the wall | Farthest past the wall | Beat off by at most |
+| --- | --- | --- | --- | --- | --- |
+| 5 % | 40 mm/s | 1.5 s | 0.8 mm | 3.8 mm | 0.3 ms |
+| 10 % | 81 mm/s | 0.7 s | 2.6 mm | 7.9 mm | 1.2 ms |
+| 20 % | 162 mm/s | 0.3 s | 4.2 mm | 15.2 mm | 2.1 ms |
+
+With the cap in the motor (the same day, before rule 5 got its present form) the
+command waited 2.5 mm past the wall at 5 and 10 % and 1.2 mm at 20 %. When the
+wall went away or the limit was switched off, the carriage went on out, never
+faster than the drawing's own top speed. A Stop or Speed zero at that moment
+ended the way out after another 5 to 11 mm.
+
 Limits of this method. The cap bounds what the motor adds; a fast carriage
 also brings its own momentum to a contact. The floor is sized for a bare
 carriage: something heavy or stiff on the rod needs more than a setting of
 0 % gives at speed, and the carriage then falls behind and races as it did
-at every low setting before, until the setting is raised. A fast pattern
-holds a contact harder than a slow one at the same setting, because its floor
-is higher. Each cap write takes the bus for one telemetry slot. A cap write that the
-drive does not confirm three times in a row switches this method off until
-the next restart, and the method below takes over. `motion.forceLimit`
-(RAD BLE) reports `inMotor`, `capPercent`, `ownCapPercent`, `pressing`,
-`lagMm`, `holds`, `capWrites` and `capFailures`.
+at every low setting before, until the setting is raised. In Stroke Engine,
+where a held stroke turns round with the pattern, the strokes get shorter
+instead. A fast pattern holds a contact harder than a slow one at the same
+setting, because its floor is higher. Each cap write takes the bus for one
+telemetry slot. A cap write that the drive does not confirm three times in a row
+switches this method off until the next restart, and the method below takes
+over. `motion.forceLimit` (RAD BLE) reports `inMotor`, `capPercent`,
+`ownCapPercent`, `pressing`, `lagMm`, `holds`, `capWrites` and `capFailures`.
 
 Hardware status on 2026-12-08: the register behaviour and the two formulas
 were measured with a PC as the bus master. The HAT writing the cap itself was
@@ -973,9 +1364,8 @@ saved patterns, a supply other than 19 V, and a loaded carriage.
 ### By the current reading: retract early
 
 Used everywhere else: a bus shared with another master (the HAT is
-receive-only), a drive in serial control, the ALT board, a cap that cannot
-be written, or while there is no measured carriage position (it comes back
-with the next homing run)
+receive-only), the ALT board, a cap that cannot be written, or while there is
+no measured carriage position (it comes back with the next homing run)
 (`lib/OSSMLogic/src/force_limit_logic.h`):
 
 - **Retract early.** Three consecutive readings above the ceiling while the
@@ -989,9 +1379,9 @@ with the next homing run)
   stream asks for a retraction of at least 1 mm; it then follows the stream
   again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
   Without that hold a stream that keeps asking for depth would go back into
-  the load each time the limiter re-arms. A drawn or saved pattern still
-  brakes as it does on Stop, with the reason `force_limit` (a timed drawing
-  has no stroke to end early yet).
+  the load each time the limiter re-arms. A drawn or saved pattern goes back
+  to where the ceiling was passed, waits there and joins the drawing again on
+  its way back ("A held drawing" above).
 - **Not during homing.** The limiter reads no direction, and so ends no
   stroke, while a homing session owns the step counter.
 - **The speed is the user's.** Reaching the ceiling never lowers the speed:
@@ -1024,9 +1414,11 @@ with the next homing run)
   early and the gauge stayed at 0. Contact has not been run on this path
   since the change.
 
-If the readings stop while a ceiling is set, the speed is held at zero until
-they return: a ceiling that cannot be measured is treated as reached. That is
-the only case in which the limit changes the speed.
+If the readings stop while a ceiling is set, the ceiling is treated as reached
+after 250 ms. On a classic board the interlock stops the motor at the same
+moment, with code G2 ([When the motor may move](#when-the-motor-may-move)). The
+ALT board has no interlock on the readings: it holds the speed at zero until they
+return, which is the only case in which the limit changes the speed.
 
 Readings are 5 to 10 ms apart, the drive filters them, and braking takes
 distance, so the push passes the ceiling briefly before it drops. It is a ceiling the machine backs away
@@ -1067,3 +1459,12 @@ at 2 A a second (`force_gauge::Meter`): a stroke's peak is shorter than the
 time between two notifications. A read of `motion.forceLimit` reports the
 same number as `load`. The RADR draws it as a bar with a tick at the limit.
 It is the supply current described above, not newtons.
+
+## Ramp Test (tuning-test images)
+
+The `tuning-tests-16mb` and `tuning-tests-4mb` images add a wired-remote
+**Ramp Test** that runs Stroke Engine patterns at a list of values of the
+drive's internal acceleration register (0x03). It writes the register in RAM
+only, only as the bus's one master with the drive on STEP/DIR, and puts the
+drive's own value back afterwards. Procedure, safety limits and log format:
+[ramp-test.md](ramp-test.md).

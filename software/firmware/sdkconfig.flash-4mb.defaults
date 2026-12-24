@@ -8,3 +8,11 @@ CONFIG_PARTITION_TABLE_FILENAME="partitions-4mb.csv"
 # Retain all features within the existing two OTA application slots.
 CONFIG_COMPILER_OPTIMIZATION_DEFAULT=n
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Two savings, together 59 KB or 3 % of a slot.
+# A failed check of the system libraries prints its address, not its text.
+# Building the same commit again gives the line for that address.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=n
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+# The OSSM only ever opens TLS connections. It never answers one.
+CONFIG_MBEDTLS_TLS_SERVER_AND_CLIENT=n
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y

@@ -65,4 +65,5 @@ ignored as well; never force-add it.
 ## Other Documentation
 
 - [Drawn patterns and offline replay](docs/drawn-patterns.md)
+- [Apps that control the OSSM over Bluetooth](docs/app-compatibility.md)
 - [Git Branching Strategy](docs/Git Branching Strategy)

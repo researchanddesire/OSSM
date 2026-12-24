@@ -19,7 +19,8 @@ static const char *const kPlay[] = {
     "strokeEngine",        "strokeEngine.preflight", "strokeEngine.idle",
     "strokeEngine.pattern", "simplePenetration",     "simplePenetration.preflight",
     "simplePenetration.idle", "streaming",           "streaming.preflight",
-    "streaming.idle"};
+    "streaming.idle", "pressureHold",        "pressureHold.preflight",
+    "pressureHold.idle", "teach", "teach.idle"};
 static const char *const kError[] = {"error", "error.idle", "error.help"};
 static const char *const kPages[] = {
     "help.idle",        "pairing.idle",  "pairing.failed", "pairing.success.idle",
@@ -73,6 +74,50 @@ void test_mode_request_leaves_info_pages_first() {
         TEST_ASSERT_TRUE_MESSAGE(modeRequest(state) == ModeRequest::LeaveThenPress, state);
 }
 
+void test_mode_request_does_not_end_the_belt_tension_test() {
+    TEST_ASSERT_TRUE(modeRequest("beltTension.idle") == ModeRequest::Ignore);
+}
+
+// A remote asks for its mode again as soon as homing ends. The page says that
+// the belt has slipped: only a person leaves it, at the machine or by going to
+// the menu on the remote.
+void test_mode_request_does_not_clear_the_belt_slip_alert() {
+    TEST_ASSERT_TRUE(modeRequest("beltSlipAlert") == ModeRequest::Ignore);
+    TEST_ASSERT_TRUE(menuRequest("beltSlipAlert") == MenuRequest::Leave);
+}
+
+// After the belt has slipped in the tension test, the next thing to move is
+// the homing, and only the OSSM's own button starts it. Its state's name
+// begins with "menu", so a remote that asks for the menu until it is there is
+// content (every released RADR does that).
+void test_nothing_from_outside_ends_the_page_after_a_belt_slip() {
+    TEST_ASSERT_TRUE(modeRequest("menu.beltSlipped") == ModeRequest::Ignore);
+    TEST_ASSERT_FALSE(menuActionAllowed("menu.beltSlipped", false));
+    TEST_ASSERT_TRUE(menuActionAllowed("menu.beltSlipped", true));
+}
+
+void test_only_the_belt_pages_wait_for_the_own_button() {
+    using remote_request::waitsForOwnButton;
+    TEST_ASSERT_TRUE(waitsForOwnButton("beltTension.idle"));
+    TEST_ASSERT_TRUE(waitsForOwnButton("beltSlipAlert"));
+    TEST_ASSERT_TRUE(waitsForOwnButton("menu.beltSlipped"));
+    TEST_ASSERT_FALSE(waitsForOwnButton("menu"));
+    TEST_ASSERT_FALSE(waitsForOwnButton("menu.idle"));
+    for (const char *state : kPlay)
+        TEST_ASSERT_FALSE_MESSAGE(waitsForOwnButton(state), state);
+    for (const char *state : kPages)
+        TEST_ASSERT_FALSE_MESSAGE(waitsForOwnButton(state), state);
+}
+
+// Also while a client writes an update directly over Bluetooth: the firmware
+// then asks these rules about "update.installing", whatever page is on show.
+void test_an_update_that_is_being_written_is_left_alone() {
+    TEST_ASSERT_TRUE(modeRequest("update.installing") == ModeRequest::Ignore);
+    TEST_ASSERT_FALSE(menuActionAllowed("update.installing", false));
+    TEST_ASSERT_FALSE(menuActionAllowed("update.installing", true));
+    TEST_ASSERT_TRUE(remote_request::isInUse("update.installing"));
+}
+
 void test_mode_request_ignored_while_restarting() {
     TEST_ASSERT_TRUE(modeRequest("restart") == ModeRequest::Ignore);
 }
@@ -89,24 +134,49 @@ void test_menu_pages_refused_while_homing_or_on_the_error_page() {
         TEST_ASSERT_TRUE_MESSAGE(menuActionAllowed(state, false), state);
 }
 
-// Restart is how a user recovers an OSSM that cannot home.
-void test_restart_is_always_allowed() {
-    for (const char *state : kHoming)
-        TEST_ASSERT_TRUE_MESSAGE(menuActionAllowed(state, true), state);
+// Restart is how a user recovers an OSSM that could not home: homing without
+// motor power ends on the error page.
+void test_restart_works_wherever_the_machine_stands_still() {
     for (const char *state : kError)
         TEST_ASSERT_TRUE_MESSAGE(menuActionAllowed(state, true), state);
-    TEST_ASSERT_TRUE(menuActionAllowed("strokeEngine.idle", true));
+    for (const char *state : kPages)
+        TEST_ASSERT_TRUE_MESSAGE(menuActionAllowed(state, true), state);
+    for (const char *state : {"menu.idle", "coolDown.idle", "beltSlipAlert"})
+        TEST_ASSERT_TRUE_MESSAGE(menuActionAllowed(state, true), state);
 }
 
-// The state machine has no menu transition out of a homing pass, so a
-// restart there stops the pass first (go:restart and target.restart did
-// nothing for a day in between, while the remote was told "restarting").
-void test_restart_stops_a_homing_pass_first() {
-    TEST_ASSERT_TRUE(remote_request::restartStopsHoming("homing.forward"));
-    TEST_ASSERT_TRUE(remote_request::restartStopsHoming("homing.backward"));
-    TEST_ASSERT_FALSE(remote_request::restartStopsHoming("menu.idle"));
-    TEST_ASSERT_FALSE(remote_request::restartStopsHoming("error.idle"));
-    TEST_ASSERT_FALSE(remote_request::restartStopsHoming("strokeEngine.idle"));
+static const char *const kInUse[] = {
+    "pressureHold.idle", "teach.idle",     "findDepth.idle", "rampTest.running",
+    "beltTension.idle",  "stiffness.idle", "driveLab.idle",  "update.installing"};
+
+void test_restart_never_breaks_into_a_machine_in_use() {
+    for (const char *state : kHoming)
+        TEST_ASSERT_FALSE_MESSAGE(menuActionAllowed(state, true), state);
+    for (const char *state : kPlay)
+        TEST_ASSERT_FALSE_MESSAGE(menuActionAllowed(state, true), state);
+    for (const char *state : kInUse)
+        TEST_ASSERT_FALSE_MESSAGE(menuActionAllowed(state, true), state);
+}
+
+// authorizeRadBle and the older name characteristic refuse these in every
+// state that isInUse names, and nothing else there.
+void test_only_restart_and_rename_wait_for_the_machine() {
+    using remote_request::isRestartOrRename;
+    TEST_ASSERT_TRUE(isRestartOrRename("system.restart", ""));
+    TEST_ASSERT_TRUE(isRestartOrRename("target.set", "target.restart"));
+    TEST_ASSERT_TRUE(isRestartOrRename("setting.write", "device.name"));
+    TEST_ASSERT_TRUE(isRestartOrRename("setting.reset", "device.name"));
+    TEST_ASSERT_FALSE(isRestartOrRename("setting.read", "device.name"));
+    // What a controller sends while it plays, and every way to stop.
+    for (const char *path :
+         {"target.menu", "target.strokeEngine", "target.simplePenetration", "target.streaming",
+          "target.home", "target.emergencyStop", "motion.position"})
+        TEST_ASSERT_FALSE_MESSAGE(isRestartOrRename("target.set", path), path);
+    for (const char *path : {"motion.speed", "motion.depth", "motion.stroke", "motion.sensation",
+                             "motion.pattern", "setting.speedKnobAsLimit"})
+        TEST_ASSERT_FALSE_MESSAGE(isRestartOrRename("setting.write", path), path);
+    for (const char *operation : {"event.emit", "input.emit", "pattern.play", "pattern.stop"})
+        TEST_ASSERT_FALSE_MESSAGE(isRestartOrRename(operation, ""), operation);
 }
 
 // The menu's task may write the highlighted entry between a remote's choice
@@ -129,12 +199,18 @@ int main(int, char **) {
     RUN_TEST(test_mode_request_presses_only_in_the_menu);
     RUN_TEST(test_mode_request_never_presses_on_the_error_page);
     RUN_TEST(test_mode_request_waits_out_homing);
+    RUN_TEST(test_mode_request_does_not_end_the_belt_tension_test);
+    RUN_TEST(test_mode_request_does_not_clear_the_belt_slip_alert);
+    RUN_TEST(test_nothing_from_outside_ends_the_page_after_a_belt_slip);
+    RUN_TEST(test_only_the_belt_pages_wait_for_the_own_button);
     RUN_TEST(test_mode_request_is_not_a_press_in_a_play_mode);
     RUN_TEST(test_mode_request_leaves_info_pages_first);
+    RUN_TEST(test_an_update_that_is_being_written_is_left_alone);
     RUN_TEST(test_mode_request_ignored_while_restarting);
     RUN_TEST(test_menu_pages_refused_while_homing_or_on_the_error_page);
-    RUN_TEST(test_restart_is_always_allowed);
-    RUN_TEST(test_restart_stops_a_homing_pass_first);
+    RUN_TEST(test_restart_works_wherever_the_machine_stands_still);
+    RUN_TEST(test_restart_never_breaks_into_a_machine_in_use);
+    RUN_TEST(test_only_restart_and_rename_wait_for_the_machine);
     RUN_TEST(test_a_press_for_a_remote_selects_the_remotes_entry);
     return UNITY_END();
 }

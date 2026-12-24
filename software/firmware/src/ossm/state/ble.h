@@ -23,6 +23,11 @@ extern BLEState bleState;
 // selection. The raw BLE setting alone leaves the current source unchanged.
 void writeBleSpeed(float value, bool selectBleSource);
 
+// The speed every mode opens with: 0, and nothing left of what a controller
+// asked for. Whether the knob is the speed from there or the mode waits for
+// the controller: knob_limit::opensAtControllerZero.
+void startModeSpeed(bool knobInCharge);
+
 // Helper functions for BLE state management
 inline bool wasLastSpeedCommandFromBLE(bool andReset = false) {
     if (andReset) {
