@@ -72,6 +72,10 @@ struct UpdateAvailable {};
 // Posted by the OTA task on any failure; networkStatus.error holds the code.
 struct UpdateFailed {};
 
+// Posted by the setup page's task when the page closed by itself because
+// nobody used it.
+struct WifiSetupClosed {};
+
 // Definitions to make the table easier to read.
 static auto bleClick = sml::event<BleClick>;
 static auto buttonPress = sml::event<ButtonPress>;
@@ -86,4 +90,5 @@ static auto updateUnavailable = sml::event<UpdateUnavailable>;
 static auto updateInstalling = sml::event<UpdateInstalling>;
 static auto updateAvailable = sml::event<UpdateAvailable>;
 static auto updateFailed = sml::event<UpdateFailed>;
+static auto wifiSetupClosed = sml::event<WifiSetupClosed>;
 #endif  // OSSM_SOFTWARE_EVENTS_H

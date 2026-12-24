@@ -31,9 +31,21 @@ void test_the_menu_shows_nothing_that_is_refused() {
     TEST_ASSERT_EQUAL(2, setup_portal::MENU_SIZE);
 }
 
+void test_the_page_closes_when_nobody_uses_it() {
+    using setup_portal::idleLimitSeconds;
+    TEST_ASSERT_EQUAL(300, idleLimitSeconds(false, 0));
+    // Somebody may be typing a password.
+    TEST_ASSERT_EQUAL(900, idleLimitSeconds(false, 1));
+    TEST_ASSERT_EQUAL(900, idleLimitSeconds(false, 4));
+    // No limit while the OSSM joins a network.
+    TEST_ASSERT_EQUAL(0, idleLimitSeconds(true, 0));
+    TEST_ASSERT_EQUAL(0, idleLimitSeconds(true, 1));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_network_form_and_its_steps_are_served);
     RUN_TEST(test_the_menu_shows_nothing_that_is_refused);
+    RUN_TEST(test_the_page_closes_when_nobody_uses_it);
     return UNITY_END();
 }

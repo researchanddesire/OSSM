@@ -71,6 +71,7 @@ void drawErrorHelp() {}
 void drawWiFi() {}
 void drawPairingWiFi() {}
 void drawUpdateWiFi() {}
+void drawWiFiClosed() {}
 void drawUpdate() {}
 void drawNoUpdate() {}
 void drawUpdating() {}

@@ -122,6 +122,13 @@ namespace ui {
             .qrUrl = wifiQr,
         };
 
+        static const TextPage wifiClosedPage = {
+            .title = wifiSetup,
+            .subtitle = wifiClosed,
+            .body = wifiClosedBody,
+            .bottomText = wifiBottom,
+        };
+
         static const TextPage wifiConnectedPage = {
             .title = wifiSetup,
             .body = wifiConnected,

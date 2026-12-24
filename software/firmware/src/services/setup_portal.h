@@ -1,7 +1,8 @@
 #pragma once
 
-// What the Wi-Fi setup page ("OSSM Setup") offers to a browser, kept free of
-// Arduino so the native tests can check it (test/test_setup_portal).
+// What the Wi-Fi setup page ("OSSM Setup") offers to a browser and how long it
+// stays open, kept free of Arduino so the native tests can check it
+// (test/test_setup_portal).
 
 #include <cstddef>
 #include <cstring>
@@ -29,6 +30,21 @@ inline bool routeRefused(const char *path) {
         if (std::strcmp(route, path) == 0) return true;
     }
     return false;
+}
+
+// The setup network has no password, so it doesn't stay open for good. It
+// closes this long after the last page a browser asked for, as on the RADR.
+inline constexpr unsigned IDLE_LIMIT_S = 300;
+// Typing a password asks for no page. While a phone or computer is on the
+// setup network, the page waits longer; a phone that joins by itself and is
+// forgotten there does not hold it open for ever.
+inline constexpr unsigned OCCUPIED_LIMIT_S = 900;
+
+// The limit that holds now, in seconds since the last page. 0 is no limit, and
+// the count starts again after it: the OSSM is joining a network.
+constexpr unsigned idleLimitSeconds(bool joining, int devicesOnNetwork) {
+    if (joining) return 0;
+    return devicesOnNetwork > 0 ? OCCUPIED_LIMIT_S : IDLE_LIMIT_S;
 }
 
 }  // namespace setup_portal

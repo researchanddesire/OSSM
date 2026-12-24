@@ -16,6 +16,19 @@ void drawWiFi();
 void drawPairingWiFi();
 void drawUpdateWiFi();
 
+/** The setup page closed by itself because nobody used it. */
+void drawWiFiClosed();
+
+/**
+ * Whether the Wi-Fi or pairing page now on the screen was opened with the
+ * OSSM's own button. A page a remote opened is no leave to change the network
+ * of an OSSM that is already set up.
+ */
+bool setupPageOpenedOnDevice();
+
+/** Called where one of those pages opens, on the task that opens it. */
+void noteSetupPageOpened();
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_WIFI_H

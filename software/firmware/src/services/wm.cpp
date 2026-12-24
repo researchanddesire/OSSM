@@ -74,10 +74,25 @@ void startKeeper() {
 }
 }  // namespace
 
-// The web server answers a request with the first handler that matches it,
-// upload callbacks included, so these win over WiFiManager's own routes, which
-// it registers after this callback.
-static void refuseSetupRoutes() {
+static std::atomic<bool> setupExit{false};
+
+// Answers nothing: it only sees that Exit was chosen, because WiFiManager
+// reports Exit and the time limit alike.
+class SetupExitWatcher : public RequestHandler {
+   public:
+    bool canHandle(HTTPMethod, String uri) override {
+        if (uri == "/exit") setupExit = true;
+        return false;
+    }
+};
+
+// WiFiManager calls this for every setup page it opens, before it registers
+// its own routes. The web server answers a request with the first handler that
+// matches it, upload callbacks included, so these win. The server deletes its
+// handlers when the page closes.
+static void prepareSetupRoutes() {
+    setupExit = false;
+    wm.server->addHandler(new SetupExitWatcher());
     for (const char *route : setup_portal::REFUSED_ROUTES) {
         wm.server->on(
             route, HTTP_ANY,
@@ -103,7 +118,7 @@ void initWM() {
     wm.setMenu(menu, setup_portal::MENU_SIZE);
     wm.setShowInfoUpdate(false);
     wm.setShowInfoErase(false);
-    wm.setWebServerCallback(refuseSetupRoutes);
+    wm.setWebServerCallback(prepareSetupRoutes);
 
 #if defined(WIFI_SSID) && defined(WIFI_PASSWORD)
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -132,6 +147,10 @@ bool setWiFiCredentials(const String& ssid, const String& password) {
     ESP_LOGI("WM", "WiFi credentials saved to NVS");
     return true;
 }
+
+bool wifiJoinRunning() { return attemptRunning; }
+
+bool setupExitChosen() { return setupExit; }
 
 bool connectWiFi() {
     // Read credentials from NVS
