@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <utility>
 
 #include "MotionAxis.h"
 
@@ -89,8 +90,11 @@ using TaskFunction_t = void (*)(void *);
 #undef ESP_LOGV
 #define ESP_LOGV(...) ((void)0)
 inline void vTaskDelete(TaskHandle_t) {}
+uint32_t nowMs = 0;
+#define millis() nowMs
 inline void vTaskDelay(uint32_t ms) {
     for (; ms > 0 && plays; --ms) {
+        ++nowMs;
         motor.pass(1);
         plays = person();
     }
@@ -140,11 +144,14 @@ struct {
 SettingPercents settings{};
 CalibrationState calibration{};
 
+// Whether the force limit asks for the end of the stroke, and whether the
+// carriage waits there.
 #include "services/forceLimit.h"
+bool pressed = false, waits = false;
 namespace forceLimit {
-bool takeYield() { return false; }
-bool yieldWaits() { return false; }
-void endStroke(uint64_t, bool (*)(uint64_t)) {}
+bool takeYield() { return std::exchange(pressed, false); }
+bool yieldWaits() { return waits; }
+void endStroke(uint64_t, bool (*)(uint64_t)) { motor.forceStop(); }
 }  // namespace forceLimit
 
 #include "services/motorSafety.h"
@@ -208,6 +215,7 @@ void setUp() {
     calibration.isForward = false;
     calibration.measuredStrokeSteps = railMm * stepsPerMm;
     setsAtOnce = false;
+    pressed = waits = false;
 }
 void tearDown() {}
 
@@ -300,6 +308,55 @@ void test_shorter_stroke_keeps_its_brake() {
     TEST_ASSERT_FALSE(motor.softer);
 }
 
+// New settings count on the way back: 600 mm/s before, 30 after.
+void test_way_back_begins_at_the_speed_that_is_set() {
+    for (const float stroke : {0.0f, 10.0f, 38.0f}) {
+        setUp();
+        motor.stopMs = 10;
+        double before = 0, fastest = 0;
+        const Played played = play(60, 100, [&, ms = 0]() mutable {
+            if (ms > 0 || motor.outMm() >= 60) ++ms;
+            if (ms > 0) {
+                settings.speed = 3;
+                settings.stroke = stroke;
+            }
+            fastest = std::max(fastest, before - motor.outMm());
+            before = motor.outMm();
+            return ms < 1500;
+        });
+        TEST_ASSERT_DOUBLE_WITHIN(0.01, 0.03, fastest);
+        TEST_ASSERT_DOUBLE_WITHIN(8, 60, played.mostMm);
+        TEST_ASSERT_FALSE(motor.softer);
+    }
+}
+
+// The force limit can end a stroke at any moment, also with new settings: the
+// carriage goes back, and only then out again.
+void test_force_limit_always_takes_the_carriage_back() {
+    for (const bool holds : {false, true}) {
+        for (int at = 2; at < 20; ++at) {
+            setUp();
+            waits = holds;
+            double most = 0, least = 80;
+            const Played played = play(50, 100, [&, ms = 0]() mutable {
+                if (ms > 0 || motor.outMm() >= 80) ++ms;
+                if (ms > 0 && ms < at) settings.stroke = 30;
+                pressed |= ms == at;
+                if (ms > 0 && ms <= at + 200) {
+                    most = std::max(most, motor.outMm());
+                    least = std::min(least, motor.outMm());
+                }
+                return ms < 1000;
+            });
+            // 80 mm back take 160 ms.
+            TEST_ASSERT_DOUBLE_WITHIN(1, 80, most);
+            TEST_ASSERT_DOUBLE_WITHIN(1, 0, least);
+            TEST_ASSERT_DOUBLE_WITHIN(0.1, railMm, played.mostMm);
+            TEST_ASSERT_DOUBLE_WITHIN(0.1, 0, played.leastMm);
+        }
+    }
+}
+
 void test_stroke_goes_on_once_the_stop_has_ended() {
     motor.stopMs = 500;
     const Played played = play(5, 100, [&, ms = 0]() mutable {
@@ -321,6 +378,8 @@ int main() {
     RUN_TEST(test_smaller_stroke_counts_after_a_pause);
     RUN_TEST(test_larger_stroke_counts_from_the_next_one);
     RUN_TEST(test_shorter_stroke_keeps_its_brake);
+    RUN_TEST(test_way_back_begins_at_the_speed_that_is_set);
+    RUN_TEST(test_force_limit_always_takes_the_carriage_back);
     RUN_TEST(test_stroke_goes_on_once_the_stop_has_ended);
     return UNITY_END();
 }
