@@ -271,6 +271,10 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
+        // Why it does not move. Over any other header.
+        const auto modeStart = Tasks::modeStart.load();
+        if (modeStart == mode_start::State::Waiting) headerText = ui::strings::modeWaiting;
+        if (modeStart == mode_start::State::GaveUp) headerText = ui::strings::modeGaveUp;
 
         ShownPlay wanted;
         wanted.speed = barKey(next.speed);
