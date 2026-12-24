@@ -1,0 +1,22 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "knob-holds",
+  "name": "The knob holds an app back",
+  "description": "Bench only: the image itself plays the app (Stroke Engine at 20, then 30), and the knob goes to 100, 50, 20, 0, 60 and 100 %.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 120000, "wall_s": 5400},
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu"},
+    {"after": "stroke engine", "timeout_ms": 60000, "do": [
+      {"at": 1500, "knob_ramp": {"to": 100, "ms": 300}, "label": "knob to 100 %", "chapter": "Knob 100"},
+      {"at": 5500, "knob_ramp": {"to": 50, "ms": 300}, "label": "knob to 50 %", "chapter": "Knob 50"},
+      {"at": 12500, "knob_ramp": {"to": 20, "ms": 300}, "label": "knob to 20 %", "chapter": "Knob 20"},
+      {"at": 16000, "knob_ramp": {"to": 0, "ms": 300}, "label": "knob to 0", "chapter": "Knob 0"},
+      {"at": 23000, "knob_ramp": {"to": 60, "ms": 300}, "label": "knob to 60 %", "chapter": "Knob 60"},
+      {"at": 26500, "knob_ramp": {"to": 100, "ms": 300}, "label": "knob to 100 %", "chapter": "Knob 100"}
+    ]},
+    {"after": "menu", "label": "back on the menu", "chapter": "Menu", "do": [{"at": 3000, "end": true}]}
+  ]
+}
