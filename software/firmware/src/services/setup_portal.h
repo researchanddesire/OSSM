@@ -31,4 +31,11 @@ inline bool routeRefused(const char *path) {
     return false;
 }
 
+// Closes the setup page. Exit in the browser closes it as well, and
+// WiFiManager must not be asked to close a page that is closed already.
+template <typename Manager>
+void close(Manager &manager) {
+    if (manager.getConfigPortalActive()) manager.stopConfigPortal();
+}
+
 }  // namespace setup_portal

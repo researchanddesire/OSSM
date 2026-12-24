@@ -31,9 +31,38 @@ void test_the_menu_shows_nothing_that_is_refused() {
     TEST_ASSERT_EQUAL(2, setup_portal::MENU_SIZE);
 }
 
+// WiFiManager deletes its web server when the page closes, and uses it once
+// more when it is asked to close the page.
+struct Manager {
+    bool open = true;
+    int closed = 0;
+
+    bool getConfigPortalActive() const { return open; }
+    void stopConfigPortal() {
+        TEST_ASSERT_TRUE_MESSAGE(open, "closed twice");
+        open = false;
+        ++closed;
+    }
+};
+
+void test_a_page_is_closed_once() {
+    Manager left;
+    setup_portal::close(left);
+    TEST_ASSERT_EQUAL_INT(1, left.closed);
+    // Its button is pressed once more, or the next attempt closes it first.
+    setup_portal::close(left);
+    TEST_ASSERT_EQUAL_INT(1, left.closed);
+
+    Manager exitChosen;
+    exitChosen.stopConfigPortal();
+    setup_portal::close(exitChosen);
+    TEST_ASSERT_EQUAL_INT(1, exitChosen.closed);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_network_form_and_its_steps_are_served);
     RUN_TEST(test_the_menu_shows_nothing_that_is_refused);
+    RUN_TEST(test_a_page_is_closed_once);
     return UNITY_END();
 }
