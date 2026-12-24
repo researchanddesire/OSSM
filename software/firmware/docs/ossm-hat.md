@@ -274,6 +274,7 @@ may allow one short contact per stop:
 | `normal` | a HAT that is the bus's one master, or no HAT | 2 |
 | `shared-bus` | another master is on the servo's bus, as on the Test Rig | 1 |
 | `hat-off` | switched off with `hat off` over USB; not when only one restart ran without the HAT | 1 |
+| `weak` | no HAT, and the first touch was a push below the limit ([below](#a-stop-that-barely-shows)) | 2 |
 
 **A missing reading does not end a home.** For up to 300 ms the board's sensor
 looks alone. In a move the motor interlock is usually first: it stops the pulses
@@ -544,15 +545,78 @@ that level, and none does. Three rules help (`homing_contact::LevelAtRest`,
 - The way back of that pass ends where the carriage got free, not where the pass
   began.
 - A home that was stopped on its way to a stop may have left the motor pressing
-  there. The next home first goes back the way the carriage came, 10 mm at most,
-  and measures the level again. It ends that move at once if a stop is in the
-  way, because somebody has moved the rod since.
+  there. The next home first goes back the way the carriage came, 10 mm at most
+  (further after a [weak push](#a-stop-that-barely-shows)), and measures the
+  level again. It ends that move at once if a stop is in the way, because
+  somebody has moved the rod since.
 
 So a motor that presses on the rear stop homes again: the first pass goes away
 from it. **One that presses on the front stop doesn't.** The first pass goes
 further into that stop, nothing falls and nothing stands out, and the home ends
 with H8. Only the motor's power can end this press, so the page asks for that
 first. These rules have run on the simulated rail only.
+
+#### A stop that barely shows
+
+On some machines the motor draws so little that a stop raises the board's
+reading by less than the 6 % that end a seek. One that a customer has reads
+4.07 % (rad-app#3716). With a limit of 3 % it homes, but on other machines a
+stiff rail reads that much too, so the limit stays. Instead a pass without a HAT
+looks a second time, and only when the first look has found nothing
+(`homing_contact::WeakPush`, `lookAtWeakPush` in `homing.cpp`):
+
+1. The seek notes where a push of 3 % or more began that went on for 10 mm and
+   reached 3.5 %. A stiff spot is shorter. It still goes the whole way, so a
+   machine whose stops reach 6 % homes as before.
+2. If it has met no stop, the carriage goes back to 10 mm in front of that place,
+   at 100 mm/s, and the level at rest is measured again. If that reads 1.4 % or
+   more above the first level, the carriage still presses: the push had begun
+   behind the stop, and the pass ends with H8. A servo that has halved its output
+   would still show 1.75 %.
+3. A touch at 5 mm/s, with a limit of 3 %, then has to find the stop between
+   there and 6 mm past the place.
+
+The first home after a start therefore takes up to 30 s longer, and the motor
+presses on the stop for most of that time. Until the next restart the board
+remembers that its stops are weak: every later seek ends once such a push has
+gone on for 10 mm, and goes straight on to steps 2 and 3.
+
+A stiff stretch of 10 mm or more can be taken for a stop on such a machine. That
+makes the stroke shorter, never longer.
+
+**A stop that shows about 6 %** gets over the limit by chance, or only once the
+motor has pressed for a while. The command is far behind it by then, and the
+second touch confirmed the wrong place, because the carriage was still pressing.
+On the simulated rail the stroke came out as much as 230 mm longer than the rail.
+
+So a pass without a HAT reads the level at rest once more, 3 mm in front of every
+stop that it found (`stillPushes`), and prints it: `HOMING_REST pass= aboveRest=
+freeBelow=`. The carriage is free there on nearly every machine, and the pass goes
+on as before. If it still shows 1.4 % or more, `touchAgainForSure` goes back to
+10 mm in front of the place where the push began, so that the carriage stands
+free, and comes again at 12.5 mm/s, half the speed of the first touch. Now 6 % and
+then 7.5 % both have to show within 2 mm of the place that was found:
+
+- A stop behind a stiff stretch, where the servo goes on holding the carriage,
+  does that.
+- A reading that grows while the motor presses follows the time and not the
+  place, so at half the speed it gets to 6 % somewhere else. One that got there by
+  chance does so somewhere else, or not at all. The pass goes on with steps 2 and
+  3, and the stroke ends where the push began.
+- A stop of 6 to 7.5 % behind a stiff stretch is not confirmed either. The stroke
+  then ends in front of the stiff stretch: shorter, never longer.
+- On a rail that is stiff over its whole length such a stop ends the home on the
+  Error page, because the carriage stands free nowhere.
+
+The second touch may have to go the whole way behind the push again, at half the
+speed, and it presses all that time if the stop is where the push began. So it
+has 20 s (`sureTouchLimitMs`). Where that is not enough, the place is not
+confirmed. Steps 2 and 3 after it get the 40 s of a pass once more.
+
+A home that somebody stops in this time leaves the servo's target as much as
+300 mm behind the stop. The next one goes back to 10 mm in front of the push
+first, and if that one is stopped on its way, the one after it does. All of this
+has run on the simulated rail only, not on a machine with such stops.
 
 ### A servo that lost its reference
 
@@ -1370,7 +1434,9 @@ no measured carriage position (it comes back with the next homing run)
   carriage is extending end that stroke. The mode brakes within 40 ms without
   losing steps (a millimetre or two at warm-up speeds; no harder than a
   pattern's own turn-around at high speed) and carries on with its next
-  stroke, the retraction. Simple Penetration and Stroke Engine turn around.
+  stroke, the retraction. The brake is never gentler than the stroke's own,
+  so a stroke that ends early ends at or before its set depth. Simple
+  Penetration and Stroke Engine turn around.
   A streamed position stops where it is and takes no deeper point until the
   stream asks for a retraction of at least 1 mm; it then follows the stream
   again, and the next push is free to go in (`streaming_logic::ExtensionHold`).

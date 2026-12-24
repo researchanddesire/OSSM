@@ -35,6 +35,14 @@ inline bool knobTakesSpeedBack(bool controllerConnected, bool hasRemoteSpeed, fl
            knobPercent < deadZonePercentage;
 }
 
+/// Turning the wired remote's knob down takes the speed over from a connected
+/// controller, if the knob asks for less than the mode does and less than the
+/// controller does.
+inline bool knobTakesOver(bool turned, float knobPercent, float modeSpeed, bool hasRemoteSpeed,
+                          float remoteSpeed) {
+    return turned && knobPercent < modeSpeed && (!hasRemoteSpeed || knobPercent < remoteSpeed);
+}
+
 /// Check if the device is NOT homed.
 /// guards.cpp lines 14-15 (ossmIsNotHomed)
 inline bool isNotHomedLogic(bool isHomed) { return !isHomed; }

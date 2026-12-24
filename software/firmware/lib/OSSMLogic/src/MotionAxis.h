@@ -22,6 +22,10 @@ public:
     virtual int8_t setBrakeAcceleration(int32_t acceleration) { return setAcceleration(acceleration); }
     virtual uint32_t getAcceleration() = 0;
     virtual uint32_t getSpeedInMilliHz() = 0;
+    // The move that runs: the acceleration it was planned with, and how fast
+    // it is now. The two above are the settings for the next target.
+    virtual uint32_t runningAcceleration() { return getAcceleration(); }
+    virtual uint32_t runningSpeedInMilliHz() { return getSpeedInMilliHz(); }
     virtual void applySpeedAcceleration() = 0;
     virtual int8_t moveTo(int32_t position, bool blocking = false) = 0;
     virtual int8_t moveToForOwner(int32_t position, uint64_t revision,

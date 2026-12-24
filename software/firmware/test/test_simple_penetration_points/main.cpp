@@ -1,7 +1,6 @@
-// The deepest point in Simple Penetration, with its real loop. mode.h and
-// mode.cpp are the ones of test_simple_penetration.
+// The deepest point in Simple Penetration, with its real loop.
 
-#include "mode.h"
+#include "../test_simple_penetration/mode.h"
 
 #include <algorithm>
 #include <cstdio>

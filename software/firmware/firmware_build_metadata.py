@@ -1,6 +1,8 @@
 Import("env")
 
+import importlib.util
 import os
+from pathlib import Path
 
 env.Append(
     CPPDEFINES=[
@@ -12,6 +14,15 @@ env.Append(
         )
     ]
 )
+
+# A crash or a restart stops the motor's step pulses first (src/services/crashStop.cpp).
+env.Append(LINKFLAGS=["-Wl,--wrap=panicHandler", "-Wl,--wrap=xt_unhandled_exception", "-Wl,--wrap=esp_restart_noos"])
+
+# A crash handler that hangs must not leave the OSSM dead: one upstream fix for the SDK.
+spec = importlib.util.spec_from_file_location("patch_sdk", Path(env.subst("$PROJECT_DIR")).parent / "scripts/patch_sdk.py")
+patch_sdk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(patch_sdk)
+patch_sdk.install(env)
 
 # Staging hardware observation uses the ordinary application and normal updates.
 profile = env.subst("$PIOENV")
@@ -37,3 +48,8 @@ import sys
 sys.path.insert(0, env.subst("$PROJECT_DIR"))
 from serial_identity_build import install as install_serial_identity
 install_serial_identity(env, "OSSM")
+
+# The Wi-Fi setup page checks a form before it is read.
+sys.path.insert(0, os.path.join(os.path.dirname(env.subst("$PROJECT_DIR")), "scripts"))
+from webserver_boundary import install as install_webserver_boundary
+install_webserver_boundary(env)

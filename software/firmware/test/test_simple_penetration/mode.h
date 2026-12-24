@@ -10,6 +10,10 @@ namespace ossm {
 class SimplePenetration {
 public:
     explicit SimplePenetration(double strokeMm);
+    // Opened again without a homing run, with the carriage where it stands, and
+    // with a speed that is already up in the loop's first pass.
+    SimplePenetration(double strokeMm, double percent);
+    // Leaves the mode: the motor stops where it is.
     ~SimplePenetration();
     // In percent, as PlayControls hands it over from the knob or a remote.
     void speed(double percent);
@@ -19,6 +23,9 @@ public:
     void press();
     // A Stop inside the loop's next pass, after that asked whether it may go on.
     void stopInNextPass();
+
+private:
+    void play(double strokeMm, double percent);
 };
 
 // How far out the carriage is. This mode counts down on its way out.

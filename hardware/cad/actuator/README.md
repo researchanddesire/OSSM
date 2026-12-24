@@ -24,6 +24,8 @@ The separate stock cover exports remain available for other configurations.
 The motor clamp uses the source's one-piece overcenter lever and integral
 pivot loop. The upper jaw, dogbones and motor adapter remain separate parts.
 Current clamp STEP files are in the [actuator variant](../stand/actuator-pitclamp/README.md).
+The FreeCAD assembly still shows the motor adapter with its earlier nut pockets,
+0.2 mm narrower than in the STEP file.
 The integrated lower uses a 6 mm hinge passage and an M6 × 25 screw. Its head
 seats against the pivoting upper jaw; the lower counterbore locates and braces it.
 

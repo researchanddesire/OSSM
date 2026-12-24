@@ -12,6 +12,7 @@ using homing_contact::ReadingWatch;
 using homing_contact::RestingSupply;
 using homing_contact::Supply;
 using homing_contact::Verdict;
+using homing_contact::WeakPush;
 
 void setUp() {}
 void tearDown() {}
@@ -93,6 +94,99 @@ void test_a_pass_begins_without_a_push() {
     PushOnBoard push;
     TEST_ASSERT_EQUAL_FLOAT(0.0f, push.update(100.0f));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, push.update(100.0f));
+}
+
+// ------------------------------------------------- a push below the limit
+
+namespace {
+// A seek at 25 mm/s, read every millisecond, that shows `percent` from `fromMm`
+// to `toMm` and runs free (0.6) elsewhere.
+void seek(WeakPush &push, float fromMm, float toMm, float percent, float endMm = -500) {
+    for (int ms = 0; ms * -0.025f > endMm; ++ms) {
+        const float mm = ms * -0.025f;
+        push.update(mm, mm <= fromMm && mm >= toMm ? percent : 0.6f);
+    }
+}
+}  // namespace
+
+void test_a_weak_push_that_goes_on_is_seen() {
+    WeakPush push;
+    TEST_ASSERT_FALSE(push.seen());
+    seek(push, -172, -500, 4.07f);
+    TEST_ASSERT_TRUE(push.seen());
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, -172, push.fromMm());
+    TEST_ASSERT_EQUAL_FLOAT(4.07f, push.highest());
+}
+
+void test_a_push_takes_ten_millimetres_to_be_seen() {
+    WeakPush push;
+    seek(push, -172, -500, 4.07f, -181.9f);
+    TEST_ASSERT_TRUE(push.pushing());
+    TEST_ASSERT_FALSE(push.seen());
+    push.update(-182.1f, 4.07f);
+    TEST_ASSERT_TRUE(push.seen());
+}
+
+void test_a_stiff_spot_is_no_weak_push() {
+    WeakPush push;
+    seek(push, -60, -69, 5.0f);
+    TEST_ASSERT_FALSE(push.seen());
+    TEST_ASSERT_FALSE(push.pushing());
+}
+
+// Free travel draws up to 1.5 percent, and more on a stiff rail.
+void test_free_travel_is_no_weak_push() {
+    for (const float percent : {1.5f, 2.9f}) {
+        WeakPush push;
+        seek(push, 0, -500, percent);
+        TEST_ASSERT_FALSE(push.seen());
+    }
+}
+
+// Such a push may have begun long before it got over the limit.
+void test_a_push_just_over_the_limit_is_not_taken() {
+    WeakPush push;
+    seek(push, -172, -500, 3.2f);
+    TEST_ASSERT_FALSE(push.seen());
+}
+
+// Noise takes a reading below the limit now and then.
+void test_a_push_with_gaps_is_one_push() {
+    WeakPush push;
+    for (int ms = 0; ms < 2000; ++ms) push.update(-172 - ms * 0.025f, ms % 30 < 20 ? 4.07f : 2.6f);
+    TEST_ASSERT_TRUE(push.seen());
+    TEST_ASSERT_EQUAL_FLOAT(-172, push.fromMm());
+}
+
+// The servo lets go behind the stop and presses again. The place of the second
+// push says nothing.
+void test_only_the_first_weak_push_counts() {
+    WeakPush push;
+    seek(push, -172, -220, 4.07f);
+    for (float mm = -220; mm > -500; mm -= 0.025f) push.update(mm, mm > -300 ? 0.2f : 5.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, -172, push.fromMm());
+}
+
+void test_a_second_pass_goes_the_other_way() {
+    WeakPush push;
+    for (float mm = 0; mm < 200; mm += 0.025f) push.update(mm, mm >= 173 ? 4.07f : 0.6f);
+    TEST_ASSERT_TRUE(push.seen());
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 173, push.fromMm());
+}
+
+void test_a_board_without_that_sensor_has_no_weak_push() {
+    WeakPush push;
+    seek(push, 0, -500, NAN);
+    TEST_ASSERT_FALSE(push.seen());
+}
+
+void test_a_carriage_that_came_free_shows_it() {
+    TEST_ASSERT_TRUE(WeakPush::freeAgain(-0.4f));
+    TEST_ASSERT_TRUE(WeakPush::freeAgain(0.6f));
+    TEST_ASSERT_FALSE(WeakPush::freeAgain(4.07f));
+    TEST_ASSERT_FALSE(WeakPush::freeAgain(4.07f / 2));
+    TEST_ASSERT_FALSE(WeakPush::freeAgain(3.5f / 2));
+    TEST_ASSERT_FALSE(WeakPush::freeAgain(NAN));
 }
 
 // ------------------------------------------------- the servo's readings
@@ -260,6 +354,16 @@ int main() {
     RUN_TEST(test_a_stop_shows_within_three_readings);
     RUN_TEST(test_a_spike_of_two_readings_is_no_stop);
     RUN_TEST(test_a_pass_begins_without_a_push);
+    RUN_TEST(test_a_weak_push_that_goes_on_is_seen);
+    RUN_TEST(test_a_push_takes_ten_millimetres_to_be_seen);
+    RUN_TEST(test_a_stiff_spot_is_no_weak_push);
+    RUN_TEST(test_free_travel_is_no_weak_push);
+    RUN_TEST(test_a_push_just_over_the_limit_is_not_taken);
+    RUN_TEST(test_a_push_with_gaps_is_one_push);
+    RUN_TEST(test_only_the_first_weak_push_counts);
+    RUN_TEST(test_a_second_pass_goes_the_other_way);
+    RUN_TEST(test_a_board_without_that_sensor_has_no_weak_push);
+    RUN_TEST(test_a_carriage_that_came_free_shows_it);
     RUN_TEST(test_a_fresh_reading_is_good);
     RUN_TEST(test_a_home_goes_on_for_300_ms_without_a_reading);
     RUN_TEST(test_one_reading_starts_the_wait_over);
