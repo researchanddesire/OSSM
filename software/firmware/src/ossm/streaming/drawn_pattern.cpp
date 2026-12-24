@@ -3,6 +3,7 @@
 #ifdef ESP_PLATFORM
 #pragma GCC optimize("O2")
 #endif
+#include "services/bench_parts.h"
 #include "drawn_waveform.h"
 #include "drawn_modifier_motion.h"
 #include "drawn_phase_rate.h"
@@ -414,11 +415,14 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
              bool &lowAfterBatch, RawFramePlanner *&assist) {
     if (!local && !stopRequested && now - renewedAt >= drawn_pattern::leaseMs &&
         !brakeLocked("lease_expired", now)) return;
+    benchMark(BenchPart::Read);
+    benchDriverFull = false;
     const uint32_t readStart = patternServiceMicros();
     auto caps = pattern_motor::read(owner, activeMarkers != nullptr);
     if (!activeMarkers) caps.strength = 0;
     if (caps.ready && stage == Stage::Waiting && caps.fraction > 0) pattern_motor::readFiniteState(caps, true);
     work.lastService.readUs = patternServiceMicros() - readStart;
+    benchMark(BenchPart::Limits);
     const auto &markerIndex = activeMarkers ? activeMarkers->index : unmarked;
     if (!caps.ready) return stopLocked("guard", now);
     if (!confirmWindow(caps.from, caps.to, caps.fraction == 0, now)) return;
@@ -634,6 +638,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
 
     const unsigned firstOrdinal = acceptedFrames;
     for (unsigned i = 0; i < pulseFramesPerTurn; ++i) {
+        benchMark(BenchPart::Front);
         if (pendingControl.load()) return;
         const auto beforeWrite = pattern_motor::now();
         if (!local && !stopRequested && beforeWrite - renewedAt >= drawn_pattern::leaseMs) {
@@ -664,6 +669,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         }
         if (softwareEntry && committedTargetValid && frame.target == committedTarget &&
             !entryClock.due(beforeWrite)) return;
+        benchMark(BenchPart::Successors);
         recordPlan(frame);
         const uint32_t submitStart = patternServiceMicros();
         // First establish that an actual raw command was accepted. Finite
@@ -687,6 +693,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             successors.groupWaits(first);
         }
 
+        benchMark(BenchPart::Gate);
         drawn_pattern::PulseBatch batch;
         // An urgent first braking row can arrive before its successors. It
         // still rechecks the live controls inside the actual hardware gate.
@@ -698,6 +705,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             batch.attempts[0].atUs = patternServiceMicros();
         }
 
+        benchMark(BenchPart::After);
         if (!batch.count) {
             const auto at = pattern_motor::now();
             if (!local && !stopRequested && at - renewedAt >= drawn_pattern::leaseMs) brakeLocked("lease_expired", at);
@@ -712,6 +720,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         unsigned committed = 0;
         uint32_t since = submitStart;
         const auto &last = batch.attempts[batch.count - 1].result;
+        benchDriverFull = last.state == pattern_motor::Frame::Retry && last.reason && std::strcmp(last.reason, "pulse_full") == 0;
         work.lastService.overUs = last.overUs;
         for (unsigned n = 0; n < batch.count; ++n) {
             const auto &attempt = batch.attempts[n];
@@ -1147,6 +1156,7 @@ bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *
     bool lowAfterBatch = false;
     RawFramePlanner *assist = nullptr;
     service(turn.atMs, frameLimit, allowance, lowAfterBatch, assist);
+    benchMark(BenchPart::Leave);
     allowance -= std::min(allowance, acceptedFrames - turn.frame);
     const bool low = stage == Stage::Playing && lowAfterBatch;
     // Only a real append to the running peripheral permits another bounded
