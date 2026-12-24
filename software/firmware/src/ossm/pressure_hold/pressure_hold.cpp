@@ -228,7 +228,10 @@ float Mode::readKnob() {
     // As the play screen does (play_controls.cpp): turning the knob down
     // takes the speed back from Bluetooth, and a controller that left gives
     // it back once the knob reads zero.
-    if (knobTurn_.turned(knob, millis()) && knob < requested_) ::resetLastSpeedCommandWasFromBLE();
+    if (guard_logic::knobTakesOver(knobTurn_.turned(knob, millis()), knob, requested_, settings.speedBLE.has_value(),
+                                   settings.speedBLE.value_or(0))) {
+        ::resetLastSpeedCommandWasFromBLE();
+    }
     if (guard_logic::knobTakesSpeedBack(::hasActiveBLE(), settings.speedBLE.has_value(), settings.speedBLE.value_or(0),
                                         knob, ::Config::Advanced::commandDeadZonePercentage)) {
         settings.speedBLE = std::nullopt;

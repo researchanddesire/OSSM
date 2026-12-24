@@ -1,4 +1,9 @@
-#ifndef UI_STRINGS_H
+// On a disk that ignores upper and lower case (macOS, Windows) this file is also
+// what the C library's <strings.h> leads to, from C files as well. So pass that
+// on first, and keep the texts to C++.
+#include_next <strings.h>
+
+#if defined(__cplusplus) && !defined(UI_STRINGS_H)
 #define UI_STRINGS_H
 
 #include "Progmem.h"

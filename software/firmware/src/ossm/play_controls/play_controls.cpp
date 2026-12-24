@@ -190,9 +190,11 @@ static void drawPlayControlsTask(void *pvParameters) {
 #else
         next.speedKnob = pollSpeedKnobPercent();
 #endif
-        // Turning the knob down takes the speed back from Bluetooth.
+        // Turning the knob down takes the speed back from Bluetooth, if it
+        // asks for less than Bluetooth does.
         if (knobTurn.turned(next.speedKnob, millis()) &&
-            next.speedKnob < requestedSpeed) {
+            next.speedKnob < requestedSpeed &&
+            next.speedKnob < settings.speedBLE.value_or(100)) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 

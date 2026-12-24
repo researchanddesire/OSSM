@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include <algorithm>
+
 #include "drive_cap_logic.h"
 #include "force_limit_logic.h"
 #include "held_stroke_logic.h"
@@ -882,6 +884,20 @@ void StrokeEngine::_applyMotionProfile(motionParameter *motion, motion_owner::Ti
         // A negative speed or acceleration is no move a pattern can mean:
         // refuse it instead of handing it to the driver.
         if (motion->speed < 0 || motion->acceleration < 0) return;
+
+        // Without a stroke a pattern gives no speed. The way to its depth then
+        // takes the speed that is set. It starts and stops like a stroke over
+        // half the travel, or within 0.2 s where that would take longer.
+        if (motion->speed == 0) {
+            const float way = 0.01f * _speedPercent * _maxStepPerSecond;
+            if (way < 1.0f) return;  // Speed 0: the carriage stays
+            const float gentle = std::max(4.0f * way * way / std::max(_maxStep, 1), 5.0f * way);
+            motion->speed = int(way);
+            // On the way it never brakes more gently than it began, or it
+            // would run past its end.
+            motion->acceleration = _servo->isRunning()
+                ? std::max(motion->acceleration, int(gentle)) : int(gentle);
+        }
 
         // Constrain speed to below _maxStepPerSecond
         if (motion->speed > _maxStepPerSecond) {

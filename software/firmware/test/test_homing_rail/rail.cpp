@@ -123,11 +123,14 @@ double push() {
 
 double rise() {
     const auto &ossm = rail::ossm;
-    const double share = push();
-    const double pressing = share * (ossm.targetMm < ossm.carriageMm ? ossm.far : ossm.home).boardPercent;
+    const auto &stop = ossm.targetMm < ossm.carriageMm ? ossm.far : ossm.home;
+    const double pressing = push() * stop.boardPercent * (stop.shows ? stop.shows(pressingMs) : 1);
     const bool rough = ossm.roughEveryMm > 0 && std::fabs(speedMmS) > 20 &&
                        std::fabs(std::remainder(ossm.carriageMm, ossm.roughEveryMm)) < 0.2;
-    return std::max({pressing, axis.isRunning() ? 0.6 : 0.0, rough ? 12.0 : 0.0});
+    const bool stiff = ossm.carriageMm > ossm.stiff.fromMm && ossm.carriageMm < ossm.stiff.toMm;
+    const double friction = std::fabs(speedMmS) > 1 ? ossm.stiff.boardPercent : ossm.stiff.atRestPercent;
+    return std::max({pressing, axis.isRunning() ? 0.6 : 0.0, rough ? 12.0 : 0.0,
+                     stiff ? friction : 0.0});
 }
 
 void tick() {
@@ -143,6 +146,7 @@ void tick() {
     }
     speedMmS += ((ossm.motorPowered ? movedMm : 0) / tickS - speedMmS) / 10;
     pressingMs = ossm.pressMm() > 0 ? pressingMs + 1 : 0;
+    ossm.longestPressMs = std::max(ossm.longestPressMs, pressingMs);
     if (ossm.pressMm() > 0 && !wasPressing)
         ossm.fastestArrivalMmS = std::max(ossm.fastestArrivalMmS, std::fabs(speedMmS));
     if (!ossm.hat || !ossm.servoAnswers || !ossm.motorPowered || std::fmod(now, 20) != 0) return;

@@ -59,9 +59,8 @@ public:
         return give(value);
     }
     // A move about to start: if the guard's limits changed since the speed
-    // and acceleration were put (Simple Penetration puts them only when the
-    // knob moves), or a running move kept them off, put them again under the
-    // limits of now.
+    // and acceleration were put, or a running move kept them off, put them
+    // again under the limits of now.
     void applyGuardLimits() {
         const uint32_t generation = driveGuard::limitsGeneration();
         const bool owed = softerOwed_ && !pulse_->isRampGeneratorActive();
@@ -106,9 +105,8 @@ public:
         const bool running = pulse_->isRampGeneratorActive() && !pulse_->isStopping() && !driveGuard::braking();
         if (target == 0) {
             // Always put the mode's speed back, running or not: a mode that
-            // starts its next move without setting a speed (Simple
-            // Penetration sets it only when the knob moves) must not get
-            // the creep speed.
+            // starts its next move without setting a speed must not get the
+            // creep speed.
             if (pulse_->setSpeedInHz(guarded) != 0) return;
             if (running) pulse_->applySpeedAcceleration();
             appliedLeadHz_ = 0;
