@@ -326,6 +326,13 @@ void setHatMode(ossm_hat_mode::Mode mode) {
     if (size) Serial.write(reinterpret_cast<const uint8_t*>(frame), size);
 }
 
+// Is one of the measuring streams on, or a register scan under way?
+bool streamOn() {
+    return forceLimit::consoleBusy() || leadLimit::consoleBusy() || driveGuard::consoleBusy() ||
+           pressure_hold::consoleBusy() || teach::consoleBusy() || find_depth::consoleBusy() ||
+           registerScan::consoleBusy() || telemetryStream::busy();
+}
+
 void console(void*) {
     // Never wait for a USB host or block application setup on a serial cable.
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -334,11 +341,16 @@ void console(void*) {
     serialIdentity::CommandBuffer parser;
     ossm_hat_mode::Mode hatMode = ossm_hat_mode::Mode::Auto;
     auto hatPresence = ossm_hat_presence::Presence::Checking;
+    // The streams are asked after a command, and then only while one of them
+    // is on. Their checks lie all over the flash: 50 times a second they took
+    // 0.7 % of a core with nothing switched on (rad-app#3752).
+    bool streams = false;
     for (;;) {
         // Bound serial flood work so application tasks still get scheduled.
         for (int count = 0; count < 128 && Serial.available(); ++count) {
             const char* command = parser.push(Serial.read());
             if (!command) continue;
+            streams = true;
             uint32_t argument;
             if (strcmp(command, "info") == 0 || strcmp(command, "identity") == 0) {
                 if (millis() - lastAnnouncement >= 250) {
@@ -429,15 +441,18 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
-        forceLimit::consolePoll();
-        leadLimit::consolePoll();
-        driveGuard::consolePoll();
-        pressure_hold::consolePoll();
-        teach::consolePoll();
-        find_depth::consolePoll();
-        registerScan::consolePoll();
+        if (streams) {
+            forceLimit::consolePoll();
+            leadLimit::consolePoll();
+            driveGuard::consolePoll();
+            pressure_hold::consolePoll();
+            teach::consolePoll();
+            find_depth::consolePoll();
+            registerScan::consolePoll();
+            telemetryStream::poll();
+            streams = streamOn();
+        }
         ossmHealthHeartbeat();
-        telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
         heapDiagPoll();
