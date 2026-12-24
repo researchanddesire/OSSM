@@ -65,6 +65,14 @@ void drawBeltSlipAlert() {
     }
 }
 
+void drawBeltSlipped() {
+    showHeaderIcons = true;
+    if (beginPage()) {
+        ui::drawTextPage(display.getU8g2(), ui::pages::beltSlippedPage);
+        endPage();
+    }
+}
+
 void drawBeltRehoming() {
     showHeaderIcons = false;
     if (beginPage()) {

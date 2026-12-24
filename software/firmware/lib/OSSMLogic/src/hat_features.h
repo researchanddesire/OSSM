@@ -27,7 +27,7 @@ struct Features {
     // The page and `motion.findDepth`.
     bool findDepth = false;
     // Warm Up Mode's lead limit slows the pulses (docs/warm-up-lead-limit.md).
-    // Without it the lead is only measured.
+    // Without it the lead is only measured, and only for `lead stream`.
     bool leadLimit = false;
     // Where the motor can't hold the Force Limit itself, the motor-side force
     // reading decides where the carriage draws back (docs/force-reading.md).
