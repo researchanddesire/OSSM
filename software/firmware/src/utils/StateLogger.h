@@ -32,7 +32,7 @@ struct StateLogger {
     }
 
     template <class SM, class TGuard, class TEvent>
-    void log_guard(const TGuard&, const TEvent&, bool result) {
+    void log_guard(const TGuard&, const TEvent&, [[maybe_unused]] bool result) {
         if constexpr (prints)
             printGuard(sml::aux::get_type_name<SM>(), sml::aux::get_type_name<TGuard>(),
                        sml::aux::get_type_name<TEvent>(), result);
