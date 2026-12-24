@@ -277,6 +277,26 @@ void test_smaller_stroke_keeps_the_brake_of_the_stroke() {
     TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
 }
 
+// New settings count on the way back: 600 mm/s before, 30 after.
+void test_way_back_begins_at_the_speed_that_is_set() {
+    for (double end : {0.0, 16.0, 90.0, 99.0, 101.0, 103.0, 105.0}) {
+        char where[80];
+        std::snprintf(where, sizeof where, "60 %%, then 3 %% and an end at %.0f mm at 100 mm", end);
+        Mode mode;
+        mode.speed(60);
+        mode.msUntil(100, true);
+        mode.speed(3);
+        mode.stroke(end / strokeMm * 100);
+        mode.run(60);
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(100 + brakeMm(60), mode.most, where);
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.06 * 30, mode.most, ossm::outMm(), where);
+        mode.run(400);
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(1.5, -30, mode.speedMmS(), where);
+        mode.msUntil(0, false);
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 0, mode.least, where);
+    }
+}
+
 // Stroke, the speed, a speed of 0 and what the motor protection allows, at any
 // moment: never further out than what is set, or than the brake lets it.
 void test_strokes_stay_within_what_is_set_whatever_changes() {
@@ -287,12 +307,14 @@ void test_strokes_stay_within_what_is_set_whatever_changes() {
         double stroke = 100, speed = pick(1, 100), fastest = speed, farthest = strokeMm;
         mode.speed(speed);
         for (int t = 0; t < 8000; ++t) {
-            if (pick(0, 1) < 0.004) {
+            // Some change both at once.
+            const bool both = pick(0, 1) < 0.002;
+            if (both || pick(0, 1) < 0.004) {
                 speed = pick(0, 1) < 0.2 ? 0 : pick(0, 1) < 0.4 ? pick(1, 5) : pick(5, 100);
                 fastest = std::max(fastest, speed);
                 mode.speed(speed);
             }
-            if (pick(0, 1) < 0.004) {
+            if (both || pick(0, 1) < 0.004) {
                 stroke = pick(0, 1) < 0.1 ? 0 : std::floor(pick(1, 101));
                 mode.stroke(stroke);
                 farthest = std::max(strokeMm * stroke / 100, std::min(farthest, ossm::outMm() + brakeMm(fastest)));
@@ -349,6 +371,34 @@ void test_nothing_moves_while_the_carriage_waits_after_the_force_limit() {
     TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
 }
 
+// The force limit can end a stroke at any moment, also with new settings: the
+// carriage goes back, and only then out again.
+void test_force_limit_always_takes_the_carriage_back() {
+    for (double percent : {5.0, 50.0, 100.0}) {
+        for (bool waits : {false, true}) {
+            for (int ms = 1; ms <= 60; ms += ms < 10 ? 1 : 5) {
+                char where[80];
+                std::snprintf(where, sizeof where, "%.0f %%, %d ms after the smaller stroke, waits %d", percent, ms, waits);
+                Mode mode;
+                mode.speed(percent);
+                mode.msUntil(80, true);
+                mode.stroke(30);
+                mode.run(ms);
+                const double at = ossm::outMm(), most = std::max(mode.most, at + 1 + percent * 0.35);
+                mode.press(waits);
+                mode.stroke(100);
+                // It brakes within 40 ms, and goes back at the speed that is set.
+                const double back = mode.msUntil(0, false);
+                TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(most, mode.most, where);
+                TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(at / (10 * percent) * 1000 + 1000 / percent + 100, back, where);
+                mode.msUntil(strokeMm, true);
+                TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, strokeMm, mode.most, where);
+                TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 0, mode.least, where);
+            }
+        }
+    }
+}
+
 void test_stop_inside_a_pass_wins_over_the_new_speed() {
     Mode mode;
     mode.speed(10);
@@ -377,9 +427,11 @@ int main() {
     RUN_TEST(test_smaller_stroke_counts_after_a_pause);
     RUN_TEST(test_larger_stroke_counts_from_the_next_one);
     RUN_TEST(test_smaller_stroke_keeps_the_brake_of_the_stroke);
+    RUN_TEST(test_way_back_begins_at_the_speed_that_is_set);
     RUN_TEST(test_strokes_stay_within_what_is_set_whatever_changes);
     RUN_TEST(test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed);
     RUN_TEST(test_nothing_moves_while_the_carriage_waits_after_the_force_limit);
+    RUN_TEST(test_force_limit_always_takes_the_carriage_back);
     RUN_TEST(test_stop_inside_a_pass_wins_over_the_new_speed);
     return UNITY_END();
 }

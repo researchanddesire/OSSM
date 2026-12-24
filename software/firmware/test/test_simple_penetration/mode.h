@@ -19,9 +19,9 @@ public:
     void speed(double percent);
     void stroke(double percent);
     int strokes() const;
-    // The force limit ends the running stroke here, and the carriage waits until
-    // the stroke would have been back.
-    void press();
+    // The force limit ends the running stroke here. The carriage waits until the
+    // stroke would have been back, or goes back at once.
+    void press(bool waits = true);
     // A Stop inside the loop's next pass, after that asked whether it may go on.
     void stopInNextPass();
 

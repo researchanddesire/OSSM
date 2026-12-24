@@ -59,9 +59,9 @@ SettingPercents settings{};
 #include "force_limit_logic.h"
 #include "services/forceLimit.h"
 namespace forceLimit {
-bool pressed = false;
+bool pressed = false, waits = true;
 bool takeYield() { return std::exchange(pressed, false); }
-bool yieldWaits() { return true; }
+bool yieldWaits() { return waits; }
 void endStroke(uint64_t revision, bool (*validator)(uint64_t)) {
     force_limit::endStroke(*stepper, static_cast<uint32_t>(ossm::maxAcceleration), revision, validator, [] {
         vTaskDelay(1);
@@ -119,7 +119,10 @@ SimplePenetration::~SimplePenetration() {
 void SimplePenetration::speed(double percent) { settings.speed = static_cast<float>(percent); }
 void SimplePenetration::stroke(double percent) { settings.stroke = static_cast<float>(percent); }
 int SimplePenetration::strokes() const { return session.strokeCount; }
-void SimplePenetration::press() { forceLimit::pressed = true; }
+void SimplePenetration::press(bool waits) {
+    forceLimit::pressed = true;
+    forceLimit::waits = waits;
+}
 void SimplePenetration::stopInNextPass() { simulatedStates.stops = true; }
 
 double outMm() { return -carriageMm(); }
