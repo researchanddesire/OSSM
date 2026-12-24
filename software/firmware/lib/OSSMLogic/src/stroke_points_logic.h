@@ -35,6 +35,27 @@ struct Points {
 constexpr float minGap = 2.0f;
 // How fast an end may move away from the other one while the machine strokes.
 constexpr float growMmPerSecond = 100.0f;
+// The Stroke that Stroke Engine begins with (ossmResetSettingsStrokeEngine).
+constexpr float usualStroke = 50.0f;
+
+// Limits the strokes a second in Stroke Engine. A pattern turns a stroke round
+// the harder the shorter it is. When Depth is turned down, the usual Stroke
+// stays set, and with it the softer turns of a long stroke. Between two close
+// points there would be only the short stroke, and up to three times as many
+// strokes a second. This gives it the turns of the usual one. Only the
+// acceleration changes: the speed brings the carriage into a new travel.
+// `acceleration` is what the pattern asks for, `most` what the machine gives.
+// `part`: how much of the travel the pattern's strokes use (Pattern::strokePart).
+inline float shortStrokeAcceleration(float acceleration, float most, float stroke, float usual, float part) {
+    if (stroke >= usual) return acceleration;
+    const float shorter = stroke / usual;
+    const float longest = std::max(shorter, part);
+    return std::min(acceleration * shorter, most) * longest * longest;
+}
+
+// Where the knob stands for a value: it counts whole percent, but a point can
+// leave a Stroke of 62.6 %. Only a knob that stands elsewhere has been turned.
+inline float knobPercent(float percent) { return std::round(percent); }
 
 inline bool has(Mode mode, Point point) {
     if (mode == Mode::None) return false;
@@ -129,6 +150,12 @@ class Glide {
         at_ = follow(at_, wanted, perSecond * static_cast<float>(elapsedMs) / 1000.0f);
         return at_;
     }
+    // On every pass of a mode's loop. `gradual`: a point was set since the mode
+    // began, so a wider travel comes bit by bit.
+    void pass(Span wanted, bool gradual, uint32_t nowMs, float perSecond) {
+        if (gradual && started_) step(wanted, nowMs, perSecond);
+        else start(wanted, nowMs);
+    }
     Span at() const { return at_; }
 
   private:
@@ -150,14 +177,11 @@ inline Span strokeEngineSpan(Travel travel, float railMm, float keepoutMm) {
 // of the rail.
 class StreamTravel {
   public:
-    // On every pass of the stream's loop. `gradual`: a point was set since the
-    // mode began, so a wider travel comes bit by bit.
     void pass(Travel travel, bool gradual, float railSteps, float stepsPerMm, uint32_t nowMs) {
         const int32_t length = streaming_logic::calculateMaxStroke(travel.stroke, travel.depth, railSteps);
         const int32_t nearest = streaming_logic::calculateDepthOffset(railSteps, length, travel.depth);
-        const Span wanted{static_cast<float>(nearest), static_cast<float>(nearest + length)};
-        if (!gradual || !glide_.started()) glide_.start(wanted, nowMs);
-        else glide_.step(wanted, nowMs, growMmPerSecond * stepsPerMm);
+        glide_.pass({static_cast<float>(nearest), static_cast<float>(nearest + length)}, gradual, nowMs,
+                    growMmPerSecond * stepsPerMm);
     }
     void forget() { glide_.forget(); }
     int32_t nearest() const { return static_cast<int32_t>(std::lround(glide_.at().nearest)); }

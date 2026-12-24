@@ -162,9 +162,9 @@ static bool showsPoints(stroke_points::Mode mode) {
 }
 
 static float knobValue(PlayControls control, stroke_points::Mode mode) {
-    if (!isWindowControl(control) || !showsPoints(mode)) return controlSetting(control);
+    if (!isWindowControl(control) || !showsPoints(mode)) return stroke_points::knobPercent(controlSetting(control));
     const stroke_points::Points now = pointsNow(mode);
-    return std::round(control == PlayControls::STROKE ? now.nearest : now.deepest);
+    return stroke_points::knobPercent(control == PlayControls::STROKE ? now.nearest : now.deepest);
 }
 
 float knobValue(PlayControls control) { return knobValue(control, travelMode()); }
@@ -337,7 +337,7 @@ static void drawPlayControlsTask(void *pvParameters) {
                 if (encoderClick.unchangedAndIdle(click) && isInCorrectState() &&
                     session.playControl == loopControl) {
                     if (isWindowControl(loopControl)) {
-                        if (value != encoderValue) windowValue = encoderValue;
+                        if (value != encoderValue) windowValue = encoderValue;  // the person turned the knob
                     } else {
                         controlSetting(loopControl) = encoderValue;
                     }

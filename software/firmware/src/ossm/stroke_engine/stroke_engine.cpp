@@ -88,6 +88,7 @@ static void startStrokeEngineTask(void *pvParameters) {
     stroke_points::Glide travel;
     travel.start(travelNow({settings.stroke, settings.depth, false}), millis());
     bool widening = false;
+    bool followsPoints = false;
 
     auto isInCorrectState = [safetyRevision]() {
         if (!motorSafetyEventCurrent(safetyRevision)) return false;
@@ -120,8 +121,11 @@ static void startStrokeEngineTask(void *pvParameters) {
             const stroke_points::Span before = travel.at();
             const stroke_points::Span now =
                 travel.step(wanted, millis(), stroke_points::growMmPerSecond);
-            if (now.nearest != before.nearest || now.deepest != before.deepest)
-                Stroker.setWindow(now.deepest, now.deepest - now.nearest, now.deepest < before.deepest);
+            if (!followsPoints || now.nearest != before.nearest || now.deepest != before.deepest)
+                Stroker.setWindow(now.deepest, now.deepest - now.nearest,
+                                  0.01f * stroke_points::usualStroke * strokingMachine.physicalTravel,
+                                  now.deepest < before.deepest);
+            followsPoints = true;
             widening = now.nearest != wanted.nearest || now.deepest != wanted.deepest;
         } else {
             if (lastSetting.stroke != window.stroke) {

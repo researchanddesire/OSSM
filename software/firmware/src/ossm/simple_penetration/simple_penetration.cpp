@@ -14,6 +14,7 @@
 #include "services/stepper.h"
 #include "services/motorSafety.h"
 #include "services/tasks.h"
+#include "stroke_points_logic.h"
 
 namespace sml = boost::sml;
 using namespace sml;
@@ -61,6 +62,12 @@ static void startSimplePenetrationTask(void *pvParameters) {
     uint32_t holdFromMs = 0;
     uint32_t holdForMs = 0;
 
+    // How deep the next stroke goes, in percent. Once the deepest point is
+    // set, a deeper one comes bit by bit.
+    stroke_points::Glide reach;
+    const float growPercentPerSecond =
+        100 * stroke_points::growMmPerSecond * (1_mm) / std::fabs(calibration.measuredStrokeSteps);
+
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
         auto speed = simple_pen_logic::calculateSpeed(
@@ -68,6 +75,11 @@ static void startSimplePenetrationTask(void *pvParameters) {
         auto acceleration = simple_pen_logic::calculateAcceleration(
             settings.speed, Config::Driver::maxSpeedMmPerSecond,
             Config::Advanced::accelerationScaling, (1_mm));
+
+        // Read in this order: a point sets gradualTravel first, then the stroke.
+        const stroke_points::Span wanted{0, settings.stroke};
+        const uint32_t nowMs = millis();
+        reach.pass(wanted, settings.gradualTravel, nowMs, growPercentPerSecond);
 
         // Use the effective speed after PlayControls has applied either the
         // physical knob or the BLE override. Checking the raw knob here makes
@@ -148,7 +160,7 @@ static void startSimplePenetrationTask(void *pvParameters) {
         calibration.isForward = nextDirection;
 
         targetPosition = simple_pen_logic::calculateTarget(
-            calibration.isForward, settings.stroke,
+            calibration.isForward, reach.at().deepest,
             calibration.measuredStrokeSteps);
 
         ESP_LOGV("SimplePenetration", "target: %f,\tspeed: %f,\tacc: %f",

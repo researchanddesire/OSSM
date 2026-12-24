@@ -291,6 +291,26 @@ void test_streaming_with_depth_and_stroke_is_unchanged() {
     }
 }
 
+// The play screen's knob counts whole percent. A travel that a remote's points
+// made must not count as a turn of the knob, or the OSSM would write it back
+// rounded and the nearest point would move.
+void test_a_point_between_two_percent_is_no_turn_of_the_knob() {
+    int between = 0;
+    for (float reach : {92.6f, 100.0f}) {
+        for (int nearest = 0; nearest <= 98; ++nearest) {
+            Travel travel{50, 100};
+            TEST_ASSERT_TRUE(place(Mode::StrokeEngine, Point::Nearest, nearest, reach, travel));
+            between += travel.stroke != std::round(travel.stroke);
+            for (float value : {travel.stroke, travel.depth}) {
+                const auto encoder = static_cast<int16_t>(knobPercent(value));  // AiEsp32RotaryEncoder
+                TEST_ASSERT_EQUAL_FLOAT(knobPercent(value), encoder);
+                TEST_ASSERT_FLOAT_WITHIN(0.5f, value, encoder);
+            }
+        }
+    }
+    TEST_ASSERT_GREATER_THAN(50, between);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_the_points_say_where_each_mode_goes);
@@ -309,5 +329,6 @@ int main(int, char **) {
     RUN_TEST(test_stroke_engine_gets_the_travel_it_had_from_depth_and_stroke);
     RUN_TEST(test_no_streamed_point_leaves_the_old_and_the_new_travel);
     RUN_TEST(test_streaming_with_depth_and_stroke_is_unchanged);
+    RUN_TEST(test_a_point_between_two_percent_is_no_turn_of_the_knob);
     return UNITY_END();
 }

@@ -15,8 +15,9 @@ our own.
 
 Logic: `lib/OSSMLogic/src/stroke_points_logic.h` (native tests
 `test/test_stroke_points`). The travel in play: `test/test_guarded_moves` runs
-the real Stroke Engine and pulse library in simulated time. Emulator scenario:
-`stroke-points`.
+the real Stroke Engine and pulse library in simulated time,
+`test/test_simple_penetration_points` the real loop of Simple Penetration.
+Emulator scenario: `stroke-points`.
 
 ## What the points mean in each mode
 
@@ -46,11 +47,22 @@ that, so on a 240 mm rail it turns round at 95 %. The points count this in.
    closer to the other one does so with the next stroke or at once, an end that
    moves away goes no faster than 100 mm a second (`growMmPerSecond`). This
    holds for every later change of Depth and Stroke too, whoever sends it.
-3. **Both ends change in one step** (`StrokeEngine::setWindow`,
+3. **A short travel strokes no more often than today.** Stroke Engine turns a
+   stroke round the harder the shorter it is. When Depth is turned down, the
+   Stroke that the mode began with (50 %, `usualStroke`) stays set, and with it
+   the softer turns of a long stroke. Between two points closer than that, the
+   stroke gets the turns of a 50 % one (`shortStrokeAcceleration`). So the way
+   to less motion, the deepest point turned down, never makes the machine
+   quicker than Depth turned down. This too holds from the first point set
+   until the mode is opened again; a short Stroke without the points is as
+   quick as before. The other modes need no such limit: Streaming and drawn
+   patterns take their time from the app or the drawing, and in Simple
+   Penetration the deepest point is Stroke itself.
+4. **Both ends change in one step** (`StrokeEngine::setWindow`,
    `streaming::playWindow`), so no stroke is planned with one end new and the
    other one old. While the travel changes, a stroke stays between the old and
    the new one.
-4. **A drawn pattern that plays brakes and ends** when a point is set, as it
+5. **A drawn pattern that plays brakes and ends** when a point is set, as it
    does after Depth and Stroke. Play starts it again in the new travel.
 
 As long as nobody sets a point, Depth and Stroke work exactly as before,

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <vector>
 
 #include "../../src/services/leadLimit.h"
 #include "force_limit_logic.h"
@@ -179,6 +180,86 @@ void test_a_travel_that_changes_in_a_stroke_never_leaves_the_old_and_the_new_one
         // It did use the room it was given.
         TEST_ASSERT_GREATER_THAN_DOUBLE_MESSAGE(20, wider, ossm::patternName(pattern));
     }
+}
+
+namespace {
+// How far the carriage gets on each way in, with a remote that repeats its
+// speed ten times a second. With `points` the travel is set in play. Recorded
+// for `playedMs` once the carriage is in its travel.
+std::vector<double> waysIn(int pattern, float sensation, stroke_points::Span from, float speed, int playedMs,
+                           const stroke_points::Span *points = nullptr) {
+    ossm::begin();
+    ossm::Strokes strokes(pattern, sensation, from, speed);
+    int t = 0;
+    const auto next = [&] {
+        if (++t % 100 == 50) strokes.remoteSpeed(speed);
+        ossm::runMs(1);
+        return ossm::carriageMm();
+    };
+    while (next() < from.nearest && t < 60000) {}
+    if (points != nullptr) {
+        while (t < 60000 && (ossm::carriageMm() > points->deepest || t % 1000)) {
+            if (t % 50 == 0) strokes.follow(*points);
+            next();
+        }
+    }
+    std::vector<double> ways;
+    double last = ossm::carriageMm();
+    bool in = false;
+    for (const int until = t + playedMs; t < until;) {
+        const double mm = next();
+        if (in && mm < last) ways.push_back(last);
+        if (mm != last) in = mm > last;
+        last = mm;
+    }
+    return ways;
+}
+
+double strokesASecond(int pattern, float sensation, stroke_points::Span from, float speed,
+                      const stroke_points::Span *points = nullptr) {
+    constexpr int playedMs = 6000;
+    return waysIn(pattern, sensation, from, speed, playedMs, points).size() / (playedMs / 1000.0);
+}
+}  // namespace
+
+// A person who wants less turns the deepest point down, up to the nearest one.
+// The machine must not stroke more often then than today in the same travel,
+// where Depth is turned down and the usual Stroke stays set. Half'n'Half and
+// Deeper leave strokes out there, because their shorter ones find no room: now
+// that they have it, they may stroke as often as Simple Stroke.
+void test_a_short_travel_strokes_no_more_often_than_with_depth_turned_down() {
+    constexpr float usualMm = 0.01f * stroke_points::usualStroke * ossm::railMm, nearest = 90;
+    constexpr int halfnHalf = 3, deeper = 4, insist = 6;
+    for (float speed : {10.0f, 40.0f, 100.0f}) {
+        for (float mm : {4.0f, 10.0f, 30.0f, 70.0f}) {
+            const stroke_points::Span today{mm - usualMm, mm}, points{nearest, nearest + mm};
+            const double simple = strokesASecond(0, 0, today, speed);
+            for (int pattern = 0; pattern < ossm::patterns; ++pattern) {
+                for (float sensation : {-95.0f, 0.0f, 40.0f, 90.0f}) {
+                    // Insist below 0 stays at the near end of the stroke, which Depth has taken off the rail.
+                    const float mirrored = pattern == insist ? std::fabs(sensation) : sensation;
+                    const double own = strokesASecond(pattern, mirrored, today, speed);
+                    const double now = strokesASecond(pattern, sensation, {nearest, 188}, speed, &points);
+                    char what[160];
+                    std::snprintf(what, sizeof what,
+                                  "%s, %.0f mm, Speed %.0f, Sensation %.0f: today %.2f, Simple Stroke %.2f, now %.2f",
+                                  ossm::patternName(pattern), mm, speed, sensation, own, simple, now);
+                    // Their shorter strokes in 4 mm are only a few pulses long and end a pulse early.
+                    const double slack = mm < 5 && (pattern == halfnHalf || pattern == deeper) ? 1.12 : 1.02;
+                    if (std::getenv("SHOW") != nullptr) std::puts(what);
+                    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(std::max(own, simple) * slack + 0.17, now, what);
+                }
+            }
+        }
+    }
+}
+
+// Half'n'Half takes turns: a half stroke, a full one. A remote that repeats its
+// speed on the way out must not swap them.
+void test_half_and_full_strokes_take_turns_with_a_remote() {
+    const std::vector<double> ways = waysIn(3, 0, {50, 150}, 30, 10000);
+    TEST_ASSERT_GREATER_THAN(8, ways.size());
+    for (size_t i = 1; i < ways.size(); ++i) TEST_ASSERT_DOUBLE_WITHIN(1, 250, ways[i - 1] + ways[i]);
 }
 
 // The same in Streaming, with the points of a script: 0 is the deepest and
@@ -392,6 +473,8 @@ int main() {
     RUN_TEST(test_stroke_is_not_run_past_when_the_share_drops_on_the_way);
     RUN_TEST(test_strokes_stay_in_place_whatever_changes_on_the_way);
     RUN_TEST(test_a_travel_that_changes_in_a_stroke_never_leaves_the_old_and_the_new_one);
+    RUN_TEST(test_a_short_travel_strokes_no_more_often_than_with_depth_turned_down);
+    RUN_TEST(test_half_and_full_strokes_take_turns_with_a_remote);
     RUN_TEST(test_a_travel_that_changes_in_a_stream_never_leaves_the_old_and_the_new_one);
     RUN_TEST(test_move_that_only_gets_another_target_keeps_its_brake);
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);

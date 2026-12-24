@@ -286,6 +286,8 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 #define OSSM_STATE_SESSION_H
 struct {
     bool warmUp = false;
+    int strokeCount = 0;  // for test_simple_penetration
+    double distanceMeters = 0;
 } session;
 #include "../../src/services/leadLimit.cpp"
 
@@ -295,7 +297,7 @@ CalibrationState calibration;
 void logHomeDropped(const char *) {}
 
 namespace {
-constexpr uint64_t owner = 1;
+uint64_t owner = 1;
 float share = 1.0f;
 uint32_t ceilingHz = 0, generation = 0;
 }  // namespace
@@ -451,7 +453,8 @@ stroke_points::Span Strokes::follow(stroke_points::Span wanted) {
     const stroke_points::Span before = glide_.at();
     const stroke_points::Span now = glide_.step(wanted, nowMs(), stroke_points::growMmPerSecond);
     if (now.nearest != before.nearest || now.deepest != before.deepest)
-        engine->setWindow(now.deepest, now.deepest - now.nearest, now.deepest < before.deepest);
+        engine->setWindow(now.deepest, now.deepest - now.nearest, 0.01f * stroke_points::usualStroke * railMm,
+                          now.deepest < before.deepest);
     return now;
 }
 
