@@ -17,17 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: second, sha: "96a00eff8861655a7f553cbc402562b2c8a1bb4e", environment: staging-16mb }
-          - { name: both-production-4mb, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: production-4mb }
-          - { name: both-production-16mb, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: production-16mb }
-          - { name: both-staging-4mb, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: staging-4mb }
-          - { name: both-staging-16mb, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: staging-16mb }
-          - { name: both-development-4mb, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: development-4mb }
-          - { name: both-development-16mb, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: development-16mb }
-          - { name: both-alt, sha: "25a5255b18b53c76de4c7d8893aaac6ba79b0f55", environment: ossm-alt }
-          - { name: old-production-4mb, sha: "b8054b5328b83282f322226e951522e0a1902d9f", environment: production-4mb }
-          - { name: old-staging-16mb, sha: "b8054b5328b83282f322226e951522e0a1902d9f", environment: staging-16mb }
-          - { name: old-alt, sha: "b8054b5328b83282f322226e951522e0a1902d9f", environment: ossm-alt }
+          - { name: third, sha: "1ee8bdce7109d41d3ad2363dcd35fbbbd97e5e80", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
