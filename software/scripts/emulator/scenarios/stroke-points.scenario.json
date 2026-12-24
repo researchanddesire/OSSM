@@ -31,13 +31,13 @@
     {"after": "next setting", "timeout_ms": 20000, "do": [
       {"at": 1000, "press": 120, "label": "button pressed: Nearest", "retry_until": "next setting"}
     ]},
-    {"after": "next setting", "nth": 2, "timeout_ms": 30000, "do": [
+    {"after": "next setting", "timeout_ms": 30000, "do": [
       {"at": 1000, "encoder_ramp": {"steps": 22, "each": 5, "every_ms": 50}, "label": "encoder: nearest point up to 55 %", "chapter": "Narrow travel"},
       {"at": 6500, "encoder_ramp": {"steps": 10, "each": 5, "every_ms": 50}, "label": "encoder: nearest point against the deepest one"},
       {"at": 10000, "encoder_ramp": {"steps": 34, "each": -5, "every_ms": 50}, "label": "encoder: nearest point down to 0 %"},
       {"at": 14000, "press": 120, "label": "button pressed: Deepest", "retry_until": "next setting"}
     ]},
-    {"after": "next setting", "nth": 3, "timeout_ms": 45000, "do": [
+    {"after": "next setting", "timeout_ms": 45000, "do": [
       {"at": 1000, "encoder_ramp": {"steps": 24, "each": 5, "every_ms": 50}, "label": "encoder: deepest point up to 100 %", "chapter": "Full travel"},
       {"at": 8000, "encoder_ramp": {"steps": 30, "each": -5, "every_ms": 50}, "label": "encoder: deepest point down to 25 %", "chapter": "Shallow"},
       {"at": 13000, "knob_ramp": {"to": 0, "ms": 1500}, "label": "speed knob back to zero", "chapter": "Stop"},
