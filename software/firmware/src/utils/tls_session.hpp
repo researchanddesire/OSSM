@@ -51,6 +51,11 @@
 #ifndef OSSM_TLS_MIN_FREE_PAIRING_PAGE
 #define OSSM_TLS_MIN_FREE_PAIRING_PAGE (37 * 1024)
 #endif
+// Free internal RAM the download of an update must see, with MQTT paused and
+// its own task running, before it opens its connection.
+#ifndef OSSM_TLS_MIN_FREE_INSTALL
+#define OSSM_TLS_MIN_FREE_INSTALL (32 * 1024)
+#endif
 
 /**
  * Scoped budget for one HTTPS job. Every TLS call on the OSSM goes through
