@@ -1,0 +1,268 @@
+// The install function of the firmware itself, on a computer: the headers next
+// to this file stand in for the HTTP client, the flash and SHA-256, and the
+// storage of test_artifact_parts answers.
+
+#include <unity.h>
+
+#include <map>
+#include <string>
+
+// Their parts for the ESP32 are not under test here.
+#include "FirmwareProvenance.h"
+#include "TlsGroups.h"
+#define ARDUINO_ARCH_ESP32 1
+#include "esp_http_client.h"
+namespace firmware::provenance {
+inline std::string tokenId(const std::string &) { return {}; }
+}  // namespace firmware::provenance
+namespace firmware::tls {
+inline esp_err_t attachBundleFastGroups(void *) { return ESP_OK; }
+}  // namespace firmware::tls
+#include "FirmwareUpdateRuntime.h"
+
+#include "../test_artifact_parts/storage.h"
+
+using firmware::Artifact;
+using firmware::installStreamedArtifact;
+using firmware::sha256Hex;
+
+namespace {
+
+constexpr std::uint32_t RELEASE = 2191296;  // firmware 1.0.81 for V2
+
+Storage *storage = nullptr;
+int clients = 0;      // made so far
+int clientsLeft = 0;  // and not cleaned up
+
+std::string sha256Of(const std::vector<unsigned char> &bytes) {
+    mbedtls_sha256_context sha;
+    unsigned char digest[32];
+    mbedtls_sha256_starts_ret(&sha, 0);
+    mbedtls_sha256_update_ret(&sha, bytes.data(), bytes.size());
+    mbedtls_sha256_finish_ret(&sha, digest);
+    return sha256Hex(digest);
+}
+
+bool install(Storage &from, const std::string &sha256, String &error) {
+    storage = &from;
+    Update = {};
+    clients = clientsLeft = 0;
+    Artifact artifact;
+    artifact.role = "application";
+    artifact.url = "https://example.com/firmware.bin";
+    artifact.sha256 = sha256;
+    artifact.sizeBytes = from.image.size();
+    const bool installed = installStreamedArtifact(artifact, U_FLASH, error);
+    TEST_ASSERT_EQUAL_INT(0, clientsLeft);
+    TEST_ASSERT_EQUAL(installed, error.isEmpty());
+    TEST_ASSERT_EQUAL_INT(installed ? 1 : 0, Update.finished);
+    return installed;
+}
+
+bool install(Storage &from, String &error) {
+    return install(from, sha256Of(from.image), error);
+}
+
+}  // namespace
+
+// --- Stand-ins ---------------------------------------------------------------
+
+UpdateClass Update;
+
+std::uint32_t millis() { return storage->now(); }
+void delay(std::uint32_t ms) {
+    storage->pause(ms, {"waits", 0, 0, 0, 0});
+}
+std::size_t heap_caps_get_free_size(std::uint32_t) {
+    return storage->memory + 20000;
+}
+std::size_t heap_caps_get_largest_free_block(std::uint32_t) {
+    return storage->memory;
+}
+
+struct esp_http_client {
+    esp_http_client_config_t config;
+    std::string url;
+    std::map<std::string, std::string> headers;
+    firmware::parts::Answer answer;
+
+    void event(const char *key, const char *value) {
+        std::string k = key, v = value;
+        esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, config.user_data,
+                                      &k[0], &v[0]};
+        config.event_handler(&event);
+    }
+};
+
+esp_http_client_handle_t esp_http_client_init(
+    const esp_http_client_config_t *config) {
+    ++clients;
+    ++clientsLeft;
+    auto *client = new esp_http_client();
+    client->config = *config;
+    client->url = config->url;
+    return client;
+}
+
+esp_err_t esp_http_client_set_header(esp_http_client_handle_t client,
+                                     const char *key, const char *value) {
+    client->headers[key] = value;
+    return ESP_OK;
+}
+
+esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) {
+    TEST_ASSERT_EQUAL_STRING("https://example.com/firmware.bin",
+                             client->url.c_str());
+    TEST_ASSERT_EQUAL_STRING("identity",
+                             client->headers["Accept-Encoding"].c_str());
+    unsigned long first = 0, last = 0;
+    char end = 0;
+    TEST_ASSERT_EQUAL_INT(
+        2, sscanf(client->headers["Range"].c_str(), "bytes=%lu-%lu%c", &first,
+                  &last, &end));
+    client->answer = storage->ask({static_cast<std::uint32_t>(first),
+                                   static_cast<std::uint32_t>(last)});
+    return client->answer.status == firmware::parts::NOT_CONNECTED ? ESP_FAIL
+                                                                   : ESP_OK;
+}
+
+int esp_http_client_fetch_headers(esp_http_client_handle_t client) {
+    if (client->answer.status == firmware::parts::NO_ANSWER) return -1;
+    client->event("content-type", "application/octet-stream");
+    if (client->answer.contentRange[0] != '\0')
+        client->event("content-range", client->answer.contentRange);
+    client->event("Connection", storage->isOpen() ? "keep-alive" : "close");
+    return client->answer.length;
+}
+
+int esp_http_client_get_status_code(esp_http_client_handle_t client) {
+    return client->answer.status;
+}
+
+int esp_http_client_read(esp_http_client_handle_t, char *bytes, int size) {
+    return storage->read(reinterpret_cast<unsigned char *>(bytes), size);
+}
+
+int esp_http_client_write(esp_http_client_handle_t, const char *, int) {
+    return -1;  // only the check for an update writes
+}
+
+esp_err_t esp_http_client_close(esp_http_client_handle_t) {
+    storage->close();
+    return ESP_OK;
+}
+
+esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) {
+    --clientsLeft;
+    delete client;
+    return ESP_OK;
+}
+
+// --- Tests -------------------------------------------------------------------
+
+void setUp() {}
+void tearDown() {}
+
+void test_the_checksum_is_the_real_one() {
+    TEST_ASSERT_EQUAL_STRING(
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        sha256Of({'a', 'b', 'c'}).c_str());
+}
+
+void test_a_release_is_installed_with_6_kb_in_one_block() {
+    Storage from(RELEASE);
+    String error;
+    TEST_ASSERT_TRUE(install(from, error));
+    TEST_ASSERT_TRUE(Update.bytes == from.image);
+    TEST_ASSERT_EQUAL_INT(1, Update.begun);
+    TEST_ASSERT_EQUAL_INT(0, Update.aborted);
+    TEST_ASSERT_EQUAL_INT(1, clients);
+    TEST_ASSERT_EQUAL_INT(1, from.connections);
+    TEST_ASSERT_TRUE(from.largestBlock <= 6 * 1024);
+}
+
+void test_a_wrong_checksum_installs_nothing() {
+    Storage from(100000);
+    const std::string sha256 = sha256Of(from.image);
+    from.image[99999] ^= 1;
+    String error;
+    TEST_ASSERT_FALSE(install(from, sha256, error));
+    TEST_ASSERT_EQUAL_STRING("artifact SHA-256 mismatch", error.c_str());
+    TEST_ASSERT_EQUAL_UINT32(100000, Update.bytes.size());
+    TEST_ASSERT_EQUAL_INT(1, Update.aborted);
+}
+
+void test_a_broken_connection_is_replaced_by_a_new_one() {
+    Storage from(100000);
+    from.fault = [](std::size_t request, Storage::Fault &f) {
+        if (request == 5) f.breaks = 100;
+        if (request == 9) f.last = true;
+    };
+    String error;
+    TEST_ASSERT_TRUE(install(from, error));
+    TEST_ASSERT_TRUE(Update.bytes == from.image);
+    TEST_ASSERT_EQUAL_INT(1, Update.begun);
+    TEST_ASSERT_EQUAL_INT(3, clients);
+    TEST_ASSERT_EQUAL_UINT32(1, from.pauses.size());
+}
+
+void test_a_download_that_stays_incomplete_installs_nothing() {
+    Storage from(100000);
+    from.fault = [](std::size_t request, Storage::Fault &f) {
+        if (request > 5) f.status = firmware::parts::NOT_CONNECTED;
+    };
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_EQUAL_INT(1, Update.aborted);
+}
+
+void test_a_refused_download_does_not_touch_the_flash() {
+    Storage from(100000);
+    from.fault = [](std::size_t, Storage::Fault &f) { f.status = 404; };
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_TRUE(error.endsWith("(HTTP 404)"));
+    TEST_ASSERT_EQUAL_INT(0, Update.begun);
+    TEST_ASSERT_EQUAL_UINT32(1, from.asked.size());
+}
+
+void test_too_little_memory_says_so() {
+    Storage from(100000);
+    from.memory = 2500;
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_TRUE(error.startsWith("low-memory"));
+}
+
+void test_a_slot_that_rejects_the_image_ends_the_download_at_once() {
+    Storage from(100000);
+    from.fault = [](std::size_t, Storage::Fault &) { Update.accepts = false; };
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_EQUAL_STRING("update partition rejected artifact",
+                             error.c_str());
+    TEST_ASSERT_EQUAL_UINT32(1, from.asked.size());
+}
+
+void test_a_failed_write_installs_nothing() {
+    Storage from(100000);
+    from.fault = [](std::size_t, Storage::Fault &) { Update.takes = 50000; };
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_EQUAL_STRING("artifact write failed", error.c_str());
+    TEST_ASSERT_EQUAL_INT(1, Update.aborted);
+}
+
+int main(int, char **) {
+    UNITY_BEGIN();
+    RUN_TEST(test_the_checksum_is_the_real_one);
+    RUN_TEST(test_a_release_is_installed_with_6_kb_in_one_block);
+    RUN_TEST(test_a_wrong_checksum_installs_nothing);
+    RUN_TEST(test_a_broken_connection_is_replaced_by_a_new_one);
+    RUN_TEST(test_a_download_that_stays_incomplete_installs_nothing);
+    RUN_TEST(test_a_refused_download_does_not_touch_the_flash);
+    RUN_TEST(test_too_little_memory_says_so);
+    RUN_TEST(test_a_slot_that_rejects_the_image_ends_the_download_at_once);
+    RUN_TEST(test_a_failed_write_installs_nothing);
+    return UNITY_END();
+}
