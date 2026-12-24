@@ -17,7 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: delay, sha: "c355dcccaa8417dd30d006fc1ef09287a394614b", environment: staging-16mb }
+          - { name: production, sha: "2e621785bcb45162e9b35b8b0d587c5e99dc6aac", environment: production-4mb }
+          - { name: staging16, sha: "2e621785bcb45162e9b35b8b0d587c5e99dc6aac", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
