@@ -78,6 +78,24 @@ void test_scaleStreamPosition_clamps_the_percentage(void) {
                             streaming_logic::scaleStreamPosition(-5, maxStroke, depth));
 }
 
+// ─── deepestTarget ───
+
+void test_deepestTarget_is_where_0_percent_goes_at_any_stroke(void) {
+    for (const float depthPct : {0.0f, 1.0f, 37.0f, 60.0f, 100.0f}) {
+        for (const float strokePct : {0.0f, 1.0f, 50.0f, 100.0f}) {
+            const int32_t stroke = streaming_logic::calculateMaxStroke(strokePct, depthPct, 10000.0f);
+            const int32_t offset = streaming_logic::calculateDepthOffset(10000.0f, stroke, depthPct);
+            TEST_ASSERT_INT32_WITHIN(1, streaming_logic::scaleStreamPosition(0, stroke, offset),
+                                     streaming_logic::deepestTarget(depthPct, 10000.0f));
+        }
+    }
+}
+
+void test_deepestTarget_stays_in_the_homed_travel(void) {
+    TEST_ASSERT_EQUAL_INT32(-10000, streaming_logic::deepestTarget(120.0f, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::deepestTarget(-5.0f, 10000.0f));
+}
+
 // ─── clampToHomedTravel ───
 // Native frame: home is 0, the calibrated rail reaches -measuredStrokeSteps.
 
@@ -345,6 +363,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_scaleStreamPosition_0_percent);
     RUN_TEST(test_scaleStreamPosition_50_percent);
     RUN_TEST(test_scaleStreamPosition_clamps_the_percentage);
+    RUN_TEST(test_deepestTarget_is_where_0_percent_goes_at_any_stroke);
+    RUN_TEST(test_deepestTarget_stays_in_the_homed_travel);
+
     RUN_TEST(test_clampToHomedTravel_leaves_targets_inside_the_travel);
     RUN_TEST(test_clampToHomedTravel_stops_at_home);
     RUN_TEST(test_clampToHomedTravel_stops_at_the_far_end);
