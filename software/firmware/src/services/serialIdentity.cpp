@@ -9,6 +9,7 @@
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
+#include "services/forceLimit.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/wm.h"
@@ -338,6 +339,7 @@ void console(void*) {
                 Serial.printf("RAD_ID_STACK %lu %lu\n", static_cast<unsigned long>(consoleStackBytes),
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
+            else if (serialIdentity::unsignedArgument(command, "benchtrip", argument)) forceLimit::benchTrip(argument);
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
@@ -361,6 +363,7 @@ void console(void*) {
 #endif
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
+        forceLimit::benchTripReport();
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }

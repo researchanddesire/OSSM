@@ -79,6 +79,10 @@ void endStroke(uint64_t owner, bool (*validator)(uint64_t));
 // A new play session: forget earlier yields and the eased speed.
 void restart();
 
+// Bench build only: end the next way out at this depth, 0 for none.
+void benchTrip(uint32_t depthMm);
+void benchTripReport();
+
 // For a remote's force gauge: the highest recent reading on the Force
 // Limit's own 0-100 scale (lib/OSSMLogic/src/force_gauge_logic.h), so it
 // meets the setting where the machine backs off. Reading it changes

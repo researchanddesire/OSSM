@@ -215,6 +215,53 @@ int percentOnScale(float amps) {
                                       Config::Hat::forceLimitMaximumAmps);
 }
 
+// Bench build only, never part of a pull request. `benchtrip <mm>` on the
+// serial console ends the way out at this depth, as a reading over the ceiling
+// does, and notes where the stroke ended.
+namespace bench {
+struct Row {
+    float to, at, setting, speed, ended;  // mm, mm, %, mm/s, mm
+};
+std::atomic<uint32_t> depthMm{0};
+std::atomic<bool> ready{false};
+Row row;
+
+// Called by the 5 ms reading timer. True in the moment in which the stroke ends.
+bool tick(uint32_t now, bool counter, float mm, bool extending) {
+    static bool ending = false;
+    static uint32_t since = 0;
+    static float high = 0, peak = 0;
+    if (!counter) {
+        high = 0;
+        ending = false;
+        return false;
+    }
+    if (ending) {
+        if (mm > peak) peak = mm;
+        if ((extending || now - since < 15) && now - since < 4000) return false;
+        ending = false;
+        row.ended = peak;
+        ready = true;
+        return false;
+    }
+    const uint32_t depth = depthMm.load();
+    if (depth != 0 && extending && !ready.load() && mm >= depth && mm < high - 1.0f) {
+        FastAccelStepper *pulse = getMotorPulseStepper();
+        row.to = high;
+        row.at = peak = mm;
+        row.setting = settings.speed;
+        row.speed = pulse == nullptr ? 0.0f
+                                     : pulse->getCurrentSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
+        depthMm = 0;
+        since = now;
+        ending = true;
+        return true;
+    }
+    if (mm > high) high = mm;
+    return false;
+}
+}  // namespace bench
+
 // One reading every 5 ms, from the shared esp_timer task: no task or stack of
 // its own, because internal RAM is what this firmware runs short of. Nothing
 // here blocks or allocates.
@@ -244,6 +291,13 @@ void watch(void *) {
         extending = travel.extending();
     }
     extendingNow = extending;
+    if (bench::tick(now, haveCounter,
+                    (frame == StepperFrame::StrokeEngine ? 1.0f : -1.0f) * static_cast<float>(position) /
+                        Config::Driver::stepsPerMM,
+                    extending)) {
+        yieldIsHold = false;
+        yieldAtMs = now ? now : 1;
+    }
     const bool restarting = restartPending.exchange(false);
     bool holding = false;
 #if OSSM_HAT_SERIAL_BACKEND
@@ -384,6 +438,19 @@ bool available() {
 }
 
 bool active() { return available() && std::isfinite(ceilingNow()); }
+
+void benchTrip(uint32_t depthMm) {
+    bench::depthMm = available() ? depthMm : 0;
+    if (!available()) Serial.println("RAD_BENCH_TRIP no HAT");
+}
+
+void benchTripReport() {
+    if (!bench::ready.load()) return;
+    const bench::Row row = bench::row;
+    bench::ready = false;
+    Serial.printf("RAD_BENCH_TRIP {\"to\":%.2f,\"at\":%.2f,\"set\":%.1f,\"v\":%.1f,\"ended\":%.2f}\n",
+                  row.to, row.at, row.setting, row.speed, row.ended);
+}
 
 float speedScale() { return available() ? scale.load() : 1.0f; }
 
