@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -7,6 +8,7 @@
 
 #include "MenuItems.h"
 #include "force_limit_logic.h"
+#include "planned_acceleration.h"
 #include "ui.h"
 
 void setUp() {}
@@ -606,6 +608,10 @@ struct FakeAxis {
     int8_t setAcceleration(int32_t value) { ++ramps; acceleration = value; return 0; }
     int8_t setBrakeAcceleration(int32_t value) { ++brakes; acceleration = value; return 0; }
     uint32_t getSpeedInMilliHz() { return speedMilliHz; }
+    // The move that runs. Its settings above are for the next one.
+    uint32_t plannedAcceleration = 4000, runningMilliHz = 2000000;
+    uint32_t runningAcceleration() { return plannedAcceleration; }
+    uint32_t runningSpeedInMilliHz() { return runningMilliHz; }
     void applySpeedAcceleration() { ++applied; }
     void stopMoveForOwner(uint64_t, bool (*)(uint64_t)) { ++stops; stopAcceleration = acceleration; }
 };
@@ -625,6 +631,75 @@ void test_end_stroke_brakes_then_restores_the_ramp() {
     // The brake has a call of its own: the motor protection never softens it.
     TEST_ASSERT_EQUAL(1, axis.brakes);
     TEST_ASSERT_EQUAL(1, axis.ramps);
+}
+
+void test_end_stroke_brakes_no_gentler_than_the_move_was_planned() {
+    // Above the machine's limit too: the move brakes like that by itself.
+    for (const uint32_t planned : {90000u, 1000000u, 2000000u}) {
+        FakeAxis axis;
+        axis.plannedAcceleration = planned;
+        endStroke(axis, 1000000, 1, nullptr, [&] { axis.running = false; return true; });
+        TEST_ASSERT_EQUAL_UINT32(planned, axis.stopAcceleration);
+        TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
+    }
+}
+
+void test_end_stroke_brakes_the_speed_the_move_has() {
+    FakeAxis axis;
+    axis.runningMilliHz = 13200000;  // 660 mm/s
+    endStroke(axis, 1000000, 1, nullptr, [&] { axis.running = false; return true; });
+    TEST_ASSERT_EQUAL_UINT32(330000, axis.stopAcceleration);
+    TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
+}
+
+// The pulse library reads a move up to 4 ms after its target was given.
+struct LateAxis : FakeAxis {
+    PlannedAcceleration planned;
+    uint32_t moveAcceleration = 0;  // what the move really has
+    int8_t setAcceleration(int32_t value) { planned.set(value); return FakeAxis::setAcceleration(value); }
+    uint32_t runningAcceleration() { return planned.value(); }
+    void moveTo() { planned.moved(acceleration); }
+    void read() { moveAcceleration = acceleration; }
+};
+
+void test_end_stroke_knows_a_ramp_that_was_set_right_after_the_target() {
+    // The move has the ramp that was set after its target. The one that is set
+    // last is for the next move.
+    for (const uint32_t ramp : {20000u, 500000u, 2000000u}) {
+        LateAxis axis;
+        axis.setAcceleration(20000);
+        axis.moveTo();
+        axis.setAcceleration(ramp);
+        axis.read();
+        axis.setAcceleration(4000);
+        endStroke(axis, 1000000, 1, nullptr, [&] { axis.running = false; return true; });
+        TEST_ASSERT_GREATER_OR_EQUAL_UINT32(axis.moveAcceleration, axis.stopAcceleration);
+        TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
+        axis.moveTo();  // the next stroke counts afresh
+        TEST_ASSERT_EQUAL_UINT32(4000, axis.runningAcceleration());
+    }
+}
+
+void test_a_stroke_ended_early_never_passes_its_own_end() {
+    // Simple Penetration's strokes, in steps: 5 mm to its speed, 5 mm to stop.
+    constexpr double ramp = 100, length = 3200;
+    for (double speed = 1000; speed <= 20000; speed += 1000) {
+        const double planned = speed * speed / (2 * ramp);
+        for (double at = 10; at < length; at += 10) {
+            const double toGo = std::min({at, ramp, length - at});
+            const double now = std::sqrt(2 * planned * toGo);
+            for (const uint32_t settings : {1000u, 20000u}) {
+                FakeAxis axis;
+                axis.speedMilliHz = settings * 1000;
+                axis.acceleration = settings * (settings / 200);
+                axis.plannedAcceleration = static_cast<uint32_t>(planned);
+                axis.runningMilliHz = static_cast<uint32_t>(now * 1000);
+                endStroke(axis, 1000000, 1, nullptr, [&] { axis.running = false; return true; });
+                const double end = at + now * now / (2.0 * axis.stopAcceleration);
+                TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(length + 0.01, end);
+            }
+        }
+    }
 }
 
 void test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told() {
@@ -884,6 +959,10 @@ int main() {
     RUN_TEST(test_brake_stops_within_the_time_but_never_gentler_than_the_stroke);
     RUN_TEST(test_a_yield_nobody_took_in_time_is_dropped);
     RUN_TEST(test_end_stroke_brakes_then_restores_the_ramp);
+    RUN_TEST(test_end_stroke_brakes_no_gentler_than_the_move_was_planned);
+    RUN_TEST(test_end_stroke_brakes_the_speed_the_move_has);
+    RUN_TEST(test_end_stroke_knows_a_ramp_that_was_set_right_after_the_target);
+    RUN_TEST(test_a_stroke_ended_early_never_passes_its_own_end);
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
     RUN_TEST(test_warm_up_mode_is_listed_only_with_a_hat);
