@@ -334,6 +334,10 @@ void console(void*) {
     serialIdentity::CommandBuffer parser;
     ossm_hat_mode::Mode hatMode = ossm_hat_mode::Mode::Auto;
     auto hatPresence = ossm_hat_presence::Presence::Checking;
+    // A stream starts only with a command of its own. Until one has come, the
+    // polls below are left out: they lie all over the flash, and together
+    // they took 0.7 % of a core (rad-app#3752).
+    bool streams = false;
     for (;;) {
         // Bound serial flood work so application tasks still get scheduled.
         for (int count = 0; count < 128 && Serial.available(); ++count) {
@@ -370,7 +374,7 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
-            else if (telemetryStream::command(command)) {}
+            else if (telemetryStream::command(command)) streams = true;
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -394,29 +398,29 @@ void console(void*) {
 #endif
             // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
             // and on development builds the source and constants.
-            else if (forceLimit::consoleCommand(command)) {}
+            else if (forceLimit::consoleCommand(command)) streams = true;
             // Warm Up Mode's lead limit (docs/warm-up-lead-limit.md): `lead`,
             // `lead stream <hz>`, `lead reset`; development builds `lead
             // on|off`, `lead mm|band|trail|creep <value>`, `lead sim ...`.
-            else if (leadLimit::consoleCommand(command)) {}
+            else if (leadLimit::consoleCommand(command)) streams = true;
             // The drive guard (docs/drive-guard.md): `guard`, `guard stream
             // <hz>`, `guard reset`; development builds `guard sim ...`,
             // `guard set ...`.
-            else if (driveGuard::consoleCommand(command)) {}
+            else if (driveGuard::consoleCommand(command)) streams = true;
             // The constant-pressure hold (docs/pressure-hold.md): `pressure`,
             // `pressure stream <hz>`; development builds `pressure enter`,
             // `pressure knob ...` and the rest of its bench commands.
-            else if (pressure_hold::consoleCommand(command)) {}
+            else if (pressure_hold::consoleCommand(command)) streams = true;
             // Teach by hand (docs/teach-by-hand.md): `teach`, `teach stream
             // <hz>`, `teach pattern`; development builds `teach enter`,
             // `teach record` and the rest of its bench commands.
-            else if (teach::consoleCommand(command)) {}
+            else if (teach::consoleCommand(command)) streams = true;
             // Find Depth (docs/auto-depth.md): `finddepth`, `finddepth stream
             // <hz>`; development builds `finddepth enter|go|margin|repeat ...`.
-            else if (find_depth::consoleCommand(command)) {}
+            else if (find_depth::consoleCommand(command)) streams = true;
             // Development builds: read-only scan of undocumented drive
             // registers (docs/force-reading.md, "Register scan").
-            else if (registerScan::consoleCommand(command)) {}
+            else if (registerScan::consoleCommand(command)) streams = true;
             else if (stall_test::consoleCommand(command)) {}
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
@@ -429,15 +433,17 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
-        forceLimit::consolePoll();
-        leadLimit::consolePoll();
-        driveGuard::consolePoll();
-        pressure_hold::consolePoll();
-        teach::consolePoll();
-        find_depth::consolePoll();
-        registerScan::consolePoll();
+        if (streams) {
+            forceLimit::consolePoll();
+            leadLimit::consolePoll();
+            driveGuard::consolePoll();
+            pressure_hold::consolePoll();
+            teach::consolePoll();
+            find_depth::consolePoll();
+            registerScan::consolePoll();
+            telemetryStream::poll();
+        }
         ossmHealthHeartbeat();
-        telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
         heapDiagPoll();
