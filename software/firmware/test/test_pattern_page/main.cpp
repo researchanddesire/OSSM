@@ -22,7 +22,6 @@
 
 #include <freertos/FreeRTOS.h>
 
-#include "app_speed.h"
 #include "encoder_click.h"
 #include "ossm/state/settings.h"
 #include "ui.h"
@@ -363,7 +362,10 @@ void test_both_pages_play_at_the_same_speed() {
 }
 
 void test_asked_speed() {
-    using app_speed::asked;
+    const auto asked = [](float knob, std::optional<float> app, bool knobInCharge, bool appSpokeLast) {
+        return knob_limit::machineSpeed({.knob = knob, .asked = app, .capped = knobInCharge,
+                                         .heldLevel = std::nullopt, .controllerSpokeLast = appSpokeLast});
+    };
     TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, true, true));
     TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, false, true));
     TEST_ASSERT_EQUAL_FLOAT(35, asked(70, 50, true, true));
