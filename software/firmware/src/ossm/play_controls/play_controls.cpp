@@ -1,4 +1,5 @@
 #include "play_controls.h"
+#include "services/bench_page.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/saved_pattern.h"
 
@@ -183,11 +184,13 @@ static void drawPlayControlsTask(void *pvParameters) {
 #ifdef AJ_DEVELOPMENT_HARDWARE
         next.speedKnob = 0;
 #else
-        next.speedKnob = pollSpeedKnobPercent();
+        next.speedKnob = bench_page::knob(pollSpeedKnobPercent());
 #endif
         // Turning the knob down takes the speed back from Bluetooth.
         if (knobTurn.turned(next.speedKnob, millis()) &&
-            next.speedKnob < requestedSpeed) {
+            next.speedKnob < requestedSpeed &&
+            (!bench_page::repaired || next.speedKnob < settings.speedBLE.value_or(100))) {
+            bench_page::tookBack();
             ::resetLastSpeedCommandWasFromBLE();
         }
 
