@@ -1,8 +1,14 @@
 #include "pattern_controls.h"
+#include "services/bench_page.h"
 
 #include "Strings.h"
+#include "app_speed.h"
+#include "constants/Config.h"
 #include "constants/Pins.h"
+#include "guard_logic.h"
+#include "knob_filter.h"
 #include "services/board.h"
+#include "ossm/state/ble.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "services/display.h"
@@ -50,23 +56,51 @@ static void drawPatternControlsTask(void *pvParameters) {
     encoder.setEncoderValue(nextPattern * 3);
 
     showHeaderIcons = true;
+    knob_filter::TurnDetector knobTurn;
+    knobTurn.reset(settings.speedKnob, millis());
+    float requestedSpeed = settings.speed;
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
-        float speed;
         displayStats::loop();
-        float speedKnob = pollSpeedKnobPercent();
+#ifdef AJ_DEVELOPMENT_HARDWARE
+        const float speedKnob = 0;
+#else
+        const float speedKnob = pollSpeedKnobPercent();
+#endif
         settings.speedKnob = speedKnob;
-        if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
-            speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
-        } else {
-            speedKnob = settings.speedBLE.value_or(100);
-            speed = settings.speedBLE.value_or(100);
-        }
 
-        speed *= forceLimit::speedScale();
-        // The pattern page does not show the speed: no redraw for it.
-        if (speed != settings.speed) settings.speed = speed;
+        if (bench_page::repaired) {
+            // The same speed as on the play page, from the same rules
+            // (play_controls.cpp).
+            if (knobTurn.turned(speedKnob, millis()) && speedKnob < requestedSpeed &&
+                speedKnob < settings.speedBLE.value_or(100)) {
+                ::resetLastSpeedCommandWasFromBLE();
+            }
+            if (guard_logic::knobTakesSpeedBack(::hasActiveBLE(), settings.speedBLE.has_value(),
+                                                settings.speedBLE.value_or(0), speedKnob,
+                                                Config::Advanced::commandDeadZonePercentage)) {
+                settings.speedBLE = std::nullopt;
+                ::resetLastSpeedCommandWasFromBLE();
+            }
+            requestedSpeed = app_speed::asked(speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
+                                              ::wasLastSpeedCommandFromBLE());
+
+            // 1, or 0 while a force ceiling is set and cannot be measured.
+            const float speed = requestedSpeed * forceLimit::speedScale();
+            // The pattern page does not show the speed: no redraw for it.
+            if (speed != settings.speed) settings.speed = speed;
+        } else {
+            float speed;
+            if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
+                speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
+            } else {
+                speed = settings.speedBLE.value_or(100);
+            }
+
+            speed *= forceLimit::speedScale();
+            if (speed != settings.speed) settings.speed = speed;
+        }
 
         const uint32_t click = encoderClick.snapshot();
         if (!EncoderClick::isIdle(click) || !isInCorrectState()) {

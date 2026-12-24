@@ -1,6 +1,7 @@
 #include "services/serialIdentity.h"
 #include "board.h"
 
+#include "services/bench_page.h"
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
@@ -17,7 +18,7 @@ bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 
 float readSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
-    return getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50});
+    return bench_page::knob(getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50}));
 }
 
 float pollSpeedKnobPercent() {
@@ -36,7 +37,7 @@ float pollSpeedKnobPercent() {
     for (int sample = 0; sample < samples; ++sample)
         knob.push(static_cast<uint16_t>(analogRead(Pins::Remote::speedPotPin)));
     polledAtMs = now;
-    return knob.percent();
+    return bench_page::knob(knob.percent());
 }
 
 void initBoard(bool waitForDisableHold) {

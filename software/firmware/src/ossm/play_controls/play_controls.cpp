@@ -1,4 +1,5 @@
 #include "play_controls.h"
+#include "services/bench_page.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/saved_pattern.h"
 
@@ -187,7 +188,9 @@ static void drawPlayControlsTask(void *pvParameters) {
 #endif
         // Turning the knob down takes the speed back from Bluetooth.
         if (knobTurn.turned(next.speedKnob, millis()) &&
-            next.speedKnob < requestedSpeed) {
+            next.speedKnob < requestedSpeed &&
+            (!bench_page::repaired || next.speedKnob < settings.speedBLE.value_or(100))) {
+            bench_page::turnCounted();
             ::resetLastSpeedCommandWasFromBLE();
         }
 
