@@ -3,6 +3,7 @@
 #include "Strings.h"
 #include "constants/Pins.h"
 #include "services/board.h"
+#include "ossm/state/ble.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "services/display.h"
@@ -53,16 +54,11 @@ static void drawPatternControlsTask(void *pvParameters) {
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
-        float speed;
         displayStats::loop();
-        float speedKnob = pollSpeedKnobPercent();
-        settings.speedKnob = speedKnob;
-        if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
-            speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
-        } else {
-            speedKnob = settings.speedBLE.value_or(100);
-            speed = settings.speedBLE.value_or(100);
-        }
+        settings.speedKnob = pollSpeedKnobPercent();
+        // The same speed as on the play page.
+        float speed = app_speed::asked(settings.speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
+                                       ::wasLastSpeedCommandFromBLE());
 
         speed *= forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
