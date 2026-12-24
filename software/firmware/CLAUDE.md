@@ -45,6 +45,7 @@ in a tracked file (`README.md`).
 | `ossm-alt` | OSSM ALT Edition v3.4 (ESP32-S3, 8 MB), staging track |
 | `hat-validation-16mb` | Bench profile that requires the OSSM HAT for safety (`OSSM_HAT_REQUIRE_SAFETY`) |
 | `staging-heapdiag` | `staging-16mb` plus internal-RAM diagnostics (`OSSM_HEAP_DIAG`, `src/services/heapDiag.cpp`): block maps, heap traces and task stacks on the USB console. Never released; read its log with `software/scripts/heapdiag/` (README there) |
+| `tuning-tests-16mb`, `tuning-tests-4mb` | Staging plus the wired-remote Ramp Test (`OSSM_TUNING_TESTS`, `docs/ramp-test.md`): Stroke Engine patterns at a list of drive register 0x03 (internal acceleration ramp) values, written in RAM and put back, with commanded against encoder position logged on USB. Never released; CI does not build them |
 | `hw_test` | On-device suites `test/test_hw_*` (extends `development`) |
 | `test` | Native unit tests (`native@1.2.1`, ArduinoFake); skips `test_hw_*`, `test_measurements` and `test_display` |
 
