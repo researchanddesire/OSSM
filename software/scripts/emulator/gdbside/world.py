@@ -10,6 +10,7 @@ QEMU does not model:
   as it does for the real servo drive.
 - Current sensor (ADC1 channel 0, GPIO36): idle level plus a rise while the
   carriage is pushed into a stop, which is what sensorless homing looks for.
+- Motor supply (ADC1 channel 3, GPIO39): a steady 24 V.
 - Speed knob (ADC1 channel 6, GPIO34), encoder position and the encoder
   button (GPIO35): driven by a scenario file or by live input.
 - Screen: the 1024-byte copy of what the OLED shows (display.cpp `shown`) is
@@ -50,6 +51,7 @@ CURRENT_IDLE_RAW = 160        # ~3.9 %: zeroCurrent() takes this as the offset
 CURRENT_MOVE_RAW = 20         # +0.5 % while stepping freely
 STOP_PERCENT = 12.2           # more while driven into a stop (homing's limit is 6), unless the scenario says otherwise
 PRESS_HOLD_MS = 40
+SUPPLY_RAW = 568              # 24 V through the board's 1:40 divider: 600 mV with the ESP32's default calibration
 
 BUTTON_PIN = 35
 
@@ -343,6 +345,8 @@ class World:
         ch = reg("a2")
         if ch == 0:
             return self.current_raw(self.tick())
+        if ch == 3:
+            return SUPPLY_RAW
         if ch == 6:
             return int(self.knob_pct * ADC_FULL / 100.0)
         return 0

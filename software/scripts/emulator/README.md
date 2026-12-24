@@ -120,7 +120,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
-| `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 65 s |
+| `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 57 s |
 
 ### The summary
 
@@ -436,7 +436,7 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | Missing in QEMU | Stand-in |
 | --- | --- |
 | MCPWM and PCNT (stepper pulses) | `world.py` consumes FastAccelStepper's step queue by time and moves a carriage on a 181 mm rail |
-| ADC | modelled current sensor (idle 3.9 %, +12 % or the scenario's `stop_percent` while the servo's target is behind a stop) and speed knob |
+| ADC | modelled current sensor (idle 3.9 %, +12 % or the scenario's `stop_percent` while the servo's target is behind a stop), speed knob and a motor supply of 24 V |
 | RMT (RGB LED) | returns at once |
 | Bluetooth controller | `fake_hci.py` answers HCI commands: the NimBLE host and the RAD BLE service start and advertise; no connections |
 | Wi-Fi radio | `esp_wifi_start` returns success; the station never connects, so there is no MQTT session, TLS handshake or pairing traffic |
