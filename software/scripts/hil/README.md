@@ -123,6 +123,15 @@ credentials and stays off uploaded logs. Download/setup failure also produces a
 failing JUnit report. Current-run evidence replaces Trainer `test/report.json`
 freshness; do not commit generated reports.
 
+Anyone with a GitHub account can download the evidence of a public repository,
+and the console of the run is its public job log. Both name a unit by its
+variant and nothing else: `public.py` takes the boards' factory MACs, Bluetooth
+addresses and factory IDs, the bench network's addresses and the command lines
+of failed programs out of everything the harness writes there. A camera is named
+by its number in `cameras.json`. New output goes through `public()` as well, and
+the text of an error through `public_error()`. Logs of release jobs stay on the
+rig.
+
 ### Memory, task stacks and frame rate
 
 Rig builds also print `RAD_PERF` serial JSON (schema 1) beside `RAD_HEALTH`,

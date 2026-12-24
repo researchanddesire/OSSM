@@ -42,7 +42,9 @@ jobs:
           $evidence = Join-Path $env:RUN_DIRECTORY 'evidence'
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
           $testExitCode = 1
-          Start-Transcript -Path (Join-Path $evidence 'harness.log')
+          # The harness's own output, line by line, and nothing about the machine: the evidence is public.
+          $log = Join-Path $evidence 'harness.log'
+          filter Save-Line { $line = "$_"; Add-Content -LiteralPath $log -Value $line -Encoding UTF8; $line }
           try {
             # Fixed reviewed installation, outside runner work directories.
             $ErrorActionPreference = 'Continue'
@@ -51,12 +53,10 @@ jobs:
               --run-id $env:GITHUB_RUN_ID --run-attempt $env:GITHUB_RUN_ATTEMPT `
               --bundle (Join-Path $env:RUN_DIRECTORY 'bundle') `
               --fixture 'C:\rad-hil\fixture.json' --lock-directory 'C:\rad-hil\locks' `
-              --output (Join-Path $evidence 'results') 2>&1 | Out-Host
+              --output (Join-Path $evidence 'results') 2>&1 | Save-Line
             if ($null -ne $LASTEXITCODE) { $testExitCode = $LASTEXITCODE }
           } catch {
-            Write-Output "Harness could not run: $($_.Exception.Message)"
-          } finally {
-            Stop-Transcript
+            "Harness could not run: $($_.Exception.Message)" | Save-Line
           }
           exit $testExitCode
       - name: Save workflow diagnostics after success or failure

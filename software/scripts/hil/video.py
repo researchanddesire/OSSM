@@ -32,6 +32,7 @@ import time
 import urllib.request
 
 import overlay
+from public import public, public_error
 
 ROTATIONS = {0: '', 90: ',transpose=1', 180: ',hflip,vflip', 270: ',transpose=2'}
 CAMERA_SERVICE = 'http://127.0.0.1:8765'
@@ -320,7 +321,7 @@ class Recorder:
                 self.main = main
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.views, self.context, self.main, self.controller_view = {}, [], None, None
-            self.manifest['error'] = f'camera configuration unavailable: {error}'
+            self.manifest['error'] = f'camera configuration unavailable: {public_error(error)}'
 
     def event(self, variant, name):
         if self.started is not None:
@@ -373,7 +374,7 @@ class Recorder:
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.manifest['context'].append(dict(label=f"{item.get('label', name)} ({when})", file=name))
             except (OSError, subprocess.SubprocessError, KeyError) as error:
-                self.manifest['error'] = f'{name}: {error}'
+                self.manifest['error'] = f'{name}: {public_error(error)}'
 
     def start(self):
         if self.main is not None:
@@ -399,11 +400,9 @@ class Recorder:
             if self.process.poll() is not None:
                 raise RuntimeError(f'camera {self.camera} did not start (see video/ffmpeg.log)')
             self.started = time.monotonic()
-            camera = self.cameras[self.camera]
-            self.manifest.update(camera=dict(id=self.camera, serial=camera.get('serial')), source=source,
-                                 started_at=utc())
+            self.manifest.update(camera=dict(id=self.camera), source=source, started_at=utc())
         except (OSError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
-            self.manifest['error'] = f'recording did not start: {error}'
+            self.manifest['error'] = f'recording did not start: {public_error(error)}'
             self.process = None
 
     # The rail with test data beside it.
@@ -428,12 +427,11 @@ class Recorder:
             self._pump_thread = threading.Thread(target=self._pump, args=(first[1],), name='rig-video',
                                                  daemon=True)
             self._pump_thread.start()
-            self.manifest.update(camera=dict(id=camera, serial=self.cameras[camera].get('serial')),
-                                 source=self.frames.source, started_at=utc(), layout='rail')
+            self.manifest.update(camera=dict(id=camera), source=self.frames.source, started_at=utc(), layout='rail')
             self.snapshot('before')
             self.controller('before', 'before the run')
         except (OSError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
-            self.manifest['error'] = f'recording did not start: {error}'
+            self.manifest['error'] = f'recording did not start: {public_error(error)}'
             self._halt.set()
             if self.frames:
                 self.frames.close()
@@ -501,7 +499,7 @@ class Recorder:
                     blocks = screen_blocks(gray, width, height)
                     record['blocks'] = blocks and [round(value, 1) for value in blocks]
             except (OSError, subprocess.SubprocessError, ValueError) as error:
-                self.manifest['error'] = f'{name}: {error}'
+                self.manifest['error'] = f'{name}: {public_error(error)}'
                 return False
             self.photographs.append(record)
             self.event('camera', f'controller photographed: {label}')
@@ -624,6 +622,19 @@ class Recorder:
                               lit=screen_lit(p['blocks']) if p.get('blocks') else None, blocks=p.get('blocks'))
                          for p in self.photographs]) if self.controller_view else None
 
+    def _publish_encoder_log(self):
+        """ffmpeg names a camera it cannot open by its device path; the evidence names it by its number."""
+        path = self.directory / 'ffmpeg.log'
+        try:
+            text = path.read_text(encoding='utf-8', errors='replace')
+            for number, camera in self.cameras.items():
+                for value in camera.values():
+                    if isinstance(value, str) and len(value) > 3:
+                        text = text.replace(value, f'camera {number}')
+            path.write_text(public(text), encoding='utf-8')
+        except (OSError, AttributeError):
+            pass  # nothing was recorded, or the file is still held: evidence never decides a run
+
     def stop(self):
         try:
             if self.main is not None:
@@ -654,9 +665,10 @@ class Recorder:
             if self.views and self.main is None:
                 self.snapshot('after')
         except (OSError, subprocess.SubprocessError) as error:
-            self.manifest['error'] = f'recording did not finish: {error}'
+            self.manifest['error'] = f'recording did not finish: {public_error(error)}'
         finally:
             if self.views or self.main is not None or self.manifest['error']:
                 self.directory.mkdir(parents=True, exist_ok=True)
-                (self.directory / 'manifest.json').write_text(json.dumps(self.manifest, indent=2) + '\n',
+                self._publish_encoder_log()
+                (self.directory / 'manifest.json').write_text(public(json.dumps(self.manifest, indent=2)) + '\n',
                                                               encoding='utf-8')
