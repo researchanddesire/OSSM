@@ -1,9 +1,9 @@
 #pragma once
 
 // An OSSM's moves in simulated time. The pulse library (FastAccelStepper, the
-// version the firmware is built with), services/motorMotion.cpp and
-// StrokeEngine.cpp are the real ones; what the motor protection allows
-// (services/driveGuard.h) is set by the test.
+// version the firmware is built with), services/motorMotion.cpp,
+// services/leadLimit.cpp and StrokeEngine.cpp are the real ones; what the motor
+// protection allows (services/driveGuard.h) is set by the test.
 
 #include <cstdint>
 
@@ -25,6 +25,12 @@ double carriageMm();
 void protect(float share, double ceilingMmS = 0);
 // Warm Up's lead limit in mm/s (0 = the mode's own speed back).
 void leadLimit(double mmS);
+// Whether Warm Up Mode plays. Then the carriage follows its pulses at no more
+// than `carriageMmS`, a body in the way, and is read every 20 ms.
+void warmUp(bool plays, double carriageMmS = maxSpeed / stepsPerMm);
+// The Force Limit's look at the lead limit, every 5 ms. False if there was
+// nothing to do.
+bool lookAtLead();
 
 // As streaming.cpp hands a point to the axis (planMotion's triangle): on the
 // way it never asks for less than it has asked for before.

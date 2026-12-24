@@ -399,6 +399,12 @@ void test_notice_pages_keep_their_text_clear_of_the_footer() {
     page.bottomText = ui::strings::beltSlipPress;
     assertFooterStandsAlone(page, page.body);
 
+    assertFooterStandsAlone(ui::pages::beltSlippedPage, "belt slipped");
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::beltSlippedBottom));
+
     std::snprintf(body, sizeof(body), ui::strings::coolDownBody, 60, 100);
     page.title = ui::strings::coolDownTitle;
     page.body = body;

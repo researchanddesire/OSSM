@@ -242,7 +242,9 @@ Screen resultScreen(const char *title, const char *tension, int quarters) {
     return screenOf(title, a, "Belt held full force", "", "", "Hold: exit", "Press: retry");
 }
 
-// Set when a test session saw the belt slip: leaving it then re-homes.
+// Set when a test session saw the belt slip: leaving it then drops the home.
+// A push counts as slipped until it has been judged, because the test can end
+// (a long press, a remote's link dropping) in the middle of one.
 std::atomic<bool> slippedThisSession{false};
 
 // ---------------------------------------------------------------- the run
@@ -338,6 +340,7 @@ class Run {
             const int levelCap = belt_tension::forceCapPercent(level, own_, tuning);
             if (!setCap(levelCap)) return fail(result, "Force write failed");
             phase("Pressing");
+            const bool slippedBefore = slippedThisSession.exchange(true);
             float depth = NAN, peakAmps = 0, volts = 0;
             const bool runaway = !press(contactMm, depth, peakAmps, volts);
             if (!current()) return fail(result, "Stopped");
@@ -365,6 +368,7 @@ class Run {
                 // The stop, in step counts, is where it was touched last.
                 return result;
             }
+            slippedThisSession.store(slippedBefore);
             contactMm = again;
             contactMm_ = again;
             previousDepth = depth;
@@ -762,7 +766,6 @@ void testTask(void *parameter) {
         Serial.printf("BELT_TENSION advice attempt=%d tension=%d quarters=%d\n", attemptNumber, tension, quarters);
         if (result.slipped) {
             slippedEver = true;
-            slippedThisSession.store(true);
             resume = result.slipPercent;
         } else {
             resume = 0;
@@ -980,6 +983,7 @@ class Scan {
             lastError_ = "Out of memory";
             return fail(summary);
         }
+        const bool slippedBefore = slippedThisSession.exchange(true);
         int recorded = 0;
         belt_scan::Detector detector;
         const uint32_t startedAt = millis();
@@ -1020,6 +1024,7 @@ class Scan {
         }
         summary.outcome = detector.outcome();
         if (detector.touching()) summary.contactMm = detector.contactMm();
+        if (summary.outcome == belt_scan::Outcome::Held) slippedThisSession.store(slippedBefore);
         if (summary.outcome == belt_scan::Outcome::Slip) summary.slipAtMm = detector.slipAtMm();
         if (detector.touching()) {
             // Report the force the belt held: the detector's peak.
@@ -1204,6 +1209,7 @@ void task(void *parameter) {
         totalTurns += turnsEighths / 8.0f;
         Serial.printf("BELT_SCAN turns run=%d turnsBefore=%.3f totalTurns=%.3f\n", runNumber,
                       turnsEighths / 8.0f, totalTurns);
+        const bool slippedBefore = slippedThisSession.load();
         const Summary summary = scan.run(runNumber);
         if (summary.error != nullptr) {
             problem = summary.error;
@@ -1217,6 +1223,7 @@ void task(void *parameter) {
             if (boardSupply::checkNow()) {
                 Serial.printf("BELT_SCAN slip was power loss run=%d volts=%.1f\n", runNumber,
                               boardSupply::volts());
+                slippedThisSession.store(slippedBefore);
                 problem = noMotorPower;
                 break;
             }
@@ -1235,7 +1242,6 @@ void task(void *parameter) {
         char shown[16];
         switch (summary.outcome) {
             case belt_scan::Outcome::Slip:
-                slippedThisSession.store(true);
                 snprintf(shown, sizeof(shown), "%d%%", tension);
                 done = resultScreen(title, shown, belt_tension::tightenQuarters(tension));
                 break;
@@ -1298,6 +1304,8 @@ void setResumeAfterHoming(bool resume) { resumeAfterHomingFlag.store(resume); }
 bool resumeAfterHoming() { return resumeAfterHomingFlag.load(); }
 
 bool beltSlippedThisSession() { return slippedThisSession.load(); }
+
+void forgetSlip() { slippedThisSession.store(false); }
 
 namespace {
 std::atomic<bool> rehomeNotice{false};

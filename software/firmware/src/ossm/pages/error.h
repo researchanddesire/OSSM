@@ -14,7 +14,10 @@ void drawError();
  * A press opens Tension Test Simple (machine.h).
  */
 void drawBeltSlipAlert();
-// Homing after leaving a tension test in which the belt slipped.
+// After leaving a tension test in which the belt slipped: the OSSM has to
+// home, and its own button starts that (machine.h, menu.beltSlipped).
+void drawBeltSlipped();
+// The homing that this page's press starts.
 void drawBeltRehoming();
 // Non-blocking: shown in place of the homing page while the board reads
 // its motor supply under boardSupply::lowVolts.

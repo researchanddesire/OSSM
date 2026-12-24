@@ -60,6 +60,19 @@ inline bool isRestartOrRename(const std::string &operation, const std::string &p
             path == "device.name");
 }
 
+/// Pages that somebody at the OSSM has to end, with its own button: the belt
+/// tension test (a mode would start under the hands that tighten the belt),
+/// the belt slip alert (it follows a home that a remote's mode request has
+/// started, the remote asks again right after it, and nobody would have read
+/// the alert before the mode ran), and the page after a slip in the test,
+/// whose click homes. A home command does nothing on them either: the OSSM
+/// can't tell a person's from one that a remote sends by itself. A menu
+/// request still leaves the first two.
+inline bool waitsForOwnButton(const std::string &state) {
+    return startsWith(state, "beltTension") || startsWith(state, "beltSlipAlert") ||
+           startsWith(state, "menu.beltSlipped");
+}
+
 enum class MenuRequest {
     Leave,        // leave the current page or mode for the menu
     AfterHoming,  // homing is running: it ends in the menu, do not cancel it
@@ -88,27 +101,24 @@ enum class ModeRequest {
 /// remote asked for.
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
-    // The belt tension test is run from the wired remote; a remote's mode
-    // request would end it mid-press. The belt slip alert follows a home that
-    // a remote's mode request has started: the remote asks again right after
-    // it, and nobody would have read the alert before the mode ran.
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || startsWith(state, "beltTension") ||
-        startsWith(state, "beltSlipAlert"))
+        startsWith(state, "restart") || waitsForOwnButton(state))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }
 
 /// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
 /// `state`. Getting there means leaving the current page first: that would
-/// cancel homing, and on the error page the presses that leave it restart
-/// the processor. Restart itself is a recovery action: it stays available on
-/// every page where the machine stands still, the error page included, but
-/// never breaks into a machine in use. Homing ends by itself, in the menu or
-/// on the error page, so a machine that can't home is restarted from there.
+/// cancel homing, on the error page the presses that leave it restart the
+/// processor, and the page after a belt slip answers only the OSSM's own
+/// button. Restart itself is a recovery action: it stays available on every
+/// page where the machine stands still, the error page included, but never
+/// breaks into a machine in use. Homing ends by itself, in the menu or on the
+/// error page, so a machine that can't home is restarted from there.
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return !isInUse(state);
-    return !isHoming(state) && !startsWith(state, "error");
+    return !isHoming(state) && !startsWith(state, "error") &&
+           !startsWith(state, "menu.beltSlipped");
 }
 
 // A remote's choice of a menu entry, held for the one button press that

@@ -421,6 +421,15 @@ void test_the_defaults_need_no_check() {
     TEST_ASSERT_EQUAL_UINT32(s.graceMs, d.graceMs);
 }
 
+void test_only_warm_up_needs_the_lead() {
+    for (bool limit : {false, true}) {
+        for (bool stream : {false, true}) {
+            TEST_ASSERT_FALSE(needed(false, limit, stream));
+            TEST_ASSERT_EQUAL(limit || stream, needed(true, limit, stream));
+        }
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_free_carriage_is_never_governed);
@@ -439,5 +448,6 @@ int main() {
     RUN_TEST(test_a_capped_warm_up_carriage_is_not_stopped_and_started);
     RUN_TEST(test_a_body_in_warm_up_is_still_governed);
     RUN_TEST(test_the_defaults_need_no_check);
+    RUN_TEST(test_only_warm_up_needs_the_lead);
     return UNITY_END();
 }
