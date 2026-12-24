@@ -36,6 +36,7 @@ struct Machine {
     float pot = 0;       // where the knob stands, or what the open pin reads
     float noise = 0;     // swing of a single sample
     bool remotePlugged = true;
+    bool screenWorks = true;
     float speed = 0;     // what the machine runs at
     float highest = 0;   // the fastest it ran since watch()
     uint32_t now = 1000;
@@ -59,7 +60,7 @@ struct Machine {
         now += 8;
         // The header bar's row, four times a second.
         if (now % 256 < 8) {
-            missing = !remotePlugged || misses > 0;
+            missing = !remotePlugged || !screenWorks || misses > 0;
             if (misses > 0) --misses;
             if (!missing) ++answers;
         }
@@ -261,6 +262,110 @@ void test_a_remote_that_was_never_there_changes_nothing(void) {
         TEST_ASSERT_EQUAL_FLOAT(50, machine.speed);
         TEST_ASSERT_FALSE(machine.hand.holds());
     }
+}
+
+// ─── A wired remote whose screen has failed: its knob still counts ───
+
+namespace {
+Machine playingWithoutScreen(float knob, float askedSpeed) {
+    Machine machine(knob);
+    machine.screenWorks = false;
+    machine.missing = true;
+    machine.connect();
+    machine.switchLimitOff(remote);
+    TEST_ASSERT_TRUE(machine.startOverBluetooth());
+    machine.setSpeed(askedSpeed);
+    machine.run(4000);
+    TEST_ASSERT_EQUAL_FLOAT(askedSpeed, machine.speed);
+    TEST_ASSERT_FALSE(machine.hand.holds());
+    return machine;
+}
+}  // namespace
+
+void test_without_a_screen_the_knob_holds_every_controller_back(void) {
+    for (const float noise : {0.0f, 1.5f}) {
+        for (const uint32_t turnMs : {80u, 300u, 1000u, 5000u}) {
+            Machine machine = playingWithoutScreen(100, 20);
+            machine.noise = noise;
+            machine.turnKnob(50, turnMs);
+            machine.run(500);
+            TEST_ASSERT_TRUE(machine.hand.holds());
+            TEST_ASSERT_FLOAT_WITHIN(0.5f, 10, machine.speed);
+            machine.switchLimitOff(remote);
+            machine.setSpeed(30);  // asking again is no way around it
+            machine.run(1000);
+            TEST_ASSERT_FLOAT_WITHIN(0.5f, 15, machine.speed);
+            machine.turnKnob(0, turnMs);
+            machine.run(500);
+            machine.watch();
+            machine.switchLimitOff(remote);
+            machine.setSpeed(30);
+            machine.run(3000);
+            TEST_ASSERT_LESS_THAN_FLOAT(0.5f, machine.highest);
+            machine.turnKnob(60, turnMs);
+            machine.run(1000);
+            TEST_ASSERT_FLOAT_WITHIN(0.5f, 18, machine.speed);
+            machine.turnKnob(100, turnMs);  // all the way up gives it back
+            machine.run(1000);
+            TEST_ASSERT_FALSE(machine.hand.holds());
+            TEST_ASSERT_EQUAL_FLOAT(30, machine.speed);
+            TEST_ASSERT_LESS_OR_EQUAL_FLOAT(30.01f, machine.highest);
+        }
+    }
+}
+
+// The screen fails while somebody plays, before the turn or after it.
+void test_a_screen_that_fails_during_play_leaves_the_knob_in_charge(void) {
+    Machine before = playing(80, 40);
+    before.screenWorks = false;
+    before.run(4000);
+    TEST_ASSERT_EQUAL_FLOAT(40, before.speed);
+    before.turnKnob(20, 300);
+    before.setSpeed(40);
+    before.run(500);
+    TEST_ASSERT_TRUE(before.hand.holds());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 8, before.speed);
+
+    Machine after = playing(80, 40);
+    after.turnKnob(40, 300);
+    after.run(500);
+    TEST_ASSERT_TRUE(after.hand.holds());
+    after.screenWorks = false;
+    after.run(3000);
+    after.turnKnob(20, 300);
+    after.setSpeed(40);
+    after.run(500);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 8, after.speed);
+    after.turnKnob(100, 300);
+    after.run(3000);
+    TEST_ASSERT_FALSE(after.hand.holds());
+    TEST_ASSERT_EQUAL_FLOAT(40, after.speed);
+}
+
+// The board pulls an input without a remote to zero.
+void test_without_a_remote_nothing_ever_holds_the_controller_back(void) {
+    Machine machine = playingWithoutScreen(0, 50);
+    for (int minute = 0; minute < 10; ++minute) {
+        machine.run(60000);
+        machine.setSpeed(50);
+        machine.step();
+        TEST_ASSERT_EQUAL_FLOAT(50, machine.speed);
+        TEST_ASSERT_FALSE(machine.hand.holds());
+    }
+}
+
+// Pulling out a remote without a screen looks like a turn to zero: when in
+// doubt the machine gets slower, never faster.
+void test_pulling_out_a_remote_without_a_screen_stops_the_machine(void) {
+    Machine machine = playingWithoutScreen(60, 40);
+    machine.remotePlugged = false;
+    machine.pot = 0;
+    machine.run(1000);
+    machine.watch();
+    machine.setSpeed(40);
+    machine.run(5000);
+    TEST_ASSERT_TRUE(machine.hand.holds());
+    TEST_ASSERT_LESS_THAN_FLOAT(0.5f, machine.highest);
 }
 
 // xToys and Intiface: no word about who drives, a speed of 100 and then
@@ -668,6 +773,24 @@ void test_a_remote_pulled_out_while_the_knob_holds_never_speeds_up(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 10, machine.highest);
 }
 
+// The same with a new start in between, after a while on the menu.
+void test_a_remote_pulled_out_while_the_knob_holds_stays_slow_after_a_new_start(void) {
+    Machine machine = playing(40, 60);
+    machine.turnKnob(0, 300);
+    machine.run(1000);
+    machine.remotePlugged = false;
+    machine.missing = true;
+    machine.pot = 100;  // the open pin reads high
+    machine.now += 60000;
+    machine.fill();
+    machine.switchLimitOff(remote);
+    if (machine.startOverBluetooth()) machine.setSpeed(60);
+    machine.watch();
+    machine.run(10000);
+    TEST_ASSERT_TRUE(machine.hand.holds());
+    TEST_ASSERT_LESS_THAN_FLOAT(0.5f, machine.highest);
+}
+
 void test_the_wired_remote_alone_ends_the_cap_when_it_is_turned_up(void) {
     Machine machine = playing(40, 60);
     machine.turnKnob(0, 300);
@@ -792,6 +915,10 @@ int main(int, char **) {
     RUN_TEST(test_missed_transfers_do_not_lose_a_turn);
     RUN_TEST(test_a_loose_plug_is_no_turn);
     RUN_TEST(test_a_remote_that_was_never_there_changes_nothing);
+    RUN_TEST(test_without_a_screen_the_knob_holds_every_controller_back);
+    RUN_TEST(test_a_screen_that_fails_during_play_leaves_the_knob_in_charge);
+    RUN_TEST(test_without_a_remote_nothing_ever_holds_the_controller_back);
+    RUN_TEST(test_pulling_out_a_remote_without_a_screen_stops_the_machine);
     RUN_TEST(test_the_text_commands_of_other_apps_keep_their_speed);
     RUN_TEST(test_a_story_that_leaves_the_limit_on_follows_the_knob);
     RUN_TEST(test_the_play_script_runs_twice_on_one_connection);
@@ -815,6 +942,7 @@ int main(int, char **) {
     RUN_TEST(test_turning_the_knob_all_the_way_up_gives_the_speed_back_without_a_jump);
     RUN_TEST(test_turning_it_half_way_up_keeps_the_cap);
     RUN_TEST(test_a_remote_pulled_out_while_the_knob_holds_never_speeds_up);
+    RUN_TEST(test_a_remote_pulled_out_while_the_knob_holds_stays_slow_after_a_new_start);
     RUN_TEST(test_the_wired_remote_alone_ends_the_cap_when_it_is_turned_up);
     RUN_TEST(test_the_limit_comes_back_when_the_controller_leaves);
     RUN_TEST(test_a_second_controller_that_asked_keeps_it_off);
