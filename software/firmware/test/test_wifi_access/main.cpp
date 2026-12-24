@@ -48,6 +48,9 @@ void test_a_refusal_says_what_to_do() {
     const auto busy = wifi_access::refusal(Verdict::BusyMotion);
     TEST_ASSERT_EQUAL_STRING("invalid_state", busy.code);
     TEST_ASSERT_NOT_NULL(std::strstr(busy.message, "Stop"));
+    const auto joining = wifi_access::refusal(Verdict::BusyJoining);
+    TEST_ASSERT_EQUAL_STRING("invalid_state", joining.code);
+    TEST_ASSERT_NOT_NULL(std::strstr(joining.message, "joining"));
 }
 
 void test_looking_for_networks_interrupts_the_wifi() {

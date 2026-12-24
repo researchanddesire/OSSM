@@ -16,6 +16,12 @@ void drawWiFi();
 void drawPairingWiFi();
 void drawUpdateWiFi();
 
+/**
+ * The setup page while the OSSM tries the network that was saved in the
+ * browser, and why it could not join it.
+ */
+void drawWiFiJoin();
+
 /** The setup page closed by itself because nobody used it. */
 void drawWiFiClosed();
 

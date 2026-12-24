@@ -111,6 +111,33 @@ namespace ui {
             .bottomText = wifiBottom,
         };
 
+        static const TextPage wifiJoiningPage = {
+            .title = wifiSetup,
+            .subtitle = wifiJoining,
+            .bottomText = wifiJoiningBottom,
+        };
+
+        static const TextPage wifiWrongPasswordPage = {
+            .title = wifiSetup,
+            .subtitle = wifiWrongPassword,
+            .body = wifiWrongPasswordBody,
+            .bottomText = wifiBottom,
+        };
+
+        static const TextPage wifiNotFoundPage = {
+            .title = wifiSetup,
+            .subtitle = wifiNotFound,
+            .body = wifiNotFoundBody,
+            .bottomText = wifiBottom,
+        };
+
+        static const TextPage wifiNotJoinedPage = {
+            .title = wifiSetup,
+            .subtitle = wifiNotJoined,
+            .body = wifiNotJoinedBody,
+            .bottomText = wifiBottom,
+        };
+
         static const TextPage wifiConnectedPage = {
             .title = wifiSetup,
             .body = wifiConnected,

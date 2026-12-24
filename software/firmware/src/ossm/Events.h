@@ -58,6 +58,9 @@ struct UpdateTaskEnded {};
 // Posted by the setup page's task when the page closed by itself because
 // nobody used it.
 struct WifiSetupClosed {};
+// Posted by the setup page's task when a network was saved in the browser, and
+// when the OSSM could not join it. The page then says so.
+struct WifiJoinChanged {};
 
 // Definitions to make the table easier to read.
 static auto bleClick = sml::event<BleClick>;
@@ -75,4 +78,5 @@ static auto updateAvailable = sml::event<UpdateAvailable>;
 static auto updateFailed = sml::event<UpdateFailed>;
 static auto updateTaskEnded = sml::event<UpdateTaskEnded>;
 static auto wifiSetupClosed = sml::event<WifiSetupClosed>;
+static auto wifiJoinChanged = sml::event<WifiJoinChanged>;
 #endif  // OSSM_SOFTWARE_EVENTS_H

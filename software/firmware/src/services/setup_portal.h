@@ -33,6 +33,10 @@ inline bool routeRefused(const char *path) {
     return false;
 }
 
+// The OSSM answers Save itself, before WiFiManager's own handler, which would
+// store the network untried and say nothing when it failed (WifiJoin.h).
+inline constexpr const char *SAVE_ROUTE = "/wifisave";
+
 // The setup network has no password, so it doesn't stay open for good. It
 // closes this long after the last page a browser asked for, as on the RADR.
 inline constexpr unsigned IDLE_LIMIT_S = 300;

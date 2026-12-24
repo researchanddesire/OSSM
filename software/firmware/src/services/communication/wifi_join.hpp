@@ -13,6 +13,7 @@
 #include "ossm/pages/pairing.h"
 #include "ossm/pages/wifi.h"
 #include "remote_request.h"
+#include "services/setup_join.h"
 #include "services/wm.h"
 #include "wifi_window.h"
 
@@ -24,6 +25,7 @@
 // (lib/OSSMLogic/src/wifi_window.h). Asked before anything is saved, by RAD
 // BLE's Wi-Fi requests too (wifi_access.h).
 inline wifi_window::Verdict bleWifiWriteVerdict() {
+    if (setup_join::running()) return wifi_window::Verdict::BusyJoining;
     String state;
     OSSM::writeStateName(state);
     const std::string name(state.c_str());

@@ -143,6 +143,19 @@ namespace ui {
         static const char wifiClosed[] PROGMEM = "Setup has closed";
         static const char wifiClosedBody[] PROGMEM =
             "Nobody used it for\na few minutes.";
+        // The network that was saved on the setup page. Its name is the body
+        // while the OSSM tries it, and then this says why it is not on it.
+        static const char wifiJoining[] PROGMEM = "Connecting...";
+        static const char wifiJoiningBottom[] PROGMEM = "Click to cancel";
+        static const char wifiWrongPassword[] PROGMEM = "Wrong password";
+        static const char wifiWrongPasswordBody[] PROGMEM =
+            "Check it on your phone\nand save it again.";
+        static const char wifiNotFound[] PROGMEM = "Network not found";
+        static const char wifiNotFoundBody[] PROGMEM =
+            "The OSSM needs 2.4 GHz.\nPick a network again.";
+        static const char wifiNotJoined[] PROGMEM = "Can't connect";
+        static const char wifiNotJoinedBody[] PROGMEM =
+            "Check the password, or\nmove closer to the router.";
         static const char wifiConnected[] PROGMEM =
             "You are now connected to Wi-Fi!";
         static const char longPressReset[] PROGMEM =

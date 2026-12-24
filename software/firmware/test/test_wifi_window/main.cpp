@@ -50,6 +50,7 @@ void test_refusal_answers() {
     TEST_ASSERT_NULL(refusal(Verdict::Allow));
     TEST_ASSERT_EQUAL_STRING("fail:wifi:locked", refusal(Verdict::LockedOnline));
     TEST_ASSERT_EQUAL_STRING("fail:wifi:busy_motion", refusal(Verdict::BusyMotion));
+    TEST_ASSERT_EQUAL_STRING("fail:wifi:busy", refusal(Verdict::BusyJoining));
 }
 
 void test_setup_pages_by_state_name() {

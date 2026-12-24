@@ -420,6 +420,50 @@ void test_closed_setup_page_says_what_happened() {
         SCREEN_WIDTH, u8g2_GetUTF8Width(&display, "Nobody used it for"));
 }
 
+// Why the OSSM could not join a network that was saved on the setup page: the
+// reason on one line, and what to do on two that fit above the footer.
+void test_a_failed_join_says_why_and_what_to_do() {
+    const ui::TextPage pages[] = {ui::pages::wifiWrongPasswordPage,
+                                  ui::pages::wifiNotFoundPage,
+                                  ui::pages::wifiNotJoinedPage};
+    for (const ui::TextPage &page : pages) {
+        assertFooterStandsAlone(page, page.subtitle);
+        TEST_ASSERT_EQUAL_STRING("Wi-Fi Setup", page.title);
+        TEST_ASSERT_EQUAL_STRING("Click to exit", page.bottomText);
+        u8g2_SetFont(&display, ui::Font::medium);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
+            SCREEN_WIDTH, u8g2_GetUTF8Width(&display, page.subtitle),
+            page.subtitle);
+        u8g2_SetFont(&display, ui::Font::base);
+        const std::string body = page.body;
+        const std::size_t end = body.find('\n');
+        TEST_ASSERT_TRUE_MESSAGE(end != std::string::npos, page.body);
+        for (const std::string &line :
+             {body.substr(0, end), body.substr(end + 1)}) {
+            TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
+                SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()),
+                line.c_str());
+        }
+    }
+}
+
+// The page while the OSSM tries it names the network, whatever its name is.
+void test_the_joining_page_has_room_for_the_longest_names() {
+    for (const char *name :
+         {"Home", "The Quick Brown Fox Jumps Over 1",
+          "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+          "W W W W W W W W W W W W W W W W ", "Caf\xc3\xa9 \xf0\x9f\x8f\xa0"}) {
+        ui::TextPage page = ui::pages::wifiJoiningPage;
+        page.body = name;
+        assertFooterStandsAlone(page, name);
+        ui::TextPage withoutName = page;
+        withoutName.body = nullptr;
+        TEST_ASSERT_FALSE_MESSAGE(sameAsDrawn(withoutName), name);
+    }
+    TEST_ASSERT_EQUAL_STRING("Click to cancel",
+                             ui::pages::wifiJoiningPage.bottomText);
+}
+
 // With no Wi-Fi, Pairing and Update show the setup page under their own title
 // and say why: the same QR code and footer as Wi-Fi Setup, and every pixel of
 // the body beside the QR code and above the footer.
@@ -537,6 +581,8 @@ int main(int, char **) {
     RUN_TEST(test_update_failed_for_memory_says_what_to_do);
     RUN_TEST(test_update_refused_says_what_to_do);
     RUN_TEST(test_closed_setup_page_says_what_happened);
+    RUN_TEST(test_a_failed_join_says_why_and_what_to_do);
+    RUN_TEST(test_the_joining_page_has_room_for_the_longest_names);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);

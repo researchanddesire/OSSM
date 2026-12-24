@@ -20,6 +20,7 @@ enum class Verdict {
     Allow,         // save the credentials and connect
     LockedOnline,  // online and paired, no setup page on the screen
     BusyMotion,    // a play mode runs
+    BusyJoining,   // the setup page tries a network that was saved there
 };
 
 // A paired machine counts as without Wi-Fi only after this long without it. It
@@ -88,6 +89,8 @@ inline const char *refusal(Verdict verdict) {
             return "fail:wifi:locked";
         case Verdict::BusyMotion:
             return "fail:wifi:busy_motion";
+        case Verdict::BusyJoining:
+            return "fail:wifi:busy";
         case Verdict::Allow:
             break;
     }
