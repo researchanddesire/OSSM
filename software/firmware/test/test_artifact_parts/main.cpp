@@ -110,6 +110,15 @@ void test_the_whole_image_counts_only_in_place_of_the_first_part() {
     TEST_ASSERT_TRUE(judge({200, 10000, ""}, later, 10000) == Verdict::Again);
 }
 
+void test_names_of_headers_come_in_any_case() {
+    TEST_ASSERT_TRUE(sameText("Content-Range", "content-range"));
+    TEST_ASSERT_TRUE(sameText("CLOSE", "close"));
+    TEST_ASSERT_TRUE(sameText("", ""));
+    TEST_ASSERT_FALSE(sameText("Content-Range", "Content-Rang"));
+    TEST_ASSERT_FALSE(sameText("Content", "Content-Range"));
+    TEST_ASSERT_FALSE(sameText("Content-Length", "Content-Range"));
+}
+
 void test_what_may_pass_is_asked_for_again() {
     const Range range{0, 1023};
     for (int status : {NOT_CONNECTED, NO_ANSWER, 408, 425, 429, 500, 502, 503,
@@ -388,6 +397,7 @@ int main(int, char **) {
     RUN_TEST(test_the_last_range_ends_with_the_image);
     RUN_TEST(test_a_part_counts_only_with_the_range_and_the_size_asked_for);
     RUN_TEST(test_the_whole_image_counts_only_in_place_of_the_first_part);
+    RUN_TEST(test_names_of_headers_come_in_any_case);
     RUN_TEST(test_what_may_pass_is_asked_for_again);
     RUN_TEST(test_a_release_loads_over_one_connection_with_6_kb_in_one_block);
     RUN_TEST(test_in_one_answer_the_same_image_breaks_off_in_the_same_memory);
