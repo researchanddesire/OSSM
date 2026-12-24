@@ -44,13 +44,27 @@ std::mutex lock;
 // A same-owner Stop or edit waiting on the mailbox takes precedence over
 // optional refill writes. The actual physical guard revokes independently.
 std::atomic<unsigned> pendingControl{0};
+// Stroke and Depth change as a pair, for the tasks that plan strokes and read
+// both without the mailbox: they never wait for a slower task here.
+#ifdef ESP_PLATFORM
+portMUX_TYPE windowMux = portMUX_INITIALIZER_UNLOCKED;
+struct WindowGuard {
+    WindowGuard() { portENTER_CRITICAL(&windowMux); }
+    ~WindowGuard() { portEXIT_CRITICAL(&windowMux); }
+};
+#else
+std::mutex windowMux;
+struct WindowGuard {
+    std::lock_guard<std::mutex> guard{windowMux};
+};
+#endif
 struct ControlRequest {
     ControlRequest() { ++pendingControl; }
     ~ControlRequest() { --pendingControl; }
 };
 drawn_pattern::Waveform curve;
 Stage stage = Stage::Idle;
-bool ready = false, local = false, serial = false;
+bool ready = false, local = false;
 uint64_t owner = 0;
 PatternStop lastStop;
 PatternWork work;
@@ -117,11 +131,16 @@ drawn_pattern::PhaseLimits approachLimits{};
 float windowRail = 0;
 using frame_plan::Marking;
 using frame_plan::RawFramePlanner;
-std::unique_ptr<Marking> serialMarkers;
 Marking *activeMarkers = nullptr;
 RawFramePlanner *rawPlanner = nullptr;
 bool rawClockStarted = false, fillingRaw = false;
 const drawn_pattern::MarkerIndex unmarked{};
+// A carriage held at the Force Limit (drawn_hold_logic.h): where the last
+// accepted row stands with it, and when it was last looked at.
+drawn_hold::Part holdPart;
+uint32_t holdSequence = 0, holdLookedAt = 0;
+bool holdAtZero = false;
+double drawingPeak = 0, drawingPeakOut = 0, stepsPerMm = 0;
 
 drawn_pattern::MarkedPhase motionPhase;
 drawn_pattern::VibrationClock vibration;
@@ -130,14 +149,10 @@ bool reserveVibration = false, reconfigureAfterFade = false;
 double lastStrength = -1;
 double lastSpeed = 0, lastAcceleration = 0;
 double clockAcceleration = 0, clockJerk = 0;
-// Serial accepts one ACK-gated 20 ms sample. STEP/DIR uses the private
-// planner ring; only the feeder ever submits one of its completed rows.
-std::unique_ptr<frame_plan::Frame> pending;
 drawn_pattern::StationaryEntryClock entryClock;
 void invalidateFrames(bool warmup = false) {
     entryClock.reset();
     if (rawPlanner) rawPlanner->invalidate(warmup);
-    if (pending) pending->valid = false;
 }
 int32_t committedTarget = 0;
 bool committedTargetValid = false;
@@ -179,7 +194,6 @@ void recordRateGoal(uint32_t now, drawn_pattern::FrameTiming timing, double stre
              static_cast<float>(motionPhase.clock.acceleration()),
              static_cast<uint16_t>(running ? pulseLeadBoundMs : 0),
              acceptedFrames == 0,
-             serial,
              running || timing == FrameTiming::EntryHold,
              static_cast<float>(strength),
              static_cast<float>(vibration.gain.value()),
@@ -221,7 +235,6 @@ void stopLocked(const char *reason, uint32_t now, int8_t driverResult = 0) {
     stopRequested = false;
     stopReason = "stop";
     activeMarkers = nullptr;
-    serialMarkers.reset();
     if (rawPlanner) {
         frame_plan::RawFramePlanner::Counters counts;
         rawPlanner->close(counts);
@@ -239,7 +252,6 @@ void stopLocked(const char *reason, uint32_t now, int8_t driverResult = 0) {
         feedGap.assistMaxUs = counts.assistMaxUs;
         rawPlanner = nullptr;
     }
-    pending.reset();
     for (auto &waiting : awaitingStart) waiting = false;
     effectivePeriod = 0;
     speedStatus = {};
@@ -291,6 +303,122 @@ void recordPlan(frame_plan::Frame &frame) {
     work.maxPlanUs = std::max(work.maxPlanUs, planUs);
 }
 
+drawn_hold::Machine holdMachine() {
+    return {double(upper) - lower, stepsPerMm, drawingPeak, drawingPeakOut, lastAcceleration};
+}
+
+// Where the drawing and the command are at a cursor of the plan in force.
+drawn_hold::Start holdStart(const drawn_pattern::MarkedPhase &phase, const drawn_hold::Part &part) {
+    const double span = double(upper) - lower;
+    drawn_hold::Start at;
+    at.phase = phase.phase;
+    at.drawing = span * curve.position(phase.phase);
+    at.drawingSpeed = span * curve.phaseDerivative(phase.phase, 1) * phase.clock.rate();
+    at.height = rawPlanner->hold.height(part, at.drawing);
+    at.speed = rawPlanner->hold.speed(part, at.drawingSpeed);
+    return at;
+}
+
+// The ready rows were thrown away before the motor reached a new hold. That
+// hold started from one of them, so the accepted row's own plan stands again.
+// A carriage that is still held is reported again (drive_cap::yieldRearmMs).
+// There is never a third plan: holdDrawing() makes none before the last one
+// is at the motor.
+void keepHold() {
+    auto &planner = *rawPlanner;
+    if (!planner.retainedFront() && acceptedFrames != planner.holdFrom &&
+        holdPart.plan() == planner.holdBefore.number)
+        planner.hold = planner.holdBefore;
+}
+
+// A new law from the shortest ready prefix on. False when the peripheral ran
+// dry: the next turn ends playback with that reason.
+bool cutForHold(const frame_plan::Cursor *&from) {
+    if (!pattern_motor::pulseClockRunning()) return false;
+    if (!(rawPlanner->positivePending() && rawPlanner->retainedFront())) {
+        rawPlanner->previousSpeed = speedStatus;
+        rawPlanner->previousBudget = vibrationBudget;
+        rawPlanner->previousStrength = lastStrength;
+    }
+    from = &rawPlanner->cut(RawFramePlanner::holdPrefix);
+    return true;
+}
+
+// The smooth way to the first point has no timing to keep: it waits until the
+// carriage has given way and then goes on.
+void holdApproach(const drawn_hold::Load &load, uint32_t now) {
+    bool held = rawPlanner->approachHeld;
+    if (load.yield) {
+        if (!load.waits) {
+            // Without a cap in the motor nothing says when the way is free.
+            brakeLocked("force_limit", now);
+            return;
+        }
+        held = true;
+    } else if (held) {
+        const auto &carriage = load.carriage;
+        const double lead = double(upper) - committedTarget - carriage.steps;
+        held = load.limited && !(carriage.known && (!carriage.pressing ||
+                                                    lead < drawn_hold::defaults.held.followBelowMm * stepsPerMm));
+    }
+    if (held == rawPlanner->approachHeld) return;
+    const frame_plan::Cursor *from;
+    if (!cutForHold(from)) return;
+    rawPlanner->approachHeld = held;
+    rawPlanner->follow();
+}
+
+void holdDrawing(const drawn_hold::Load &load, uint32_t now) {
+    auto &planner = *rawPlanner;
+    planner.approachHeld = false;
+    // The rows of a new plan are not at the motor yet. A carriage that is
+    // still held yields again.
+    if (holdPart.plan() != planner.hold.number) return;
+    const bool zero = lastSpeed == 0;
+    const bool waiting = holdPart.mode() == drawn_hold::Mode::Held;
+    const bool reading = load.carriage.known && load.carriage.sequence != holdSequence;
+    if (!load.yield && !reading && !(waiting && (zero != holdAtZero || now - holdLookedAt >= 25))) return;
+    holdSequence = load.carriage.sequence;
+    holdLookedAt = now;
+    holdAtZero = zero;
+
+    const auto machine = holdMachine();
+    const auto start = holdStart(motionPhase, holdPart);
+    const auto way = curve.wayOut(motionPhase.phase);
+    const auto &index = activeMarkers ? activeMarkers->index : unmarked;
+    const auto turnWithin = [&](double horizon) {
+        if (zero) return horizon;
+        planner.ahead = motionPhase;
+        return drawn_pattern::secondsUntil(planner.ahead, way.turn, {goalRate, clockAcceleration, clockJerk}, index,
+                                           lastStrength, activeMarkers ? &activeMarkers->brakeBounds : nullptr, horizon);
+    };
+    drawn_hold::Moment moment;
+    moment.mode = holdPart.mode();
+    moment.zero = zero;
+    moment.out = way.out;
+    moment.waySeconds = goalRate > 0 ? (way.since + way.turn) / goalRate : 0;
+    moment.drawing = start.drawing;
+    moment.height = start.height;
+    moment.speed = start.speed;
+    moment.held = planner.hold.held;
+    const auto choice = planner.holdWatch.choose(moment, load, machine, turnWithin);
+    if (!choice) return;
+    // Only throw rows away for a plan that changes something.
+    auto &next = planner.holdBefore;
+    const auto plan = [&](const drawn_hold::Start &at, bool held) {
+        return drawn_hold::planFor(next, planner.holdCount + 1, choice, at, held, planner.hold.held, curve, machine);
+    };
+    if (!plan(start, waiting)) return;
+    const frame_plan::Cursor *from;
+    if (!cutForHold(from)) return;
+    if (plan(holdStart(from->phase, from->hold), from->hold.mode() == drawn_hold::Mode::Held)) {
+        std::swap(planner.hold, planner.holdBefore);
+        ++planner.holdCount;
+        planner.holdFrom = acceptedFrames + planner.retainedRows();
+    }
+    planner.follow();
+}
+
 bool mayContinueBurst() {
     return pendingControl.load() == 0 &&
            (local || stopRequested || pattern_motor::now() - renewedAt < drawn_pattern::leaseMs);
@@ -307,7 +435,6 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     work.lastService.readUs = patternServiceMicros() - readStart;
     const auto &markerIndex = activeMarkers ? activeMarkers->index : unmarked;
     if (!caps.ready) return stopLocked("guard", now);
-    if (caps.serial != serial) return stopLocked("backend_changed", now);
     if (!confirmWindow(caps.from, caps.to, caps.fraction == 0, now)) return;
     if (stopRequested) {
         // A Stop, lost control or a new window brakes along the same path as
@@ -358,7 +485,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         vibrationBudget = rawPlanner->previousBudget;
     }
     speedStatus.speedPct = 100. * caps.fraction;
-    speedStatus.nominalMmS = caps.nominalSpeed * caps.fraction / caps.stepsPerMm;
+    speedStatus.nominalMmS = caps.fullSpeed * caps.fraction / caps.stepsPerMm;
     if (zero) {
         goalRate = 0;
         effectivePeriod = speedStatus.periodMs = 0;
@@ -374,7 +501,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         const auto parked = pattern_motor::park(owner, committedTarget, true);
         if (parked != pattern_motor::Park::Parked) {
             if (parked != pattern_motor::Park::Draining || stage == Stage::Paused ||
-                now - drainAt >= (serial ? drawn_pattern::frameStarvationMs : drawn_pattern::pulseStopDrainMs))
+                now - drainAt >= drawn_pattern::pulseStopDrainMs)
                 stopLocked("park_position", now);
             return;
         }
@@ -384,7 +511,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         rawClockStarted = fillingRaw = false;
         if (!zero) {
             stage = Stage::Playing;
-            softwareEntry = !serial;
+            softwareEntry = true;
             lastProgressAt = lastFrameAt = now;
         }
     }
@@ -426,20 +553,21 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         // A changing vibration budget fades out at its old safe amplitude.
         const bool fading = !boundaryVibration.gain.atZero() && !vibrationBudget.matches(caps.speed, caps.acceleration);
         const auto pace = curve.pace(span, caps.fullSpeed, caps.acceleration, caps.fraction,
-                                     serial ? 20 : drawn_pattern::pulseFrameMs);
+                                     drawn_pattern::pulseFrameMs);
         if (!pace.periodMs) return stopLocked("period_limit", now);
         effectivePeriod = speedStatus.periodMs = pace.periodMs;
         goalRate = speedStatus.phaseRateHz = pace.rate;
+        drawingPeak = pace.peak;
+        drawingPeakOut = pace.peakOut;
+        stepsPerMm = caps.stepsPerMm;
         speedStatus.plannedPeakMmS = pace.peak / caps.stepsPerMm;
         speedStatus.steadyJerkLimitMmS3 = pace.shapeJerkLimit / caps.stepsPerMm;
         speedStatus.limit = pace.limit;
-        if (std::strcmp(pace.limit, "speed") == 0 && caps.fullSpeed < caps.nominalSpeed)
-            speedStatus.limit = "backend";
         clockAcceleration = pace.phaseAcceleration;
         clockJerk = pace.phaseJerk;
         if (approachProgress < 1) {
             // At 100% the approach is no faster than the drawing's own peak.
-            const uint32_t frameMs = serial ? 20 : drawn_pattern::pulseFrameMs;
+            const uint32_t frameMs = drawn_pattern::pulseFrameMs;
             const auto fastest = curve.pace(span, caps.fullSpeed, caps.acceleration, 1, frameMs);
             approachLimits = drawn_pattern::Approach::limits(std::abs(double(entry) - approachFrom), caps.fullSpeed,
                                                              fastest.peak, caps.acceleration, caps.fraction, frameMs);
@@ -449,7 +577,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             // From the last frame that requested positive gain, the base can
             // accelerate for at most two gain ramps plus one sampled frame.
             const double fadeSeconds = 2 * drawn_pattern::StrengthRamp::seconds +
-                (serial ? .020 : drawn_pattern::pulseFrameMs * .001);
+                drawn_pattern::pulseFrameMs * .001;
             const double reachableRate = std::min(goalRate / caps.fraction,
                                                    goalRate + clockAcceleration * fadeSeconds);
             vibrationBudget = {span, caps.speed, caps.acceleration, caps.stepsPerMm,
@@ -488,8 +616,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     }
     speedStatus.state = zero ? "pausing" : "running";
     if (now - lastProgressAt > drawn_pattern::frameStarvationMs) return stopLocked("scheduler_gap", now); // stop after starvation; never burst to catch up
-    const uint32_t frameMs = serial ? 20 : drawn_pattern::pulseFrameMs;
-    if (serial && now - lastFrameAt < frameMs) return;
+    const uint32_t frameMs = drawn_pattern::pulseFrameMs;
     const auto inputs = [&]() {
         frame_plan::Inputs in;
         in.limits = {goalRate, clockAcceleration, clockJerk};
@@ -500,20 +627,27 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         in.lower = lower;
         in.upper = upper;
         in.zero = zero;
-        in.serial = serial;
         in.vibrationEnabled = requestedVibration && vibrationBudget.matches(caps.speed, caps.acceleration);
         in.approach = approachLimits;
         in.approachFrom = approachFrom;
         in.approachTo = entry;
+        if (rawPlanner) {
+            in.approachHeld = rawPlanner->approachHeld;
+            in.hold = rawPlanner->hold;
+        }
         return in;
     };
     const auto cursor = [&]() {
-        return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid, approachProgress};
+        return frame_plan::Cursor{motionPhase, vibration, committedTarget, committedTargetValid, approachProgress,
+                                  holdPart};
     };
-    if (rawPlanner && !rawPlanner->configured()) rawPlanner->configure(inputs(), cursor());
+    if (rawPlanner && !rawPlanner->configured()) {
+        keepHold();
+        rawPlanner->configure(inputs(), cursor());
+    }
 
     const unsigned firstOrdinal = acceptedFrames;
-    for (unsigned i = 0; i < (serial ? 1u : pulseFramesPerTurn); ++i) {
+    for (unsigned i = 0; i < pulseFramesPerTurn; ++i) {
         if (pendingControl.load()) return;
         const auto beforeWrite = pattern_motor::now();
         if (!local && !stopRequested && beforeWrite - renewedAt >= drawn_pattern::leaseMs) {
@@ -523,7 +657,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         const unsigned issued = acceptedFrames - firstOrdinal;
         if (issued >= allowance) return;
         const unsigned remaining = allowance - issued;
-        auto *next = rawPlanner ? rawPlanner->front() : pending.get();
+        auto *next = rawPlanner ? rawPlanner->front() : nullptr;
         if (!next) {
             recordEmptyFrame();
             // A new goal can temporarily empty the software ring. Never
@@ -574,7 +708,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             pattern_motor::submitPrepared(batch, first, successors, owner, caps, mayContinueBurst);
         } else {
             batch.count = 1;
-            batch.attempts[0].result = pattern_motor::submit(frame.target, owner, serial, frame.crossing, 0);
+            batch.attempts[0].result = pattern_motor::submit(frame.target, owner, frame.crossing, 0);
             batch.attempts[0].atUs = patternServiceMicros();
         }
 
@@ -609,7 +743,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
                     work.minRunningUs = std::min(work.minRunningUs, row.queuedUs);
                 if (row.queuedUs != UINT16_MAX) work.maxQueuedUs = std::max(work.maxQueuedUs, row.queuedUs);
             }
-            if (!serial) recordPulseSubmit(row, acceptedFrames + committed, attempt.atUs);
+            recordPulseSubmit(row, acceptedFrames + committed, attempt.atUs);
         }
         if (committed) result.frames = static_cast<uint8_t>(committed);
         const bool started = result.timing == drawn_pattern::FrameTiming::Started ||
@@ -676,16 +810,18 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
                 motionPhase = accepted.phase;
                 vibration = accepted.vibration;
                 approachProgress = accepted.approach;
+                holdPart = accepted.hold;
             }
             if (finalRow) {
+                const auto &hold = rawPlanner->hold;
                 const bool settled = zero && accepted.phase.clock.secondsToGoal() == 0 &&
-                    accepted.phase.clock.rate() == 0 && accepted.vibration.gain.atZero() && accepted.from == accepted.target;
+                    accepted.phase.clock.rate() == 0 && accepted.vibration.gain.atZero() && accepted.from == accepted.target &&
+                    accepted.hold.plan() == hold.number && !hold.gliding(accepted.hold);
                 stationaryFrames = settled ? stationaryFrames + 1 : 0;
                 committedTarget = accepted.target;
             }
             ++acceptedFrames;
-            if (rawPlanner) next = rawPlanner->pop(!finalRow);
-            else frame.valid = false;
+            next = rawPlanner->pop(!finalRow);
         }
         if (started) observeQueueStart(pattern_motor::now());
         fillingRaw = !started && result.timing == drawn_pattern::FrameTiming::Prefill;
@@ -753,17 +889,24 @@ DrawnWindowEdit::DrawnWindowEdit() : guard_(lock, std::defer_lock) {
 
 DrawnWindowEdit::~DrawnWindowEdit() { --pendingControl; }
 
-void DrawnWindowEdit::set(float stroke, float depth) {
+void DrawnWindowEdit::set(float stroke, float depth, bool gradual) {
     if (!std::isfinite(stroke) || !std::isfinite(depth) ||
         stroke < 0 || stroke > 100 || depth < 0 || depth > 100) return;
+    if (gradual) settings.gradualTravel = true;
     if (settings.stroke == stroke && settings.depth == depth) return;
     if (stage != Stage::Idle) {
         const int32_t span = streaming_logic::calculateMaxStroke(stroke, depth, windowRail);
         const int32_t offset = streaming_logic::calculateDepthOffset(windowRail, span, depth);
         confirmWindow(-offset - span, -offset, settings.speed == 0, pattern_motor::now());
     }
+    WindowGuard pair;
     settings.stroke = stroke;
     settings.depth = depth;
+}
+
+PlayWindow playWindow() {
+    WindowGuard pair;
+    return {settings.stroke, settings.depth, settings.gradualTravel};
 }
 
 bool patternOwnerCurrent(const PatternReferenceLost &event) {
@@ -807,29 +950,22 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
         else if (!marks->authored.assign(modifiers)) return PatternStart::MarkerMemory;
         if (!marks->index.reset(marks->authored, incoming.authoredStart(), &incoming)) return PatternStart::MarkerMemory;
     }
-    if (caps.serial) {
-        pending.reset(new (std::nothrow) frame_plan::Frame);
-        if (!pending) return PatternStart::QueueMemory;
-        serialMarkers = std::move(marks);
-        activeMarkers = serialMarkers.get();
-    } else {
-        auto *planner = new (std::nothrow) RawFramePlanner(incoming, std::move(marks));
-        if (!planner) return PatternStart::PlannerMemory;
-        if (!planner->start()) {
-            const auto result = planner->hasQueueStorage() ? PatternStart::WorkerMemory : PatternStart::QueueMemory;
-            RawFramePlanner::Counters unused;
-            planner->close(unused);
-            return result;
-        }
-        rawPlanner = planner;
-        activeMarkers = planner->marking.get();
+    auto *planner = new (std::nothrow) RawFramePlanner(incoming, std::move(marks));
+    if (!planner) return PatternStart::PlannerMemory;
+    if (!planner->start()) {
+        const auto result = planner->hasQueueStorage() ? PatternStart::WorkerMemory : PatternStart::QueueMemory;
+        RawFramePlanner::Counters unused;
+        planner->close(unused);
+        return result;
     }
+    rawPlanner = planner;
+    activeMarkers = planner->marking.get();
     rawClockStarted = fillingRaw = false;
     curve = incoming;
     speedStatus = {};
     speedStatus.state = "waiting";
     speedStatus.speedPct = caps.fraction * 100.;
-    speedStatus.nominalMmS = caps.stepsPerMm > 0 ? caps.nominalSpeed * caps.fraction / caps.stepsPerMm : 0;
+    speedStatus.nominalMmS = caps.stepsPerMm > 0 ? caps.fullSpeed * caps.fraction / caps.stepsPerMm : 0;
     goalRate = 0;
     stampedGoal = -1;
     stationaryFrames = 0;
@@ -839,12 +975,13 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
     approachProgress = 2;
     approachFrom = 0;
     approachLimits = {};
+    holdPart = {};
+    holdAtZero = false;
     vibration = {};
     vibrationBudget = {};
     reserveVibration = reconfigureAfterFade = false;
     lastStrength = -1;
     local = localControl;
-    serial = caps.serial;
     lower = caps.from;
     upper = caps.to;
     windowRail = caps.rail;
@@ -954,6 +1091,16 @@ bool cancelRemoteDrawnPattern() {
     // next session. A new controller starts from an explicit zero.
     writeBleSpeed(0, true);
     return brakeLocked("remote_release", pattern_motor::now());
+}
+void loadDrawnPattern(const drawn_hold::Load &load) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (stage != Stage::Playing || !rawPlanner || !rawPlanner->configured() || !rawClockStarted) return;
+    // Heights count up on the way out here.
+    auto here = load;
+    here.carriage.steps = static_cast<float>(upper) - load.carriage.steps;
+    const auto now = pattern_motor::now();
+    if (approachProgress < 1) holdApproach(here, now);
+    else holdDrawing(here, now);
 }
 bool drawnPatternActive() {
     std::lock_guard<std::mutex> guard(lock);

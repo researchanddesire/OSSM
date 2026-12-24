@@ -25,6 +25,11 @@ struct PlayControlsData {
     const char* strokeLabel;
     const char* distanceStr;
     const char* timeStr;
+    // The knob sets the nearest and the deepest point (percent of the rail):
+    // one bar for the travel takes the place of the Stroke and Depth bars.
+    bool showPoints = false;
+    float nearest = 0;
+    float deepest = 0;
     // Force Limit (OSSM HAT): a fourth Stroke Engine bar, 100 = off.
     bool showForce = false;
     float force = 100;

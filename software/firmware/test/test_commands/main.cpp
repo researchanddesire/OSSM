@@ -136,6 +136,20 @@ void test_setCommandValue_depth100_boundary() {
     TEST_ASSERT_EQUAL(100, result.value);
 }
 
+void test_setCommandValue_nearestAndDeepestPoint() {
+    TEST_ASSERT_TRUE(isValidBleCommand("set:min:20"));
+    TEST_ASSERT_TRUE(isValidBleCommand("set:max:75"));
+    auto result = setCommandValue(String("set:min:20"));
+    TEST_ASSERT_EQUAL(Commands::setMin, result.command);
+    TEST_ASSERT_EQUAL(20, result.value);
+    result = setCommandValue(String("set:max:75"));
+    TEST_ASSERT_EQUAL(Commands::setMax, result.command);
+    TEST_ASSERT_EQUAL(75, result.value);
+    TEST_ASSERT_EQUAL(Commands::ignore, setCommandValue(String("set:max:101")).command);
+    TEST_ASSERT_FALSE(isValidBleCommand("set:min:-1"));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:minimum:5"));
+}
+
 void test_setCommandValue_speedNegative_returnsIgnore() {
     auto result = setCommandValue(String("set:speed:-1"));
     TEST_ASSERT_EQUAL(Commands::ignore, result.command);
@@ -294,13 +308,16 @@ void test_grammar_rejects_control_characters_and_case() {
 
 void test_every_valid_set_value_round_trips() {
     const char* settings[] = {"speed", "stroke", "depth", "sensation", "buffer",
-                              "pattern", "force"};
+                              "pattern", "force", "stiffness"};
+    // An image with every setting; a release image leaves some out
+    // (test/test_hat_features).
+    constexpr auto features = hat_features::forTrack("staging");
     for (const char* setting : settings) {
         for (int value = 0; value <= 100; value++) {
             const std::string cmd =
                 std::string("set:") + setting + ":" + std::to_string(value);
-            TEST_ASSERT_TRUE_MESSAGE(isValidBleCommand(cmd), cmd.c_str());
-            const auto result = commandFromString(String(cmd.c_str()));
+            TEST_ASSERT_TRUE_MESSAGE(isValidBleCommand(cmd, features), cmd.c_str());
+            const auto result = commandFromString(String(cmd.c_str()), features);
             TEST_ASSERT_NOT_EQUAL_MESSAGE(Commands::ignore, result.command,
                                           cmd.c_str());
             TEST_ASSERT_EQUAL(value, result.value);
@@ -320,6 +337,25 @@ void test_force_limit_and_warm_up_commands() {
     TEST_ASSERT_TRUE(isValidBleCommand("go:warmUp"));
     TEST_ASSERT_FALSE(isValidBleCommand("go:warmup"));
     TEST_ASSERT_EQUAL(Commands::goToWarmUp, commandFromString(String("go:warmUp")).command);
+}
+
+void test_commands_of_the_modes_on_trial() {
+    constexpr auto features = hat_features::forTrack("staging");
+    TEST_ASSERT_TRUE(isValidBleCommand("go:pressureHold", features));
+    TEST_ASSERT_EQUAL(Commands::goToPressureHold, commandFromString(String("go:pressureHold"), features).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("go:teach", features));
+    TEST_ASSERT_EQUAL(Commands::goToTeach, commandFromString(String("go:teach"), features).command);
+}
+
+void test_stiffness_command() {
+    constexpr auto features = hat_features::forTrack("staging");
+    auto stiffness = commandFromString(String("set:stiffness:40"), features);
+    TEST_ASSERT_EQUAL(Commands::setStiffness, stiffness.command);
+    TEST_ASSERT_EQUAL(40, stiffness.value);
+    TEST_ASSERT_EQUAL(100, commandFromString(String("set:stiffness:100"), features).value);
+    TEST_ASSERT_EQUAL(Commands::ignore, commandFromString(String("set:stiffness:101"), features).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("set:stiffness:0", features));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:stiffness:", features));
 }
 
 int main(int argc, char** argv) {
@@ -344,6 +380,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_setCommandValue_speed50);
     RUN_TEST(test_setCommandValue_depth0_boundary);
     RUN_TEST(test_setCommandValue_depth100_boundary);
+    RUN_TEST(test_setCommandValue_nearestAndDeepestPoint);
     RUN_TEST(test_setCommandValue_speedNegative_returnsIgnore);
     RUN_TEST(test_setCommandValue_speed101_returnsIgnore);
     RUN_TEST(test_setCommandValue_speedAbc_returnsIgnore);
@@ -371,6 +408,8 @@ int main(int argc, char** argv) {
     RUN_TEST(test_grammar_rejects_control_characters_and_case);
     RUN_TEST(test_every_valid_set_value_round_trips);
     RUN_TEST(test_force_limit_and_warm_up_commands);
+    RUN_TEST(test_commands_of_the_modes_on_trial);
+    RUN_TEST(test_stiffness_command);
 
     return UNITY_END();
 }

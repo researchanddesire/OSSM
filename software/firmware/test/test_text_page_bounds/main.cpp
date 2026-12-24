@@ -1,11 +1,14 @@
 #include <unity.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 
 #include "MenuItems.h"
 #include "QrCapacity.h"
+#include "motor_safety_text.h"
 #include "ui.h"
 
 using ui::qr::byteCapacityLow;
@@ -285,8 +288,6 @@ void test_wifi_page_footers_fit() {
     // Beside the setup page's version 3 QR code at scale 2 (58 pixels).
     TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH - 58 - 4,
                               u8g2_GetUTF8Width(&display, ui::strings::wifiBottom));
-    TEST_ASSERT_LESS_OR_EQUAL(
-        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::longPressReset));
 }
 
 // The rows from just above the footer's text to the bottom of the screen hold
@@ -314,20 +315,101 @@ void assertFooterStandsAlone(const ui::TextPage &page, const char *label) {
 void test_error_page_footer_stays_clear_of_every_long_error_message() {
     const char *messages[] = {
         ui::strings::homingTookTooLong,
-        ui::strings::homingNoContact,
         ui::strings::strokeTooShort,
-        // The longest texts homing and the motor guard put on this page
-        // (their lowest text row is 51).
-        "Motor is pressing on something and could not be freed. Turn the "
-        "motor power off and on.",
-        "Serial motion needs reviewed UART-timer preflights and a finite stop "
-        "qualification after each boot",
     };
     for (const char *message : messages) {
         ui::TextPage page = ui::pages::errorPage;
         page.body = message;
         assertFooterStandsAlone(page, message);
     }
+}
+
+// Every text the motor interlock can put on the Error page (#3462): each
+// fault, each state that refuses pulses, and a refusal with no reason left.
+void test_error_page_footer_stays_clear_of_every_motor_guard_text() {
+    using step_dir_interlock::Fault;
+    using step_dir_interlock::State;
+    const char *messages[] = {
+        motor_safety_text::forFault(Fault::TelemetryStale),
+        motor_safety_text::forFault(Fault::MonitorNotRunning),
+        motor_safety_text::forFault(Fault::DriveNotStepDir),
+        motor_safety_text::forState(State::MonitorSilent),
+        motor_safety_text::forState(State::DriveNotStepDir),
+        motor_safety_text::forState(State::HatMissing),
+        motor_safety_text::unexplained(),
+        motor_safety_text::noPower(),
+    };
+    for (const char *message : messages) {
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = message;
+        assertFooterStandsAlone(page, message);
+    }
+}
+
+void test_error_page_footer_stays_clear_of_every_failed_home() {
+    using motor_safety_text::Homing;
+    for (Homing reason : {Homing::SupplyTooWeak, Homing::SettingsNotReset, Homing::ForceCapNotReset,
+                          Homing::HatAppeared, Homing::NoReference, Homing::Pressing,
+                          Homing::NoStopFound}) {
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = motor_safety_text::forHoming(reason);
+        assertFooterStandsAlone(page, page.body);
+    }
+}
+
+void test_error_page_footer_stays_clear_of_every_alarm_text() {
+    for (uint16_t alarm : {0x12, 0x14, 0x15, 0xAA}) {
+        char text[motor_safety_text::alarmTextSize];
+        motor_safety_text::forAlarm(alarm, text, sizeof(text));
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = text;
+        assertFooterStandsAlone(page, text);
+    }
+}
+
+// The Error page of a servo that stopped answering, with the offer to go on
+// without its readings (src/ossm/pages/error.cpp).
+void test_error_page_footer_stays_clear_of_the_offer() {
+    const char *messages[] = {
+        motor_safety_text::forFault(step_dir_interlock::Fault::TelemetryStale),
+        motor_safety_text::forState(step_dir_interlock::State::MonitorSilent),
+    };
+    for (const char *message : messages) {
+        char text[motor_safety_text::offerTextSize];
+        motor_safety_text::withOffer(message, text, sizeof(text));
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = text;
+        page.bottomText = ui::strings::withoutHatBottom;
+        assertFooterStandsAlone(page, text);
+    }
+}
+
+// The pages for a weak supply, a skipping belt and a hot motor.
+void test_notice_pages_keep_their_text_clear_of_the_footer() {
+    char body[96];
+    std::snprintf(body, sizeof(body), ui::strings::lowSupplyBody, 9.9);
+    ui::TextPage page;
+    page.title = ui::strings::lowSupplyTitle;
+    page.body = body;
+    page.bottomText = ui::strings::lowSupplyDismiss;
+    assertFooterStandsAlone(page, body);
+
+    page.title = ui::strings::beltSlipTitle;
+    page.body = ui::strings::beltSlipBody;
+    page.bottomText = ui::strings::beltSlipPress;
+    assertFooterStandsAlone(page, page.body);
+
+    assertFooterStandsAlone(ui::pages::beltSlippedPage, "belt slipped");
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::beltSlippedBottom));
+
+    std::snprintf(body, sizeof(body), ui::strings::coolDownBody, 60, 100);
+    page.title = ui::strings::coolDownTitle;
+    page.body = body;
+    page.bottomText = ui::strings::skip;
+    assertFooterStandsAlone(page, body);
 }
 
 void test_help_after_an_error_says_what_its_click_does() {
@@ -404,6 +486,26 @@ void test_pairing_and_update_setup_pages_say_they_need_wifi() {
     }
 }
 
+// With Wi-Fi up a click leaves Wi-Fi Setup and a hold erases the network and
+// restarts (#3454): the footer names the click, as on every other page, and
+// the body the hold, each line whole.
+void test_the_connected_wifi_page_names_its_click_and_its_hold() {
+    const ui::TextPage &page = ui::pages::wifiConnectedPage;
+    TEST_ASSERT_EQUAL_STRING(ui::strings::skip, page.bottomText);
+    assertFooterStandsAlone(page, "connected Wi-Fi page");
+
+    std::istringstream lines(page.body);
+    std::string line;
+    int count = 0;
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    while (std::getline(lines, line)) {
+        ++count;
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()), line.c_str());
+    }
+    TEST_ASSERT_EQUAL(3, count);
+}
+
 void test_bluetooth_pages_fit_above_their_footer() {
     ui::TextPage unavailable;
     unavailable.title = ui::strings::bluetoothPairing;
@@ -456,6 +558,101 @@ void test_homing_done_page_names_every_play_mode_on_one_line() {
     }
 }
 
+// ---- the nearest and the deepest point
+
+// The frame round the chosen row is 120 pixels wide and the text starts at 6.
+void test_every_menu_row_fits_its_frame() {
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::bold);
+    for (int option = 0; option < Menu::NUM_OPTIONS; ++option) {
+        for (const bool points : {false, true}) {
+            const char *name = menuLabel(static_cast<Menu>(option), points);
+            TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(118 - 6, u8g2_GetUTF8Width(&display, name), name);
+        }
+    }
+}
+
+// Whether no pixel is lit from (left, top) up to but not (right, bottom).
+bool empty(int left, int right, int top, int bottom) {
+    for (int x = left; x < right; ++x)
+        for (int y = top; y < bottom; ++y)
+            if (lit(x, y)) return false;
+    return true;
+}
+
+void test_the_page_with_both_points_fits_from_the_narrowest_to_the_full_travel() {
+    using ui::PlayControl;
+    uint8_t trace[ui::FORCE_CHART_W];
+    std::memset(trace, 100, sizeof trace);
+    const struct { float nearest, deepest; } travels[] = {{42, 47}, {0, 100}, {0, 2}, {98, 100}, {20, 60}, {0, 0}, {100, 100}};
+    // Stroke Engine, the same with Force Limit and its trace, and Streaming.
+    for (int mode = 0; mode < 3; ++mode) {
+        for (const auto &travel : travels) {
+            for (const PlayControl control : {PlayControl::STROKE, PlayControl::DEPTH}) {
+                ui::PlayControlsData data{};
+                data.speed = 100;
+                data.sensation = data.force = data.buffer = 100;
+                data.isStrokeEngine = mode < 2;
+                data.isStreaming = mode == 2;
+                data.showForce = mode == 1;
+                if (mode == 1) {
+                    data.forceTrace = trace;
+                    data.forceTraceCount = ui::FORCE_CHART_W;
+                }
+                data.showPoints = true;
+                data.nearest = travel.nearest;
+                data.deepest = travel.deepest;
+                data.activeControl = control;
+                data.speedLabel = "Speed";
+                data.strokeLabel = "Stroke";
+                data.timeStr = "1:23:45";
+                resetDisplay();
+                ui::drawPlayControls(&display, data);
+                char what[96];
+                std::snprintf(what, sizeof what, "mode %d, %.0f..%.0f %%, control %d", mode, travel.nearest,
+                              travel.deepest, static_cast<int>(control));
+
+                // The bar is ten wide, its right edge at 118, or 123 without a
+                // fourth bar. Filled from the nearest to the deepest point.
+                const int right = mode == 0 ? 123 : 118, left = right - 10;
+                const int top = SCREEN_HEIGHT - 50;
+                int filled = 0;
+                for (int y = top + 1; y < SCREEN_HEIGHT - 1; ++y) {
+                    const float percent = 2 * (SCREEN_HEIGHT - y - 0.5f);
+                    if (lit(left + 4, y)) ++filled;
+                    if (percent > travel.nearest + 2 && percent < travel.deepest - 2)
+                        TEST_ASSERT_TRUE_MESSAGE(lit(left + 4, y), what);
+                    if (percent < travel.nearest - 2 || percent > travel.deepest + 4)
+                        TEST_ASSERT_FALSE_MESSAGE(lit(left + 4, y), what);
+                }
+                // The narrowest travel can still be seen, unless it is at an
+                // end, where the frame is.
+                if (travel.nearest > 0 && travel.deepest < 100) TEST_ASSERT_GREATER_THAN_MESSAGE(0, filled, what);
+                // The next bar stands clear of it.
+                TEST_ASSERT_TRUE_MESSAGE(empty(right, right + 2, top, SCREEN_HEIGHT), what);
+
+                // The name and the value stand between Speed and the arrow.
+                u8g2_SetFont(&display, ui::Font::bold);
+                const bool deepest = control == PlayControl::DEPTH;
+                const int name = u8g2_GetUTF8Width(&display, deepest ? ui::strings::deepest : ui::strings::nearest);
+                const int textRight = left - 9;
+                const int speed = 14 + u8g2_GetUTF8Width(&display, "Speed");
+                TEST_ASSERT_GREATER_THAN_MESSAGE(speed + 4, textRight - name, what);
+                TEST_ASSERT_TRUE_MESSAGE(empty(speed, textRight - name, top, top + 12), what);
+                TEST_ASSERT_TRUE_MESSAGE(empty(textRight, left - 4, top, SCREEN_HEIGHT), what);
+                TEST_ASSERT_FALSE_MESSAGE(empty(textRight - name, textRight, top, top + 11), what);
+                TEST_ASSERT_FALSE_MESSAGE(empty(textRight - 20, textRight, top + 13, top + 22), what);
+                // The value and the load trace keep apart, and the arrow is whole.
+                if (mode == 1) TEST_ASSERT_TRUE_MESSAGE(empty(14, 99, top + 22, ui::POINT_CHART_Y), what);
+                int arrow = 0;
+                for (int y = top; y < SCREEN_HEIGHT; ++y) arrow += lit(left - 2, y);
+                for (int y = top; y < SCREEN_HEIGHT; ++y) arrow += lit(left - 4, y);
+                TEST_ASSERT_EQUAL_INT_MESSAGE(1 + 5, arrow, what);
+            }
+        }
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -475,10 +672,18 @@ int main(int, char **) {
     RUN_TEST(test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width);
     RUN_TEST(test_wifi_page_footers_fit);
     RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_motor_guard_text);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_failed_home);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_alarm_text);
+    RUN_TEST(test_error_page_footer_stays_clear_of_the_offer);
+    RUN_TEST(test_notice_pages_keep_their_text_clear_of_the_footer);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
+    RUN_TEST(test_the_connected_wifi_page_names_its_click_and_its_hold);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
+    RUN_TEST(test_every_menu_row_fits_its_frame);
+    RUN_TEST(test_the_page_with_both_points_fits_from_the_narrowest_to_the_full_travel);
     return UNITY_END();
 }

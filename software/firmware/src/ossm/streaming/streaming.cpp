@@ -1,10 +1,12 @@
 #include "streaming.h"
+#include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
 
 #include <queue>
 #include <chrono>
 #include <new>
 #include "streaming_logic.h"
+#include "stroke_points_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
@@ -66,6 +68,7 @@ static void startStreamingTask(void *pvParameters) {
     PositionTime targetPositionTime{};
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
+    stroke_points::StreamTravel travel;
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -78,12 +81,17 @@ static void startStreamingTask(void *pvParameters) {
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
         bool refillNow;
         if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
-            // Past the force ceiling: a drawn pattern is a timed pulse stream
-            // with no stroke to end, so it brakes the way it does on Stop.
-            // With the limit in the motor it runs on while the carriage
-            // presses at the cap, and brakes only once it is far ahead.
-            if (forceLimit::takeDrawnYield()) brakeDrawnPattern("force_limit");
+            // Past the force ceiling, or held at the motor's own cap: the
+            // drawing's clock runs on while the carriage waits there, and it
+            // joins in again when the drawing comes back.
+            drawn_hold::Load load;
+            load.limited = forceLimit::active();
+            load.yield = forceLimit::takeYield();
+            load.waits = load.yield && forceLimit::yieldWaits();
+            load.carriage = forceLimit::heldCarriage();
+            loadDrawnPattern(load);
             extensionHold.clear();
+            travel.forget();
             haveTarget = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
@@ -103,6 +111,9 @@ static void startStreamingTask(void *pvParameters) {
             // The limit was switched off while the carriage waited.
             extensionHold.clear();
         }
+        const PlayWindow window = playWindow();
+        travel.pass({window.stroke, window.depth}, window.gradual,
+                    calibration.measuredStrokeSteps, 1_mm, millis());
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
@@ -143,17 +154,13 @@ static void startStreamingTask(void *pvParameters) {
             best = std::chrono::steady_clock::now();
         }
         lastPositionTime = targetPositionTime;
-        int32_t maxStroke = streaming_logic::calculateMaxStroke(
-            settings.stroke, settings.depth,
-            calibration.measuredStrokeSteps);
-        int32_t depth = streaming_logic::calculateDepthOffset(
-            calibration.measuredStrokeSteps, maxStroke, settings.depth);
         const uint32_t speedLimit = maxSpeed * (settings.speed / 100.0);
         const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
         // Never ask for a point outside the homed travel, whatever the
         // stream sent.
         const int32_t requestedPosition = streaming_logic::clampToHomedTravel(
-            streaming_logic::scaleStreamPosition(targetPositionTime.position, maxStroke, depth),
+            streaming_logic::scaleStreamPosition(targetPositionTime.position, travel.length(),
+                                                 travel.nearest()),
             calibration.measuredStrokeSteps);
         const int32_t currentPosition = stepper->getCurrentPosition();
         // The point is consumed either way, so the stream's timing carries on.
