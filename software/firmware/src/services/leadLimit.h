@@ -15,6 +15,11 @@
 // guard's speed ceiling still applies on top.
 namespace leadLimit {
 
+// Whether tick() has anything to do in this pass. Outside Warm Up Mode it has
+// not, once it has taken its limit back: the Force Limit asks every 5 ms, and
+// only to read the calculation from flash that often keeps the core busy.
+bool due();
+
 // One pass, from the Force Limit's 5 ms reading on the esp_timer task
 // (forceLimit.cpp watch()). `lagMm` is commanded minus measured at the last
 // carriage reading `sequence`, along the extension axis; `measuredMm` that
@@ -27,7 +32,11 @@ void tick(uint32_t nowMs, bool sampleValid, uint32_t sequence, float lagMm, floa
 // Development builds (`lead sim ...`): a simulated obstacle. Non-zero is the
 // output cap register the Force Limit's writer must request this pass
 // instead of its own. 0 in other builds and while no simulation runs.
+#if defined(VERSIONDEV)
 uint16_t simulatedCap(uint32_t nowMs, bool sampleValid, float measuredMm);
+#else
+inline uint16_t simulatedCap(uint32_t, bool, float) { return 0; }
+#endif
 
 struct Status {
     bool enabled = true;     // `lead on|off`
@@ -50,7 +59,8 @@ struct Status {
 Status status();
 
 // USB serial: `lead` prints RAD_LEAD {...}; `lead stream <hz>` prints a
-// LEAD,... line per carriage reading (at most 50 a second, 0 stops); `lead
+// LEAD,... line per carriage reading in Warm Up Mode (at most 50 a second, 0
+// stops), and an image without the limit measures only for that; `lead
 // reset` clears the peak and count. Development builds also take `lead
 // on|off`, `lead mm|gain|engage|trail|creep|free|learn|grace <value>`, `lead defaults` and `lead sim
 // <capPercent> <fromMm> [holdMs]` / `lead sim off`, and for scripted runs

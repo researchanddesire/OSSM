@@ -7,15 +7,20 @@ stopping it dead) let the pulses run on: by the end of the stroke the servo
 could owe tens of millimetres, and the moment the body moved, the carriage
 made all of it up at once. That is the jerk and the "discontinuous" motion.
 
-Release images only measure the lead and slow nothing down until the test list
-below has passed with a person at the machine (`ossm-hat.md`, "Features that wait
-for a test with a person").
+Release images slow nothing down until the test list below has passed with a
+person at the machine (`ossm-hat.md`, "Features that wait for a test with a
+person"). They measure the lead only while `lead stream` runs.
 
 Code: `lib/OSSMLogic/src/lead_limit_logic.h` (the governor, native tests in
 `test/test_lead_limit`), `src/services/leadLimit.*` (the firmware side and the
 serial commands), the speed hook in `src/services/motorMotion.cpp`
 (`setMotorLeadLimitHz`), and one call from the Force Limit's 5 ms reading
 (`forceLimit.cpp`, `watch()`).
+
+The lead is worked out in Warm Up Mode only. In every other mode the Force
+Limit's reading asks `leadLimit::due()`, which is in instruction memory, and
+leaves the rest alone: 2.3 KB of code that 200 times a second would have to be
+read from flash again (`fast_code.h`).
 
 ## What it does
 
@@ -100,7 +105,8 @@ at 10 per second, and the 1 mm engage threshold keeps free strokes out.
 
 All builds: `lead` prints `RAD_LEAD {...}` (state, last lead and limit, peak
 lead and engagements since `lead reset`, tuning); `lead stream <hz>` prints
-one line per reading, at most 50 a second:
+one line per reading while Warm Up Mode plays, at most 50 a second. In a release
+image the lead is 0 unless the stream runs:
 
     LEAD,ms,sequence,governing,leadMm,allowedMm,limitMmS,commandedMmS,wantedMmS,carriageMmS,measuredMm,simCapPercent,freeLeadMm
 

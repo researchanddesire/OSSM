@@ -17,10 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: cpu-three, sha: "3d89836cb0bdac76e7330b7cf713da4e67b1aa3a", environment: staging-16mb }
-          - { name: stillthree-final, sha: "7115ebe611b4d2b056e0f9ea377e4a69d3146017", environment: staging-16mb }
-          - { name: stillthree-small, sha: "7115ebe611b4d2b056e0f9ea377e4a69d3146017", environment: production-4mb }
-          - { name: stillthree-thailand, sha: "7115ebe611b4d2b056e0f9ea377e4a69d3146017", environment: production-16mb }
+          - { name: stillall-small, sha: "525c6be06db84f64ac8e28ee9f429dca56da6af1", environment: production-4mb }
+          - { name: stillall-thailand, sha: "525c6be06db84f64ac8e28ee9f429dca56da6af1", environment: production-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

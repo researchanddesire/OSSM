@@ -226,6 +226,7 @@ uint32_t simulatedMillis() { return nowMs(); }
 void simulatedDelayUs(uint32_t) {}
 struct SilentSerial {
     template <class Value> void println(const Value &) {}
+    template <class... Values> void printf(const char *, const Values &...) {}
 } silentSerial;
 }  // namespace
 #define millis simulatedMillis
@@ -272,8 +273,16 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 
 #include "../../src/services/motorMotion.cpp"
 #include "../../lib/StrokeEngine/src/StrokeEngine.cpp"
+// A release image has no lead limit (hat_features.h). Of the session, the
+// limit only asks whether Warm Up Mode plays.
+#define FIRMWARE_TRACK "staging"
+#define OSSM_STATE_SESSION_H
+struct {
+    bool warmUp = false;
+} session;
+#include "../../src/services/leadLimit.cpp"
 
-// ------------------------------------------- what the two ask of the firmware
+// ----------------------------------------- what the three ask of the firmware
 
 CalibrationState calibration;
 void logHomeDropped(const char *) {}
@@ -302,11 +311,21 @@ namespace {
 FastAccelStepperEngine pulseEngineUnderTest;
 MotionAxis *motor = nullptr;
 uint64_t nextFill = 0;
+// The carriage behind its pulses, and its last reading.
+double freeMmS = 0, heldAtMm = 0;
+uint32_t heldAtMs = 0;
+struct {
+    uint32_t sequence, atMs;
+    float mm, lagMm;
+} reading;
 }  // namespace
 
 MotionAxis &begin() {
     ticksNow = nextFill = 0;
     carriageSteps = 0;
+    heldAtMm = heldAtMs = 0;
+    reading = {};
+    warmUp(false);
     protect(1);
     pulseEngineUnderTest = {};
     pulseEngineUnderTest.init();
@@ -341,6 +360,23 @@ void protect(float newShare, double ceilingMmS) {
 }
 
 void leadLimit(double mmS) { setMotorLeadLimitHz(static_cast<uint32_t>(mmS * stepsPerMm)); }
+
+void warmUp(bool plays, double carriageMmS) {
+    session.warmUp = plays;
+    freeMmS = carriageMmS;
+}
+
+bool lookAtLead() {
+    const uint32_t now = nowMs();
+    const double most = freeMmS * (now - heldAtMs) / 1000;
+    heldAtMm += std::max(-most, std::min(most, carriageMm() - heldAtMm));
+    heldAtMs = now;
+    if (reading.sequence == 0 || now - reading.atMs >= 20)
+        reading = {reading.sequence + 1, now, static_cast<float>(heldAtMm), static_cast<float>(carriageMm() - heldAtMm)};
+    if (!::leadLimit::due()) return false;
+    ::leadLimit::tick(now, true, reading.sequence, reading.lagMm, reading.mm, reading.atMs, 1, true);
+    return true;
+}
 
 void streamTo(double mm, double timeMs) {
     const double way = std::fabs(mm * stepsPerMm - motor->getCurrentPosition());
