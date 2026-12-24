@@ -49,7 +49,7 @@ namespace ui {
         // Before that homing: the page waits for a click.
         static const char beltSlippedBody[] PROGMEM =
             "Take your hands away. The rod moves when you click.";
-        static const char beltSlippedBottom[] PROGMEM = "Click: home  Hold: exit";
+        static const char beltSlippedBottom[] PROGMEM = "Click to home";
         // While homing, with the voltage the board reads. The Error page has
         // its own text (motor_safety_text::noPower).
         static const char lowSupplyTitle[] PROGMEM = "Low Power";

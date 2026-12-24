@@ -407,6 +407,7 @@ void ossmSetNetworkError(const char *code) {
 
 void ossmSetHomed(const HomingPassDone &event) {
     completeMotorHomingSession(event.ticket);
+    if (calibration.isHomed) belt_tension_test::forgetSlip();
 }
 
 void ossmSetNotHomed() {
