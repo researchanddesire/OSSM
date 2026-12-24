@@ -17,9 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ceilscreen-dev, sha: "fa815d8af10cfb72d71d1833855f2d74e3b235dc", environment: development-16mb }
-          - { name: ceilscreen-final, sha: "fa815d8af10cfb72d71d1833855f2d74e3b235dc", environment: staging-16mb }
-          - { name: ceilscreen-small, sha: "fa815d8af10cfb72d71d1833855f2d74e3b235dc", environment: production-4mb }
+          - { name: still-final, sha: "c85c52183b2890b1ff3f7b809fed3e9163225309", environment: staging-16mb }
+          - { name: still-small, sha: "c85c52183b2890b1ff3f7b809fed3e9163225309", environment: production-4mb }
+          - { name: still-thailand, sha: "c85c52183b2890b1ff3f7b809fed3e9163225309", environment: production-16mb }
+          - { name: belt-bench, sha: "393a707a51747090da6a4496837646d64e8bab6c", environment: staging-16mb }
+          - { name: ceilstill-dev, sha: "f97267d4120f279718b142e4725f95fe5da79c9b", environment: development-16mb }
+          - { name: ceilstill-final, sha: "f97267d4120f279718b142e4725f95fe5da79c9b", environment: staging-16mb }
+          - { name: ceilstill-small, sha: "f97267d4120f279718b142e4725f95fe5da79c9b", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
