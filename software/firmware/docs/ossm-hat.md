@@ -605,9 +605,13 @@ then 7.5 % both have to show within 2 mm of the place that was found:
   3, and the stroke ends where the push began.
 - A stop of 6 to 7.5 % behind a stiff stretch is not confirmed either. The stroke
   then ends in front of the stiff stretch: shorter, never longer.
+- On a rail that is stiff over its whole length such a stop ends the home on the
+  Error page, because the carriage stands free nowhere.
 
 The second touch may have to go the whole way behind the push again, at half the
-speed. It gets the 40 s of a pass once more, and so do steps 2 and 3 after it.
+speed, and it presses all that time if the stop is where the push began. So it
+has 20 s (`sureTouchLimitMs`). Where that is not enough, the place is not
+confirmed. Steps 2 and 3 after it get the 40 s of a pass once more.
 
 A home that somebody stops in this time leaves the servo's target as much as
 300 mm behind the stop. The next one goes back to 10 mm in front of the push

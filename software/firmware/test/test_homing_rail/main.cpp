@@ -477,9 +477,10 @@ void test_a_stop_that_shows_more_and_more_is_where_the_push_began() {
     }
 }
 
-// The second touch goes at half the speed, so where the first one went on for long
-// the pass needs more than its 40 s.
-void test_a_second_touch_has_time_for_the_whole_way_again() {
+// The second touch goes at half the speed. Where the first one went on for long it
+// would press on the stop for longer still, so it has 20 s, and the look at the
+// push decides then. The way back takes the servo's target off the stop.
+void test_a_second_touch_does_not_press_for_long() {
     double pressedMs = 0;
     bool first = true;
     ossm.far.boardPercent = ossm.home.boardPercent = 5;
@@ -488,10 +489,10 @@ void test_a_second_touch_has_time_for_the_whole_way_again() {
         pressedMs = pressingMs;
         return first && pressingMs > 11000 ? 1.6 : 1.0;
     };
-    const double began = rail::nowMs();
     goHome();
     expectHomed(162.8);
-    TEST_ASSERT_GREATER_THAN_DOUBLE(45000, rail::nowMs() - began);
+    TEST_ASSERT_FALSE(first);
+    TEST_ASSERT_LESS_THAN_DOUBLE(23000, ossm.longestPressMs);
 }
 
 // A servo that lets go for a moment after some seconds, again and again, looks like
@@ -693,7 +694,7 @@ int main(int argc, char **argv) {
         RUN_TEST(test_a_stop_that_shows_late_is_not_taken);
         RUN_TEST(test_a_stop_that_counts_late_is_where_the_push_began);
         RUN_TEST(test_a_stop_that_shows_more_and_more_is_where_the_push_began);
-        RUN_TEST(test_a_second_touch_has_time_for_the_whole_way_again);
+        RUN_TEST(test_a_second_touch_does_not_press_for_long);
         RUN_TEST(test_a_weak_stop_is_told_from_a_belt_that_skips);
         RUN_TEST(test_a_stop_that_shows_nothing_at_first_is_not_taken);
         RUN_TEST(test_a_stop_behind_a_stiff_stretch_is_found_where_it_is);
