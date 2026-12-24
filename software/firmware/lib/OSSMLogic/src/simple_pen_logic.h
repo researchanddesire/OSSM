@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -31,13 +32,6 @@ inline bool isInDeadZone(float knobValue, float deadZonePercentage) {
     return knobValue < deadZonePercentage;
 }
 
-/// Check if the speed change is large enough to warrant a motor update.
-/// simple_penetration.cpp lines 42-43
-inline bool isSpeedChangeSignificant(float oldSpeed, float newSpeed,
-                                     float deadZonePercentage) {
-    return std::abs(newSpeed - oldSpeed) > 5 * deadZonePercentage;
-}
-
 /// Calculate the target position for the next stroke.
 /// simple_penetration.cpp lines 77-82
 inline int32_t calculateTarget(bool isForward, float strokePercent,
@@ -46,6 +40,27 @@ inline int32_t calculateTarget(bool isForward, float strokePercent,
         return -std::abs((strokePercent / 100.0f) * measuredStrokeSteps);
     }
     return 0;
+}
+
+/// Where the stroke that is on its way ends. A smaller Stroke counts at once,
+/// a larger one from the next stroke.
+inline int32_t targetOnTheWay(int32_t target, bool isForward,
+                              float strokePercent, float measuredStrokeSteps) {
+    if (!isForward) return target;
+    return std::max(target, calculateTarget(true, strokePercent, measuredStrokeSteps));
+}
+
+/// Whether the stroke is over. On the way out its end may have moved behind
+/// the carriage: then it turns around where it is.
+inline bool isStrokeOver(int32_t stepsLeft, bool isForward) {
+    return stepsLeft == 0 || (isForward && stepsLeft > 0);
+}
+
+/// Whether the stroke waits before it goes on after a stop. A stop takes
+/// 1 / speedPercent seconds (calculateSpeed / calculateAcceleration), and a new
+/// target would replace its brake.
+inline bool stopStillRuns(bool stopped, bool moving) {
+    return stopped && moving;
 }
 
 /// Calculate distance traveled in one stroke, in meters.

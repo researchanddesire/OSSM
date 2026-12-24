@@ -61,18 +61,6 @@ void test_isInDeadZone_at_threshold(void) {
     TEST_ASSERT_FALSE(simple_pen_logic::isInDeadZone(2.0f, 2.0f));
 }
 
-// ─── isSpeedChangeSignificant ───
-
-void test_isSpeedChangeSignificant_not_significant(void) {
-    // old=50, new=60, deadZone=2 → |10| > 5*2=10 → false
-    TEST_ASSERT_FALSE(simple_pen_logic::isSpeedChangeSignificant(50.0f, 60.0f, 2.0f));
-}
-
-void test_isSpeedChangeSignificant_significant(void) {
-    // old=50, new=61, deadZone=2 → |11| > 10 → true
-    TEST_ASSERT_TRUE(simple_pen_logic::isSpeedChangeSignificant(50.0f, 61.0f, 2.0f));
-}
-
 // ─── calculateTarget ───
 
 void test_calculateTarget_forward(void) {
@@ -85,6 +73,42 @@ void test_calculateTarget_backward(void) {
     // isForward=false → 0
     int32_t result = simple_pen_logic::calculateTarget(false, 50.0f, 10000.0f);
     TEST_ASSERT_EQUAL_INT32(0, result);
+}
+
+// ─── targetOnTheWay ───
+
+void test_targetOnTheWay_takes_a_smaller_stroke(void) {
+    // The stroke began with 100 % of 3200 steps.
+    TEST_ASSERT_EQUAL_INT32(-640, simple_pen_logic::targetOnTheWay(-3200, true, 20.0f, 3200.0f));
+    TEST_ASSERT_EQUAL_INT32(0, simple_pen_logic::targetOnTheWay(-3200, true, 0.0f, 3200.0f));
+}
+
+void test_targetOnTheWay_leaves_a_larger_one_to_the_next_stroke(void) {
+    TEST_ASSERT_EQUAL_INT32(-640, simple_pen_logic::targetOnTheWay(-640, true, 20.0f, 3200.0f));
+    TEST_ASSERT_EQUAL_INT32(-640, simple_pen_logic::targetOnTheWay(-640, true, 100.0f, 3200.0f));
+}
+
+void test_targetOnTheWay_leaves_the_way_back(void) {
+    TEST_ASSERT_EQUAL_INT32(0, simple_pen_logic::targetOnTheWay(0, false, 20.0f, 3200.0f));
+}
+
+// ─── isStrokeOver ───
+
+void test_isStrokeOver_at_its_end_or_past_it(void) {
+    // On the way out the steps are negative.
+    TEST_ASSERT_FALSE(simple_pen_logic::isStrokeOver(-1, true));
+    TEST_ASSERT_TRUE(simple_pen_logic::isStrokeOver(0, true));
+    TEST_ASSERT_TRUE(simple_pen_logic::isStrokeOver(1, true));
+    TEST_ASSERT_FALSE(simple_pen_logic::isStrokeOver(1, false));
+    TEST_ASSERT_TRUE(simple_pen_logic::isStrokeOver(0, false));
+}
+
+// ─── stopStillRuns ───
+
+void test_stopStillRuns_waits_for_the_brake(void) {
+    TEST_ASSERT_TRUE(simple_pen_logic::stopStillRuns(true, true));
+    TEST_ASSERT_FALSE(simple_pen_logic::stopStillRuns(true, false));
+    TEST_ASSERT_FALSE(simple_pen_logic::stopStillRuns(false, true));
 }
 
 // ─── calculateStrokeDistance ───
@@ -116,11 +140,16 @@ int main(int argc, char **argv) {
     RUN_TEST(test_isInDeadZone_above_threshold);
     RUN_TEST(test_isInDeadZone_at_threshold);
 
-    RUN_TEST(test_isSpeedChangeSignificant_not_significant);
-    RUN_TEST(test_isSpeedChangeSignificant_significant);
-
     RUN_TEST(test_calculateTarget_forward);
     RUN_TEST(test_calculateTarget_backward);
+
+    RUN_TEST(test_targetOnTheWay_takes_a_smaller_stroke);
+    RUN_TEST(test_targetOnTheWay_leaves_a_larger_one_to_the_next_stroke);
+    RUN_TEST(test_targetOnTheWay_leaves_the_way_back);
+
+    RUN_TEST(test_isStrokeOver_at_its_end_or_past_it);
+
+    RUN_TEST(test_stopStillRuns_waits_for_the_brake);
 
     RUN_TEST(test_calculateStrokeDistance_full_stroke);
     RUN_TEST(test_calculateStrokeDistance_half_stroke);
