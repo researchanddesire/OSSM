@@ -363,6 +363,52 @@ void test_the_modes_own_header_comes_back_in_turn() {
 
 // ------------------------------------------------- the guard as it is built
 
+// On the OSSM ALT a servo that stops answering takes the HAT away. The motor
+// is as hot as it was.
+void test_a_lost_servo_link_keeps_the_limits_until_play_ends() {
+    guard::begin();
+    guard::reading(72, 24);
+    driveGuard::setPlaying(true);
+    guard::runMs(20000);
+    const uint32_t ceiling = driveGuard::speedCeilingHz();
+    TEST_ASSERT_UINT32_WITHIN(200, 13000, ceiling);  // 650 of 1,000 mm/s
+    driveGuard::noteSlowed();
+    TEST_ASSERT_EQUAL_STRING("Hot 72C: slowed", guard::header());
+
+    guard::loseLink();
+    for (int s = 0; s < 60; ++s) {
+        guard::runMs(1000);
+        TEST_ASSERT_EQUAL_UINT32(ceiling, driveGuard::speedCeilingHz());
+        driveGuard::noteSlowed();
+        TEST_ASSERT_EQUAL_STRING("Hot 72C: slowed", guard::header());
+    }
+    guard::runMs(slowedHoldMs);
+    TEST_ASSERT_EQUAL_STRING("", guard::header());
+
+    // Nothing is known about the motor any more, so the next play is free.
+    driveGuard::setPlaying(false);
+    guard::runMs(100);
+    driveGuard::setPlaying(true);
+    guard::runMs(100);
+    TEST_ASSERT_EQUAL_UINT32(0, driveGuard::speedCeilingHz());
+    TEST_ASSERT_EQUAL_FLOAT(1, driveGuard::accelShare());
+    driveGuard::setPlaying(false);
+}
+
+void test_a_lost_servo_link_keeps_a_softer_brake_until_play_ends() {
+    guard::begin();
+    driveGuard::setPlaying(true);
+    guard::reading(35, 34);
+    guard::runMs(1000);
+    const float share = driveGuard::accelShare();
+    TEST_ASSERT_LESS_THAN_FLOAT(0.6f, share);
+    guard::loseLink();
+    guard::runMs(60000);
+    TEST_ASSERT_EQUAL_FLOAT(share, driveGuard::accelShare());
+    driveGuard::setPlaying(false);
+    TEST_ASSERT_EQUAL_FLOAT(1, driveGuard::accelShare());
+}
+
 // 19.2 V: too weak for Speed 100, not low enough for "Low supply".
 void test_a_weak_supply_is_named_while_it_slows_the_play() {
     guard::begin();
@@ -413,6 +459,8 @@ int main(int, char **) {
     RUN_TEST(test_header_says_slowed_only_when_something_is_slowed);
     RUN_TEST(test_a_move_is_held_back_only_when_it_would_have_been_faster);
     RUN_TEST(test_the_modes_own_header_comes_back_in_turn);
+    RUN_TEST(test_a_lost_servo_link_keeps_the_limits_until_play_ends);
+    RUN_TEST(test_a_lost_servo_link_keeps_a_softer_brake_until_play_ends);
     RUN_TEST(test_a_weak_supply_is_named_while_it_slows_the_play);
     return UNITY_END();
 }

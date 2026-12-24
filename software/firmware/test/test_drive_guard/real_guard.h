@@ -11,6 +11,8 @@ namespace guard {
 // A fresh OSSM: 35 C, 24 V, no play.
 void begin();
 void reading(float tempC, float volts);
+// The servo stops answering, for good.
+void loseLink();
 void runMs(uint32_t ms);
 const char *header();
 }  // namespace guard

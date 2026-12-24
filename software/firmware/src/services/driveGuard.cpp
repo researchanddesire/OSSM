@@ -123,7 +123,9 @@ __attribute__((noinline)) void stopForAlarm(uint16_t code) {
 // Every 20 ms, in every mode and at rest.
 OSSM_FAST_CODE_WHOLE void tick(void *) {
     if (!motor::hasHat()) {
-        publishLimits(false, maxMmS, 1.0f);
+        // The OSSM ALT loses its HAT when the servo stops answering. The motor
+        // is as hot as before, so its limits stay until play ends.
+        if (!playing.load()) publishLimits(false, maxMmS, 1.0f);
         return;
     }
     const uint32_t now = millis();
@@ -387,7 +389,8 @@ void headerText(char *out, unsigned size) {
     const SlowedBy slowed = at != 0 && millis() - at < slowedHoldMs
                                 ? slowedBy(s.maxMmS * s.thermalSpeedShare, s.supplyTopMmS, s.maxMmS)
                                 : SlowedBy::Nothing;
-    if (!s.available) {
+    // The servo went silent: only the limits it left behind are worth a header.
+    if (!s.available && slowed == SlowedBy::Nothing) {
         if (size) out[0] = '\0';
         return;
     }

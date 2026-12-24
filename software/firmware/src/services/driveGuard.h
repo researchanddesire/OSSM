@@ -18,7 +18,8 @@
 //   supply reaches), and every acceleration is scaled down when turn-round
 //   pumps near the over-voltage alarm, from the next move on: one that is
 //   under way keeps its brake (services/motorMotion.cpp). The speed the user
-//   set (settings.speed, the knob, BLE) is not changed.
+//   set (settings.speed, the knob, BLE) is not changed. When the servo goes
+//   silent, the limits stay as they are until play ends.
 //
 //   The output cap. Past the derating temperature the Force Limit's setting
 //   in force comes down (forceLimit::setGuardPercent); the cap follows by
@@ -40,7 +41,7 @@ void setPlaying(bool playing);
 
 // The limits a move gets now (services/motorMotion.cpp): speed ceiling in
 // steps per second (0 = none) and the acceleration's share (1 = none). Not
-// playing, or no HAT: none. Never blocks; safe anywhere.
+// playing, or no HAT when play began: none. Never blocks; safe anywhere.
 uint32_t speedCeilingHz();
 float accelShare();
 // The Force Limit is braking a stroke against a body (forceLimit::endStroke

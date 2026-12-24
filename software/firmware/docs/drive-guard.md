@@ -17,7 +17,9 @@ no bus time), and acts through what the firmware already controls:
   stay what they were, and the play screen shows them. A ceiling that lifts
   rises by at most 100 mm/s per second, so the carriage never jumps to a
   speed the user did not see coming. The Force Limit's brake against a body
-  is never softened.
+  is never softened. When the servo of an OSSM ALT goes silent during play, the
+  ceiling and the softer braking stay as they are until play ends: the motor
+  is as hot as it was.
 - **Drawn, saved and taught patterns** send their pulses themselves. They play
   slower, as if somebody had turned Speed down: the same shape over the same
   stroke, with its fastest place at the ceiling

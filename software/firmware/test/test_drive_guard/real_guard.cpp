@@ -62,6 +62,7 @@ void reading(float tempC, float volts) {
     sample.temperatureC = tempC;
     sample.voltage = volts;
 }
+void loseLink() { answers = false; }
 void runMs(uint32_t ms) {
     for (const uint32_t end = nowMs + ms; nowMs < end;) {
         nowMs += timerMs;
