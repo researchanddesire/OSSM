@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: trip, sha: "c7d07099c84d7708ece9853ff3a1e2bf3e180aeb", environment: staging-16mb }
+          - { name: reopen, sha: "f2103583e740bb34990b5dbb1de9d7a6edb7cdb0", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
