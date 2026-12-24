@@ -107,6 +107,10 @@ namespace ui {
         // Under reasonLowMemory. The most memory is free after a restart.
         static const char updateLowMemoryBody[] PROGMEM =
             "Restart the OSSM\nand try again.";
+        // An update without R+D's signature for exactly this OSSM.
+        static const char updateRefusedTitle[] PROGMEM = "Update Refused";
+        static const char updateRefusedBody[] PROGMEM =
+            "Nothing was changed.\nTry again later or\nask R+D for help.";
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";
@@ -116,6 +120,8 @@ namespace ui {
         static const char reasonLowMemory[] PROGMEM = "Not enough memory";
         static const char reasonCheckFailed[] PROGMEM = "Could not reach server";
         static const char reasonInstallFailed[] PROGMEM = "Install failed";
+        static const char reasonUpdateRefused[] PROGMEM =
+            "Not a valid R+D update";
         static const char reasonPairingFailed[] PROGMEM = "Could not reach server";
         static const char reasonUnknown[] PROGMEM = "Unknown error";
 
