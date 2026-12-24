@@ -115,8 +115,9 @@ and opens a downloaded run file or artifact zip.
 4. To run it on every pull request, add its id to the default `scenarios` in
    `.github/workflows/emulator-runs.yml` (two places).
 
-A scenario that needs something the emulator does not model (BLE commands, Wi-Fi, MQTT, the HAT) is
-not possible yet; the README lists what stands in for what.
+A scenario that needs something the emulator does not model (BLE commands, MQTT, the HAT) is not
+possible yet; the README lists what stands in for what. Wi-Fi setup and a router that goes off are
+possible with `routers`.
 
 ## 7. Live session
 

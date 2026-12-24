@@ -121,6 +121,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 | `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 53 s |
+| `wifi-setup` | home, Wi-Fi Setup, a phone saves a network, the OSSM gets on it; its router goes off for six seconds, and the OSSM is on it again. Not in the workflow's default list | about 50 s |
 
 ### The summary
 
@@ -227,6 +228,12 @@ milliseconds after the milestone.
   hosted runs missed the double press): a step that waits for the page's milestone, with
   `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens
   ends the run as `incomplete` instead of passing on another path.
+- `"routers": {"Home": "correct horse"}` puts Wi-Fi networks in range, with their passwords. Then
+  `"save": ["Home", "correct horse"]` is Save on a phone that is on the setup page (any name and
+  password, a wrong one too), and `"router": ["Home", "off"]` or `"on"` switches a router. The milestones
+  `network joined` and `network stored` come when the OSSM is on a network, and when one that lets it in
+  is in the flash; a refused login, a network that is not there and a stored wrong password are events of
+  the run. A login takes 4 seconds, a search without a result 2.5.
 - `"machine": {"stop_percent": 4.07}` sets how much a stop raises the current sensor's reading (12.2
   if left out; homing's limit is 6).
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,
@@ -425,6 +432,8 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | `gdbside/taskrec.py` | the `stacks` and `heap` recorders |
 | `gdbside/stubs.py`, `stubs-ossm.json` | functions that return at once because QEMU lacks the hardware |
 | `gdbside/fake_hci.py` | answers NimBLE's HCI commands so the Bluetooth host starts and advertises |
+| `gdbside/fake_router.py` | the routers of a scenario with `routers`, and the phone on the setup page |
+| `gdbside/nvs.py` | reads the stored Wi-Fi network from the flash image (no GDB needed: unit-tested) |
 | `gdbside/live.py` | the link between the world and `serve` |
 | `scenarios/` | the built-in scenarios |
 | `setup.sh`, `Dockerfile`, `requirements.txt` | installation |
@@ -439,10 +448,10 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | ADC | modelled current sensor (idle 3.9 %, +12 % or the scenario's `stop_percent` while the servo's target is behind a stop), speed knob and a motor supply of 24 V |
 | RMT (RGB LED) | returns at once |
 | Bluetooth controller | `fake_hci.py` answers HCI commands: the NimBLE host and the RAD BLE service start and advertise; no connections |
-| Wi-Fi radio | `esp_wifi_start` returns success; the station never connects, so there is no MQTT session, TLS handshake or pairing traffic |
+| Wi-Fi radio | `esp_wifi_start` returns success, and the station never connects. In a scenario with `routers`, `fake_router.py` answers its logins and gives it an address, but carries no data. So there is no MQTT session, TLS handshake or pairing traffic |
 | The HAT | nothing answers on its UART |
 
-So BLE commands, Wi-Fi drops, MQTT traffic and HAT faults cannot be scripted yet, and the RAM they
+So BLE commands, MQTT traffic and HAT faults cannot be scripted yet, and the RAM they
 take is not in a run.
 
 **Task states are biased.** The state sampler runs from a hook inside `StepperTask`, so on that core

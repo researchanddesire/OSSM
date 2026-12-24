@@ -22,6 +22,10 @@ DEFAULT_MILESTONES = [
     ("'(anonymous namespace)::emitHealth'", "_health"),
 ]
 
+# Reported by fake_router.py in a scenario with `routers`: the OSSM is on a network, and a network that
+# lets it in is in the flash.
+JOINED, STORED = "network joined", "network stored"
+
 SCHEMA = "rad-scenario/1"
 SCHEMAS = (SCHEMA, "ossm-scenario/1")      # the older name is the same format
 ARM_LEAD_MS = 150         # the GPIO hook is armed this long before a press
@@ -34,7 +38,7 @@ PRESS_MS = 120            # live "press"
 LONG_MS = 1300            # live "long"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
-               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries"}
+               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "save", "router"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 MACHINE_KEYS = {"stop_percent"}
 
@@ -57,6 +61,11 @@ def validate(sc):
         if not isinstance(m, dict) or not isinstance(m.get("symbol"), str) or not isinstance(m.get("label"), str):
             raise ScenarioError("each milestone needs a 'symbol' and a 'label'")
         labels.add(m["label"])
+    routers = sc.get("routers", {})
+    if not isinstance(routers, dict) or not all(name and isinstance(p, str) for name, p in routers.items()):
+        raise ScenarioError("'routers' maps each network's name to its password")
+    if routers:
+        labels |= {JOINED, STORED}
     steps = sc.get("steps", [])
     if not isinstance(steps, list):
         raise ScenarioError("'steps' must be a list")
@@ -86,6 +95,11 @@ def validate(sc):
                 raise ScenarioError(f"{here}: times and gap_ms go with press")
             if act.get("times", 1) not in (1, 2, 3):
                 raise ScenarioError(f"{here}: times is 1, 2 or 3")
+            if "save" in act and not (routers and _two_texts(act["save"])):
+                raise ScenarioError(f"{here}: save is [name, password], in a scenario with routers")
+            if "router" in act and not (_two_texts(act["router"]) and act["router"][0] in routers
+                                        and act["router"][1] in ("on", "off")):
+                raise ScenarioError(f"{here}: router is [a name in routers, 'on' or 'off']")
     limits = sc.get("limits", {})
     for key in ("firmware_ms", "wall_s"):
         if key in limits and (not isinstance(limits[key], (int, float)) or limits[key] <= 0):
@@ -98,6 +112,10 @@ def validate(sc):
     if not isinstance(percent, (int, float)) or not 0 < percent <= 50:
         raise ScenarioError("machine.stop_percent must be more than 0 and at most 50")
     return sc
+
+
+def _two_texts(value):
+    return isinstance(value, list) and len(value) == 2 and all(isinstance(v, str) for v in value)
 
 
 def ramp(t, t0, t1, v0, v1):
@@ -192,6 +210,10 @@ class Player:
             else:
                 self._add(at + DISARM_LAG_MS, lambda: self._listen(w, False), keep=True)
                 fn = lambda: w.set_button(0)
+        elif "save" in act:
+            fn = lambda: w.radio.save(*act["save"])
+        elif "router" in act:
+            fn = lambda: w.radio.switch(act["router"][0], act["router"][1] == "on")
         elif act.get("end"):
             fn = lambda: self._finish(w)
         else:

@@ -152,7 +152,7 @@ class Session:
         with open(os.path.join(self.work, "efuse.bin"), "wb") as f:
             f.write(blank_efuse())
         with open(os.path.join(self.work, "config.json"), "w") as f:
-            json.dump(self.config, f)
+            json.dump(dict(self.config, flash=os.path.join(self.work, "flash.bin")), f)
         self.qemu = subprocess.Popen([self.tools["qemu"]] + self.qemu_args(), stdin=subprocess.DEVNULL,
                                      stdout=open(os.path.join(self.out, "qemu.log"), "w"),
                                      stderr=subprocess.STDOUT, start_new_session=True)

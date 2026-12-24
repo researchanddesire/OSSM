@@ -1,0 +1,29 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "wifi-setup",
+  "name": "Wi-Fi setup",
+  "description": "Home, open Wi-Fi Setup, save a network on the phone and get on it. Then its router goes off for six seconds, and the OSSM is on it again.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 120000, "wall_s": 5400},
+  "routers": {"Home": "correct horse"},
+  "milestones": [
+    {"symbol": "pages::drawWiFi", "label": "setup page"},
+    {"symbol": "_ZN11WiFiManager20shutdownConfigPortalEv", "label": "setup network closes"}
+  ],
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder_ramp": {"steps": 5, "each": 6, "every_ms": 300}, "label": "encoder: down to Wi-Fi Setup"},
+      {"at": 3800, "press": 120, "label": "button pressed: Wi-Fi Setup", "retry_until": "setup page"}
+    ]},
+    {"after": "setup page", "chapter": "Wi-Fi Setup", "timeout_ms": 45000, "do": [
+      {"at": 5000, "save": ["Home", "correct horse"], "label": "the phone saves the network"}
+    ]},
+    {"after": "network joined", "chapter": "On Wi-Fi", "timeout_ms": 60000, "do": [
+      {"at": 6000, "router": ["Home", "off"], "label": "the router goes off", "chapter": "Router off"},
+      {"at": 12000, "router": ["Home", "on"], "label": "the router is back"}
+    ]},
+    {"after": "network joined", "chapter": "On Wi-Fi again", "do": [{"at": 4000, "end": true}]}
+  ]
+}
