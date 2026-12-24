@@ -53,9 +53,9 @@
 #endif
 // Free internal RAM the download of an update must see, with MQTT paused and
 // its own task running, before it opens its connection. Opening it took 22 to
-// 25 KB at its peak, and 30 KB once, when a Bluetooth client connected in the
-// same moment (Test Rig, 2026-12-24, 160 MHz). 28 KB covers the usual case; an
-// opening that finds too little is tried again.
+// 26 KB at its peak, and 30 KB once, when a Bluetooth client connected in the
+// same moment (Test Rig, 2026-12-24, 160 MHz). The download looks for the same
+// before every further connection (ArtifactConnection::FREE_TO_OPEN).
 #ifndef OSSM_TLS_MIN_FREE_INSTALL
 #define OSSM_TLS_MIN_FREE_INSTALL (28 * 1024)
 #endif
