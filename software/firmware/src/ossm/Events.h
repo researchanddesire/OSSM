@@ -26,13 +26,35 @@ struct Done {};
 
 // An old task cannot complete or fail a later homing request.
 struct HomingPassDone { homing_session::Ticket ticket; uint8_t pass; };
-struct HomingFailed { homing_session::Ticket ticket; const char *message; };
+struct HomingFailed { homing_session::Ticket ticket; const char *message; bool motorSilent = false; };
 
 struct Error {};
 struct EmergencyStop {};
 struct Home {};
 struct MotorSafetyFault { uint64_t revision; };
 struct MotorSafetyReviewed {};
+
+// Posted by the play screen for the drive guard (services/driveGuard.h): the
+// servo stopped on an alarm (errorState.message holds its text), or the
+// motor is too hot to go on and the cool-down page takes over.
+struct DriveAlarm {};
+struct ThermalStop {};
+
+// Posted by the constant-pressure hold's task once it has retracted after a
+// long press or a menu request (src/ossm/pressure_hold): the mode can end.
+// `unhome` for a long press, which leaves the machine unhomed as in every
+// other mode.
+struct PressureHoldLeft { uint64_t revision; bool unhome; };
+
+// Posted by teach by hand's task once it has stopped recording and put the
+// drive's own values back (src/ossm/teach): the mode can end. `unhome` for a
+// long press, or when the carriage moved against home while the drive's
+// output was off (the next play homes first).
+struct TeachLeft { uint64_t revision; bool unhome; };
+
+// Posted by Find Depth's task once it has retracted and dropped the cap
+// (src/ossm/find_depth): the mode can end.
+struct FindDepthLeft { uint64_t revision; };
 
 struct BleClick {};
 struct ReturnToMenu {};

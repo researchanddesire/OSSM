@@ -233,7 +233,7 @@ void endStroke(Axis &axis, uint32_t maximumAcceleration, uint64_t owner,
     if (!axis.isRunning()) return;
     const uint32_t ramp = axis.getAcceleration();
     const uint32_t speed = std::max(axis.getSpeedInMilliHz(), axis.runningSpeedInMilliHz()) / 1000;
-    axis.setAcceleration(static_cast<int32_t>(std::max(
+    axis.setBrakeAcceleration(static_cast<int32_t>(std::max(
         axis.runningAcceleration(), brakeAcceleration(speed, ramp, brakeMs, maximumAcceleration))));
     axis.applySpeedAcceleration();
     axis.stopMoveForOwner(owner, validator);

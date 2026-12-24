@@ -61,6 +61,8 @@ const char *motorSafetyReason();
 struct MotorSafetyTexts {
     const char *reason;
     const char *customer;
+    // The servo's readings stopped, or none are fresh (ErrorState::motorSilent).
+    bool motorSilent;
 };
 MotorSafetyTexts motorSafetyTexts();
 bool motorSafetyCanEnableOutputs();

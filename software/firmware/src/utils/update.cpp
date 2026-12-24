@@ -141,7 +141,7 @@ void runCheck() {
     String error;
     const firmware::DeviceReport report = makeDeviceReport();
     if (!firmware::postCheck(RAD_SERVER, report, decision, error)) {
-        failUpdate("check-failed", error);
+        failUpdate(tls.failure("check-failed"), error);
         return;
     }
     letIdleRun();
@@ -196,7 +196,7 @@ void runInstall() {
 
     String error;
     if (!firmware::installApplicationAndFilesystem(offeredDecision, error)) {
-        failUpdate("install-failed", error);
+        failUpdate(tls.failure("install-failed"), error);
         return;
     }
 

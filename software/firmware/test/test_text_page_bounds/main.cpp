@@ -1,7 +1,9 @@
 #include <unity.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 
 #include "MenuItems.h"
@@ -286,8 +288,6 @@ void test_wifi_page_footers_fit() {
     // Beside the setup page's version 3 QR code at scale 2 (58 pixels).
     TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH - 58 - 4,
                               u8g2_GetUTF8Width(&display, ui::strings::wifiBottom));
-    TEST_ASSERT_LESS_OR_EQUAL(
-        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::longPressReset));
 }
 
 // The rows from just above the footer's text to the bottom of the screen hold
@@ -315,12 +315,7 @@ void assertFooterStandsAlone(const ui::TextPage &page, const char *label) {
 void test_error_page_footer_stays_clear_of_every_long_error_message() {
     const char *messages[] = {
         ui::strings::homingTookTooLong,
-        ui::strings::homingNoContact,
         ui::strings::strokeTooShort,
-        // The longest text homing puts on this page (its lowest text row
-        // is 51).
-        "Motor is pressing on something and could not be freed. Turn the "
-        "motor power off and on.",
     };
     for (const char *message : messages) {
         ui::TextPage page = ui::pages::errorPage;
@@ -342,12 +337,79 @@ void test_error_page_footer_stays_clear_of_every_motor_guard_text() {
         motor_safety_text::forState(State::DriveNotStepDir),
         motor_safety_text::forState(State::HatMissing),
         motor_safety_text::unexplained(),
+        motor_safety_text::noPower(),
     };
     for (const char *message : messages) {
         ui::TextPage page = ui::pages::errorPage;
         page.body = message;
         assertFooterStandsAlone(page, message);
     }
+}
+
+void test_error_page_footer_stays_clear_of_every_failed_home() {
+    using motor_safety_text::Homing;
+    for (Homing reason : {Homing::SupplyTooWeak, Homing::SettingsNotReset, Homing::ForceCapNotReset,
+                          Homing::HatAppeared, Homing::NoReference, Homing::Pressing,
+                          Homing::NoStopFound}) {
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = motor_safety_text::forHoming(reason);
+        assertFooterStandsAlone(page, page.body);
+    }
+}
+
+void test_error_page_footer_stays_clear_of_every_alarm_text() {
+    for (uint16_t alarm : {0x12, 0x14, 0x15, 0xAA}) {
+        char text[motor_safety_text::alarmTextSize];
+        motor_safety_text::forAlarm(alarm, text, sizeof(text));
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = text;
+        assertFooterStandsAlone(page, text);
+    }
+}
+
+// The Error page of a servo that stopped answering, with the offer to go on
+// without its readings (src/ossm/pages/error.cpp).
+void test_error_page_footer_stays_clear_of_the_offer() {
+    const char *messages[] = {
+        motor_safety_text::forFault(step_dir_interlock::Fault::TelemetryStale),
+        motor_safety_text::forState(step_dir_interlock::State::MonitorSilent),
+    };
+    for (const char *message : messages) {
+        char text[motor_safety_text::offerTextSize];
+        motor_safety_text::withOffer(message, text, sizeof(text));
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = text;
+        page.bottomText = ui::strings::withoutHatBottom;
+        assertFooterStandsAlone(page, text);
+    }
+}
+
+// The pages for a weak supply, a skipping belt and a hot motor.
+void test_notice_pages_keep_their_text_clear_of_the_footer() {
+    char body[96];
+    std::snprintf(body, sizeof(body), ui::strings::lowSupplyBody, 9.9);
+    ui::TextPage page;
+    page.title = ui::strings::lowSupplyTitle;
+    page.body = body;
+    page.bottomText = ui::strings::lowSupplyDismiss;
+    assertFooterStandsAlone(page, body);
+
+    page.title = ui::strings::beltSlipTitle;
+    page.body = ui::strings::beltSlipBody;
+    page.bottomText = ui::strings::beltSlipPress;
+    assertFooterStandsAlone(page, page.body);
+
+    assertFooterStandsAlone(ui::pages::beltSlippedPage, "belt slipped");
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::beltSlippedBottom));
+
+    std::snprintf(body, sizeof(body), ui::strings::coolDownBody, 60, 100);
+    page.title = ui::strings::coolDownTitle;
+    page.body = body;
+    page.bottomText = ui::strings::skip;
+    assertFooterStandsAlone(page, body);
 }
 
 void test_help_after_an_error_says_what_its_click_does() {
@@ -443,6 +505,26 @@ void test_pairing_and_update_setup_pages_say_they_need_wifi() {
     }
 }
 
+// With Wi-Fi up a click leaves Wi-Fi Setup and a hold erases the network and
+// restarts (#3454): the footer names the click, as on every other page, and
+// the body the hold, each line whole.
+void test_the_connected_wifi_page_names_its_click_and_its_hold() {
+    const ui::TextPage &page = ui::pages::wifiConnectedPage;
+    TEST_ASSERT_EQUAL_STRING(ui::strings::skip, page.bottomText);
+    assertFooterStandsAlone(page, "connected Wi-Fi page");
+
+    std::istringstream lines(page.body);
+    std::string line;
+    int count = 0;
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    while (std::getline(lines, line)) {
+        ++count;
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()), line.c_str());
+    }
+    TEST_ASSERT_EQUAL(3, count);
+}
+
 void test_bluetooth_pages_fit_above_their_footer() {
     ui::TextPage unavailable;
     unavailable.title = ui::strings::bluetoothPairing;
@@ -515,10 +597,15 @@ int main(int, char **) {
     RUN_TEST(test_wifi_page_footers_fit);
     RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
     RUN_TEST(test_error_page_footer_stays_clear_of_every_motor_guard_text);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_failed_home);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_alarm_text);
+    RUN_TEST(test_error_page_footer_stays_clear_of_the_offer);
+    RUN_TEST(test_notice_pages_keep_their_text_clear_of_the_footer);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_update_failed_for_memory_says_what_to_do);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
+    RUN_TEST(test_the_connected_wifi_page_names_its_click_and_its_hold);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
     return UNITY_END();

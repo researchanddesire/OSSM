@@ -2,6 +2,7 @@
 #include "services/ossmHealth.h"
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <WiFi.h>
 
@@ -16,7 +17,9 @@
 #include "services/displayStats.h"
 #include "services/screenPacer.h"
 #include "services/encoder.h"
+#include "services/boardSupply.h"
 #include "services/forceLimit.h"
+#include "ossm/ramp_test/ramp_test.h"
 #include "services/communication/ble_pairing.h"
 #include "services/communication/pattern_sync.h"
 #include "services/radHil.h"
@@ -39,6 +42,13 @@ __attribute__((noinline)) void drawHomedPage(Menu mode) {
 
 namespace {
 constexpr int clicksPerRow = 3;
+// The Drive Tuning Lab is offered only on development builds, beside Warm Up
+// Mode (both need an OSSM HAT).
+#ifdef OSSM_DRIVE_LAB
+constexpr bool driveLabBuild = true;
+#else
+constexpr bool driveLabBuild = false;
+#endif
 constexpr int back = -1;
 std::atomic<int> highlightedSlot{back};
 std::atomic<bool> writeFailed{false};
@@ -57,6 +67,33 @@ bool ownsMenu(bool chooser, TaskHandle_t task) {
 void *menuContext(bool chooser) {
     return reinterpret_cast<void *>((static_cast<uintptr_t>(claimScreen()) << 1) |
                                     (chooser ? 1u : 0u));
+}
+
+// Home screen header, top left: a lightning bolt and the motor supply the
+// board reads, to one decimal (Alex, 2026-12-15). Nothing on a board
+// without the supply divider.
+void drawSupplyBadge(u8g2_t *u8g2, float volts) {
+    if (!std::isfinite(volts)) return;
+    // A lightning bolt (Alex, 2026-12-15).
+    static const uint8_t bolt[] = {0x30, 0x18, 0x0c, 0x3e, 0x18, 0x0c, 0x06, 0x02};
+    u8g2_SetMaxClipWindow(u8g2);
+    u8g2_SetDrawColor(u8g2, 0);
+    u8g2_DrawBox(u8g2, 0, 0, 40, ui::HEADER_HEIGHT);
+    u8g2_SetDrawColor(u8g2, 1);
+    u8g2_DrawXBM(u8g2, 0, 0, 8, 8, bolt);
+    char text[16];
+    // Whole numbers: "%.1f" takes about 1 KB of this task's small stack.
+    const int decivolts = static_cast<int>(std::lround(volts * 10.0f));
+    snprintf(text, sizeof(text), "%d.%dV", decivolts / 10, decivolts % 10);
+    u8g2_SetFont(u8g2, ui::Font::header);
+    u8g2_DrawStr(u8g2, 10, ui::HEADER_HEIGHT, text);
+}
+
+// The badge's value: the reading rounded to 0.1 V, so a redraw follows a
+// change the badge shows. NAN without a reading.
+float shownSupplyVolts() {
+    const float volts = boardSupply::volts();
+    return std::isfinite(volts) ? std::round(volts * 10.0f) / 10.0f : NAN;
 }
 
 void drawMenuTask(void *context) {
@@ -78,7 +115,8 @@ void drawMenuTask(void *context) {
     Menu options[Menu::NUM_OPTIONS]{};
     const char *optionRows[Menu::NUM_OPTIONS]{};
     bool warmUp = !chooser && forceLimit::available();
-    int count = visibleMenuOptions(warmUp, options, ble_pairing::required());
+    int count = mainMenuOptions(warmUp, hat_features::image, options, ble_pairing::required(), driveLabBuild,
+                                ramp_test::offered());
     for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
     // Written only when the highlighted entry is not shown (Warm Up Mode
     // without an OSSM HAT): writing the value back raced a remote's choice.
@@ -113,6 +151,7 @@ void drawMenuTask(void *context) {
     bool showedFailure = false;
     uint32_t lastClick = encoderClick.snapshot();
     wl_status_t wifi = WL_IDLE_STATUS;
+    float badgeVolts = NAN;
 
     // "Homing done" stands in for the list until the menu is left or the
     // dial turns. Its click is the menu's own press on the highlighted mode.
@@ -146,13 +185,23 @@ void drawMenuTask(void *context) {
             // The HAT answered (or stopped answering) while the menu is open.
             const Menu selected = options[row];
             warmUp = !warmUp;
-            count = visibleMenuOptions(warmUp, options, ble_pairing::required());
+            count = mainMenuOptions(warmUp, hat_features::image, options, ble_pairing::required(), driveLabBuild,
+                                    ramp_test::offered());
             for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
             row = menuRowOf(selected, options, count);
             menuState.currentOption = options[row];
             encoder.setBoundaries(0, clicksPerRow * count - 1, true);
             encoder.setEncoderValue(row * clicksPerRow);
             redraw = true;
+        }
+        if (!chooser) {
+            const float volts = shownSupplyVolts();
+            const bool changed = std::isfinite(volts) != std::isfinite(badgeVolts) ||
+                                 (std::isfinite(volts) && volts != badgeVolts);
+            if (changed) {
+                badgeVolts = volts;
+                redraw = true;
+            }
         }
         const auto currentWifi = WiFiClass::status();
         redraw |= wifi != currentWifi;
@@ -193,6 +242,7 @@ void drawMenuTask(void *context) {
                 } else {
                     ui::MenuData data{failed ? retry : items, failed ? 1 : count, failed ? 0 : row};
                     ui::drawMenu(display.getU8g2(), data);
+                    if (!chooser) drawSupplyBadge(display.getU8g2(), badgeVolts);
                 }
                 flushDisplay();
                 redraw = false;
