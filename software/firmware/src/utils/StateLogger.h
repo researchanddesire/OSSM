@@ -22,8 +22,13 @@ using namespace sml;
  * adding one of the following build flags:
  */
 struct StateLogger {
+    // Its messages are for level 4. In the other images nobody can see them,
+    // and a function per guard and event filled 6 KB.
+    static constexpr bool prints = CORE_DEBUG_LEVEL >= 4;
+
     template <class SM, class TEvent>
-    [[gnu::used]] void log_process_event(const TEvent&) {
+    void log_process_event(const TEvent&) {
+        if constexpr (!prints) return;
         ESP_LOGV(STATE_MACHINE_TAG, "%s", sml::aux::get_type_name<SM>());
         String eventName = String(sml::aux::get_type_name<TEvent>());
         // if the event name starts with " boost::ext::sml" then only TRACE it
@@ -36,7 +41,8 @@ struct StateLogger {
     }
 
     template <class SM, class TGuard, class TEvent>
-    [[gnu::used]] void log_guard(const TGuard&, const TEvent&, bool result) {
+    void log_guard(const TGuard&, const TEvent&, bool result) {
+        if constexpr (!prints) return;
         String resultString = result ? "[PASS]" : "[DO NOT PASS]";
         ESP_LOGV(STATE_MACHINE_TAG, "%s: %s", resultString,
                  sml::aux::get_type_name<SM>());
@@ -46,13 +52,12 @@ struct StateLogger {
     }
 
     template <class SM, class TAction, class TEvent>
-    [[gnu::used]] void log_action(const TAction&, const TEvent&) {
+    void log_action(const TAction&, const TEvent&) {
         ESP_LOGV(STATE_MACHINE_TAG, "%s", sml::aux::get_type_name<SM>());
     }
 
     template <class SM, class TSrcState, class TDstState>
-    [[gnu::used]] void log_state_change(const TSrcState& src,
-                                        const TDstState& dst) {
+    void log_state_change(const TSrcState& src, const TDstState& dst) {
         radHilStateChanged(dst.c_str());
         ESP_LOGV(STATE_MACHINE_TAG, "%s", sml::aux::get_type_name<SM>());
         ESP_LOGD(STATE_MACHINE_TAG, "%s -> %s", src.c_str(), dst.c_str());
