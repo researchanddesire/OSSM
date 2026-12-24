@@ -7,6 +7,8 @@
 #include "ossm/streaming/drawn_pattern.h"
 #include "constants/Version.h"
 #include "serialIdentityProtocol.h"
+#include "services/bench_idle.h"
+#include "services/bench_load.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
@@ -339,6 +341,8 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (benchLoadCommand(command)) {}
+            else if (benchIdleCommand(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -360,6 +364,7 @@ void console(void*) {
         if (const auto poll = developmentPoll.load()) poll();
 #endif
         ossmHealthHeartbeat();
+        benchTick();
         announceHatPresenceChange(hatPresence);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
