@@ -30,7 +30,7 @@ enum class AfterLoss {
 
 /// The client on `connection` is gone and `others` stay connected. Call it
 /// with the motion ownership locked. `machine` gives:
-///   bool dropQueuedSpeeds()         forget speeds that wait; was the last one 0?
+///   bool dropQueuedSpeeds()         forget speeds that wait; was a stop among them?
 ///   void setSpeed(float)            the remote speed
 ///   std::optional<float> remoteSpeed(), float speed()   what is set and applied
 ///   bool brakeDrawnPattern()        true while a client's drawing still brakes

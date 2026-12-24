@@ -13,10 +13,10 @@ namespace motion_link {
 
 constexpr uint16_t kNoConnection = 0xffff;
 
-// Commands that start or change motion. Stops (go:menu) and network jobs
-// do not take ownership. Neither do the force limit and the stiffness: they
-// only shape what the driving link asked for, so a second controller can set
-// them without taking the motor or braking a running drawn pattern.
+// Commands that start or change motion, which ends a running drawn pattern.
+// Stops (go:menu) and network jobs are none. Neither are the force limit and
+// the stiffness: they only shape what the driving link asked for, so a second
+// controller can set them without braking a drawn pattern.
 inline bool isMotionCommand(const std::string &command) {
     return command == "go:strokeEngine" || command == "go:simplePenetration" ||
            command == "go:streaming" || command == "go:warmUp" ||
@@ -27,6 +27,16 @@ inline bool isMotionCommand(const std::string &command) {
 
 // The text command that stops: a speed of zero. The parser takes only "0".
 inline bool isZeroSpeed(const std::string &command) { return command == "set:speed:0"; }
+
+// The motion commands that make their sender the one that drives: a mode, a
+// target and a speed above zero. Depth, stroke, sensation, pattern and buffer
+// only shape a motion. If they took it, a client that changed the depth would
+// own a speed that another one had set, and that speed would go on when the
+// client that set it is gone.
+inline bool takesMotion(const std::string &command) {
+    if (!isMotionCommand(command) || isZeroSpeed(command)) return false;
+    return command.rfind("set:", 0) != 0 || command.rfind("set:speed:", 0) == 0;
+}
 
 class Owner {
   public:
@@ -42,15 +52,14 @@ class Owner {
     }
 
     // Legacy text and stock motion requests do not authorize continuing a
-    // leased drawn loop. Menu and a speed of zero still stop it without
-    // claiming motion.
+    // leased drawn loop. Menu, a speed of zero and a setting stop it without
+    // claiming motion. True when `connection` drives from now on.
     template<class StopPattern>
     bool takeCommand(uint16_t connection, const std::string &command, StopPattern stop) {
-        const bool motion = isMotionCommand(command);
-        if (motion || command == "go:menu") stop();
-        const bool takesOwnership = motion && !isZeroSpeed(command);
-        if (takesOwnership) onMotionCommand(connection);
-        return takesOwnership;
+        if (isMotionCommand(command) || command == "go:menu") stop();
+        if (!takesMotion(command)) return false;
+        onMotionCommand(connection);
+        return true;
     }
 
     // `connection` is gone and `remaining` links stay. True when motion

@@ -1496,7 +1496,8 @@ void test_modifier_zero_reproduces_each_original_target_and_strength_writes_obey
     for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
-    TEST_ASSERT_EQUAL_INT(8, link.owner());
+    TEST_ASSERT_EQUAL_INT(7, link.owner());  // it shaped the motion and doesn't drive
+    link.onMotionCommand(8);
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(launch(true)));
     TEST_ASSERT_TRUE(applyLeasedBleSensation(link, 8, 20));
     TEST_ASSERT_FALSE(drawnPatternActive());

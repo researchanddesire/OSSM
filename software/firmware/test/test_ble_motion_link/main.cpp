@@ -1,10 +1,13 @@
 #include <unity.h>
 
 #include <string>
+#include <vector>
 
 #include "services/communication/controller_loss.h"
 #include "services/communication/motion_link.h"
 #include "services/communication/disconnect_speed.h"
+#include "services/communication/text_commands.h"
+#include "utils/bounded_queue.h"
 
 using motion_link::isMotionCommand;
 using motion_link::kNoConnection;
@@ -153,9 +156,124 @@ void test_a_zero_speed_stops_without_taking_the_motion() {
     TEST_ASSERT_EQUAL(2, owner.owner());
     TEST_ASSERT_TRUE(owner.takeCommand(1, "set:speed:1", [&] { ++stops; }));
     TEST_ASSERT_EQUAL(1, owner.owner());
-    // Other settings at zero aren't stops.
-    TEST_ASSERT_TRUE(owner.takeCommand(2, "set:depth:0", [&] { ++stops; }));
-    TEST_ASSERT_EQUAL(2, owner.owner());
+}
+
+// Depth, stroke, sensation, pattern and buffer end a drawn loop as before, but
+// the motion stays with the client whose speed it runs at. When that one goes,
+// the OSSM stops, also if another client changed the depth in between.
+void test_a_setting_does_not_take_the_motion() {
+    for (const char *setting : {"set:depth:0", "set:depth:40", "set:stroke:30", "set:sensation:50",
+                                "set:pattern:2", "set:buffer:100"}) {
+        Owner owner;
+        int stops = 0;
+        TEST_ASSERT_TRUE(owner.takeCommand(1, "go:strokeEngine", [] {}));
+        TEST_ASSERT_TRUE(owner.takeCommand(1, "set:speed:40", [] {}));
+        TEST_ASSERT_FALSE_MESSAGE(owner.takeCommand(2, setting, [&] { ++stops; }), setting);
+        TEST_ASSERT_EQUAL_INT(1, stops);
+        TEST_ASSERT_EQUAL(1, owner.owner());
+        TEST_ASSERT_FALSE(owner.onDisconnect(2, 1));
+        TEST_ASSERT_TRUE(owner.onDisconnect(1, 1));
+    }
+    for (const char *drive : {"go:strokeEngine", "go:simplePenetration", "go:streaming", "go:warmUp",
+                              "stream:50:100", "set:speed:1", "set:speed:100"}) {
+        Owner owner;
+        owner.onMotionCommand(1);
+        TEST_ASSERT_TRUE_MESSAGE(owner.takeCommand(2, drive, [] {}), drive);
+        TEST_ASSERT_EQUAL(2, owner.owner());
+    }
+}
+
+// The text commands on their way to the machine, as nimble.cpp queues them.
+struct TextLink {
+    Owner owner;
+    BoundedQueue<std::string, 8> queue;
+    float speed = 40;  // somebody set this before
+
+    bool send(uint16_t connection, const std::string &command) {
+        const bool queued = motion_link::enqueueText<std::string>(
+            owner, queue, connection, command, [this](float value) { speed = value; });
+        if (queued) owner.takeCommand(connection, command, [] {});
+        return queued;
+    }
+    // One pass of the Bluetooth loop.
+    std::string run() {
+        std::string ran, command;
+        while (queue.pop(command)) {
+            if (command.rfind("set:speed:", 0) == 0) speed = std::stof(command.substr(10));
+            ran += command + " ";
+        }
+        return ran;
+    }
+};
+
+// The OSSM moves at a speed that this client didn't set. It sends a stop and
+// its next command before the loop has looked at the queue: the stop counts.
+void test_a_stop_counts_with_the_next_command_right_behind_it() {
+    const std::vector<std::vector<const char *>> followers = {
+        {"set:depth:40", "set:stroke:30", "go:strokeEngine"},
+        {"set:depth:40"}, {"set:stroke:30"}, {"set:sensation:50"}, {"set:pattern:1"},
+        {"go:strokeEngine"}, {"go:simplePenetration"}, {"go:streaming"}, {"go:warmUp"},
+        {"stream:50:100"}, {"go:menu"}, {"set:speed:0", "go:streaming"}};
+    for (const uint16_t driver : {kNoConnection, uint16_t(2)}) {
+        for (const auto &commands : followers) {
+            TextLink link;
+            link.owner.onMotionCommand(driver);
+            TEST_ASSERT_TRUE(link.send(1, "set:speed:0"));
+            for (const char *command : commands) TEST_ASSERT_TRUE(link.send(1, command));
+            const std::string ran = link.run();
+            TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, link.speed, commands.front());
+            for (const char *command : commands)
+                TEST_ASSERT_TRUE_MESSAGE(ran.find(command) != std::string::npos ||
+                                         std::string(command) == "set:speed:0", command);
+        }
+    }
+    // A speed after the stop is a new start, as the client asked.
+    TextLink link;
+    link.send(1, "set:speed:0");
+    link.send(1, "set:speed:25");
+    link.run();
+    TEST_ASSERT_EQUAL_FLOAT(25, link.speed);
+}
+
+// A speed that waits from the client before is void when another one takes
+// over. A stop that waits isn't, whoever sent it and whatever came after it.
+void test_a_takeover_forgets_speeds_and_keeps_a_stop() {
+    TextLink link;
+    link.owner.onMotionCommand(1);
+    link.send(1, "set:speed:90");
+    link.send(2, "go:streaming");
+    TEST_ASSERT_EQUAL_STRING("go:streaming ", link.run().c_str());
+    TEST_ASSERT_EQUAL_FLOAT(40, link.speed);
+
+    TextLink stopped;
+    stopped.owner.onMotionCommand(1);
+    stopped.send(2, "set:speed:0");
+    stopped.send(1, "set:speed:90");
+    stopped.send(2, "go:streaming");
+    TEST_ASSERT_EQUAL_STRING("go:streaming ", stopped.run().c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0, stopped.speed);
+
+    // Without a takeover the speeds keep their order.
+    TextLink driven;
+    driven.owner.onMotionCommand(1);
+    driven.send(2, "set:speed:0");
+    driven.send(1, "set:speed:30");
+    TEST_ASSERT_EQUAL_STRING("set:speed:0 set:speed:30 ", driven.run().c_str());
+}
+
+// A full queue refuses a command and leaves everything as it was. go:menu
+// still gets through.
+void test_a_full_queue_changes_nothing_but_lets_the_menu_through() {
+    TextLink link;
+    link.owner.onMotionCommand(1);
+    link.send(1, "set:speed:90");
+    while (link.queue.size() < link.queue.capacity) link.send(1, "set:depth:40");
+    TEST_ASSERT_FALSE(link.send(2, "go:streaming"));
+    TEST_ASSERT_EQUAL(1, link.owner.owner());
+    TEST_ASSERT_EQUAL_FLOAT(40, link.speed);
+    TEST_ASSERT_EQUAL(link.queue.capacity, link.queue.size());
+    TEST_ASSERT_TRUE(link.send(2, "go:menu"));
+    TEST_ASSERT_EQUAL_STRING("go:menu ", link.run().c_str());
 }
 
 // The machine as controllerGone() sees it.
@@ -245,6 +363,10 @@ int main(int, char **) {
     RUN_TEST(test_unattributed_motion_clears_ownership);
     RUN_TEST(test_reconnected_handle_is_a_new_link);
     RUN_TEST(test_a_zero_speed_stops_without_taking_the_motion);
+    RUN_TEST(test_a_setting_does_not_take_the_motion);
+    RUN_TEST(test_a_stop_counts_with_the_next_command_right_behind_it);
+    RUN_TEST(test_a_takeover_forgets_speeds_and_keeps_a_stop);
+    RUN_TEST(test_a_full_queue_changes_nothing_but_lets_the_menu_through);
     RUN_TEST(test_a_controller_that_goes_leads_to_the_menu);
     RUN_TEST(test_a_waiting_or_resting_speed_is_zero_at_once);
     RUN_TEST(test_a_drawing_brakes_before_the_menu);

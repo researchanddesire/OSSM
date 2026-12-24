@@ -104,7 +104,9 @@ Pins for the ESP32 reference board and `OSSM_ALT` are in `src/constants/Pins.h`.
   machine goes on, as every app before it expects
 - **A stop counts from every client:** `target.emergencyStop` and a speed of zero need no
   lease and never take the motion (`motion_link::Owner::onSpeed`), so nothing changes when
-  the client that only stopped it leaves
+  the client that only stopped it leaves. Only a mode, a target and a speed above zero take
+  it (`motion_link::takesMotion`). A takeover forgets the text speeds that still wait in the
+  queue, but applies a stop among them (`text_commands.h`): never drop a stop
 - **Keepout boundaries:** soft endstops (`keepoutBoundary`) keep travel inside the
   safe range
 

@@ -31,6 +31,7 @@
 #include "rename.hpp"
 #include "services/led.h"
 #include "state.hpp"
+#include "text_commands.h"
 #include "wifi.hpp"
 
 // Define the global variables
@@ -49,15 +50,7 @@ static motion_link::DisconnectSpeed disconnectSpeed;
 // menu once it has ended. Any new motion command cancels that return.
 static std::atomic<bool> menuAfterDrawnBrake{false};
 
-static bool clearQueuedSpeeds() {
-    bool lastWasZero = false;
-    messageQueue.removeIf([&](const String &command) {
-        if (!command.startsWith("set:speed:")) return false;
-        lastWasZero = commandFromString(command).value == 0;
-        return true;
-    });
-    return lastWasZero;
-}
+static void setRemoteSpeed(float value) { writeBleSpeed(value, true); }
 
 static void noteCommandLocked(uint16_t connection, const std::string &command) {
     // A legacy setting edit brakes a moving drawn pattern like a Stop. A
@@ -74,20 +67,15 @@ static void noteCommandLocked(uint16_t connection, const std::string &command) {
 
 void noteBleMotionCommand(uint16_t connection, const std::string &command) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
-    if (motionOwner.owner() != connection && motion_link::isMotionCommand(command)) clearQueuedSpeeds();
+    motion_link::beforeTakeover(motionOwner, messageQueue, connection, command, setRemoteSpeed);
     noteCommandLocked(connection, command);
 }
 
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     // A rejected overflow does not take ownership or alter queued speed.
-    if (command != "go:menu" && messageQueue.size() >= MessageQueue::capacity) return false;
-    if (motionOwner.owner() != connection && motion_link::isMotionCommand(command)) clearQueuedSpeeds();
-    const String value(command.c_str());
-    if (!messageQueue.push(value)) {
-        if (command != "go:menu") return false;
-        messageQueue.replaceAll(value);
-    }
+    if (!motion_link::enqueueText<String>(motionOwner, messageQueue, connection, command, setRemoteSpeed))
+        return false;
     noteCommandLocked(connection, command);
     return true;
 }
@@ -121,7 +109,8 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
                                   getMotorSafetyStatus().controlRevision, false, format, std::move(modifiers));
     if (result == streaming::PatternStart::Accepted) {
         motionOwner.onMotionCommand(connection);
-        clearQueuedSpeeds();
+        // A stop that still waits counts: the drawing then waits at zero.
+        if (motion_link::dropWaitingSpeeds(messageQueue)) setRemoteSpeed(0);
         disconnectSpeed.cancel();
         menuAfterDrawnBrake = false;
     }
@@ -133,7 +122,7 @@ bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
     if (!pServer || connection == motion_link::kNoConnection ||
         ble_gap_conn_find(connection, nullptr) != 0) return false;
     if (!streaming::applyLeasedBleSpeed(motionOwner, connection, value, selectBleSource)) return false;
-    clearQueuedSpeeds();
+    motion_link::dropWaitingSpeeds(messageQueue);  // this speed is newer
     disconnectSpeed.cancel();
     // A stop leaves the way to the menu open that a lost controller has begun.
     if (value != 0) menuAfterDrawnBrake = false;
@@ -144,12 +133,7 @@ bool setLeasedBleSensation(uint16_t connection, uint8_t value) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     if (!pServer || connection == motion_link::kNoConnection ||
         ble_gap_conn_find(connection, nullptr) != 0) return false;
-    const bool changesOwner = motionOwner.owner() != connection;
-    if (!streaming::applyLeasedBleSensation(motionOwner, connection, value)) return false;
-    if (changesOwner) clearQueuedSpeeds();
-    disconnectSpeed.cancel();
-    menuAfterDrawnBrake = false;
-    return true;
+    return streaming::applyLeasedBleSensation(motionOwner, connection, value);
 }
 
 bool renewBlePattern(uint16_t connection) {
@@ -161,8 +145,8 @@ bool renewBlePattern(uint16_t connection) {
 // The client on `connection` is gone (controller_loss.h) and `others` stay.
 static void stopForLostController(uint16_t connection, int others) {
     struct Machine {
-        bool dropQueuedSpeeds() { return clearQueuedSpeeds(); }
-        void setSpeed(float value) { writeBleSpeed(value, true); }
+        bool dropQueuedSpeeds() { return motion_link::dropWaitingSpeeds(messageQueue); }
+        void setSpeed(float value) { setRemoteSpeed(value); }
         std::optional<float> remoteSpeed() { return settings.speedBLE; }
         float speed() { return ossm ? ossm->getSpeed() : 0; }
         bool brakeDrawnPattern() { return streaming::cancelRemoteDrawnPattern(); }

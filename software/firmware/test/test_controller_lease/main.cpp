@@ -37,6 +37,8 @@
 #include "../../src/services/communication/controller_loss.h"
 #include "../../src/services/communication/leased_speed.h"
 #include "../../src/services/communication/remote_request.h"
+#include "../../src/services/communication/text_commands.h"
+#include "../../src/utils/bounded_queue.h"
 
 namespace {
 
@@ -67,6 +69,7 @@ public:
     int menuRequests = 0;
     motion_link::Owner owner;
     motion_link::DisconnectSpeed ramp;
+    BoundedQueue<std::string, 64> queue;
 
     Ossm() {
         host::clients.clear();
@@ -162,9 +165,21 @@ public:
     }
     // A client that speaks the text commands drives; it takes no lease.
     void text(uint16_t connection, const std::string &command) {
+        queueText(connection, command);
+        runText();
+    }
+    // The commands wait until the Bluetooth loop looks at them.
+    void queueText(uint16_t connection, const std::string &command) {
+        TEST_ASSERT_TRUE(motion_link::enqueueText<std::string>(
+            owner, queue, connection, command, [this](float value) { speedBLE = value; }));
         if (owner.takeCommand(connection, command, [] {})) ramp.cancel();
-        if (command == "go:strokeEngine") state = "strokeEngine.pattern";
-        else if (command.rfind("set:speed:", 0) == 0) speedBLE = std::stof(command.substr(10));
+    }
+    void runText() {
+        std::string command;
+        while (queue.pop(command)) {
+            if (command == "go:strokeEngine") state = "strokeEngine.pattern";
+            else if (command.rfind("set:speed:", 0) == 0) speedBLE = std::stof(command.substr(10));
+        }
     }
 
     // What the state machine makes of these events (test_state_table).
@@ -183,7 +198,7 @@ public:
     void controllerGone(uint16_t connection, int others) {
         struct Machine {
             Ossm &ossm;
-            bool dropQueuedSpeeds() { return false; }
+            bool dropQueuedSpeeds() { return motion_link::dropWaitingSpeeds(ossm.queue); }
             void setSpeed(float value) { ossm.speedBLE = value; }
             std::optional<float> remoteSpeed() { return ossm.speedBLE; }
             float speed() { return ossm.speedBLE.value_or(0); }
@@ -425,6 +440,34 @@ void test_a_client_that_only_stops_does_not_take_the_motion() {
     }
 }
 
+// The remote stops the page's motion as text, with its next commands right
+// behind. The stop counts, and the remote drives only from its mode on.
+void test_a_text_stop_counts_with_commands_right_behind_it() {
+    for (const bool takesOver : {false, true}) {
+        Ossm ossm;
+        ossm.connect(REMOTE);
+        ossm.drive(PAGE, ossm.acquire(PAGE, 5, true));
+        ossm.queueText(REMOTE, "set:speed:0");
+        ossm.queueText(REMOTE, "set:depth:40");
+        ossm.queueText(REMOTE, "set:stroke:30");
+        if (takesOver) ossm.queueText(REMOTE, "go:strokeEngine");
+        ossm.runText();
+        TEST_ASSERT_EQUAL_FLOAT(0, *ossm.speedBLE);
+        TEST_ASSERT_EQUAL_UINT16(takesOver ? REMOTE : PAGE, ossm.owner.owner());
+    }
+}
+
+// The remote only changed the depth. The speed is still the frozen page's.
+void test_a_frozen_page_stops_although_another_client_changed_the_depth() {
+    Ossm ossm;
+    ossm.connect(REMOTE);
+    ossm.drive(PAGE, ossm.acquire(PAGE, 5, true));
+    ossm.text(REMOTE, "set:depth:40");
+    TEST_ASSERT_TRUE(ossm.strokes());
+    ossm.wait(5100);
+    TEST_ASSERT_EQUAL_STRING("menu.idle", ossm.state.c_str());
+}
+
 // Whatever isn't a stop still needs the lease, also when nobody holds it.
 void test_everything_else_needs_the_lease() {
     for (const bool held : {true, false}) {
@@ -470,6 +513,8 @@ int main(int, char **) {
     RUN_TEST(test_a_dropped_connection_stops_once);
     RUN_TEST(test_a_stop_counts_from_a_client_without_the_lease);
     RUN_TEST(test_a_client_that_only_stops_does_not_take_the_motion);
+    RUN_TEST(test_a_text_stop_counts_with_commands_right_behind_it);
+    RUN_TEST(test_a_frozen_page_stops_although_another_client_changed_the_depth);
     RUN_TEST(test_everything_else_needs_the_lease);
     RUN_TEST(test_the_holder_sets_whole_percentages);
     return UNITY_END();

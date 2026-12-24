@@ -1032,13 +1032,13 @@ bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
     return true;
 }
 
-bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value) {
+// Sensation shapes the motion and leaves it with the client that drives.
+bool applyLeasedBleSensation(const motion_link::Owner &link, uint16_t connection, uint8_t value) {
     if (connection == motion_link::kNoConnection || value > 100) return false;
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
     if (local || link.owner() != connection) brakeLocked("stop", pattern_motor::now());
     pattern_motor::setSensation(value);
-    link.onMotionCommand(connection);
     return true;
 }
 
