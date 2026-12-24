@@ -11,7 +11,9 @@ namespace registerScan {
 // `regscan [start [end]]` (default 0x1A to 0xFF), `regwatch <start> [count]`,
 // `regwatch off`. True when the command was one of these.
 bool consoleCommand(const char *command);
-// From the console task, every pass.
+// From the console task, every pass while consoleBusy().
 void consolePoll();
+// True while a scan runs or a register is watched.
+bool consoleBusy();
 
 }  // namespace registerScan

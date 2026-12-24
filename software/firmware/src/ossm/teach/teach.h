@@ -84,6 +84,8 @@ bool takeTaughtWindow(int selectedSlot, float &depthPercent, float &strokePercen
 // (docs/teach-by-hand.md). True when the command was one of these.
 bool consoleCommand(const char *command);
 void consolePoll();
+// True while a stream of it is on: only then consolePoll() has anything to do.
+bool consoleBusy();
 
 }  // namespace teach
 
