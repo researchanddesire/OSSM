@@ -17,13 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: slow-p4, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: production-4mb }
-          - { name: slow-p16, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: production-16mb }
-          - { name: slow-s4, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: staging-4mb }
-          - { name: slow-s16, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: staging-16mb }
-          - { name: slow-d4, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: development-4mb }
-          - { name: slow-d16, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: development-16mb }
-          - { name: slow-alt, sha: "d715fd7605b6c66c288fa30d04f452a74c9d658d", environment: ossm-alt }
+          - { name: trip, sha: "c7d07099c84d7708ece9853ff3a1e2bf3e180aeb", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
