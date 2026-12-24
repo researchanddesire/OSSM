@@ -104,7 +104,9 @@ passwords or MQTT credentials.
   `track`, `variant` (`4mb` for V1, `16mb` for V2), `device_id` (as in
   `RAD_ID`), `image_sha256` (the running image), `reset_reason`, `hat_mode` and
   `factory_id` (see "Factory device ID").
-- `wifi_connected`, on every Wi-Fi connection, with the `ip` address.
+- `wifi_connected`, on every Wi-Fi connection, with the `ip` address. A staging
+  build reports `192.0.2.1` (an address reserved for documentation) for any
+  usable address.
 - `mqtt_connected`, on every MQTT connection, with the configured `broker`.
 - `heartbeat`, every 5 seconds: `main_menu` (at the idle main menu, with its
   task still running), `menu_age_ms` (since the menu task last ran), `hat` (HAT
