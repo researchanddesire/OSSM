@@ -52,6 +52,7 @@ bool ossmIsStrokeTooShort() { return fake::belowStrokeLimit; }
 bool ossmIsNotHomed() { return !fake::homed; }
 bool ossmIsPreflightSafe() { return fake::preflightSafe; }
 Menu ossmGetMenuOption() { return fake::option; }
+bool ossmSetupNetworkLocked() { return false; }
 bool ossmMotorSafetyEventCurrent(const MotorSafetyFault &) { return fake::faultCurrent; }
 bool ossmPressedOnDevice() { return fake::onOwnButton; }
 bool ossmHomingStartupFailed() { return false; }

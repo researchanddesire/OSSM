@@ -108,7 +108,8 @@ constexpr auto isOption = [](Menu option) { return [option] { return chosen == o
 constexpr auto isPreflightSafe = [] { return knobDown; };
 constexpr auto isNotHomed = [] { return false; };
 constexpr auto isOnline = [] { return false; };
-constexpr auto isRemoteMenuAction = [] { return false; };
+constexpr auto needsWifi = [] { return false; };
+constexpr auto setupLocked = [] { return false; };
 }  // namespace guards
 
 #include "ossm/state/machine.h"

@@ -66,6 +66,7 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
+void drawWiFiClosed() {}
 void drawPairingFailed() {}
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
