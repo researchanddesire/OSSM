@@ -1,49 +1,20 @@
 name: PlatformIO CI
 
+# Bench branch only, never part of a pull request: the checks of one commit
+# before its pull request opens, and the images of a bench session.
 on:
-  pull_request:
-    branches:
-      - main
-      - staging
+  workflow_dispatch:
 
-# Static checks, the full native unit tests, the publisher tests and the
-# release images (V2 production, V1 production-4mb with its slot, Bluetooth
-# and web installer checks) that pr-firmware.yml does not run. Not a required
-# check.
 permissions:
   contents: read
 
 jobs:
-  check_changes:
-    runs-on: ubuntu-latest
-    outputs:
-      changes_detected: ${{ steps.check_changes.outputs.changes_detected }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check for firmware or release workflow changes
-        id: check_changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git diff --name-only "$BASE_SHA" "$GITHUB_SHA" | grep -Eq "^(software/firmware/|\.github/scripts/|\.github/workflows/)"; then
-            echo "Firmware-affecting changes detected"
-            echo "changes_detected=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No firmware-affecting changes detected, skipping build"
-            echo "changes_detected=false" >> "$GITHUB_OUTPUT"
-          fi
-
   build:
-    needs: check_changes
-    if: needs.check_changes.outputs.changes_detected == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: eba9d1faba9e5f187c72e53efdaceb4fb61d5abd
           fetch-depth: 0
           persist-credentials: false
 
@@ -129,12 +100,11 @@ jobs:
           retention-days: 1
 
   check:
-    needs: check_changes
-    if: needs.check_changes.outputs.changes_detected == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: eba9d1faba9e5f187c72e53efdaceb4fb61d5abd
           fetch-depth: 0
           persist-credentials: false
 
@@ -159,12 +129,11 @@ jobs:
           pio check --skip-packages --fail-on-defect high -e production -f src
 
   test:
-    needs: check_changes
-    if: needs.check_changes.outputs.changes_detected == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: eba9d1faba9e5f187c72e53efdaceb4fb61d5abd
           fetch-depth: 0
           persist-credentials: false
 
