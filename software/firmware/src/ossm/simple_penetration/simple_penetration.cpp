@@ -113,13 +113,17 @@ static void startSimplePenetrationTask(void *pvParameters) {
 
         const int32_t stepsLeft = targetPosition - stepper->getCurrentPosition();
         const bool isAtTarget = simple_pen_logic::isStrokeOver(stepsLeft, calibration.isForward);
+        // The pulses that are on their way already go past the end: from here
+        // the carriage only brakes. Seen from the carriage alone it would be
+        // too late, and the way back planned at the speed of this stroke.
+        const bool isEndBehind =
+            calibration.isForward && targetPosition > stepper->runningBrake().from;
         if (stopped) {
             // Go on after a stop.
             sendStroke(speed, acceleration);
             stopped = false;
-        } else if (isAtTarget && stepsLeft != 0) {
-            // The end is behind the carriage, which only brakes now. The way
-            // back begins below, at the speed that is set.
+        } else if (isEndBehind) {
+            // The way back begins below, at the speed that is set.
             stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
         } else if (targetPosition != lastTarget) {
             sendStroke(strokeSpeed, strokeAcceleration);

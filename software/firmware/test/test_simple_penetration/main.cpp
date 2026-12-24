@@ -297,6 +297,29 @@ void test_way_back_begins_at_the_speed_that_is_set() {
     }
 }
 
+// The brake may be too long for an end just ahead. The pulse library may plan
+// two steps back before the loop looks again.
+void test_way_back_is_slow_from_its_first_steps() {
+    for (double percent : {30.0, 60.0, 100.0}) {
+        for (double end = 100; end <= 125; end += 0.5) {
+            char where[80];
+            std::snprintf(where, sizeof where, "%.0f %%, then 3 %% and an end at %.1f mm at 100 mm", percent, end);
+            Mode mode;
+            mode.speed(percent);
+            mode.msUntil(100, true);
+            mode.speed(3);
+            mode.stroke(end / strokeMm * 100);
+            double tooFastMm = 0;
+            for (int ms = 0; ms < 100; ++ms) {
+                const double before = ossm::outMm();
+                mode.run(1);
+                if (before - ossm::outMm() > oneStep) tooFastMm += before - ossm::outMm();
+            }
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(2 * oneStep, tooFastMm, where);
+        }
+    }
+}
+
 // Stroke, the speed, a speed of 0 and what the motor protection allows, at any
 // moment: never further out than what is set, or than the brake lets it.
 void test_strokes_stay_within_what_is_set_whatever_changes() {
@@ -428,6 +451,7 @@ int main() {
     RUN_TEST(test_larger_stroke_counts_from_the_next_one);
     RUN_TEST(test_smaller_stroke_keeps_the_brake_of_the_stroke);
     RUN_TEST(test_way_back_begins_at_the_speed_that_is_set);
+    RUN_TEST(test_way_back_is_slow_from_its_first_steps);
     RUN_TEST(test_strokes_stay_within_what_is_set_whatever_changes);
     RUN_TEST(test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed);
     RUN_TEST(test_nothing_moves_while_the_carriage_waits_after_the_force_limit);
