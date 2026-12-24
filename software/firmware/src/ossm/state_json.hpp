@@ -49,6 +49,14 @@ struct StateJsonInput {
     int alarm = 0;
 };
 
+// A Bluetooth reader gets this text together with the RAD BLE library's own
+// keys (v, sequence, uptimeMs, activeOperation, lease) in one message. Above
+// kStateMessageBytes the library stores and sends nothing at all, so a remote
+// would go on showing the state before.
+constexpr size_t kStateMessageBytes = 509;
+constexpr size_t kStateLibraryBytes = 118;  // its keys at their longest, 3 to spare
+constexpr size_t kStateMaxBytes = kStateMessageBytes - kStateLibraryBytes;
+
 // includePairingCode false leaves `pairingCode` out: MQTT telemetry does not
 // carry it, only the Bluetooth state the remote shows it from.
 inline String buildStateJson(const StateJsonInput& in,
@@ -81,7 +89,15 @@ inline String buildStateJson(const StateJsonInput& in,
     // Fixed buffer: serializing straight into an Arduino String needs
     // Print::write, which the native test harness's String lacks.
     char out[512];
-    serializeJson(doc, out, sizeof(out));
+    size_t length = serializeJson(doc, out, sizeof(out));
+    // With an error, an update's version or a pairing code the text can get
+    // too long. These keys give way then, the least needed one first: a
+    // client still gets them from motor.health and the settings.
+    for (const char *key : {"tempC", "stiffness", "alarm", "guard"}) {
+        if (length <= kStateMaxBytes) break;
+        doc.remove(key);
+        length = serializeJson(doc, out, sizeof(out));
+    }
     return String(out);
 }
 
