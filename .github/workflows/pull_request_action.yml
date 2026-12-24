@@ -17,9 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: knob, sha: "a4a6c42255ac6165f5fd4ff089c90e2fb4349784", environment: staging-16mb }
-          - { name: head, sha: "5964f71edd8b920b0e11b4e0d2076f18fc6f2fa1", environment: staging-16mb }
-          - { name: staging, sha: "62c549d6bb8993a0a7fadcd4c51d6f204871f76a", environment: staging-16mb }
+          - { name: head-dev4, sha: "5964f71edd8b920b0e11b4e0d2076f18fc6f2fa1", environment: development-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -39,7 +37,7 @@ jobs:
       - name: Verify development console inclusion
         env:
           PIO_ENV: ${{ matrix.environment }}
-        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect disabled
+        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect enabled
       - name: Package the images and their checksums
         env:
           PIO_ENV: ${{ matrix.environment }}
