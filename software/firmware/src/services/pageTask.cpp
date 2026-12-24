@@ -17,11 +17,13 @@ void PageTask::open() {
 }
 
 void PageTask::askAgain() {
+    const uint32_t screen = screen_;
     // The task ends by itself if its page has been left in the meantime.
-    if (!missing_.exchange(false) || !ownsScreen(screen_) || create()) return;
+    if (!missing_.exchange(false) || !ownsScreen(screen) || create()) return;
+    if (!ownsScreen(screen)) return;  // opened again just now, or left
     missing_ = true;
     if (xSemaphoreTake(displayMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
-    if (ownsScreen(screen_)) {
+    if (ownsScreen(screen)) {
         showHeaderIcons = false;
         ui::drawTextPage(display.getU8g2(), Tasks::modeStart == mode_start::State::GaveUp
                                                 ? ui::pages::modeGaveUpPage
