@@ -42,9 +42,13 @@ class Requests {
         }
     }
 
+    // The cap is off and nobody who asked for that is left: it is about to
+    // come back (comesBack()).
+    bool comingBack() const { return switchedOff_ && count_ == 0; }
+
     // True once, when the cap was off and nobody who asked for that is left.
     bool comesBack() {
-        if (!switchedOff_ || count_ > 0) return false;
+        if (!comingBack()) return false;
         switchedOff_ = false;
         return true;
     }

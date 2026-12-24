@@ -5,10 +5,12 @@
 #include "Strings.h"
 #include "constants/Pins.h"
 #include "services/board.h"
+#include "ossm/state/ble.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "services/display.h"
 #include "services/displayStats.h"
+#include "services/pageTask.h"
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
@@ -32,7 +34,7 @@ static constexpr int numberOfPatterns =
     sizeof(ui::strings::strokeEngineNames) / sizeof(ui::strings::strokeEngineNames[0]);
 
 static void drawPatternControlsTask(void *pvParameters) {
-    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
+    const uint32_t screen = static_cast<PageTask *>(pvParameters)->screen();
     const TaskHandle_t screenTask = xTaskGetCurrentTaskHandle();
     auto isInCorrectState = [screenTask]() {
         return screenTask == Tasks::drawPatternControlsTaskH &&
@@ -53,13 +55,15 @@ static void drawPatternControlsTask(void *pvParameters) {
     encoder.setEncoderValue(nextPattern * 3);
 
     showHeaderIcons = true;
+    PageSpeed pageSpeed(screen);
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
         displayStats::loop();
-        const float speedKnob = pollSpeedKnobPercent();
-        settings.speedKnob = speedKnob;
-        const float speed = knobLimit::speed(speedKnob) * forceLimit::speedScale();
+        settings.speedKnob = pollSpeedKnobPercent();
+        // The same speed as on the play page.
+        float speed = pageSpeed.use(knobLimit::speed(settings.speedKnob), settings.speedKnob);
+        speed *= forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
 
@@ -124,11 +128,11 @@ static void drawPatternControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
-void drawPatternControls() {
-    int stackSize = 3 * configMINIMAL_STACK_SIZE;
-    const uintptr_t screen = claimScreen();
-    xTaskCreate(drawPatternControlsTask, "drawPatternControlsTask", stackSize,
-                reinterpret_cast<void *>(screen), 1, &Tasks::drawPatternControlsTaskH);
-}
+static PageTask page(drawPatternControlsTask, "drawPatternControlsTask",
+                     3 * configMINIMAL_STACK_SIZE, &Tasks::drawPatternControlsTaskH, tskNO_AFFINITY);
+
+void drawPatternControls() { page.open(); }
+
+void askForPageAgain() { page.askAgain(); }
 
 }  // namespace pattern_controls

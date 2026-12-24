@@ -126,9 +126,12 @@ inline void vTaskDelay(TickType_t ms) {
     }
 }
 inline void vTaskSuspend(TaskHandle_t) {}
-inline void xTaskNotifyGive(TaskHandle_t) {}
+bool woken = false;
+inline void xTaskNotifyGive(TaskHandle_t) { woken = true; }
 inline uint32_t ulTaskNotifyTake(BaseType_t, TickType_t) {
-    while (true) vTaskDelay(1);
+    while (!woken) vTaskDelay(1);
+    woken = false;
+    return 1;
 }
 TaskFunction_t strokingTask = nullptr;
 inline BaseType_t xTaskCreatePinnedToCore(TaskFunction_t task, const char *, uint32_t, void *,
@@ -175,6 +178,7 @@ public:
         deepestMm = nearestMm = motor.mm();
         msLeft = ms;
         playing = true;
+        woken = true;  // the task goes on from the play before
         try {
             strokingTask(&engine);
         } catch (const TimeIsUp &) {}

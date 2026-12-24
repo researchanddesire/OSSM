@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "Strings.h"
+#include "mode_start.h"
 #include "pattern.h"
 #include "structs/SettingPercents.h"
 
@@ -96,6 +97,7 @@ struct {
     bool bindMotionOwner(uint64_t, bool (*)(uint64_t)) { return true; }
     template <class... Any>
     void setStrokeYield(Any...) {}
+    bool prepare() { return true; }
     template <class Motor>
     void begin(machineGeometry *, motorProperties *, Motor *) {}
     void thisIsHome(float, bool) {}
@@ -110,6 +112,7 @@ struct {
 namespace Tasks {
 TaskHandle_t runStrokeEngineTaskH = nullptr;
 constexpr int operationTaskCore = 0;
+mode_start::State modeStart = mode_start::State::Ready;
 bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *, void *context) {
     task(context);
     return true;

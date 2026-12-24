@@ -33,12 +33,12 @@
 #include "ossm/state/state.h"
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
+#include "services/communication/nimble.h"
 #include "services/encoder.h"
 #include "services/driveTuning.h"
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/forceLimit.h"
-#include "services/board.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
 #include "services/stepper.h"
@@ -131,7 +131,7 @@ static void startSessionCounters() {
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 10;
     settings.sensation = 50;
@@ -196,7 +196,7 @@ void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
 
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    resetSpeedForModeStart();
     settings.stroke = 0;
     settings.depth = 50;
     settings.sensation = 50;
@@ -215,7 +215,7 @@ void ossmResetSettingsSimplePen() {
 void ossmResetSettingsStreaming() {
     sessionId = uuid();
 
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 50;
     settings.sensation = 50;
@@ -382,6 +382,7 @@ void ossmDrawPairingFailed() {
 }
 
 void ossmClearRemoteMenuAction() {
+    noteMenuOpened();
     bleState.remoteMenuAction = false;
     session.warmUp = false;
     // Back in the menu: the last network job's result is no longer current,
@@ -448,7 +449,7 @@ void ossmDriveLabBack() { drive_lab::back(); }
 
 void ossmResetSettingsPressureHold() {
     sessionId = uuid();
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    resetSpeedForModeStart();
     // Past 5 mm (25 % of 20), steady, half swing. Force Limit off: the hold
     // sets the cap itself.
     settings.depth = 25;
@@ -485,7 +486,7 @@ bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event) {
 
 void ossmStartTeach() {
     sessionId = uuid();
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    resetSpeedForModeStart();
     // Force Limit off: teach by hand holds the cap at its least itself.
     settings.force = force_limit::offPercent;
     forceLimit::restart();
@@ -509,7 +510,7 @@ bool ossmTeachLeftCurrent(const TeachLeft &event) {
 
 void ossmStartFindDepth() {
     sessionId = uuid();
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    resetSpeedForModeStart();
     // Force Limit off: Find Depth sets the cap itself (Warm Up Mode's).
     settings.force = force_limit::offPercent;
     forceLimit::restart();
