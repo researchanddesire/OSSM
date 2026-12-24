@@ -2,9 +2,7 @@
 
 #include <cstdint>
 
-using esp_err_t = int;
-constexpr esp_err_t ESP_OK = 0;
-constexpr esp_err_t ESP_FAIL = -1;
+#include "esp_err.h"
 
 struct esp_http_client;
 using esp_http_client_handle_t = esp_http_client *;
