@@ -5,6 +5,12 @@
 // so the code under test gets these instead.
 
 #include <Arduino.h>
+// ArduinoFake defines these as macros, and the standard library's headers,
+// which are included after it, have functions of the same names.
+#undef abs
+#undef max
+#undef min
+#undef round
 
 #include <cstdint>
 #include <string>
