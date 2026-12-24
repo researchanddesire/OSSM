@@ -53,7 +53,17 @@ static void startSimplePenetrationTask(void *pvParameters) {
                stateMachine->is("simplePenetration.idle"_s);
     };
 
-    double lastSpeed = 0;
+    // The speed and brake the running stroke has. The stepper takes both only
+    // together with a target.
+    float strokeSpeed = 0;
+    float strokeAcceleration = 0;
+    const auto sendStroke = [&](float speed, float acceleration) {
+        strokeSpeed = speed;
+        strokeAcceleration = acceleration;
+        stepper->setAcceleration(acceleration);
+        stepper->setSpeedInHz(speed);
+        stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
+    };
 
     bool stopped = true;
     // After the force limit stopped a stroke that is pressing at the motor's
@@ -64,10 +74,12 @@ static void startSimplePenetrationTask(void *pvParameters) {
 
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
+        // Read once: the play controls set it from their own task.
+        const float speedPercent = settings.speed;
         auto speed = simple_pen_logic::calculateSpeed(
-            settings.speed, Config::Driver::maxSpeedMmPerSecond, (1_mm));
+            speedPercent, Config::Driver::maxSpeedMmPerSecond, (1_mm));
         auto acceleration = simple_pen_logic::calculateAcceleration(
-            settings.speed, Config::Driver::maxSpeedMmPerSecond,
+            speedPercent, Config::Driver::maxSpeedMmPerSecond,
             Config::Advanced::accelerationScaling, (1_mm));
 
         // Use the effective speed after PlayControls has applied either the
@@ -75,13 +87,7 @@ static void startSimplePenetrationTask(void *pvParameters) {
         // a valid BLE speed command unable to start motion when the knob is at
         // zero, even when speedKnobAsLimit is disabled.
         bool isSpeedZero = simple_pen_logic::isInDeadZone(
-            settings.speed, Config::Advanced::commandDeadZonePercentage);
-        bool isSpeedChanged =
-            !isSpeedZero && simple_pen_logic::isSpeedChangeSignificant(
-                                lastSpeed, speed,
-                                Config::Advanced::commandDeadZonePercentage);
-        bool isAtTarget =
-            abs(targetPosition - stepper->getCurrentPosition()) == 0;
+            speedPercent, Config::Advanced::commandDeadZonePercentage);
 
         // If the speed is zero, then stop the stepper and wait for the next
         if (isSpeedZero) {
@@ -90,34 +96,44 @@ static void startSimplePenetrationTask(void *pvParameters) {
             stopped = true;
             vTaskDelay(100);
             continue;
-        } else if (stopped) {
-            // The first move already goes at this session's own speed.
-            if (lastSpeed == 0) {
-                stepper->setAcceleration(acceleration);
-                stepper->setSpeedInHz(speed);
-            }
-            stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
-            stopped = false;
+        }
+        if (simple_pen_logic::stopStillRuns(stopped, stepper->isRunning())) {
+            vTaskDelay(1);
+            continue;
         }
 
-        // If the speed is greater than the dead-zone, and the speed has changed
-        // by more than the dead-zone, then update the stepper.
-        // This must be done in the same task that the stepper is running in.
-        if (isSpeedChanged) {
-            lastSpeed = speed;
-            stepper->setAcceleration(acceleration);
-            stepper->setSpeedInHz(speed);
+        // A smaller Stroke counts at once, a larger one from the next stroke.
+        const int32_t lastTarget = targetPosition;
+        if (!holding) {
+            targetPosition = simple_pen_logic::targetOnTheWay(
+                targetPosition, calibration.isForward, settings.stroke,
+                calibration.measuredStrokeSteps);
+        }
+
+        const int32_t stepsLeft = targetPosition - stepper->getCurrentPosition();
+        const bool isAtTarget = simple_pen_logic::isStrokeOver(stepsLeft, calibration.isForward);
+        if (stopped) {
+            // Go on after a stop.
+            sendStroke(speed, acceleration);
+            stopped = false;
+        } else if (isAtTarget && stepsLeft != 0) {
+            // The end is behind the carriage, which only brakes now. The way
+            // back begins below, at the speed that is set.
+            stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
+        } else if (targetPosition != lastTarget) {
+            sendStroke(strokeSpeed, strokeAcceleration);
         }
 
         // Past the force ceiling on the way out: this stroke ends here.
         // Brake, then let the loop turn around as if the stroke had reached
         // its end, and retract at the speed that is set.
-        if (forceLimit::takeYield() && !isAtTarget) {
+        if (forceLimit::takeYield()) {
             const bool waits = forceLimit::yieldWaits();
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
             if (!isInCorrectState()) break;
             const int32_t here = stepper->getCurrentPosition();
-            if (waits) {
+            // Only for what was left of the way out.
+            if (waits && targetPosition < here) {
                 holding = true;
                 holdFromMs = millis();
                 holdForMs = drive_cap::holdMilliseconds(
@@ -125,7 +141,8 @@ static void startSimplePenetrationTask(void *pvParameters) {
                     static_cast<float>(speed), static_cast<float>(acceleration));
             }
             targetPosition = here;
-            lastSpeed = 0;
+            // It may be on its way back already, and goes on with that.
+            calibration.isForward = true;
             continue;
         }
         if (holding) {
@@ -143,6 +160,13 @@ static void startSimplePenetrationTask(void *pvParameters) {
             continue;
         }
 
+        // The last step may still be on its way out. A softer brake that came
+        // before its end would carry the carriage on past the target.
+        if (acceleration < strokeAcceleration && stepper->isRunning()) {
+            vTaskDelay(1);
+            continue;
+        }
+
         bool nextDirection = !calibration.isForward;
         calibration.isForward = nextDirection;
 
@@ -153,7 +177,7 @@ static void startSimplePenetrationTask(void *pvParameters) {
         ESP_LOGV("SimplePenetration", "target: %f,\tspeed: %f,\tacc: %f",
                  targetPosition, speed, acceleration);
 
-        stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
+        sendStroke(speed, acceleration);
 
         if (settings.speed > Config::Advanced::commandDeadZonePercentage &&
             settings.stroke >
