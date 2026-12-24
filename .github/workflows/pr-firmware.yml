@@ -85,7 +85,7 @@ jobs:
         working-directory: software/firmware
         run: |
           mkdir -p "$RUNNER_TEMP/no-arduino"
-          touch "$RUNNER_TEMP/no-arduino/Arduino.h" "$RUNNER_TEMP/no-arduino/U8g2lib.h"
+          touch "$RUNNER_TEMP/no-arduino/Arduino.h"
           c++ -std=c++17 -O1 -DTEST -pthread -I"$RUNNER_TEMP/no-arduino" -I.pio/libdeps/development-4mb/FastAccelStepper/src -Ilib/OSSMLogic/src -Isrc -Isrc/services ../scripts/verify_fas_stop.cpp -o "$RUNNER_TEMP/verify-fas-stop"
           "$RUNNER_TEMP/verify-fas-stop"
   harness_tests:

@@ -133,30 +133,6 @@ int32_t StepperQueue::getCurrentPosition() const {
 uint32_t millis() { return static_cast<uint32_t>(ticksNow / (TICKS_PER_S / 1000)); }
 void waitMs(double ms);
 void vTaskDelay(uint32_t ms) { waitMs(ms); }
-// The axis over the serial link: a board without a HAT has none.
-#define SOFTWARE_STEPPER_H
-struct MotorMotionStatus {
-    bool serial, frameReady, moving, pending;
-    uint32_t requestedStepsPerSecond, requestedAcceleration;
-    uint16_t maximumSpeedRpm, accelerationRpmPerSecond;
-    int32_t commandTarget;
-};
-extern const uint8_t u8g2_font_helvB08_tf[], u8g2_font_helvR08_tf[], u8g2_font_6x10_tf[];
-struct portMUX_TYPE {};
-#define portMUX_INITIALIZER_UNLOCKED {}
-#define portENTER_CRITICAL(mux) ((void)(mux))
-#define portEXIT_CRITICAL(mux) ((void)(mux))
-#define pdMS_TO_TICKS(ms) (ms)
-using TickType_t = uint32_t;
-TickType_t xTaskGetTickCount() { return millis(); }
-void vTaskDelayUntil(TickType_t *, TickType_t ms) { waitMs(ms); }
-#include "services/ossmHat.h"
-OssmHatPositionStatus getOssmHatPositionStatus() { return {}; }
-bool readOssmHatTelemetry(OssmHatTelemetry &) { return false; }
-bool queueOssmHatPositionTarget(uint64_t, uint32_t, int32_t, uint16_t, uint16_t, uint32_t) { return false; }
-void cancelOssmHatPositionControl() {}
-MotorSafetyStatus getMotorSafetyStatus() { return {}; }
-bool motorHomingSessionActive() { return false; }
 void delayMicroseconds(uint32_t us);
 uint64_t revision = 1;
 bool lockHeld = false, stopWaits = false;
@@ -301,7 +277,7 @@ void speed(int percent) {       // as Simple Penetration sets it
 int8_t order(int32_t target) { return motor->moveToForOwner(target, revision, motorSafetyEventCurrent); }
 int8_t patternEntry(int32_t target) {  // the first step of a drawn pattern
     using drawn_pattern::Frame;
-    return submitPatternFrame(target, revision, false, 0, 0, false).state == Frame::Retry ? 0 : -1;
+    return submitPatternFrame(target, revision, 0, 0, false).state == Frame::Retry ? 0 : -1;
 }
 int32_t queueEnd() { return pulse->getPositionAfterCommandsCompleted(); }
 

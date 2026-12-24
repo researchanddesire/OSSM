@@ -2,10 +2,10 @@
 
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <vector>
 
 #include "../../src/services/ossmHatProtocol.hpp"
-#include "../../src/services/ossmHatTxAudit.hpp"
 #include "drive_cap_logic.h"
 #include "force_limit_logic.h"
 
@@ -541,19 +541,37 @@ void test_the_bus_parser_sees_the_echo_on_the_same_byte() {
     }
 }
 
-void test_cap_writes_are_audited_as_their_own_kind() {
-    ossm_hat::TxAudit audit;
+// A board and a servo share one line, and it is not quiet between two frames:
+// a byte that is not part of the echo must not make the echo another master's.
+void test_noise_in_front_of_our_echo_makes_nobody_else_a_master() {
     const auto request = capWrite(170);
-    audit.accepted(request.data(), request.size(), request.size(), 42);
-    const auto seen = audit.snapshot();
-    TEST_ASSERT_EQUAL_UINT64(1, seen.controlWrites);
-    TEST_ASSERT_EQUAL_UINT64(1, seen.outputCapWrites);
-    TEST_ASSERT_EQUAL_UINT64(0, seen.setupWrites);
-    TEST_ASSERT_EQUAL_UINT64(0, seen.modeWrites);
-    TEST_ASSERT_EQUAL_UINT64(0, seen.outputEnables);
-    TEST_ASSERT_EQUAL(static_cast<int>(OssmHatControlWriteType::OutputCap), static_cast<int>(seen.lastType));
-    TEST_ASSERT_EQUAL_UINT16(0x18, seen.lastRegister);
-    TEST_ASSERT_EQUAL_INT32(170, seen.lastValue);
+    for (const uint8_t noise : {0x00, 0x01, 0x06, 0xFF}) {
+        ossm_hat::Decoder decoder;
+        LateEcho late;
+        late.expect(request.data(), 0);
+        std::vector<uint8_t> line{noise};
+        line.insert(line.end(), request.begin(), request.end());
+        bool seen = false;
+        for (const uint8_t byte : line) {
+            const bool ours = late.push(byte, 5, AimFrame::crc16);
+            const bool external = decoder.push(byte, 5) & ossm_hat::Decoder::ExternalRequest;
+            TEST_ASSERT_FALSE_MESSAGE(external && !ours, "our own echo made the HAT receive-only");
+            seen |= ours;
+        }
+        TEST_ASSERT_TRUE(seen);
+        TEST_ASSERT_EQUAL_UINT16(170, late.value());
+    }
+}
+
+void test_the_echo_says_which_value_the_drive_kept() {
+    const auto request = capWrite(170);
+    LateEcho late;
+    late.expect(request.data(), 0);
+    for (const uint8_t byte : request) late.push(byte, 10, AimFrame::crc16);
+    TEST_ASSERT_EQUAL_UINT16(170, late.value());
+    late.expect(request.data(), 20);
+    for (const uint8_t byte : capWrite(560)) late.push(byte, 30, AimFrame::crc16);
+    TEST_ASSERT_EQUAL_UINT16(560, late.value());
 }
 
 void test_a_stopped_stroke_waits_as_long_as_the_pattern_would_have_run() {
@@ -998,7 +1016,8 @@ int main() {
     RUN_TEST(test_a_late_echo_may_carry_the_value_the_drive_kept);
     RUN_TEST(test_another_masters_write_is_not_taken_for_our_echo);
     RUN_TEST(test_the_bus_parser_sees_the_echo_on_the_same_byte);
-    RUN_TEST(test_cap_writes_are_audited_as_their_own_kind);
+    RUN_TEST(test_noise_in_front_of_our_echo_makes_nobody_else_a_master);
+    RUN_TEST(test_the_echo_says_which_value_the_drive_kept);
     RUN_TEST(test_a_stopped_stroke_waits_as_long_as_the_pattern_would_have_run);
     RUN_TEST(test_a_cap_that_outlived_a_restart_is_not_taken_for_the_drives_own_value);
     RUN_TEST(test_a_slow_stroke_into_a_wall_presses_at_the_cap_and_waits);

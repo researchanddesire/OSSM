@@ -609,9 +609,10 @@ class Writer {
     uint32_t writes_ = 0;
 };
 
-// A write's echo that arrives after its exchange gave up is still this
-// board's own frame. Without this the bus parser would take it for another
-// master and go receive-only until reboot.
+// The servo's answer to a register write repeats the request, so the bus parser
+// would take it for another master's write and go receive-only until reboot.
+// This tells it apart, whether it comes at once or after its exchange gave up,
+// and with line noise in front of it.
 class LateEcho {
   public:
     static constexpr uint32_t lifetimeMs = 300;
@@ -647,6 +648,10 @@ class LateEcho {
         active_ = false;
         return true;
     }
+
+    // The register's value in the frame that push() last recognised: what was
+    // written, or the servo's own where it did not take that.
+    uint16_t value() const { return static_cast<uint16_t>((window_[4] << 8) | window_[5]); }
 
   private:
     bool active_ = false;
