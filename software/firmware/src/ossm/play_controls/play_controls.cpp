@@ -155,7 +155,7 @@ static void drawPlayControlsTask(void *pvParameters) {
     float requestedSpeed = settings.speed;
     char forceHeader[24];
     char guardHeader[24] = {};
-    uint32_t guardAskedAt = 0;
+    uint32_t guardAskedAt = 0, guardSpokeAt = 0;
 
     bool isStrokeEngine = stateMachine->is("strokeEngine"_s) ||
                           stateMachine->is("strokeEngine.idle"_s);
@@ -284,14 +284,16 @@ static void drawPlayControlsTask(void *pvParameters) {
         if (headerText != forceHeader && knobLimit::holdsControllerBack())
             headerText = ui::strings::knobLimitsSpeed;
         // While the drive guard has something to say (hot, slowed, soft
-        // braking, low supply), it takes the header, except on the Force
-        // page, whose header is the setting. Ten times a second is enough.
+        // braking, low supply), it takes turns with the mode's own header,
+        // which says how to stop a drawing. Not on the Force page, whose
+        // header is the setting. Ten times a second is enough.
         if (now - guardAskedAt >= 100) {
             guardAskedAt = now;
+            if (guardHeader[0] == '\0') guardSpokeAt = now;
             driveGuard::headerText(guardHeader, sizeof(guardHeader));
         }
         uint32_t headerHash = 0;
-        if (guardHeader[0] != '\0' && headerText != forceHeader) {
+        if (guardHeader[0] != '\0' && headerText != forceHeader && drive_guard::guardHasHeader(now - guardSpokeAt)) {
             headerText = guardHeader;
             for (const char *c = guardHeader; *c; ++c) headerHash = headerHash * 31 + static_cast<uint8_t>(*c);
         }
