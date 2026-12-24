@@ -8,6 +8,7 @@
 
 #include "MenuItems.h"
 #include "force_limit_logic.h"
+#include "planned_acceleration.h"
 #include "ui.h"
 
 void setUp() {}
@@ -647,6 +648,34 @@ void test_end_stroke_brakes_the_speed_the_move_has() {
     TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
 }
 
+// The pulse library reads a move up to 4 ms after its target was given.
+struct LateAxis : FakeAxis {
+    PlannedAcceleration planned;
+    uint32_t moveAcceleration = 0;  // what the move really has
+    int8_t setAcceleration(int32_t value) { planned.set(value); return FakeAxis::setAcceleration(value); }
+    uint32_t runningAcceleration() { return planned.value(); }
+    void moveTo() { planned.moved(acceleration); }
+    void read() { moveAcceleration = acceleration; }
+};
+
+void test_end_stroke_knows_a_ramp_that_was_set_right_after_the_target() {
+    // The move has the ramp that was set after its target. The one that is set
+    // last is for the next move.
+    for (const uint32_t ramp : {20000u, 500000u, 2000000u}) {
+        LateAxis axis;
+        axis.setAcceleration(20000);
+        axis.moveTo();
+        axis.setAcceleration(ramp);
+        axis.read();
+        axis.setAcceleration(4000);
+        endStroke(axis, 1000000, 1, nullptr, [&] { axis.running = false; return true; });
+        TEST_ASSERT_GREATER_OR_EQUAL_UINT32(axis.moveAcceleration, axis.stopAcceleration);
+        TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
+        axis.moveTo();  // the next stroke counts afresh
+        TEST_ASSERT_EQUAL_UINT32(4000, axis.runningAcceleration());
+    }
+}
+
 void test_a_stroke_ended_early_never_passes_its_own_end() {
     // Simple Penetration's strokes, in steps: 5 mm to its speed, 5 mm to stop.
     constexpr double ramp = 100, length = 3200;
@@ -784,6 +813,7 @@ int main() {
     RUN_TEST(test_end_stroke_brakes_then_restores_the_ramp);
     RUN_TEST(test_end_stroke_brakes_no_gentler_than_the_move_was_planned);
     RUN_TEST(test_end_stroke_brakes_the_speed_the_move_has);
+    RUN_TEST(test_end_stroke_knows_a_ramp_that_was_set_right_after_the_target);
     RUN_TEST(test_a_stroke_ended_early_never_passes_its_own_end);
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
