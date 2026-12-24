@@ -96,6 +96,8 @@ firmware::DeviceReport makeDeviceReport() {
 }
 
 void failUpdate(const char *code, const String &detail) {
+    // A download that runs out of memory half way says so in its error.
+    if (detail.startsWith("low-memory")) code = "low-memory";
     ESP_LOGE(UPDATE_TAG, "Firmware update failed (%s): %s", code, detail.c_str());
     networkStatus.error = code;
     stateMachine->process_event(UpdateFailed{});
@@ -166,11 +168,17 @@ void runCheck() {
     stateMachine->process_event(UpdateAvailable{});
 }
 
+static_assert(
+    OSSM_TLS_MIN_FREE_INSTALL == firmware::ArtifactConnection::FREE_TO_OPEN &&
+        OSSM_TLS_MIN_LARGEST_INSTALL == firmware::ArtifactConnection::BLOCK_TO_OPEN,
+    "the first connection of a download and the ones after a break need the same memory");
+
 // Download + install of the offered decision, after confirmation. Same TLS
 // rules as the check. Reboots on success.
 void runInstall() {
     // First, before any return: it owns the MQTT pause ossmStartInstall took.
-    TlsSession tls("update-install");
+    TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL,
+                   OSSM_TLS_MIN_LARGEST_INSTALL);
     networkStatus.clearError();
     if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
@@ -243,8 +251,10 @@ void ossmStartUpdate() {
 void ossmStartInstall() {
     disarmMotorSafety();
     pauseMqttForTls();
+    // A whole load used 6,328 bytes of it (Test Rig, 2026-12-24). What the
+    // stack doesn't take is there for the connection.
     if (xTaskCreatePinnedToCore(installTask, "installTask",
-                                20 * configMINIMAL_STACK_SIZE, nullptr, 1,
+                                12 * configMINIMAL_STACK_SIZE, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
         failUpdate("low-memory", "could not create install task");
