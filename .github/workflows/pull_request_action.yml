@@ -17,13 +17,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: still-final, sha: "c85c52183b2890b1ff3f7b809fed3e9163225309", environment: staging-16mb }
-          - { name: still-small, sha: "c85c52183b2890b1ff3f7b809fed3e9163225309", environment: production-4mb }
-          - { name: still-thailand, sha: "c85c52183b2890b1ff3f7b809fed3e9163225309", environment: production-16mb }
-          - { name: belt-bench, sha: "393a707a51747090da6a4496837646d64e8bab6c", environment: staging-16mb }
-          - { name: ceilstill-dev, sha: "f97267d4120f279718b142e4725f95fe5da79c9b", environment: development-16mb }
-          - { name: ceilstill-final, sha: "f97267d4120f279718b142e4725f95fe5da79c9b", environment: staging-16mb }
-          - { name: ceilstill-small, sha: "f97267d4120f279718b142e4725f95fe5da79c9b", environment: production-4mb }
+          - { name: still-final, sha: "efadbd0d844c7af658ce46c775922bcc9d35ca3a", environment: staging-16mb }
+          - { name: still-small, sha: "efadbd0d844c7af658ce46c775922bcc9d35ca3a", environment: production-4mb }
+          - { name: still-thailand, sha: "efadbd0d844c7af658ce46c775922bcc9d35ca3a", environment: production-16mb }
+          - { name: belt-bench, sha: "bb5217fa72b583e44d983ca0ae6e622709cb5f86", environment: staging-16mb }
+          - { name: ceilstill-dev, sha: "2de7cff4cfc40100b2095781b433f01856b63c4c", environment: development-16mb }
+          - { name: ceilstill-final, sha: "2de7cff4cfc40100b2095781b433f01856b63c4c", environment: staging-16mb }
+          - { name: ceilstill-small, sha: "2de7cff4cfc40100b2095781b433f01856b63c4c", environment: production-4mb }
+          - { name: cpu-staging, sha: "2c3c4431e064e26a09e9bc1b93fddcb7a374931a", environment: staging-16mb }
+          - { name: cpu-before, sha: "4d8f1b9e892a31ceee4425c91abdb8c16ca46b65", environment: staging-16mb }
+          - { name: cpu-screen, sha: "7ff3cbb28f1684220d575835663fa7838928c617", environment: staging-16mb }
+          - { name: cpu-all, sha: "023d6116c49383519d5fb9f55e3a4455d9d8cfc9", environment: staging-16mb }
+          - { name: stillall-final, sha: "6e8c8f20085805df18002056fb3bf8e98dd6f9be", environment: staging-16mb }
+          - { name: stillcure-final, sha: "36f8d2d95484349ee99b051ed7d66fba2f005233", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
