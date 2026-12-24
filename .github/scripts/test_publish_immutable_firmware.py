@@ -12,6 +12,7 @@ from publish_immutable_firmware import (
     positive_int,
     read_version,
     requires_legacy_production_envelope,
+    require_release_address,
     select_release_artifacts,
     upload_request_payload,
 )
@@ -108,6 +109,41 @@ class PublisherTests(unittest.TestCase):
                 select_release_artifacts(
                     [Artifact("application", firmware, 1, True)]
                 )
+
+    def test_rejects_a_second_installable_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = {}
+            for name in ("firmware.bin", "littlefs.bin", "web-installer.bin"):
+                files[name] = Path(directory) / name
+                files[name].write_bytes(name.encode())
+            for role in ("filesystem", "partitions"):
+                with self.assertRaisesRegex(RuntimeError, "only the signed"):
+                    select_release_artifacts(
+                        [
+                            Artifact("application", files["firmware.bin"], 1, True),
+                            Artifact(role, files["littlefs.bin"], 2, True),
+                            Artifact(
+                                "web-installer", files["web-installer.bin"], 4, False
+                            ),
+                        ]
+                    )
+
+    def test_a_release_is_in_the_storage_of_its_track(self):
+        path = "/storage/v1/object/public/ossm-firmware/releases/a/firmware.bin"
+        production = "https://acjajruwevyyatztbkdf.supabase.co"
+        staging = "https://meuaxbjzqrszxdvmacug.supabase.co"
+        require_release_address("main", "ossm", production + path)
+        require_release_address("staging", "ossm", staging + path)
+        for track, url in (
+            ("main", staging + path),
+            ("staging", production + path),
+            ("main", "https://firmware.example.com" + path),
+            ("main", production.replace("https", "http") + path),
+            ("main", production + path.replace("ossm-", "radr-")),
+            ("main", production + path.replace("releases", "uploads")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "release storage"):
+                require_release_address(track, "ossm", url)
 
     def test_release_includes_manifest_and_provenance(self):
         application = Artifact("application", Path("firmware.bin"), 1, True)
