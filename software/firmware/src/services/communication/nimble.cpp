@@ -14,6 +14,7 @@
 #include "config.hpp"
 #include "gpio.hpp"
 #include "advertising_watch.h"
+#include "app_speed_command.h"
 #include "ble_pairing.h"
 #include "fts_logic.h"
 #include "knob_limit.h"
@@ -22,6 +23,7 @@
 #include "disconnect_speed.h"
 #include "ossm/state/ble.h"
 #include "services/feedbackTiming.h"
+#include "services/knobLimit.h"
 #include "services/motorSafety.h"
 #include "services/radHil.h"
 #include "ossm/OSSM.h"
@@ -56,6 +58,14 @@ static void returnKnobLimitLocked() {
     if (knobRequests.comesBack()) USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 }
 
+// Whether a speed that arrives now is the most the knob may ask for, or the
+// speed itself. While a drawing of a controller that has gone still brakes,
+// the cap waits, but the next controller's speed already counts as its limit.
+// Call with motionOwnerLock held.
+static bool knobInChargeLocked() {
+    return USE_SPEED_KNOB_AS_LIMIT || (knobRequests.comingBack() && Pins::Remote::hasSpeedKnob);
+}
+
 bool setSpeedKnobLimit(uint16_t connection, bool limit) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     if (limit) {
@@ -82,6 +92,7 @@ static bool clearQueuedSpeeds() {
 }
 
 static void noteCommandLocked(uint16_t connection, const std::string &command) {
+    noteAppCommand(connection, command, knobInChargeLocked());
     // A legacy setting edit brakes a moving drawn pattern like a Stop. A
     // mode or stream command still takes the motor at once.
     const bool setting = command.rfind("set:", 0) == 0;
@@ -152,11 +163,30 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
     return result;
 }
 
+void noteBleStopRequest(uint16_t connection) {
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    appSpeedLimit.stopRequested(connection);
+}
+
+void noteMenuOpened() {
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    appSpeedLimit.menuOpened();
+}
+
+void resetSpeedForModeStart() {
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    // The ramp of a lost remote would take the limit of an app that is still
+    // connected down to 0.
+    disconnectSpeed.cancel();
+    startModeSpeed(knobInChargeLocked());
+}
+
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     if (!pServer || connection == motion_link::kNoConnection ||
         ble_gap_conn_find(connection, nullptr) != 0) return false;
     if (!streaming::applyLeasedBleSpeed(motionOwner, connection, value, selectBleSource)) return false;
+    appSpeedLimit.set(connection, value, knobInChargeLocked());
     clearQueuedSpeeds();
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
@@ -275,6 +305,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
             std::lock_guard<std::mutex> guard(motionOwnerLock);
             stopMotion = motionOwner.onDisconnect(connInfo.getConnHandle(),
                                                   remaining);
+            appSpeedLimit.left(connInfo.getConnHandle());
             knobRequests.disconnected(connInfo.getConnHandle());
             if (stopMotion) {
                 const bool pendingZero = clearQueuedSpeeds();

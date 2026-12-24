@@ -356,6 +356,29 @@ void test_halfnhalf_full_cycle_positions() {
     TEST_ASSERT_EQUAL_INT(4500, p.nextTarget(4).stroke);
 }
 
+// A remote that repeats its speed, or a setting changed on the way, makes
+// Stroke Engine ask for the move it is in once more (rad-app#3875).
+void test_halfnhalf_takes_turns_when_a_move_is_asked_for_again() {
+    for (int again = 0; again < 8; ++again) {
+        for (int times : {1, 2, 5}) {
+            HalfnHalf p("HH");
+            setupPattern(p, 1000, 5000, 2.0, 0);
+            for (int index = 0; index < 12; ++index) {
+                const int expected = index % 2 ? 4000 : index % 4 ? 5000 : 4500;
+                motionParameter move = p.nextTarget(index);
+                TEST_ASSERT_EQUAL_INT(expected, move.stroke);
+                if (index != again) continue;
+                for (int repeat = 0; repeat < times; ++repeat) {
+                    p.setTimeOfStroke(2.0);
+                    const motionParameter same = p.nextTarget(index);
+                    TEST_ASSERT_EQUAL_INT(expected, same.stroke);
+                    TEST_ASSERT_EQUAL_INT(move.speed, same.speed);
+                }
+            }
+        }
+    }
+}
+
 void test_halfnhalf_half_speed_is_lower() {
     HalfnHalf p("HH");
     setupPattern(p, 1000, 5000, 2.0, 0);
@@ -954,6 +977,7 @@ int main() {
     RUN_TEST(test_halfnhalf_first_stroke_is_half);
     RUN_TEST(test_halfnhalf_half_alternates_on_odd);
     RUN_TEST(test_halfnhalf_full_cycle_positions);
+    RUN_TEST(test_halfnhalf_takes_turns_when_a_move_is_asked_for_again);
     RUN_TEST(test_halfnhalf_half_speed_is_lower);
     RUN_TEST(test_halfnhalf_positive_sensation_in_faster);
     RUN_TEST(test_halfnhalf_negative_sensation_out_faster);
