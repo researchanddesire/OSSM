@@ -9,6 +9,12 @@ extern WiFiManager wm;
 void initWM();
 bool setWiFiCredentials(const String& ssid, const String& password);
 bool connectWiFi();
+// Without Wi-Fi for long enough to take a new network over Bluetooth
+// (wifi_window::OfflineWait).
+bool wifiCountsAsOffline();
+// Starts that time again: with the first attempt after a start, and before a
+// look for networks, which takes the OSSM off its own.
+void restartOfflineWait();
 // connectWiFi() is running, on whichever task.
 bool wifiJoinRunning();
 // Exit was chosen on the open setup page.

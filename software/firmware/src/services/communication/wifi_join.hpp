@@ -27,7 +27,7 @@ inline wifi_window::Verdict bleWifiWriteVerdict() {
     String state;
     OSSM::writeStateName(state);
     const std::string name(state.c_str());
-    return wifi_window::decide(WiFi.status() == WL_CONNECTED,
+    return wifi_window::decide(!wifiCountsAsOffline(),
                                pages::isOssmPaired(),
                                wifi_window::isSetupPage(name) &&
                                    pages::setupPageOpenedOnDevice(),

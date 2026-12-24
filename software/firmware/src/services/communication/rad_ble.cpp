@@ -1303,6 +1303,7 @@ radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
             return radble::Result::failure(refusal.code, refusal.message);
         }
     }
+    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
     return radble::Result::success();
 }
 

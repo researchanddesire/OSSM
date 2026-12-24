@@ -233,6 +233,7 @@ void __attribute__((weak)) setup() {
         [](void *pvParameters) {
             ESP_LOGD("MAIN", "Initializing communication services");
             hashNewImageAfterBootHoming();
+            pages::loadStoredPairing();
             initNimble();
             initWM();
             // The wait for the boot homing run goes to a small task, so this

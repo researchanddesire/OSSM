@@ -99,10 +99,10 @@ struct OSSMStateMachine {
             "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
-            "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && needsWifi] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::UpdateOSSM))] = "update"_s,
-            "menu.idle"_s + buttonPress[(isOption(Menu::WiFiSetup))] = "wifi"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::WiFiSetup)) && !setupLocked] = "wifi"_s,
             // Bluetooth pairing opens only from the OSSM's own button.
             "menu.idle"_s + buttonPress[isOption(Menu::BluetoothPairing) && pressedOnDevice] = "blePairing"_s,
             "menu.idle"_s + buttonPress[isOption(Menu::ForgetBluetooth) && pressedOnDevice] = "bleForget"_s,
@@ -182,7 +182,7 @@ struct OSSMStateMachine {
             "pairing.wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
 
             "update"_s [isOnline] / (drawUpdate, startUpdate) = "update.checking"_s,
-            "update"_s [isRemoteMenuAction] / (setNetworkError("wifi"), drawUpdateFailed) = "update.failed"_s,
+            "update"_s [needsWifi] / (setNetworkError("wifi"), drawUpdateFailed) = "update.failed"_s,
             // No Wi-Fi: the setup page, then the check once the OSSM is online.
             "update"_s = "update.wifi"_s,
             "update.wifi"_s / drawUpdateWiFi = "update.wifi.idle"_s,

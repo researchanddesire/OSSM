@@ -6,6 +6,9 @@ namespace pages {
 void checkPairing();
 void drawPairingSuccess();
 bool isOssmPaired();
+// Reads the dashboard's last answer from flash. Call before Bluetooth starts:
+// whether a client may change the Wi-Fi network depends on it.
+void loadStoredPairing();
 // Schedules the background pairing-status check and, after its first round,
 // MQTT. Call once the boot homing run is over.
 void startPairingStatusCheck();
