@@ -13,8 +13,9 @@ namespace firmware {
 // and the two take turns.
 //
 // Our storage's certificate needs two P-384 signatures checked, one right after
-// the other, which takes about 4 s. Nothing of the idle task's priority runs in
-// that time, and the watchdog warns after 5 s.
+// the other. Nothing of the idle task's priority runs in that time, and the
+// watchdog warns after 5 s. Opening the connection takes 4 to 6 s at 240 MHz
+// and 11 s at 160 MHz (Test Rig, 2026-12-24).
 //
 // Only for a task on core 0. The timer's task runs there too, with a higher
 // priority, so its callback is never halfway through when this object goes.

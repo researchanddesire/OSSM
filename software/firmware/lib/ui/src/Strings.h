@@ -93,7 +93,7 @@ namespace ui {
         static const char noUpdateBottom[] PROGMEM = "Click to exit";
         static const char updatingTitle[] PROGMEM = "Updating OSSM...";
         static const char updatingBody[] PROGMEM =
-            "Update is in progress. This may take up to 60s.";
+            "Update is in progress. This may take a few minutes.";
         static const char updateFailedTitle[] PROGMEM = "Update Failed";
         // Under reasonLowMemory. The most memory is free after a restart.
         static const char updateLowMemoryBody[] PROGMEM =
