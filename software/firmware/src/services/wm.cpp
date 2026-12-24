@@ -73,8 +73,38 @@ void startKeeper() {
 }
 }  // namespace
 
+// How much internal RAM the Wi-Fi driver may take. The Arduino core can start
+// it with numbers of its own or with those of our sdkconfig files. Its own let
+// 32 received packets wait, 1,696 B each: 54 KB, while a drawing leaves about
+// 19 KB free. On the Test Rig (2026-12-24, rad-app#3746) test packets took all
+// 32 during a drawing: 2.4 KB were left, and 13 requests for memory failed.
+// WiFi.useStaticBuffers(true) takes ours; in spite of its name it makes no
+// buffer static. At the limit the driver drops the next packet, as if it had
+// been lost on the air: TCP (the broker, the dashboard, an update) sends it
+// again, a broadcast stays lost. Six hold the full window of a TCP connection
+// (5,760 B, four packets) and two more. ESP-IDF allows no fewer, see the last
+// check below. With eight, nine requests still failed in a drawing at 2 Mbit/s
+// of test packets; with six none did, and messages, new app connections and
+// the reading of a file took as long as before.
+//
+// Every number that this call decides is checked here: CMake can keep an older
+// sdkconfig, and a wrong number shows only once the memory runs out.
+static_assert(CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM == 6,
+              "The Wi-Fi driver must not keep more than 6 received packets (sdkconfig.defaults)");
+static_assert(CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM == 4,
+              "The Wi-Fi driver must keep its 4 fixed receive buffers (sdkconfig.defaults)");
+static_assert(CONFIG_ESP32_WIFI_TX_BUFFER_TYPE == 1 && WIFI_STATIC_TX_BUFFER_NUM == 0 &&
+              WIFI_DYNAMIC_TX_BUFFER_NUM == 32,
+              "The Wi-Fi driver must take memory for sent packets only while it needs it (sdkconfig.defaults)");
+// The access point may send this many packets before it waits for an answer.
+// They have to fit into both kinds of receive buffer (the fixed ones count
+// twice, ESP-IDF's "Wi-Fi Buffer Configure").
+static_assert(WIFI_DEFAULT_RX_BA_WIN == 6 && WIFI_DEFAULT_RX_BA_WIN <= CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM &&
+              WIFI_DEFAULT_RX_BA_WIN <= 2 * CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM,
+              "The Wi-Fi receive window must fit into the receive buffers (sdkconfig.defaults)");
+
 void initWM() {
-    WiFi.useStaticBuffers(false);
+    WiFi.useStaticBuffers(true);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
 
     wm.setSaveConfigCallback([]() {
