@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 
 // Who has the speed while a Bluetooth controller plays. The wired remote's
 // knob caps the speed a controller asks for, until a controller switches that
@@ -175,11 +176,22 @@ class HandOnKnob {
     uint32_t readAtMs_ = 0;
 };
 
-// The speed while a hand holds the knob down at `level`. Until a controller
-// speaks again the knob is the speed, as ever when it is turned below the
-// machine's speed; what a controller then asks for counts under the knob.
-inline float heldSpeed(float level, float askedPercent, bool controllerSpokeLast) {
-    return controllerSpokeLast ? level * askedPercent / 100 : level;
+struct SpeedSources {
+    float knob;                         // where the knob stands
+    std::optional<float> asked;         // what a controller asks for, while one does
+    bool capped;                        // the knob caps it, by a controller's choice
+    std::optional<float> heldLevel;     // the knob caps it, because a hand holds it down
+    bool controllerSpokeLast;           // since the knob was last turned below the speed
+};
+
+// The machine's speed. What a controller asks for is the most it gets: the
+// knob only ever lowers it, also while it is on its way back up. Without a
+// controller's word the knob is the speed.
+inline float machineSpeed(const SpeedSources &from) {
+    if (!from.asked) return from.knob;
+    if (from.capped) return from.knob * *from.asked / 100;
+    if (from.heldLevel) return std::min(*from.heldLevel, from.knob) * *from.asked / 100;
+    return from.controllerSpokeLast ? *from.asked : std::min(from.knob, *from.asked);
 }
 
 }  // namespace knob_limit

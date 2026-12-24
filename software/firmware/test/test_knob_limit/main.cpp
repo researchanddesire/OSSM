@@ -59,13 +59,13 @@ struct Machine {
             lastFromBluetooth = false;
         }
         hand.read({knob, answers, missing, !knobIsLimit && asked.has_value(), connected}, now);
-        speed = knob;
-        if (asked) {
-            if (knobIsLimit) speed = knob * *asked / 100;
-            else if (hand.holds())
-                speed = knob_limit::heldSpeed(std::fmin(hand.level(), knob), *asked, lastFromBluetooth);
-            else if (lastFromBluetooth) speed = *asked;
-        }
+        speed = knob_limit::machineSpeed({
+            .knob = knob,
+            .asked = asked,
+            .capped = knobIsLimit,
+            .heldLevel = hand.holds() ? std::optional<float>(hand.level()) : std::nullopt,
+            .controllerSpokeLast = lastFromBluetooth,
+        });
         highest = std::fmax(highest, speed);
     }
     void run(uint32_t ms) {
@@ -294,8 +294,7 @@ void test_a_knob_turned_part_way_down_caps_the_speed(void) {
     machine.turnKnob(30, 300);
     machine.run(1000);
     TEST_ASSERT_TRUE(machine.hand.holds());
-    // The knob has the speed, as before this rule.
-    TEST_ASSERT_FLOAT_WITHIN(0.5f, 30, machine.speed);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 18, machine.speed);
     machine.setSpeed(60);
     machine.run(1000);
     TEST_ASSERT_FLOAT_WITHIN(0.5f, 18, machine.speed);
@@ -329,6 +328,88 @@ void test_a_small_movement_is_not_a_turn(void) {
     machine.turnKnob(46.5f, 100);
     machine.run(5000);
     TEST_ASSERT_FALSE(machine.hand.holds());
+}
+
+// The controller doesn't have to say anything: turned down and all the way up
+// again, the machine is back at what was asked and never faster on the way.
+void test_down_and_all_the_way_up_never_passes_what_was_asked(void) {
+    for (const float rest : {0.0f, 40.0f, 100.0f}) {
+        for (const uint32_t turnMs : {80u, 400u, 3000u}) {
+            Machine machine = playing(rest, 60);
+            machine.watch();
+            machine.turnKnob(100, turnMs);
+            machine.run(500);
+            machine.turnKnob(20, turnMs);
+            machine.run(1000);
+            TEST_ASSERT_TRUE(machine.hand.holds());
+            TEST_ASSERT_FLOAT_WITHIN(0.5f, 12, machine.speed);
+            machine.turnKnob(100, turnMs);
+            machine.run(1000);
+            TEST_ASSERT_FALSE(machine.hand.holds());
+            TEST_ASSERT_LESS_OR_EQUAL_FLOAT(60.01f, machine.highest);
+            TEST_ASSERT_EQUAL_FLOAT(60, machine.speed);
+        }
+    }
+}
+
+// ─── A worn or dirty knob ───
+
+// Two samples in a row that read nothing move the average by 4 %.
+void test_two_bad_readings_in_a_row_are_not_a_turn(void) {
+    Machine machine = playing(100, 60);
+    machine.watch();
+    for (int second = 0; second < 600; ++second) {
+        machine.average.push(0);
+        machine.average.push(0);
+        machine.run(1000);
+        TEST_ASSERT_FALSE(machine.hand.holds());
+        TEST_ASSERT_EQUAL_FLOAT(60, machine.speed);
+    }
+    TEST_ASSERT_LESS_OR_EQUAL_FLOAT(60.01f, machine.highest);
+}
+
+// The knob reads `jump` percent lower for `ms`, at every moment of the
+// firmware's looks. True when that ever counted as a turn.
+bool jumpCounts(float rest, float jump, uint32_t ms) {
+    for (uint32_t phase = 0; phase < 256; phase += 8) {
+        Machine machine = playing(rest, 60);
+        machine.run(phase);
+        machine.watch();
+        machine.pot = rest - jump;
+        bool counted = false;
+        for (uint32_t passed = 0; passed < ms + 500; passed += 8) {
+            if (passed >= ms) machine.pot = rest;
+            machine.step();
+            counted = counted || machine.hand.holds();
+        }
+        TEST_ASSERT_LESS_OR_EQUAL_FLOAT(60.01f, machine.highest);
+        if (counted) return true;
+    }
+    return false;
+}
+
+void test_a_jump_counts_only_when_it_is_large_and_lasts(void) {
+    for (const float rest : {100.0f, 60.0f, 30.0f}) {
+        for (const float jump : {1.0f, 2.0f, 3.0f, 4.0f, 4.5f}) TEST_ASSERT_FALSE(jumpCounts(rest, jump, 3000));
+        // Larger ones only when they last longer than a tenth of a second.
+        for (const float jump : {6.0f, 10.0f, 30.0f}) {
+            TEST_ASSERT_FALSE(jumpCounts(rest, jump, 120));
+            TEST_ASSERT_TRUE(jumpCounts(rest, jump, 1000));
+        }
+    }
+}
+
+void test_a_long_jump_of_a_knob_that_rests_all_the_way_up_ends_by_itself(void) {
+    Machine machine = playing(100, 60);
+    machine.pot = 40;
+    machine.run(1000);
+    TEST_ASSERT_TRUE(machine.hand.holds());
+    machine.watch();
+    machine.pot = 100;
+    machine.run(1000);
+    TEST_ASSERT_FALSE(machine.hand.holds());
+    TEST_ASSERT_EQUAL_FLOAT(60, machine.speed);
+    TEST_ASSERT_LESS_OR_EQUAL_FLOAT(60.01f, machine.highest);
 }
 
 void test_a_start_over_bluetooth_keeps_the_cap(void) {
@@ -519,6 +600,10 @@ int main(int, char **) {
     RUN_TEST(test_the_knob_can_only_lower_what_a_controller_asks_for);
     RUN_TEST(test_a_turn_too_slow_for_the_quick_rule_counts_as_well);
     RUN_TEST(test_a_small_movement_is_not_a_turn);
+    RUN_TEST(test_down_and_all_the_way_up_never_passes_what_was_asked);
+    RUN_TEST(test_two_bad_readings_in_a_row_are_not_a_turn);
+    RUN_TEST(test_a_jump_counts_only_when_it_is_large_and_lasts);
+    RUN_TEST(test_a_long_jump_of_a_knob_that_rests_all_the_way_up_ends_by_itself);
     RUN_TEST(test_a_start_over_bluetooth_keeps_the_cap);
     RUN_TEST(test_neither_asking_again_nor_a_new_connection_lifts_the_cap);
     RUN_TEST(test_a_start_with_the_button_gives_the_controller_its_speed_back);

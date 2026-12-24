@@ -154,6 +154,7 @@ static void drawPlayControlsTask(void *pvParameters) {
     float requestedSpeed = settings.speed;
     char forceHeader[24];
     char guardHeader[24] = {};
+    uint32_t guardAskedAt = 0;
 
     bool isStrokeEngine = stateMachine->is("strokeEngine"_s) ||
                           stateMachine->is("strokeEngine.idle"_s);
@@ -205,18 +206,7 @@ static void drawPlayControlsTask(void *pvParameters) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
-        const auto heldSpeed = knobLimit::heldSpeed(next.speedKnob);
-        next.speed = next.speedKnob;
-        if (settings.speedBLE.has_value()) {
-            if (USE_SPEED_KNOB_AS_LIMIT) {
-                next.speed = next.speedKnob * settings.speedBLE.value() / 100;
-            } else if (heldSpeed) {
-                next.speed = *heldSpeed;
-            } else if (::wasLastSpeedCommandFromBLE()) {
-                next.speed = settings.speedBLE.value();
-            }
-        }
-
+        next.speed = knobLimit::speed(next.speedKnob);
         requestedSpeed = next.speed;
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
@@ -292,8 +282,11 @@ static void drawPlayControlsTask(void *pvParameters) {
             headerText = ui::strings::knobLimitsSpeed;
         // While the drive guard has something to say (hot, slowed, soft
         // braking, low supply), it takes the header, except on the Force
-        // page, whose header is the setting.
-        driveGuard::headerText(guardHeader, sizeof(guardHeader));
+        // page, whose header is the setting. Ten times a second is enough.
+        if (now - guardAskedAt >= 100) {
+            guardAskedAt = now;
+            driveGuard::headerText(guardHeader, sizeof(guardHeader));
+        }
         uint32_t headerHash = 0;
         if (guardHeader[0] != '\0' && headerText != forceHeader) {
             headerText = guardHeader;

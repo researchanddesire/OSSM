@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "constants/Config.h"
+#include "fast_code.h"
 #include "forceLimit.h"
 #include "motor.h"
 #include "motor_safety_text.h"
@@ -107,7 +108,19 @@ void publishLimits(bool limiting, float ceilingMmS, float accel) {
     if (speedChanged || shareChanged) generation.fetch_add(1);
 }
 
-void tick(void *) {
+// A new alarm stops what plays. Rare, so this stays in flash.
+__attribute__((noinline)) void stopForAlarm(uint16_t code) {
+    char text[sizeof(alarmPage)];
+    motor_safety_text::forAlarm(code, text, sizeof(text));
+    portENTER_CRITICAL(&mux);
+    memcpy(alarmPage, text, sizeof(alarmPage));
+    portEXIT_CRITICAL(&mux);
+    stopPending = static_cast<uint8_t>(Stop::Alarm);
+    Serial.printf("RAD_DRIVE_ALARM code=0x%02X id=%s\n", code, describeAlarm(code).id);
+}
+
+// Every 20 ms, in every mode and at rest.
+OSSM_FAST_CODE_WHOLE void tick(void *) {
     if (!motor::hasHat()) {
         publishLimits(false, maxMmS, 1.0f);
         return;
@@ -158,15 +171,7 @@ void tick(void *) {
     if (fresh) {
         const bool news = alarms.update(r.alarm);
         alarmCode = r.alarm;
-        if (news && isPlaying) {
-            char text[sizeof(alarmPage)];
-            motor_safety_text::forAlarm(alarmCode, text, sizeof(text));
-            portENTER_CRITICAL(&mux);
-            memcpy(alarmPage, text, sizeof(alarmPage));
-            portEXIT_CRITICAL(&mux);
-            stopPending = static_cast<uint8_t>(Stop::Alarm);
-            Serial.printf("RAD_DRIVE_ALARM code=0x%02X id=%s\n", alarmCode, describeAlarm(alarmCode).id);
-        }
+        if (news && isPlaying) stopForAlarm(alarmCode);
     }
 
     const Thermal level = thermal.level();

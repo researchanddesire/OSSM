@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 
-#include <algorithm>
+#include <optional>
 
 #include "constants/Pins.h"
 #include "knob_limit.h"
@@ -26,14 +26,20 @@ bool handHolds() {
 
 bool limits() { return USE_SPEED_KNOB_AS_LIMIT || handHolds(); }
 
-std::optional<float> heldSpeed(float knobPercent) {
-    if (!Pins::Remote::hasSpeedKnob) return std::nullopt;
-    const std::optional<float> asked = settings.speedBLE;
+float speed(float knobPercent) {
+    knob_limit::SpeedSources from{
+        .knob = knobPercent,
+        .asked = settings.speedBLE,
+        .capped = USE_SPEED_KNOB_AS_LIMIT,
+        .heldLevel = std::nullopt,
+        .controllerSpokeLast = wasLastSpeedCommandFromBLE(),
+    };
+    if (!Pins::Remote::hasSpeedKnob) return knob_limit::machineSpeed(from);
     const knob_limit::HandOnKnob::Reading reading{
         .percent = knobPercent,
         .screenAnswers = panelBus::answers(),
         .screenMissing = panelBus::missing(),
-        .controllerAlone = !USE_SPEED_KNOB_AS_LIMIT && asked.has_value(),
+        .controllerAlone = !from.capped && from.asked.has_value(),
         .controllerConnected = hasActiveBLE(),
     };
     const uint32_t now = millis();
@@ -41,11 +47,10 @@ std::optional<float> heldSpeed(float knobPercent) {
     const bool before = hand.holds();
     hand.read(reading, now);
     const bool holds = hand.holds();
-    const float level = hand.level();
+    if (holds) from.heldLevel = hand.level();
     portEXIT_CRITICAL(&mux);
     if (holds != before) Serial.printf("RAD_KNOB_LIMIT held=%d knob=%.1f\n", holds ? 1 : 0, knobPercent);
-    if (!holds || !asked) return std::nullopt;
-    return knob_limit::heldSpeed(std::min(level, knobPercent), *asked, wasLastSpeedCommandFromBLE());
+    return knob_limit::machineSpeed(from);
 }
 
 bool holdsControllerBack() { return settings.speedBLE.value_or(0) > 0 && handHolds(); }
