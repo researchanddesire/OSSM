@@ -63,3 +63,16 @@ void IRAM_ATTR __wrap_esp_restart_noos() {
 }
 
 }  // extern "C"
+
+namespace {
+
+// Does nothing. No code calls the functions above by name, so a build that has
+// lost the --wrap flags would drop them without a word, and with them the crash
+// stop. Because of these three references it does not link.
+__attribute__((constructor)) void needWrapFlags() {
+    asm volatile("" : : "r"(__real_panicHandler),
+                 "r"(__real_xt_unhandled_exception),
+                 "r"(__real_esp_restart_noos));
+}
+
+}  // namespace
