@@ -17,6 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: points-small-dev, sha: "b21bb437062584e87db342412039a2abd4f4cd03", environment: development-4mb }
           - { name: points, sha: "b21bb437062584e87db342412039a2abd4f4cd03", environment: staging-16mb }
           - { name: points-production, sha: "b21bb437062584e87db342412039a2abd4f4cd03", environment: production-16mb }
     steps:
