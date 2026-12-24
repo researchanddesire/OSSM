@@ -71,7 +71,8 @@ void test_motion_states_from_the_state_name() {
          {"strokeEngine", "strokeEngine.preflight", "strokeEngine.idle",
           "strokeEngine.pattern", "simplePenetration.idle",
           "simplePenetration.preflight", "streaming.idle",
-          "streaming.preflight"}) {
+          "streaming.preflight", "pressureHold.idle", "teach.idle",
+          "findDepth.idle", "rampTest.preflight", "rampTest.running"}) {
         TEST_ASSERT_TRUE_MESSAGE(remote_request::isPlayMode(state), state);
     }
     for (const char *state : {"idle", "homing.forward", "homing.backward",

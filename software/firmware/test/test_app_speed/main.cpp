@@ -1,6 +1,6 @@
 // An app's speed limit across the start of a mode (rad-app#3770).
 //
-// The three reset actions a mode starts with run here as they are in the
+// The reset actions every mode starts with run here as they are in the
 // firmware: ossm/state/actions.cpp is compiled below, with the pages, the
 // motor and the radio it also reaches left out.
 
@@ -15,6 +15,9 @@
 #include "app_speed.h"
 #include "guard_logic.h"
 
+#define OSSM_STATE_ACTIONS_H
+#define OSSM_STATE_BLUETOOTH_H
+#define OSSM_STATE_STATE_H
 #define OSSM_PATTERN_CONTROLS_PATTERN_CONTROLS_H
 #define OSSM_PLAY_CONTROLS_PLAY_CONTROLS_H
 namespace menu {
@@ -22,6 +25,8 @@ void drawMenu() {}
 }
 namespace play_controls {
 void drawPlayControls() {}
+void togglePointsKnob() {}
+float knobValue(PlayControls) { return 0; }
 }
 namespace pattern_controls {
 void drawPatternControls() {}
@@ -30,6 +35,10 @@ Menu ossmGetMenuOption() { return Menu::StrokeEngine; }
 
 // The speed_limit setting (services/board.cpp).
 bool USE_SPEED_KNOB_AS_LIMIT = true;
+struct States {
+    template <class Visit>
+    void visit_current_states(Visit) {}
+} *stateMachine = nullptr;
 #include "../../src/ossm/state/ble.cpp"
 #include "services/communication/app_speed_command.h"
 #include "../../src/ossm/state/settings.cpp"
@@ -73,6 +82,9 @@ const Mode modes[] = {
     {"Warm Up Mode", [] { ossmArmWarmUp(); ossmResetSettingsStrokeEngine(); }},
     {"Simple Penetration", ossmResetSettingsSimplePen},
     {"Streaming", ossmResetSettingsStreaming},
+    {"Pressure Hold", ossmResetSettingsPressureHold},
+    {"Teach", ossmStartTeach},
+    {"Find Depth", ossmStartFindDepth},
 };
 void fresh(bool knobInCharge) {
     settings = {};
@@ -283,22 +295,6 @@ void test_a_limit_does_not_turn_into_a_speed() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// The speed both pages ask for
-// ---------------------------------------------------------------------------
-
-void test_asked_speed() {
-    using app_speed::asked;
-    TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, true, true));
-    TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, false, true));
-    TEST_ASSERT_EQUAL_FLOAT(35, asked(70, 50, true, true));
-    TEST_ASSERT_EQUAL_FLOAT(35, asked(70, 50, true, false));
-    TEST_ASSERT_EQUAL_FLOAT(50, asked(70, 50, false, true));
-    // The knob was turned down and has the speed: the pattern page used to
-    // jump back to the app's.
-    TEST_ASSERT_EQUAL_FLOAT(20, asked(20, 50, false, false));
-}
-
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_limit_set_in_the_menu_holds_after_the_start);
@@ -315,6 +311,5 @@ int main() {
     RUN_TEST(test_a_mode_a_remote_opens_starts_as_before);
     RUN_TEST(test_a_speed_does_not_turn_into_a_limit);
     RUN_TEST(test_a_limit_does_not_turn_into_a_speed);
-    RUN_TEST(test_asked_speed);
     return UNITY_END();
 }

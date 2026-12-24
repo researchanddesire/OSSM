@@ -1,7 +1,13 @@
 #include "pattern_controls.h"
 
+#include "ossm/pages/health.h"
+
 #include "Strings.h"
+#include "app_speed.h"
+#include "constants/Config.h"
 #include "constants/Pins.h"
+#include "guard_logic.h"
+#include "knob_filter.h"
 #include "services/board.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/settings.h"
@@ -53,19 +59,46 @@ static void drawPatternControlsTask(void *pvParameters) {
 
     showHeaderIcons = true;
     PageSpeed pageSpeed(screen);
+    knob_filter::TurnDetector knobTurn;
+    knobTurn.reset(settings.speedKnob, millis());
+    float requestedSpeed = settings.speed;
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
         displayStats::loop();
-        settings.speedKnob = pollSpeedKnobPercent();
-        // The same speed as on the play page.
-        float speed = app_speed::asked(settings.speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
-                                       ::wasLastSpeedCommandFromBLE());
+#ifdef AJ_DEVELOPMENT_HARDWARE
+        const float speedKnob = 0;
+#else
+        const float speedKnob = pollSpeedKnobPercent();
+#endif
+        settings.speedKnob = speedKnob;
 
-        speed = pageSpeed.use(speed, settings.speedKnob);
-        speed *= forceLimit::speedScale();
+        // The speed, from the same rules as on the play page
+        // (play_controls.cpp).
+        if (knobTurn.turned(speedKnob, millis()) && speedKnob < requestedSpeed &&
+            speedKnob < settings.speedBLE.value_or(100)) {
+            ::resetLastSpeedCommandWasFromBLE();
+        }
+        if (guard_logic::knobTakesSpeedBack(::hasActiveBLE(), settings.speedBLE.has_value(),
+                                            settings.speedBLE.value_or(0), speedKnob,
+                                            Config::Advanced::commandDeadZonePercentage)) {
+            settings.speedBLE = std::nullopt;
+            ::resetLastSpeedCommandWasFromBLE();
+        }
+        requestedSpeed = app_speed::asked(speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
+                                          ::wasLastSpeedCommandFromBLE());
+
+        // 1, or 0 while a force ceiling is set and cannot be measured.
+        const float speed = pageSpeed.use(requestedSpeed, speedKnob) * forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
+
+        // The drive guard ends play here too: the pattern keeps running
+        // while this page is open (services/driveGuard.h).
+        if (pages::endPlayForDriveGuard()) {
+            pacer.wait();
+            continue;
+        }
 
         const uint32_t click = encoderClick.snapshot();
         if (!EncoderClick::isIdle(click) || !isInCorrectState()) {

@@ -6,6 +6,7 @@
 // action may wait while the machine can move.
 
 #include "ossm/streaming/drawn_pattern.h"  // before Arduino's min()
+#include "streaming_logic.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "support/firmware_actions.h"
 
@@ -30,12 +31,7 @@
 #define OSSM_HEADERBAR_H
 #define OSSM_STATE_STATE_H
 #define OSSM_SOFTWARE_FORMAT_H
-#define OSSM_SOFTWARE_CONFIG_H
 #define OSSM_SOFTWARE_PINS_CPP
-
-namespace Config::Advanced {
-constexpr float commandDeadZonePercentage = 1.0f;
-}
 
 bool memoryFree = true;
 int waits = 0;
@@ -107,15 +103,23 @@ constexpr auto isOnline = [] { return false; };
 constexpr auto isRemoteMenuAction = [] { return false; };
 }  // namespace guards
 
+#include "ossm/state/machine.h"
+
+using Machine = sml::sm<OSSMStateMachine, sml::testing>;
+Machine *stateMachine = nullptr;
+
 #include "../../src/ossm/state/ble.cpp"
 #include "services/communication/app_speed_command.h"
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/state/actions.cpp"
-#include "ossm/state/machine.h"
 
-using Machine = sml::sm<OSSMStateMachine>;
-Machine *stateMachine = nullptr;
-
+namespace pages {
+bool endPlayForDriveGuard() { return false; }
+}
+#define ESP_LOGW(tag, format, ...)
+#undef min
+#undef max
+#undef round
 #include "../../src/ossm/pattern_controls/pattern_controls.cpp"
 #include "../../src/ossm/play_controls/play_controls.cpp"
 #include "../../src/services/pageTask.cpp"
@@ -140,6 +144,14 @@ bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }
 void storePatternInMenu(const SavePattern &) {}
 void selectPatternInMenu(const SelectPattern &) {}
 }  // namespace streaming
+namespace ramp_test {
+bool offered() { return false; }
+void drawChooser() {}
+void choose() {}
+void start() {}
+void skipStep() {}
+}  // namespace ramp_test
+void driveGuard::headerText(char *out, unsigned) { *out = 0; }
 void ossmStartUpdate() {}
 void ossmStartInstall() {}
 void ossmOpenBluetoothPairing() {}
@@ -232,7 +244,7 @@ void inTheMenu() {
     appSpeedLimit = {};
     memoryFree = true;
     knob = 0;
-    happens(InspectBoot{});
+    machine->set_current_states("menu.idle"_s);
     EXPECT_STATE("menu.idle");
     tasks.clear();
     pictures = 0;

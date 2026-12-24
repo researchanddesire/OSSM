@@ -16,10 +16,6 @@ void stepperTranslateFrame(StepperFrame to) {
     // strokingMachine.keepoutBoundary (6 mm) in stroke_engine.cpp.
     constexpr int32_t keepoutSteps =
         static_cast<int32_t>(6.0f * Config::Driver::stepsPerMM);
-    if (motorMotionUsesSerial()) {
-        if (mirrorMotorMotionFrame(keepoutSteps)) stepperFrame = to;
-        return;
-    }
     stepper->setCurrentPosition(
         -(stepper->getCurrentPosition() + keepoutSteps));
     stepperFrame = to;
@@ -40,6 +36,11 @@ void finishStepperDisableHold() {
 void initStepper() {
     stepperEngine.init();
     auto *pulseStepper = stepperEngine.stepperConnectToPin(Pins::Driver::motorStepPin);
+    // FastAccelStepper queues 20 ms of steps ahead by default, and a stop or
+    // a new move only changes the steps after that queue: a Stop at full
+    // speed ran on at speed for about 16 ms before it began to brake. Its
+    // documentation gives 8 ms (two fill cycles) for faster reaction.
+    if (pulseStepper != nullptr) pulseStepper->setForwardPlanningTimeInMs(8);
     stepper = pulseStepper == nullptr ? nullptr : initializeMotorMotion(pulseStepper);
     if (stepper) {
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);

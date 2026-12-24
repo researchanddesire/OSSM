@@ -61,16 +61,46 @@ void test_isInDeadZone_at_threshold(void) {
     TEST_ASSERT_FALSE(simple_pen_logic::isInDeadZone(2.0f, 2.0f));
 }
 
-// ─── isSpeedChangeSignificant ───
+// ─── strokeTakesSpeed ───
 
-void test_isSpeedChangeSignificant_not_significant(void) {
-    // old=50, new=60, deadZone=2 → |10| > 5*2=10 → false
-    TEST_ASSERT_FALSE(simple_pen_logic::isSpeedChangeSignificant(50.0f, 60.0f, 2.0f));
+void test_strokeTakesSpeed_from_a_tenth_on(void) {
+    TEST_ASSERT_FALSE(simple_pen_logic::strokeTakesSpeed(200.0f, 219.0f, -3000));
+    TEST_ASSERT_FALSE(simple_pen_logic::strokeTakesSpeed(200.0f, 181.0f, -3000));
+    TEST_ASSERT_TRUE(simple_pen_logic::strokeTakesSpeed(200.0f, 221.0f, -3000));
+    TEST_ASSERT_TRUE(simple_pen_logic::strokeTakesSpeed(200.0f, 179.0f, 3000));
 }
 
-void test_isSpeedChangeSignificant_significant(void) {
-    // old=50, new=61, deadZone=2 → |11| > 10 → true
-    TEST_ASSERT_TRUE(simple_pen_logic::isSpeedChangeSignificant(50.0f, 61.0f, 2.0f));
+// 30 ms at 20000 steps/s are 600 steps.
+void test_strokeTakesSpeed_not_in_the_last_30_ms(void) {
+    TEST_ASSERT_TRUE(simple_pen_logic::strokeTakesSpeed(20000.0f, 200.0f, -601));
+    TEST_ASSERT_FALSE(simple_pen_logic::strokeTakesSpeed(20000.0f, 200.0f, -599));
+    TEST_ASSERT_FALSE(simple_pen_logic::strokeTakesSpeed(20000.0f, 200.0f, 599));
+}
+
+// Without a stroke of its own, a session starts none here.
+void test_strokeTakesSpeed_not_before_the_first_stroke(void) {
+    TEST_ASSERT_FALSE(simple_pen_logic::strokeTakesSpeed(0.0f, 20000.0f, -3000));
+}
+
+// ─── stopStillRuns ───
+
+void test_stopStillRuns_waits_for_the_brake(void) {
+    TEST_ASSERT_TRUE(simple_pen_logic::stopStillRuns(true, true));
+    TEST_ASSERT_FALSE(simple_pen_logic::stopStillRuns(true, false));
+    // A stroke that was never stopped goes on, moving or not.
+    TEST_ASSERT_FALSE(simple_pen_logic::stopStillRuns(false, true));
+    TEST_ASSERT_FALSE(simple_pen_logic::stopStillRuns(false, false));
+}
+
+// Why the loop has to look: its pause after Speed 0 is 100 ms.
+void test_a_slow_stop_outlasts_the_pause(void) {
+    const auto speed = [](float percent) { return simple_pen_logic::calculateSpeed(percent, 1000.0f, 20.0f); };
+    const auto brake = [](float percent) { return simple_pen_logic::calculateAcceleration(percent, 1000.0f, 100.0f, 20.0f); };
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.2f, speed(5.0f) / brake(5.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.05f, speed(20.0f) / brake(20.0f));
+    // What is left of 5 % after 100 ms, braked as for 1 %: over 30 mm.
+    const float left = speed(5.0f) - 0.1f * brake(5.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 31.25f, left * left / (2 * brake(1.0f)) / 20.0f);
 }
 
 // ─── calculateTarget ───
@@ -116,8 +146,12 @@ int main(int argc, char **argv) {
     RUN_TEST(test_isInDeadZone_above_threshold);
     RUN_TEST(test_isInDeadZone_at_threshold);
 
-    RUN_TEST(test_isSpeedChangeSignificant_not_significant);
-    RUN_TEST(test_isSpeedChangeSignificant_significant);
+    RUN_TEST(test_strokeTakesSpeed_from_a_tenth_on);
+    RUN_TEST(test_strokeTakesSpeed_not_in_the_last_30_ms);
+    RUN_TEST(test_strokeTakesSpeed_not_before_the_first_stroke);
+
+    RUN_TEST(test_stopStillRuns_waits_for_the_brake);
+    RUN_TEST(test_a_slow_stop_outlasts_the_pause);
 
     RUN_TEST(test_calculateTarget_forward);
     RUN_TEST(test_calculateTarget_backward);
