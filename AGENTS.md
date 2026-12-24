@@ -149,6 +149,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 ## Development Safety
 
+- A crash or a restart must stop the motor at once. The step pulses come from a timer that runs on through both, so `software/firmware/src/services/crashStop.cpp` takes the step pin away from it before the SDK's crash handler and restart do anything else (the `--wrap` flags in `firmware_build_metadata.py`). Keep that code in internal RAM and free of locks, logs and calls. A new way into a restart that does not end in `esp_restart_noos()` needs the same.
 - Preserve the dedicated TLS/update task and MQTT pause behavior. Keep update protocol, checksum, reboot, and rollback behavior covered by native tests.
 - Never commit credentials, local build products, or generated secrets.
 

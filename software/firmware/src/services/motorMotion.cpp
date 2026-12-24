@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "drawn_waveform.h"
+#include "planned_acceleration.h"
 #include "constants/Config.h"
 #include "serial_axis_logic.h"
 #include "ossm/state/calibration.h"
@@ -89,7 +90,11 @@ public:
         return value == 0 ? -1 : 0;
     }
     int8_t setAcceleration(int32_t value) override {
-        if (!serialSelected()) return pulse_->setAcceleration(value);
+        if (!serialSelected()) {
+            const int8_t result = pulse_->setAcceleration(value);
+            if (result == 0) planned_.set(value);
+            return result;
+        }
         portENTER_CRITICAL(&mux_); acceleration_ = value; portEXIT_CRITICAL(&mux_);
         return value <= 0 ? -1 : 0;
     }
@@ -103,7 +108,16 @@ public:
         portENTER_CRITICAL(&mux_); const uint64_t value = uint64_t{speed_} * 1000; portEXIT_CRITICAL(&mux_);
         return value > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(value);
     }
-    void applySpeedAcceleration() override { if (!serialSelected()) pulse_->applySpeedAcceleration(); }
+    // Over the serial link every waypoint takes the settings as they are.
+    uint32_t runningAcceleration() override { return serialSelected() ? getAcceleration() : planned_.value(); }
+    uint32_t runningSpeedInMilliHz() override {
+        return serialSelected() ? getSpeedInMilliHz() : std::abs(pulse_->getCurrentSpeedInMilliHz());
+    }
+    void applySpeedAcceleration() override {
+        if (serialSelected()) return;
+        pulse_->applySpeedAcceleration();
+        planned_.moved(pulse_->getAcceleration());
+    }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         return moveToForOwner(logical, 0, nullptr, blocking);
     }
@@ -113,6 +127,7 @@ public:
         if (!serialSelected()) {
             const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
             const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
+            if (result == 0) planned_.moved(pulse_->getAcceleration());
             if (result == 0 && moves) needsPulseRamp_ = false;
             return result;
         }
@@ -530,6 +545,7 @@ private:
     drawn_pattern::PulseQueue pulseQueue_;
     drawn_pattern::PulsePrimeWait primeWait_;
     std::atomic_bool primingPulse_{false}, needsPulseRamp_{true};
+    PlannedAcceleration planned_;
     bool serialPatternFrame_ = false;
     bool frameValid_ = false;
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
