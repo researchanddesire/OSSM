@@ -587,7 +587,7 @@ makes the stroke shorter, never longer.
 **A stop that shows about 6 %** gets over the limit by chance, or only once the
 motor has pressed for a while. The command is far behind it by then, and the
 second touch confirmed the wrong place, because the carriage was still pressing.
-On the simulated rail the stroke came out as much as 260 mm longer than the rail.
+On the simulated rail the stroke came out as much as 230 mm longer than the rail.
 
 So a pass without a HAT reads the level at rest once more, 3 mm in front of every
 stop that it found (`stillPushes`). The carriage is free there on nearly every
