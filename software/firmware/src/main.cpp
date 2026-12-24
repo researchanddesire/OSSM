@@ -12,6 +12,7 @@
 #include "ossm/state/state.h"
 #include "press_pair.h"
 #include "services/board.h"
+#include "services/benchPlay.h"  // BENCH ONLY
 #include "services/radHil.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/nimble.h"
@@ -204,6 +205,7 @@ void __attribute__((weak)) setup() {
     // The board, display, and state machine initialized successfully. Confirm
     // the running image if a rollback-capable bootloader marked it pending.
     ossmConfirmRunningImage();
+    benchPlayStart();  // BENCH ONLY
 
     // ialize LED for BLE and machine status indication
     ESP_LOGI("MAIN", "LED initialized for BLE and machine status indication");
