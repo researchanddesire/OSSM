@@ -25,6 +25,7 @@
 #include "services/ossmHatMode.h"
 #include "services/feedbackTiming.h"
 #include "services/motorSafety.h"
+#include "services/ownHand.h"  // BENCH ONLY
 #include "services/tasks.h"
 #include "utils/analog.h"
 
@@ -540,7 +541,7 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
         freeAmps.update(inMm(at), load.amps);
         using homing_logic::SeekResult;
         const auto result = homing_logic::evaluateSeek(
-            homing_logic::isHomingTimedOut(millis() - pass.seekingSinceMs, passLimitMs),
+            homing_logic::isHomingTimedOut(millis() - pass.seekingSinceMs, own_hand::passLimitMs(passLimitMs)),
             stepper->isRunning(), load.onBoard() || load.onServo());
         const bool slipped = result == SeekResult::Seeking &&
                              slip.update(inMm(at), servo ? load.amps : load.board);
@@ -765,7 +766,7 @@ void runHomingPass(const HomingTaskContext &context) {
     const float parkExtensionMm = UserConfig::afterHomingPositionMm.load();
     StopFound found;
     if (!findStop(pass, sign, found)) return;
-    if (found.skipped) beltSlipped.store(true);
+    if (found.skipped || own_hand::beltSlips()) beltSlipped.store(true);  // BENCH ONLY: the second half
     // Off the stop at once: an external guard on the servo's bus allows a
     // contact 200 ms.
     const int32_t retreat = found.at - sign * Config::Driver::homingOffsetMn;

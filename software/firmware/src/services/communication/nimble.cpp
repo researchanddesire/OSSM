@@ -220,6 +220,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         feedbackTimingMilestone(feedback_timing::Milestone::BleConnected);
         radHilBleConnected(true);
         mqttCentralLinked(true);
+        Serial.printf("RAD_LINK {\"up\":true,\"uptime_ms\":%lu}\n", millis());  // BENCH ONLY
         ESP_LOGI(NIMBLE_TAG, "Client connected: %s",
                  connInfo.getAddress().toString().c_str());
         ESP_LOGI(NIMBLE_TAG, "Connection count: %d",
@@ -235,6 +236,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo,
                       int reason) override {
+        Serial.printf("RAD_LINK {\"up\":false,\"reason\":%d,\"uptime_ms\":%lu}\n", reason, millis());  // BENCH ONLY
         ESP_LOGI(NIMBLE_TAG, "Client disconnected: %s, reason: %d",
                  connInfo.getAddress().toString().c_str(), reason);
         ESP_LOGI(NIMBLE_TAG, "Connection count: %d",

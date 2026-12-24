@@ -8,6 +8,7 @@
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
+#include "services/ownHand.h"  // BENCH ONLY
 #include "services/motorSafety.h"
 #include "utils/analog.h"
 
@@ -23,6 +24,7 @@ bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 
 float readSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
+    if (float at; own_hand::knob(at)) return at;  // BENCH ONLY
     return getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50});
 }
 
@@ -37,6 +39,7 @@ static uint16_t sampleSpeedKnob(bool setUpPin) {
 
 float pollSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
+    if (float at; own_hand::knob(at)) return at;  // BENCH ONLY
     // One screen loop polls at a time; two overlap for a pass when a page
     // hands over to the next.
     static std::mutex knobMutex;

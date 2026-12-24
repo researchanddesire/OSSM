@@ -286,7 +286,7 @@ void streamLine(const Status &s) {
                   s.accelShare, s.capPercent, noticeId(s.notice), s.simulated ? 1 : 0);
 }
 
-#if defined(VERSIONDEV)
+#if 1  // BENCH ONLY: a pretended temperature and alarm
 bool setConfig(const char *name, float value) {
     if (!std::isfinite(value)) return false;
     portENTER_CRITICAL(&mux);
@@ -400,7 +400,7 @@ bool consoleCommand(const char *command) {
         Serial.println("RAD_DRIVE_GUARD_RESET");
         return true;
     }
-#if defined(VERSIONDEV)
+#if 1  // BENCH ONLY: a pretended temperature and alarm
     float value = NAN;
     if (strcmp(rest, "sim off") == 0) {
         simTempC = NAN;
