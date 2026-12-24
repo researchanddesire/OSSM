@@ -22,6 +22,7 @@
 #include "services/stepper.h"
 #include "services/tasks.h"
 #include "services/ossmHat.h"
+#include "services/crashBench.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
 #include "services/restartRest.h"
@@ -230,6 +231,7 @@ void __attribute__((weak)) setup() {
                 button.tick();
                 encoderClick.update(button.isIdle());
                 restartRest::tick();
+                if (crash_bench::takePress()) clickPage();  // BENCH ONLY
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
