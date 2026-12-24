@@ -96,6 +96,8 @@ firmware::DeviceReport makeDeviceReport() {
 }
 
 void failUpdate(const char *code, const String &detail) {
+    // A download that runs out of memory half way says so in its error.
+    if (detail.startsWith("low-memory")) code = "low-memory";
     ESP_LOGE(UPDATE_TAG, "Firmware update failed (%s): %s", code, detail.c_str());
     networkStatus.error = code;
     stateMachine->process_event(UpdateFailed{});
@@ -188,9 +190,7 @@ void runInstall() {
 
     String error;
     if (!firmware::installApplicationAndFilesystem(offeredDecision, error)) {
-        failUpdate(error.startsWith("low-memory") ? "low-memory"
-                                                  : "install-failed",
-                   error);
+        failUpdate("install-failed", error);
         return;
     }
 
