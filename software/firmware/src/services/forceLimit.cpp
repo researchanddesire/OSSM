@@ -12,6 +12,7 @@
 #include "force_gauge_logic.h"
 #include "force_limit_logic.h"
 #include "ossm/state/settings.h"
+#include "services/bench_cpu.h"
 #include "services/motor.h"
 #include "services/motorFeedback.h"
 #include "services/motorMotion.h"
@@ -234,6 +235,7 @@ OSSM_FAST_CODE bool atRest() {
 
 #if OSSM_HAT_SERIAL_BACKEND
 OSSM_FAST_CODE_WHOLE drive_cap::Controller::Output capTick(const drive_cap::Controller::Input &in) {
+    BenchSpan span(BenchPart::Cap);
     return capController.tick(in);
 }
 #endif
@@ -242,6 +244,7 @@ OSSM_FAST_CODE_WHOLE drive_cap::Controller::Output capTick(const drive_cap::Cont
 // no task or stack of its own, because internal RAM is what this firmware runs
 // short of. Nothing here blocks or allocates.
 OSSM_FAST_CODE void watch(void *) {
+    BenchSpan whole(BenchPart::Watch);
     if (!pace.due(atRest())) return;
     if (!motor::hasHat()) {
         scale = 1.0f;
