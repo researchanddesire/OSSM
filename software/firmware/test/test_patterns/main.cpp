@@ -873,6 +873,42 @@ void test_insist_speed_same_regardless_of_sensation() {
     TEST_ASSERT_EQUAL_INT(p1.nextTarget(0).speed, p2.nextTarget(0).speed);
 }
 
+// The shorter stroke keeps the shape of a full one: a third of its time to
+// speed up, a third to slow down. That takes the speed of now, not the one of
+// the move before.
+void test_insist_has_its_acceleration_from_the_first_move() {
+    Insist p("Insist");
+    setupPattern(p, 1000, 5000, 2.0, 80);
+    // 3 * speed / (half time * fraction) = 3 * 1500 / (1.0 * 0.2)
+    TEST_ASSERT_EQUAL_INT(1500, p.nextTarget(0).speed);
+    TEST_ASSERT_INT_WITHIN(1, 22500, p.nextTarget(0).acceleration);
+}
+
+void test_insist_acceleration_follows_the_speed_at_once() {
+    Insist p("Insist");
+    setupPattern(p, 1000, 5000, 1.0, 80);
+    p.nextTarget(0);
+    p.nextTarget(1);
+    p.setTimeOfStroke(4.0);  // a quarter of the speed
+    const motionParameter slower = p.nextTarget(2);
+    TEST_ASSERT_EQUAL_INT(750, slower.speed);
+    TEST_ASSERT_INT_WITHIN(1, 5625, slower.acceleration);
+    p.setTimeOfStroke(1.0);
+    const motionParameter faster = p.nextTarget(3);
+    TEST_ASSERT_EQUAL_INT(3000, faster.speed);
+    TEST_ASSERT_INT_WITHIN(1, 90000, faster.acceleration);
+}
+
+// At either end of the sensation no stroke is left. The move that leads there
+// can be as long as a full stroke, and is made like one.
+void test_insist_goes_to_its_last_place_like_a_full_stroke() {
+    for (float sensation : {100.0f, -100.0f}) {
+        Insist p("Insist");
+        setupPattern(p, 1000, 5000, 2.0, sensation);
+        TEST_ASSERT_EQUAL_INT(4500, p.nextTarget(0).acceleration);
+    }
+}
+
 void test_insist_max_sensation_tiny_stroke() {
     Insist p("Insist");
     setupPattern(p, 1000, 5000, 2.0, 100);
@@ -1138,6 +1174,9 @@ int main() {
     RUN_TEST(test_insist_negative_sensation_back_bias);
     RUN_TEST(test_insist_speed_constant_based_on_full_stroke);
     RUN_TEST(test_insist_speed_same_regardless_of_sensation);
+    RUN_TEST(test_insist_has_its_acceleration_from_the_first_move);
+    RUN_TEST(test_insist_acceleration_follows_the_speed_at_once);
+    RUN_TEST(test_insist_goes_to_its_last_place_like_a_full_stroke);
     RUN_TEST(test_insist_max_sensation_tiny_stroke);
     RUN_TEST(test_insist_negative_max_sensation_tiny_stroke);
     RUN_TEST(test_insist_skip_is_false);
