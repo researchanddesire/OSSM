@@ -95,8 +95,10 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
         stateMachine->process_event(ReturnToMenu{});
     }
     // On the error page a press opens help, or goes on without the servo's
-    // readings (pages::withoutHatOffered). A requested restart is neither.
-    if (isRestart && (stateMachine->is("error.idle"_s) || stateMachine->is("error.help"_s))) {
+    // readings (pages::withoutHatOffered), and after a belt slip only the
+    // OSSM's own button leaves the page. A requested restart is neither.
+    if (isRestart && (stateMachine->is("error.idle"_s) || stateMachine->is("error.help"_s) ||
+                      stateMachine->is("menu.beltSlipped"_s))) {
         ossmRestart();
         return true;
     }
