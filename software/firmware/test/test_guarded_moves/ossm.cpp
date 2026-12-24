@@ -279,6 +279,8 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 #define OSSM_STATE_SESSION_H
 struct {
     bool warmUp = false;
+    int strokeCount = 0;  // for test_simple_penetration
+    double distanceMeters = 0;
 } session;
 #include "../../src/services/leadLimit.cpp"
 
@@ -288,7 +290,7 @@ CalibrationState calibration;
 void logHomeDropped(const char *) {}
 
 namespace {
-constexpr uint64_t owner = 1;
+uint64_t owner = 1;
 float share = 1.0f;
 uint32_t ceilingHz = 0, generation = 0;
 }  // namespace

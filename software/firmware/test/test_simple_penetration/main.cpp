@@ -1,0 +1,243 @@
+#include "mode.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <random>
+
+#include "unity.h"
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+constexpr double oneStep = 1 / ossm::stepsPerMm + 1e-9;
+constexpr double strokeMm = 160;
+
+// Simple Penetration, and how far the carriage went on both sides.
+struct Mode : ossm::SimplePenetration {
+    explicit Mode(double mm = strokeMm) : SimplePenetration(mm) {}
+    double least = 0, most = 0;
+    void run(double ms) {
+        for (double t = 0; t < ms; ++t) {
+            ossm::runMs(1);
+            least = std::min(least, ossm::outMm());
+            most = std::max(most, ossm::outMm());
+        }
+    }
+    // How long until the carriage is past `mm`, on its way out or back.
+    double msUntil(double mm, bool out, double atMost = 20000) {
+        double ms = 0;
+        while (ms < atMost && (out ? ossm::outMm() < mm - oneStep : ossm::outMm() > mm + oneStep)) {
+            run(1);
+            ++ms;
+        }
+        return ms;
+    }
+    double speedMmS() {
+        const double from = ossm::outMm();
+        run(50);
+        return (ossm::outMm() - from) * 1000 / 50;
+    }
+};
+}  // namespace
+
+// ------------------------------- a stroke on its way takes the speed set now
+
+// PlayControls reads the knob 20 times a second. A turn from 0 passes 1 %
+// first, and the stroke starts there: 10 mm/s, 16 s for the whole way.
+void test_first_stroke_follows_the_knob_up() {
+    Mode mode;
+    double ms = 0;
+    for (; ms < 5000 && mode.most < strokeMm - oneStep; ms += 50) {
+        mode.speed(std::min(50.0, 25 * ms / 1000));
+        mode.run(50);
+    }
+    TEST_ASSERT_LESS_THAN_DOUBLE(1500, ms);
+}
+
+void test_stroke_on_its_way_gets_faster_and_slower() {
+    Mode mode;
+    mode.speed(1.1);
+    mode.run(1500);
+    TEST_ASSERT_DOUBLE_WITHIN(1, 11, mode.speedMmS());
+    for (double percent : {10.0, 3.0, 20.0}) {
+        mode.speed(percent);
+        mode.run(150);
+        TEST_ASSERT_DOUBLE_WITHIN(2, 10 * percent, mode.speedMmS());
+    }
+}
+
+// Less than a tenth waits for the next stroke.
+void test_noise_of_the_knob_changes_nothing() {
+    double ms[2] = {};
+    for (int noisy = 0; noisy < 2; ++noisy) {
+        Mode mode;
+        for (; mode.strokes() < 3 && ms[noisy] < 20000; ms[noisy] += 50) {
+            mode.speed(10 + noisy * (static_cast<int>(ms[noisy] / 50) % 2 ? 0.1 : -0.1));
+            mode.run(50);
+        }
+    }
+    TEST_ASSERT_DOUBLE_WITHIN(ms[0] * 0.015, ms[0], ms[1]);
+}
+
+// ------------------------------------------- and still ends exactly in place
+
+// The brake of 1 % would need 50 m from 1000 mm/s.
+void test_strokes_end_in_place_when_the_speed_drops_and_comes_back() {
+    for (double fast : {100.0, 40.0, 10.0}) {
+        for (double slow : {1.0, 4.0}) {
+            for (bool out : {true, false}) {
+                for (double at : {0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98}) {
+                    char where[80];
+                    std::snprintf(where, sizeof where, "%.0f %%, then %.0f %% at %.0f %% of the way %s", fast, slow,
+                                  at * 100, out ? "out" : "back");
+                    Mode mode;
+                    mode.speed(fast);
+                    if (!out) mode.msUntil(strokeMm, true);
+                    mode.msUntil(out ? strokeMm * at : strokeMm * (1 - at), out);
+                    mode.speed(slow);
+                    mode.run(200);
+                    mode.speed(fast);
+                    TEST_ASSERT_LESS_THAN_DOUBLE_MESSAGE(20000, mode.msUntil(out ? strokeMm : 0, out), where);
+                    TEST_ASSERT_LESS_THAN_DOUBLE_MESSAGE(20000, mode.msUntil(out ? 0 : strokeMm, !out), where);
+                    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, strokeMm, mode.most, where);
+                    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 0, mode.least, where);
+                }
+            }
+        }
+    }
+}
+
+// The last step of a stroke that brakes softly lasts some ms. The next stroke's
+// brake, softer still, would come before its end and carry the carriage on.
+void test_softer_brake_waits_for_the_last_step() {
+    for (double before : {2.0, 3.0, 4.0, 5.0, 6.0}) {
+        for (double at : {20.0, 20.7, 21.4, 22.1, 22.8, 23.5}) {
+            char where[80];
+            std::snprintf(where, sizeof where, "%.0f %%, then 1 %% at %.1f of 30 mm", before, at);
+            Mode mode(30);
+            mode.speed(before);
+            mode.msUntil(at, true);
+            mode.speed(1);
+            mode.msUntil(30, true);
+            mode.run(200);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 30, mode.most, where);
+        }
+    }
+}
+
+// A stroke that began at 80 % brakes from 200 mm/s within 3 ms, hardly more
+// than the pulse library plans at a time.
+void test_hard_brake_is_not_planned_anew_at_the_very_end() {
+    for (double left = 0.5; left < 4; left += 0.1) {
+        char where[80];
+        std::snprintf(where, sizeof where, "80 %%, 20 %%, then 100 %% with %.1f of 60 mm left", left);
+        Mode mode(60);
+        mode.speed(80);
+        mode.msUntil(15, true);
+        mode.speed(20);
+        mode.msUntil(60 - left, true);
+        mode.speed(100);
+        mode.run(60);
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 60, mode.most, where);
+    }
+}
+
+// The speed, a speed of 0, and what the motor protection allows, at any moment.
+void test_strokes_stay_in_place_whatever_the_speed_does() {
+    std::mt19937 random(20261224);
+    const auto pick = [&](double from, double to) { return std::uniform_real_distribution<double>(from, to)(random); };
+    for (int session = 0; session < 40; ++session) {
+        Mode mode;
+        mode.speed(pick(1, 100));
+        for (int t = 0; t < 8000; ++t) {
+            if (pick(0, 1) < 0.004) mode.speed(pick(0, 1) < 0.2 ? 0 : pick(0, 1) < 0.4 ? pick(1, 5) : pick(5, 100));
+            if (pick(0, 1) < 0.002)
+                ossm::protect(static_cast<float>(pick(0.4, 1)), pick(0, 1) < 0.5 ? pick(200, 900) : 0);
+            mode.run(1);
+        }
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, strokeMm, mode.most);
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
+    }
+}
+
+void test_session_plays_its_own_stroke() {
+    {
+        Mode last;
+        last.speed(50);
+        last.msUntil(strokeMm / 2, true);
+    }
+    Mode mode(20);
+    mode.speed(5);
+    mode.run(3000);
+    TEST_ASSERT_DOUBLE_WITHIN(oneStep, 20, mode.most);
+}
+
+// ------------------------------------------------------ what still stops it
+
+void test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed() {
+    Mode mode;
+    mode.speed(30);
+    mode.run(200);
+    mode.speed(0);
+    mode.run(200);
+    const double at = ossm::outMm();
+    mode.run(500);
+    TEST_ASSERT_EQUAL_DOUBLE(at, ossm::outMm());
+    mode.speed(5);
+    mode.run(400);
+    TEST_ASSERT_DOUBLE_WITHIN(2, 50, mode.speedMmS());
+}
+
+// At 10 % the carriage would have been back here after 1.7 s.
+void test_nothing_moves_while_the_carriage_waits_after_the_force_limit() {
+    Mode mode;
+    mode.speed(10);
+    mode.msUntil(strokeMm / 2, true);
+    mode.press();
+    mode.run(100);
+    const double at = ossm::outMm();
+    TEST_ASSERT_DOUBLE_WITHIN(5, strokeMm / 2, at);
+    for (double percent : {50.0, 2.0, 100.0, 20.0}) {
+        mode.speed(percent);
+        mode.run(100);
+        TEST_ASSERT_EQUAL_DOUBLE(at, ossm::outMm());
+    }
+    mode.run(1000);
+    TEST_ASSERT_EQUAL_DOUBLE(at, ossm::outMm());
+    mode.run(400);
+    TEST_ASSERT_LESS_THAN_DOUBLE(at, ossm::outMm());
+    mode.msUntil(0, false);
+    TEST_ASSERT_DOUBLE_WITHIN(oneStep, at, mode.most);
+    TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
+}
+
+void test_stop_inside_a_pass_wins_over_the_new_speed() {
+    Mode mode;
+    mode.speed(10);
+    mode.run(500);
+    mode.stopInNextPass();
+    mode.speed(50);
+    mode.run(200);
+    const double at = ossm::outMm();
+    mode.run(500);
+    TEST_ASSERT_EQUAL_DOUBLE(at, ossm::outMm());
+    TEST_ASSERT_LESS_THAN_DOUBLE(60, at);
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_first_stroke_follows_the_knob_up);
+    RUN_TEST(test_stroke_on_its_way_gets_faster_and_slower);
+    RUN_TEST(test_noise_of_the_knob_changes_nothing);
+    RUN_TEST(test_strokes_end_in_place_when_the_speed_drops_and_comes_back);
+    RUN_TEST(test_softer_brake_waits_for_the_last_step);
+    RUN_TEST(test_hard_brake_is_not_planned_anew_at_the_very_end);
+    RUN_TEST(test_strokes_stay_in_place_whatever_the_speed_does);
+    RUN_TEST(test_session_plays_its_own_stroke);
+    RUN_TEST(test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed);
+    RUN_TEST(test_nothing_moves_while_the_carriage_waits_after_the_force_limit);
+    RUN_TEST(test_stop_inside_a_pass_wins_over_the_new_speed);
+    return UNITY_END();
+}
