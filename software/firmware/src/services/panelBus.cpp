@@ -50,6 +50,7 @@ void send(u8x8_t *u8x8, const uint8_t *data, size_t size) {
     }
     add(i2c_master_stop(link));
     if (result == ESP_OK) result = i2c_master_cmd_begin(port, link, timeout);
+    result = ESP_FAIL;  // BENCH ONLY: the emulator has no screen on the bus
     if (result == ESP_OK) ++taken;
     lastMissed = result != ESP_OK;
     i2c_cmd_link_delete_static(link);
