@@ -8,6 +8,7 @@
 #include <new>
 
 #include "fast_code.h"
+#include "communication/bench_net.h"
 
 namespace {
 using namespace feedback_timing;
@@ -58,12 +59,17 @@ void feedbackTimingReaderStarted() {
     readerCore.store(xPortGetCoreID());
 }
 
-void feedbackTimingMark(Stage stage, uint32_t atMs) { recorder.mark(stage, atMs); }
+void feedbackTimingMark(Stage stage, uint32_t atMs) {
+    recorder.mark(stage, atMs);
+    if (stage == Stage::ReaderLoop) benchNetMark(BenchNet::ReaderLoop);
+    if (stage == Stage::Published) benchNetMark(BenchNet::ReaderPublish);
+}
 void feedbackTimingPoint(ReaderPoint point) { recorder.point(point); }
 void feedbackTimingDrained(uint32_t bytes) { recorder.drained(bytes); }
 void feedbackTimingMilestone(Milestone milestone) { recorder.milestone(milestone, millis()); }
 
 OSSM_FAST_CODE void feedbackTimingObserve(uint32_t nowMs, bool feedbackExpected, uint32_t sampleAtMs) {
+    benchNetMark(BenchNet::Monitor);
     portENTER_CRITICAL(&recordMux);
     const bool open = recorder.observe(nowMs, feedbackExpected, sampleAtMs);
     portEXIT_CRITICAL(&recordMux);
