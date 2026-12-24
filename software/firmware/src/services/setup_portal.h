@@ -74,4 +74,12 @@ Next look(Manager &manager, bool online, bool exitChosen) {
     return exitChosen ? Next::Exit : Next::Closed;
 }
 
+// What the page's task still tells the state machine. Closing the setup network
+// takes about a second, and the page may have been left meanwhile. Another
+// screen must not get the page's answer: `Done` starts the machine from the
+// preflight screen.
+constexpr Next answer(Next seen, bool pageOpen) {
+    return pageOpen ? seen : Next::Stay;
+}
+
 }  // namespace setup_portal

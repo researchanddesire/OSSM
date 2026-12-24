@@ -92,6 +92,16 @@ void test_the_network_never_outlives_its_page() {
     TEST_ASSERT_TRUE(look(form, false, false) == Next::Closed);
 }
 
+// `Done` starts the machine from Stroke Engine's preflight screen.
+void test_a_page_that_was_left_tells_nothing() {
+    using setup_portal::answer;
+    using setup_portal::Next;
+    for (Next seen : {Next::Online, Next::Exit, Next::Closed, Next::Stay}) {
+        TEST_ASSERT_TRUE(answer(seen, true) == seen);
+        TEST_ASSERT_TRUE(answer(seen, false) == Next::Stay);
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_network_form_and_its_steps_are_served);
@@ -99,5 +109,6 @@ int main(int, char **) {
     RUN_TEST(test_the_page_closes_when_nobody_uses_it);
     RUN_TEST(test_a_page_is_closed_once);
     RUN_TEST(test_the_network_never_outlives_its_page);
+    RUN_TEST(test_a_page_that_was_left_tells_nothing);
     return UNITY_END();
 }

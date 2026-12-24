@@ -65,7 +65,7 @@ void serviceSetupPortal(void *) {
     }
 
     // The page must not go on asking for a network that is gone.
-    switch (next) {
+    switch (setup_portal::answer(next, isInCorrectState())) {
         case setup_portal::Next::Online:
             stateMachine->process_event(Done{});
             break;
