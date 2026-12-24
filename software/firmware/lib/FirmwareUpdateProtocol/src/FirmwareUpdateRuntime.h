@@ -286,8 +286,8 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
 inline bool installSignedApplication(const Decision &decision,
                                      const std::string &signedApplicationSha256,
                                      String &error) {
-    const Artifact *application = offeredApplication(decision);
-    if (application == nullptr) {
+    const Artifact *offered = offeredApplication(decision);
+    if (offered == nullptr) {
         error = "release has no application artifact";
         return false;
     }
@@ -295,12 +295,15 @@ inline bool installSignedApplication(const Decision &decision,
         error = "release has a file its signature does not cover";
         return false;
     }
+    // A copy: what is checked here is what is downloaded and compared, even
+    // if the offer changes in the meantime.
+    const Artifact application = *offered;
     if (!isSha256(signedApplicationSha256) ||
-        application->sha256 != signedApplicationSha256) {
+        application.sha256 != signedApplicationSha256) {
         error = "application image is not the signed image";
         return false;
     }
-    return installStreamedArtifact(*application, U_FLASH, error);
+    return installStreamedArtifact(application, U_FLASH, error);
 }
 
 }  // namespace firmware
