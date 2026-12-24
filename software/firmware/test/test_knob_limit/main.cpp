@@ -352,6 +352,63 @@ void test_down_and_all_the_way_up_never_passes_what_was_asked(void) {
     }
 }
 
+// Nobody asked for speed: the controller has started the mode and said nothing
+// yet, or it has paused. Turning the wired knob moves nothing.
+void test_the_knob_moves_nothing_while_the_controller_asks_for_none(void) {
+    for (const bool paused : {false, true}) {
+        for (const bool limitOn : {false, true}) {
+            Machine machine(0);
+            machine.connect();
+            machine.switchLimitOff(remote);
+            TEST_ASSERT_TRUE(machine.startOverBluetooth());
+            if (paused) {
+                machine.setSpeed(60);
+                machine.run(1000);
+                machine.setSpeed(0);
+                machine.run(1000);
+            }
+            if (limitOn) machine.switchLimitOn();
+            machine.watch();
+            for (const uint32_t turnMs : {80u, 400u, 5000u}) {
+                for (const float knob : {100.0f, 30.0f, 60.0f, 0.0f, 100.0f, 0.0f}) {
+                    machine.turnKnob(knob, turnMs);
+                    machine.run(1000);
+                }
+            }
+            TEST_ASSERT_EQUAL_FLOAT(0, machine.highest);
+        }
+    }
+}
+
+// The controller goes and leaves the knob where it stands: the machine stands
+// still until the person has turned the knob to zero and up again.
+void test_a_knob_left_up_moves_nothing_when_the_controller_has_gone(void) {
+    for (const bool held : {false, true}) {
+        for (const float left : {50.0f, 90.0f}) {
+            Machine machine = playing(100, 60);
+            if (held) machine.turnKnob(left, 300);
+            else machine.pot = 100;
+            machine.run(1000);
+            TEST_ASSERT_EQUAL(held, machine.hand.holds());
+            machine.disconnect(remote);
+            machine.setSpeed(0);  // the end of the lost controller's speed
+            machine.run(8);
+            machine.watch();
+            machine.run(60000);
+            machine.turnKnob(100, 500);
+            machine.run(5000);
+            TEST_ASSERT_EQUAL_FLOAT(0, machine.highest);
+            // At zero, which is a reading under 1 %, the knob counts again.
+            machine.turnKnob(0, 500);
+            machine.run(1000);
+            TEST_ASSERT_LESS_THAN_FLOAT(1, machine.highest);
+            machine.turnKnob(30, 500);
+            machine.run(1000);
+            TEST_ASSERT_FLOAT_WITHIN(0.5f, 30, machine.speed);
+        }
+    }
+}
+
 // ─── A worn or dirty knob ───
 
 // Two samples in a row that read nothing move the average by 4 %.
@@ -601,6 +658,8 @@ int main(int, char **) {
     RUN_TEST(test_a_turn_too_slow_for_the_quick_rule_counts_as_well);
     RUN_TEST(test_a_small_movement_is_not_a_turn);
     RUN_TEST(test_down_and_all_the_way_up_never_passes_what_was_asked);
+    RUN_TEST(test_the_knob_moves_nothing_while_the_controller_asks_for_none);
+    RUN_TEST(test_a_knob_left_up_moves_nothing_when_the_controller_has_gone);
     RUN_TEST(test_two_bad_readings_in_a_row_are_not_a_turn);
     RUN_TEST(test_a_jump_counts_only_when_it_is_large_and_lasts);
     RUN_TEST(test_a_long_jump_of_a_knob_that_rests_all_the_way_up_ends_by_itself);
