@@ -155,8 +155,13 @@ bool setWiFiCredentials(const String& ssid, const String& password) {
     return true;
 }
 
+static std::atomic<bool> benchAway{false};
+void benchWifiAway() { benchAway = true; }
+
 bool wifiCountsAsOffline() {
     const bool connected = WiFi.status() == WL_CONNECTED;
+    if (connected) benchAway = false;
+    if (benchAway) return true;
     portENTER_CRITICAL(&offlineMux);
     const bool offline = offlineWait.offline(connected, millis());
     portEXIT_CRITICAL(&offlineMux);
