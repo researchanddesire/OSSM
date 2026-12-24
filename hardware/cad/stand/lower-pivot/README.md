@@ -49,8 +49,11 @@ the lower clamp and the passive pivot have.
 These changes follow the first test print and were approved on the second
 (2026-11-13). The kit carries one M6 washer for every M6 screw. On the lower
 clamp base the washer rests on the 90° seat, not on a flat floor.
-[`passive-pivot.3mf`](passive-pivot.3mf) still holds the plate of the first
-test print and has to be regenerated.
+
+The print projects hold the approved plate and ring since 2026-12-23. Earlier
+copies of [`passive-pivot.3mf`](passive-pivot.3mf) and
+[`lower-pitclamp-stand.3mf`](lower-pitclamp-stand.3mf) hold those of the first
+test print: a ring with a Ø24 mm hole in its middle is an old one.
 
 The active lower clamp's hinge nut trap is **5 mm deep with a flat floor**.
 It was 4 mm deep with a 0.8 mm chamfer at the floor, which held the M5 nut
@@ -99,10 +102,15 @@ layout and screws.
 The circular and semicircular accents are **blue, flush and 0.6 mm deep**.
 The STEP files keep the base and blue inlays as separate bodies.
 
-- [Lower clamps and mounting rings](lower-pitclamp-stand.3mf)
+- [Lower clamps and mounting rings](lower-pitclamp-stand.3mf): two rings, two
+  lower clamps and two mirrored lower clamps. Neither stand needs the mirrored
+  ones, so delete them before you print.
 - [Upper clamps](pitclamp-uppers.3mf)
 - [Handles and dogbones](pitclamp-latch-parts.3mf)
 - [Passive pivot](passive-pivot.3mf)
+
+The upper and the handle are separate parts in these projects. For the
+print-in-place version, load its STEP file into the slicer.
 
 The print projects keep **8 wall loops**. The lower-clamp project retains its
 solid-infill reinforcement near the end of the latch. For the double-hinge
@@ -110,6 +118,8 @@ frame, print two of each hinge part.
 
 Both frames use one **495.3 mm base rail** and two **304.8 mm crossfeet**.
 Each arm is **457.2 mm** long: one for the single hinge, two for the double hinge.
+The crossfeet are bought **298 mm (11.75 in)** long, 6 mm shorter than the CAD
+draws them, so the base rail sits 134 mm from each end of a crossfoot.
 
 ## CAD source
 
