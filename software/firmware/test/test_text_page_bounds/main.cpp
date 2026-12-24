@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -363,6 +364,50 @@ void test_update_pages_keep_their_text_out_of_the_header_icons() {
     assertFooterStandsAlone(ui::pages::noUpdatePage, "no update");
 }
 
+// An update that finds too little memory says what helps, as pages/update.cpp
+// draws it: every line fits, and the advice ends above the footer.
+void test_update_failed_for_memory_says_what_to_do() {
+    ui::TextPage page = ui::pages::updateFailedPage;
+    page.subtitle = ui::strings::reasonLowMemory;
+    drawPage(page);
+    uint8_t reasonOnly[BUFFER_BYTES];
+    std::memcpy(reasonOnly, drawn, BUFFER_BYTES);
+
+    page.body = ui::strings::updateLowMemoryBody;
+    assertFooterStandsAlone(page, page.body);
+    TEST_ASSERT_TRUE(std::memcmp(reasonOnly, drawn, BUFFER_BYTES) != 0);
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, "Restart the OSSM"));
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, "and try again."));
+}
+
+// The page for an update that isn't a signed R+D release: every line fits, the
+// reason stands on one line, and the advice ends above the footer.
+void test_update_refused_says_what_to_do() {
+    const ui::TextPage page = ui::pages::updateRefusedPage;
+    assertFooterStandsAlone(page, page.body);
+    // Too wide for the medium font, like "Could not reach server".
+    u8g2_SetFont(&display, ui::Font::bold);
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, page.subtitle));
+    u8g2_SetFont(&display, ui::Font::base);
+    const std::string body = page.body;
+    std::size_t start = 0;
+    int lines = 0;
+    while (start <= body.size()) {
+        const std::size_t end = std::min(body.find('\n', start), body.size());
+        const std::string line = body.substr(start, end - start);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
+            SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()),
+            line.c_str());
+        start = end + 1;
+        ++lines;
+    }
+    TEST_ASSERT_EQUAL(3, lines);
+}
+
 // With no Wi-Fi, Pairing and Update show the setup page under their own title
 // and say why: the same QR code and footer as Wi-Fi Setup, and every pixel of
 // the body beside the QR code and above the footer.
@@ -477,6 +522,8 @@ int main(int, char **) {
     RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
+    RUN_TEST(test_update_failed_for_memory_says_what_to_do);
+    RUN_TEST(test_update_refused_says_what_to_do);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);

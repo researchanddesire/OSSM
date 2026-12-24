@@ -184,3 +184,8 @@ jobs:
         run: |
           cd software/firmware
           pio test -e test
+
+      # After the unit tests, which fetch ArduinoJson. The image's own Python:
+      # the publisher's scripts need 3.10.
+      - name: Test the signature check of updates
+        run: /usr/bin/python3 software/firmware/test/security_firmware_provenance/test_response.py

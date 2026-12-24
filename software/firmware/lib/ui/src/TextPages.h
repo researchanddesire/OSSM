@@ -56,9 +56,19 @@ namespace ui {
             .bottomText = errorBottom,
         };
 
-        // Subtitle is filled at draw time with the reason (see Strings reason*).
+        // Subtitle is filled at draw time with the reason (see Strings reason*),
+        // and the body with what to do about it.
         static const TextPage updateFailedPage = {
             .title = updateFailedTitle,
+            .bottomText = skip,
+        };
+
+        // The dashboard offered something that is not a signed R+D release for
+        // this OSSM. Nothing was downloaded.
+        static const TextPage updateRefusedPage = {
+            .title = updateRefusedTitle,
+            .subtitle = reasonUpdateRefused,
+            .body = updateRefusedBody,
             .bottomText = skip,
         };
 
