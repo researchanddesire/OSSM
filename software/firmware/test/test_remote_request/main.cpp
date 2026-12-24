@@ -159,7 +159,8 @@ void test_a_press_for_a_remote_selects_the_remotes_entry() {
 }
 
 // An app's request to pair is refused while the machine does something, so it
-// never stops a play mode, a homing run or an update.
+// never stops a mode, a setting that holds the carriage, a homing run or an
+// update.
 void test_a_request_to_pair_is_refused_while_the_machine_is_busy() {
     using pairing_session::Place;
     for (const char *state : kHoming)
@@ -172,6 +173,9 @@ void test_a_request_to_pair_is_refused_while_the_machine_is_busy() {
         TEST_ASSERT_TRUE_MESSAGE(remote_request::pairingPlace(state, false) == Place::Busy, state);
     // Pages that somebody at the OSSM has to end.
     for (const char *state : {"beltTension", "beltTension.idle", "beltSlipAlert", "menu.beltSlipped"})
+        TEST_ASSERT_TRUE_MESSAGE(remote_request::pairingPlace(state, false) == Place::Busy, state);
+    // Settings that the OSSM holds the carriage for.
+    for (const char *state : {"stiffness", "stiffness.idle", "driveLab", "driveLab.idle"})
         TEST_ASSERT_TRUE_MESSAGE(remote_request::pairingPlace(state, false) == Place::Busy, state);
 }
 
