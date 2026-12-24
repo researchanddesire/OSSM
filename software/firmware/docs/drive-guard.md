@@ -17,8 +17,17 @@ no bus time), and acts through what the firmware already controls:
   stay what they were, and the play screen shows them. A ceiling that lifts
   rises by at most 100 mm/s per second, so the carriage never jumps to a
   speed the user did not see coming. The Force Limit's brake against a body
-  is never softened. Moves the drawn-pattern player streams as pulses are not
-  limited (only the ramp move that starts them).
+  is never softened.
+- **Drawn, saved and taught patterns** send their pulses themselves. They play
+  slower, as if somebody had turned Speed down: the same shape over the same
+  stroke, with its fastest place at the ceiling
+  (`lib/OSSMLogic/src/drawn_pace_ceiling.h`). A drawing that is slower than
+  the ceiling by itself plays as before. A lower ceiling counts at once, a
+  higher one from 3 % more on, so that the small changes of a supply don't
+  make the player plan its pulses again all the time. Speed on the screen and
+  in `pattern.speed` stays; `plannedPeakMmS`, `periodMs` and `phaseRateHz`
+  there show the pace that is played. The braking of a drawing is not
+  softened.
 - **The output cap.** While the motor is hot the Force Limit's setting in
   force is lowered (`forceLimit::setGuardPercent`): the cap comes down by the
   Force Limit's own rules (in the motor: RAM only, units digit 0, never raised
@@ -216,6 +225,13 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    `reachMmSPerVolt` (expected 42-46 on a 19 V supply). If it differs from
    46 by more than 5 %, `guard set reach <value>` and repeat: the cap should
    sit 0-5 % above the fitted reach.
+   Then a drawing: Streaming, stroke 100 %, `set:speed:100`, a smooth curve
+   over the whole height, 20 s without and 20 s with `guard sim volts 19`
+   (cap 874 mm/s).
+   Log: `pattern.speed`, `FORCE,` (`force stream 50`).
+   Pass: with 19 V `plannedPeakMmS` at most 874 and `speedPct` still 100, the
+   carriage's peak speed below the cap + 8 %, the same ends as without, and no
+   jump when the cap comes and goes.
 
 6. **Turn-round pumps and softer braking.**
    Steps: `guard reset`; Simple Penetration stroke 100 %, speed 100, 20 s;
