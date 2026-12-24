@@ -1,0 +1,420 @@
+// The simulated OSSM of ossm.h.
+
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+// ----------------------------------------------------- the pulse library
+// It brings what it needs to run on a computer (TEST), without a clock. Here
+// it gets one, and a queue that lets its pulses out as the ESP32 does.
+
+#define TEST
+#define PD_TEST_CONFIG_H
+#define MAX_STEPPER 1
+#define NUM_QUEUES 1
+#define QUEUE_LEN 32
+#define TICKS_PER_S 16000000L
+#define MIN_CMD_TICKS (TICKS_PER_S / 5000)
+#define MIN_DIR_DELAY_US 200
+#define MAX_DIR_DELAY_US 4095
+#define DELAY_MS_BASE 4
+#define SUPPORT_UNSAFE_ABS_SPEED_LIMIT_SETTING
+#define SUPPORT_QUEUE_ENTRY_START_POS_U16
+#define noop_or_wait
+#include "fas_arch/test_pc.h"
+#define printf(...) ((void)0)
+#define puts(...) ((void)0)
+#include "FastAccelStepper.h"
+#include "fas_queue/base.h"
+#define PD_TEST_QUEUE_H
+#define SET_DIRECTION_PIN_STATE(q, high) ((void)0)
+#define SET_ENABLE_PIN_STATE(q, pin, high) ((void)0)
+
+namespace {
+uint64_t ticksNow = 0;
+int32_t carriageSteps = 0;
+}  // namespace
+
+class StepperQueue : public StepperQueueBase {
+public:
+#include "fas_queue/protocol.h"
+    bool running = false, timer = false, loaded = false;
+    uint16_t performed = 0;
+    uint64_t periodEnds = 0;
+    void _pd_initVars() { max_speed_in_ticks = 80; }
+    bool isRunning() const { return running; }
+    bool isReadyForCommands() const { return running || !timer; }
+    void setDirPin(uint8_t pin, bool high) { dirPin = pin; dirHighCountsUp = high; }
+    const queue_entry &current() const { return entry[read_idx & QUEUE_LEN_MASK]; }
+    void next() {
+        performed = 0;
+        ++read_idx;
+        loaded = running = read_idx != next_write_idx;
+    }
+    void period(uint64_t at) {
+        periodEnds = at + current().ticks;
+        if (current().steps == 0) return next();
+        carriageSteps += current().countUp ? 1 : -1;
+        if (++performed == current().steps) next();
+    }
+    void advance() {
+        while (timer && periodEnds <= ticksNow) {
+            if (loaded) period(periodEnds);
+            else timer = false;
+        }
+    }
+};
+// Under TEST the library ends the program where it gives a ramp up. On a board
+// it goes on.
+#undef assert
+#define assert(x) ((void)(x))
+#include "FastAccelStepper.cpp"
+#include "FastAccelStepperEngine.cpp"
+#include "fas_queue/queue_add_entry.cpp"
+#include "fas_queue/queue_init.cpp"
+#include "fas_queue/queue_utils.cpp"
+#include "fas_ramp/RampCalculator.cpp"
+#include "fas_ramp/RampControl.cpp"
+#include "fas_ramp/RampGenerator.cpp"
+#include "log2/Log2Representation.cpp"
+#undef printf
+#undef puts
+#undef abs
+#undef min
+#undef max
+#undef inline
+#undef test
+#undef micros
+#undef digitalWrite
+#undef pinMode
+#undef LOW
+#undef HIGH
+#undef ISR
+#undef _BV
+#undef PROGMEM
+#undef pgm_read_byte_near
+#undef TEST
+
+void inject_fill_interrupt(int) {}
+void fas_init_engine(FastAccelStepperEngine *) {}
+StepperQueue *StepperQueue::tryAllocateQueue(FastAccelStepperEngine *, uint8_t) {
+    fas_queue[0] = {};
+    fas_queue[0]._initVars();
+    return &fas_queue[0];
+}
+void StepperQueue::init(uint8_t, uint8_t) {}
+void StepperQueue::connect() {}
+void StepperQueue::disconnect() {}
+void StepperQueue::startQueue() {
+    performed = 0;
+    running = timer = loaded = true;
+    period(ticksNow);
+}
+void StepperQueue::forceStop() {
+    running = loaded = false;
+    read_idx = next_write_idx;
+}
+int32_t StepperQueue::getCurrentPosition() const {
+    if (read_idx == next_write_idx) return queue_end.pos;
+    const auto start = static_cast<int16_t>(current().start_pos_last16 - static_cast<uint16_t>(queue_end.pos));
+    return queue_end.pos + start + (current().countUp ? performed : -performed);
+}
+
+// --------------------------------------------------- stand-ins for the board
+
+#include <Arduino.h>
+
+#include "ossm.h"
+#undef abs
+#undef min
+#undef max
+#undef round
+
+namespace {
+uint32_t nowMs() { return static_cast<uint32_t>(ticksNow / (TICKS_PER_S / 1000)); }
+
+// Stroke Engine's own task. It has the turn until it sleeps.
+class Task {
+public:
+    struct Ends {};
+    void start(void (*body)(void *), void *context) {
+        wakeAt_ = nowMs() + 1;
+        thread_ = std::thread([=] {
+            mine() = this;
+            try {
+                waitForTurn();
+                body(context);
+            } catch (Ends &) {
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            ended_ = true;
+            turn_ = false;
+            changed_.notify_all();
+        });
+    }
+    bool started() const { return thread_.joinable(); }
+    void runIfDue() {
+        if (!started() || ended_ || static_cast<int32_t>(nowMs() - wakeAt_) < 0) return;
+        if (waits_ && !notified_) return;
+        waits_ = notified_ = false;
+        giveTurn();
+    }
+    void end() {
+        if (!started()) return;
+        over_ = true;
+        if (!ended_) giveTurn();
+        thread_.join();
+    }
+    void sleep(uint32_t ms) {
+        wakeAt_ = nowMs() + ms;
+        handBack();
+    }
+    void waitForNotice() {
+        waits_ = true;
+        handBack();
+    }
+    void notify() { notified_ = true; }
+    static Task *&mine() {
+        thread_local Task *task = nullptr;
+        return task;
+    }
+
+private:
+    void giveTurn() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        turn_ = true;
+        changed_.notify_all();
+        changed_.wait(lock, [this] { return !turn_; });
+    }
+    void handBack() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            turn_ = false;
+            changed_.notify_all();
+        }
+        waitForTurn();
+    }
+    void waitForTurn() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait(lock, [this] { return turn_; });
+        if (over_) throw Ends{};
+    }
+    std::thread thread_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool turn_ = false, ended_ = false, over_ = false;
+    bool waits_ = false, notified_ = false;
+    uint32_t wakeAt_ = 0;
+};
+std::unique_ptr<Task> strokingTask;
+
+// ArduinoFake wants a mock for each of these.
+uint32_t simulatedMillis() { return nowMs(); }
+void simulatedDelayUs(uint32_t) {}
+struct SilentSerial {
+    template <class Value> void println(const Value &) {}
+    template <class... Values> void printf(const char *, const Values &...) {}
+} silentSerial;
+}  // namespace
+#define millis simulatedMillis
+#define delayMicroseconds simulatedDelayUs
+#define Serial silentSerial
+
+// FreeRTOS, as far as motorMotion.cpp and StrokeEngine.cpp use it.
+using TickType_t = uint32_t;
+using BaseType_t = int;
+using TaskHandle_t = void *;
+using SemaphoreHandle_t = void *;
+struct portMUX_TYPE {};
+#define portMUX_INITIALIZER_UNLOCKED {}
+#define portENTER_CRITICAL(mux) ((void)(mux))
+#define portEXIT_CRITICAL(mux) ((void)(mux))
+#define pdTRUE 1
+#define pdPASS 1
+#define portMAX_DELAY 0xffffffffu
+#define portTICK_PERIOD_MS 1
+#define pdMS_TO_TICKS(ms) (static_cast<TickType_t>(ms))
+#define ESP_LOGE(...) ((void)0)
+inline TickType_t xTaskGetTickCount() { return nowMs(); }
+inline void vTaskDelay(TickType_t ticks) {
+    if (Task::mine() != nullptr) Task::mine()->sleep(ticks);
+    else ossm::runMs(ticks);
+}
+inline void vTaskSuspend(TaskHandle_t) {}
+inline uint32_t ulTaskNotifyTake(BaseType_t, TickType_t) { Task::mine()->waitForNotice(); return 1; }
+inline void xTaskNotifyGive(TaskHandle_t task) { static_cast<Task *>(task)->notify(); }
+inline BaseType_t xTaskCreatePinnedToCore(void (*body)(void *), const char *, uint32_t, void *context, unsigned,
+                                          TaskHandle_t *handle, BaseType_t) {
+    strokingTask = std::make_unique<Task>();
+    *handle = strokingTask.get();
+    strokingTask->start(body, context);
+    return pdPASS;
+}
+// One task has the turn at a time, and none sleeps while it holds one of these
+// but Stroke Engine's own.
+inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new int; }
+inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
+inline void xSemaphoreGive(SemaphoreHandle_t) {}
+
+// ---------------------------------------------------------- the real firmware
+
+#include "../../src/services/motorMotion.cpp"
+#include "../../lib/StrokeEngine/src/StrokeEngine.cpp"
+// A release image has no lead limit (hat_features.h). Of the session, the
+// limit only asks whether Warm Up Mode plays.
+#define FIRMWARE_TRACK "staging"
+#define OSSM_STATE_SESSION_H
+struct {
+    bool warmUp = false;
+} session;
+#include "../../src/services/leadLimit.cpp"
+
+// ----------------------------------------- what the three ask of the firmware
+
+CalibrationState calibration;
+void logHomeDropped(const char *) {}
+
+namespace {
+constexpr uint64_t owner = 1;
+float share = 1.0f;
+uint32_t ceilingHz = 0, generation = 0;
+}  // namespace
+
+namespace driveGuard {
+uint32_t speedCeilingHz() { return ceilingHz; }
+float accelShare() { return share; }
+uint32_t limitsGeneration() { return generation; }
+bool braking() { return false; }
+}  // namespace driveGuard
+
+bool motorSafetyEventCurrent(uint64_t revision) { return revision == owner; }
+bool motorSafetyCanEnableOutputs() { return true; }
+bool runMotorPatternCommand(uint64_t, MotorHomingAction action, void *context) { return action(context); }
+
+// ------------------------------------------------------------------ the OSSM
+
+namespace ossm {
+namespace {
+FastAccelStepperEngine pulseEngineUnderTest;
+MotionAxis *motor = nullptr;
+uint64_t nextFill = 0;
+// The carriage behind its pulses, and its last reading.
+double freeMmS = 0, heldAtMm = 0;
+uint32_t heldAtMs = 0;
+struct {
+    uint32_t sequence, atMs;
+    float mm, lagMm;
+} reading;
+}  // namespace
+
+MotionAxis &begin() {
+    ticksNow = nextFill = 0;
+    carriageSteps = 0;
+    heldAtMm = heldAtMs = 0;
+    reading = {};
+    warmUp(false);
+    protect(1);
+    pulseEngineUnderTest = {};
+    pulseEngineUnderTest.init();
+    FastAccelStepper *pulses = pulseEngineUnderTest.stepperConnectToPin(14);
+    pulses->setDirectionPin(27);
+    pulses->setForwardPlanningTimeInMs(8);  // services/stepper.cpp
+    motor = initializeMotorMotion(pulses);
+    motor->setSpeedInHz(static_cast<uint32_t>(maxSpeed));
+    motor->setAcceleration(static_cast<int32_t>(maxAcceleration));
+    return *motor;
+}
+
+void runMs(double ms) {
+    const uint64_t until = ticksNow + static_cast<uint64_t>(ms * (TICKS_PER_S / 1000));
+    while (ticksNow < until) {
+        ticksNow += TICKS_PER_S / 100000;  // 10 us
+        fas_queue[0].advance();
+        if (ticksNow >= nextFill) {
+            nextFill += TICKS_PER_S / 1000 * DELAY_MS_BASE;
+            pulseEngineUnderTest.manageSteppers();
+        }
+        if (strokingTask != nullptr && ticksNow % (TICKS_PER_S / 1000) == 0) strokingTask->runIfDue();
+    }
+}
+
+double carriageMm() { return carriageSteps / stepsPerMm; }
+
+void protect(float newShare, double ceilingMmS) {
+    share = newShare;
+    ceilingHz = static_cast<uint32_t>(ceilingMmS * stepsPerMm);
+    ++generation;
+}
+
+void leadLimit(double mmS) { setMotorLeadLimitHz(static_cast<uint32_t>(mmS * stepsPerMm)); }
+
+void warmUp(bool plays, double carriageMmS) {
+    session.warmUp = plays;
+    freeMmS = carriageMmS;
+}
+
+bool lookAtLead() {
+    const uint32_t now = nowMs();
+    const double most = freeMmS * (now - heldAtMs) / 1000;
+    heldAtMm += std::max(-most, std::min(most, carriageMm() - heldAtMm));
+    heldAtMs = now;
+    if (reading.sequence == 0 || now - reading.atMs >= 20)
+        reading = {reading.sequence + 1, now, static_cast<float>(heldAtMm), static_cast<float>(carriageMm() - heldAtMm)};
+    if (!::leadLimit::due()) return false;
+    ::leadLimit::tick(now, true, reading.sequence, reading.lagMm, reading.mm, reading.atMs, 1, true);
+    return true;
+}
+
+void streamTo(double mm, double timeMs) {
+    const double way = std::fabs(mm * stepsPerMm - motor->getCurrentPosition());
+    const double peak = std::min(2 * way / (timeMs / 1000), maxSpeed);
+    const auto acceleration = static_cast<uint32_t>(std::min(peak / (timeMs / 2000), maxAcceleration));
+    motor->setAcceleration(static_cast<int32_t>(
+        motor->isRunning() ? std::max(motor->getAcceleration(), acceleration) : acceleration));
+    motor->setSpeedInHz(static_cast<uint32_t>(peak));
+    motor->moveToForOwner(static_cast<int32_t>(std::lround(mm * stepsPerMm)), owner, motorSafetyEventCurrent);
+}
+
+namespace {
+machineGeometry geometry{200.0f, 6.0f};
+motorProperties motorLimits{};
+std::unique_ptr<StrokeEngine> engine;
+}  // namespace
+
+Strokes::Strokes(double mm, double speedPercent) {
+    motorLimits.maxSpeed = static_cast<float>(maxSpeed / stepsPerMm);
+    motorLimits.maxAcceleration = static_cast<float>(maxAcceleration / stepsPerMm);
+    motorLimits.stepsPerMillimeter = static_cast<float>(stepsPerMm);
+    engine = std::make_unique<StrokeEngine>();
+    engine->bindMotionOwner(owner, motorSafetyEventCurrent);
+    engine->begin(&geometry, &motorLimits, motor);
+    engine->thisIsHome(5.0f, false);
+    engine->setStroke(static_cast<float>(mm), false);
+    engine->setDepth(static_cast<float>(mm), false);
+    engine->setSpeed(static_cast<float>(speedPercent), false);
+    engine->setPattern(new SimpleStroke("Simple Stroke"), false);
+    engine->startPatternForOwner(owner);
+}
+
+Strokes::~Strokes() {
+    if (strokingTask != nullptr) strokingTask->end();
+    strokingTask.reset();
+    engine.reset();
+}
+
+void Strokes::remoteSpeed(double speedPercent) { engine->setSpeed(static_cast<float>(speedPercent), true); }
+
+}  // namespace ossm

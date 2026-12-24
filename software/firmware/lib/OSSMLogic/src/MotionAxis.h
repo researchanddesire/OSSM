@@ -2,8 +2,9 @@
 
 #include <cstdint>
 
-// Planner coordinates remain pulse-equivalent steps even for a serial servo.
-// They are a software frame, not the motor's absolute encoder register.
+// The one axis every mode moves: STEP/DIR, with moves and stops that can be
+// bound to the owner of a safety revision. Positions count STEP pulses, not
+// the servo's encoder.
 class MotionAxis {
 public:
     virtual ~MotionAxis() = default;
@@ -11,12 +12,14 @@ public:
     virtual bool directionPinHighCountsUp() = 0;
     virtual void setEnablePin(uint8_t pin, bool activeLow = true) = 0;
     virtual void setAutoEnable(bool enabled) = 0;
-    // GPIO-only operations: the safety service may call these under its lock.
-    // They do not establish serial-mode stop/enable authority.
+    // GPIO writes only: the safety service may call these under its lock.
     virtual bool enableOutputs() = 0;
     virtual bool disableOutputs() = 0;
     virtual int8_t setSpeedInHz(uint32_t speed) = 0;
     virtual int8_t setAcceleration(int32_t acceleration) = 0;
+    // For the brake that ends a stroke against a body: an axis that softens
+    // its moves leaves this one as hard as it is asked for.
+    virtual int8_t setBrakeAcceleration(int32_t acceleration) { return setAcceleration(acceleration); }
     virtual uint32_t getAcceleration() = 0;
     virtual uint32_t getSpeedInMilliHz() = 0;
     virtual void applySpeedAcceleration() = 0;

@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "services/communication/controller_loss.h"
 #include "services/communication/motion_link.h"
 #include "services/communication/disconnect_speed.h"
 
@@ -24,7 +25,8 @@ void test_motion_commands() {
     // it never brakes a drawn pattern another link is playing.
     const char *notMotion[] = {"go:menu",  "go:restart", "go:update",
                                "go:pairing", "set:wifi:a|b", "", "garbage",
-                               "set:force:30", "set:force:100"};
+                               "set:force:30", "set:force:100",
+                               "set:stiffness:0", "set:stiffness:100"};
     for (const char *command : notMotion) {
         TEST_ASSERT_FALSE_MESSAGE(isMotionCommand(command), command);
     }
@@ -133,6 +135,104 @@ void test_positive_shutdown_survives_observers_until_new_drive_or_zero() {
     TEST_ASSERT_EQUAL_UINT(9, owner.owner());
 }
 
+// A speed of zero is a stop. It ends a drawn loop, and the motion stays with
+// the client that drives it.
+void test_a_zero_speed_stops_without_taking_the_motion() {
+    Owner owner;
+    owner.onMotionCommand(1);
+    int stops = 0;
+    TEST_ASSERT_FALSE(owner.takeCommand(2, "set:speed:0", [&] { ++stops; }));
+    owner.onSpeed(2, 0);
+    TEST_ASSERT_EQUAL_INT(1, stops);
+    TEST_ASSERT_EQUAL(1, owner.owner());
+    TEST_ASSERT_FALSE(owner.onDisconnect(2, 1));
+
+    owner.onSpeed(1, 0);  // its own zero gives nothing away either
+    TEST_ASSERT_EQUAL(1, owner.owner());
+    owner.onSpeed(2, 0.5f);
+    TEST_ASSERT_EQUAL(2, owner.owner());
+    TEST_ASSERT_TRUE(owner.takeCommand(1, "set:speed:1", [&] { ++stops; }));
+    TEST_ASSERT_EQUAL(1, owner.owner());
+    // Other settings at zero aren't stops.
+    TEST_ASSERT_TRUE(owner.takeCommand(2, "set:depth:0", [&] { ++stops; }));
+    TEST_ASSERT_EQUAL(2, owner.owner());
+}
+
+// The machine as controllerGone() sees it.
+struct FakeMachine {
+    std::optional<float> remote;
+    float applied = 0;
+    bool zeroWaits = false, braking = false;
+    std::string calls;
+
+    bool dropQueuedSpeeds() { calls += "drop "; return zeroWaits; }
+    void setSpeed(float value) { calls += "speed "; remote = value; }
+    std::optional<float> remoteSpeed() { return remote; }
+    float speed() { return applied; }
+    bool brakeDrawnPattern() {
+        calls += "brake ";
+        if (braking) remote = 0;
+        return braking;
+    }
+};
+
+using motion_link::AfterLoss;
+using motion_link::controllerGone;
+
+void test_a_controller_that_goes_leads_to_the_menu() {
+    Owner owner;
+    motion_link::DisconnectSpeed ramp;
+    FakeMachine machine;
+    machine.remote = machine.applied = 60;
+    owner.onMotionCommand(1);
+    TEST_ASSERT_TRUE(AfterLoss::Menu == controllerGone(owner, ramp, 1, 0, 1000, machine));
+    TEST_ASSERT_EQUAL_STRING("drop brake ", machine.calls.c_str());
+    TEST_ASSERT_EQUAL(kNoConnection, owner.owner());
+    // The menu request ends the mode at once; the remote speed eases out behind it.
+    TEST_ASSERT_TRUE(ramp.active());
+    TEST_ASSERT_EQUAL_FLOAT(0, *ramp.next(4000, machine.remote));
+}
+
+void test_a_waiting_or_resting_speed_is_zero_at_once() {
+    for (const bool zeroWaits : {true, false}) {
+        Owner owner;
+        motion_link::DisconnectSpeed ramp;
+        FakeMachine machine;
+        machine.remote = 60;
+        machine.applied = zeroWaits ? 60 : 0;
+        machine.zeroWaits = zeroWaits;
+        TEST_ASSERT_TRUE(AfterLoss::Menu == controllerGone(owner, ramp, 1, 0, 1000, machine));
+        TEST_ASSERT_EQUAL_FLOAT(0, *machine.remote);
+        TEST_ASSERT_FALSE(ramp.active());
+    }
+}
+
+void test_a_drawing_brakes_before_the_menu() {
+    Owner owner;
+    motion_link::DisconnectSpeed ramp;
+    FakeMachine machine;
+    machine.remote = machine.applied = 60;
+    machine.braking = true;
+    owner.onMotionCommand(1);
+    TEST_ASSERT_TRUE(AfterLoss::MenuAfterBrake == controllerGone(owner, ramp, 1, 1, 1000, machine));
+    TEST_ASSERT_FALSE(ramp.active());
+}
+
+void test_a_client_that_does_not_drive_changes_nothing_when_it_goes() {
+    Owner owner;
+    motion_link::DisconnectSpeed ramp;
+    FakeMachine machine;
+    machine.remote = machine.applied = 60;
+    owner.onMotionCommand(1);
+    TEST_ASSERT_TRUE(AfterLoss::KeepGoing == controllerGone(owner, ramp, 2, 1, 1000, machine));
+    TEST_ASSERT_EQUAL_STRING("", machine.calls.c_str());
+    TEST_ASSERT_EQUAL_FLOAT(60, *machine.remote);
+    TEST_ASSERT_EQUAL(1, owner.owner());
+    // Without another client there is nobody left at the controls, whoever
+    // started the motion: the same as for the last connection that drops.
+    TEST_ASSERT_TRUE(AfterLoss::Menu == controllerGone(owner, ramp, 2, 0, 1000, machine));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_motion_commands);
@@ -144,5 +244,10 @@ int main(int, char **) {
     RUN_TEST(test_latest_commander_owns_motion);
     RUN_TEST(test_unattributed_motion_clears_ownership);
     RUN_TEST(test_reconnected_handle_is_a_new_link);
+    RUN_TEST(test_a_zero_speed_stops_without_taking_the_motion);
+    RUN_TEST(test_a_controller_that_goes_leads_to_the_menu);
+    RUN_TEST(test_a_waiting_or_resting_speed_is_zero_at_once);
+    RUN_TEST(test_a_drawing_brakes_before_the_menu);
+    RUN_TEST(test_a_client_that_does_not_drive_changes_nothing_when_it_goes);
     return UNITY_END();
 }

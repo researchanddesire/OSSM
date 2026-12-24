@@ -56,6 +56,13 @@ namespace ui {
             .bottomText = errorBottom,
         };
 
+        // After leaving a tension test in which the belt slipped.
+        static const TextPage beltSlippedPage = {
+            .title = beltRehomeTitle,
+            .body = beltSlippedBody,
+            .bottomText = beltSlippedBottom,
+        };
+
         // Subtitle is filled at draw time with the reason (see Strings reason*).
         static const TextPage updateFailedPage = {
             .title = updateFailedTitle,
@@ -97,7 +104,7 @@ namespace ui {
         static const TextPage wifiConnectedPage = {
             .title = wifiSetup,
             .body = wifiConnected,
-            .bottomText = longPressReset,
+            .bottomText = wifiBottom,
         };
 
         static const TextPage pairingPage = {

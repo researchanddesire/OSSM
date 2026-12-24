@@ -26,6 +26,7 @@
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/communication/mqtt.h"
+#include "services/communication/pattern_sync.h"
 #include "services/display.h"
 #include "ui.h"
 #include "utils/firmware_md5.h"
@@ -82,6 +83,8 @@ static volatile bool paired = false;
 static std::atomic<bool> pairedConfirmed{false};
 
 static void rememberPaired(bool value) {
+    // The dashboard forgot what the slots hold when the last owner unpaired.
+    if (value && !paired) patternSyncSlotsChanged();
     paired = value;
     networkStatus.isPaired = value;
     pairedConfirmed = true;
@@ -244,7 +247,7 @@ static void runPairing() {
     String error;
     const int status = requestDeviceAuth(true, error);
     if (status != 200) {
-        failPairing("pairing-failed",
+        failPairing(tls.failure("pairing-failed"),
                     error.isEmpty() ? "HTTP " + String(status) : error);
         return;
     }
