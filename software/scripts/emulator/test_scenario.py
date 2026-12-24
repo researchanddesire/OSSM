@@ -53,6 +53,7 @@ class FakeWorld:
         self.log.append((self.now, "b", level))
 
     def arm_button(self, on):
+        assert on or not self.button, "the GPIO hook goes off while the button is down"
         self.armed = bool(on)
 
     def menu_option(self):
@@ -254,6 +255,22 @@ class Validation(unittest.TestCase):
                        steps=[{"after": "error page", "do": [{"at": 0, "end": True}]}])
         p = scenario.Player(scenario.validate(sc))
         self.assertIn(("pages::drawError", "error page"), p.milestones)
+
+
+class QuickPresses(unittest.TestCase):
+    def test_a_press_soon_after_another_is_heard(self):
+        # The hook of the first press goes off 600 ms after its release: before, during or after the second.
+        for second in (1300, 1650, 1719, 1721, 1800, 1869, 1871):
+            with self.subTest(second=second):
+                w = FakeWorld()
+                p = scenario.Player(scenario.validate(
+                    dict(schema="rad-scenario/1", id="quick", name="Quick",
+                         steps=[{"after": "menu", "do": [{"at": 1000, "press": 120}, {"at": second, "press": 120},
+                                                         {"at": 4000, "end": True}]}])))
+                play(p, w, {0: "menu"}, 5000)
+                self.assertEqual([(t, v) for t, kind, v in w.log if kind == "b"],
+                                 [(1000, 1), (1120, 0), (second, 1), (second + 120, 0)])
+                self.assertFalse(w.armed)
 
 
 class LiveInput(unittest.TestCase):
