@@ -17,7 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: head-dev4, sha: "70c0e372bd49c5f2593e07d1ad695df2f2c9a9a7", environment: development-4mb, expect: enabled }
+          - { name: knob, sha: "afc344096f5fbbc83ceafc64aa5a910e478f4f72", environment: staging-16mb, expect: disabled }
+          - { name: head, sha: "90880626cf6c9b6df8191c98fe0a24e338f8243d", environment: staging-16mb, expect: disabled }
+          - { name: head-dev4, sha: "90880626cf6c9b6df8191c98fe0a24e338f8243d", environment: development-4mb, expect: enabled }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
