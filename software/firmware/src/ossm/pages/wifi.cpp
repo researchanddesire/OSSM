@@ -4,8 +4,11 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 
+#include <atomic>
+
 #include "Strings.h"
 #include "ossm/Events.h"
+#include "ossm/state/bluetooth.h"
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/display.h"
@@ -22,6 +25,8 @@ namespace pages {
 namespace {
 
 constexpr int setupNetworkAttempts = 3;
+
+std::atomic<bool> openedOnDevice{false};
 
 bool setupNetworkRunning() {
     return (WiFi.getMode() & WIFI_MODE_AP) != 0 &&
@@ -107,6 +112,7 @@ void startSetupPortal() {
 }
 
 void drawSetupPage(const ui::TextPage &offlinePage) {
+    noteSetupPageOpened();
     if (beginPage()) {
         bool isConnected = WiFiClass::status() == WL_CONNECTED;
 
@@ -145,6 +151,17 @@ void drawWiFiClosed() {
         ui::drawTextPage(display.getU8g2(), ui::pages::wifiClosedPage);
         endPage();
     }
+}
+
+bool setupPageOpenedOnDevice() { return openedOnDevice; }
+
+void noteSetupPageOpened() {
+    // The setup page's own task goes on to the pairing page once the OSSM is
+    // online. Whoever opened the first page opened that one too.
+    if (Tasks::wmTaskH != nullptr &&
+        xTaskGetCurrentTaskHandle() == Tasks::wmTaskH)
+        return;
+    openedOnDevice = ossmPressedOnDevice();
 }
 
 }  // namespace pages

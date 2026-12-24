@@ -21,6 +21,7 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/pages/update.h"
+#include "ossm/pages/wifi.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
@@ -320,6 +321,7 @@ static void pairingTask(void *pvParameters) {
 
 void checkPairing() {
     ESP_LOGI("PAIRING", "checkPairing action triggered");
+    noteSetupPageOpened();
     pairingScreen = claimScreen();
     pauseMqttForTls();  // frees MQTT's TLS buffers so the task stack fits
     if (xTaskCreatePinnedToCore(pairingTask, "pairingTask",
