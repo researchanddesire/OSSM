@@ -291,6 +291,7 @@ namespace {
 constexpr uint64_t owner = 1;
 float share = 1.0f;
 uint32_t ceilingHz = 0, generation = 0;
+int slowed = 0;
 }  // namespace
 
 namespace driveGuard {
@@ -298,6 +299,7 @@ uint32_t speedCeilingHz() { return ceilingHz; }
 float accelShare() { return share; }
 uint32_t limitsGeneration() { return generation; }
 bool braking() { return false; }
+void noteSlowed() { ++slowed; }
 }  // namespace driveGuard
 
 bool motorSafetyEventCurrent(uint64_t revision) { return revision == owner; }
@@ -358,6 +360,8 @@ void protect(float newShare, double ceilingMmS) {
     ceilingHz = static_cast<uint32_t>(ceilingMmS * stepsPerMm);
     ++generation;
 }
+
+int slowedMoves() { return slowed; }
 
 void leadLimit(double mmS) { setMotorLeadLimitHz(static_cast<uint32_t>(mmS * stepsPerMm)); }
 

@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "drive_guard_logic.h"
+#include "real_guard.h"
 
 void setUp() {}
 void tearDown() {}
@@ -308,14 +309,127 @@ void test_header_text_fits_the_header() {
     const Notice all[] = {Notice::Alarm, Notice::Hot, Notice::Derating, Notice::Softening,
                           Notice::LowSupply, Notice::Warm};
     for (Notice n : all) {
-        headerText(n, 100.0f, 36.0f, text, sizeof(text));
-        TEST_ASSERT_TRUE(std::strlen(text) > 0);
-        TEST_ASSERT_TRUE(std::strlen(text) <= 21);
+        for (SlowedBy slowed : {SlowedBy::Nothing, SlowedBy::Heat, SlowedBy::Supply}) {
+            headerText(n, slowed, 100.0f, 36.0f, text, sizeof(text));
+            TEST_ASSERT_TRUE(std::strlen(text) > 0);
+            TEST_ASSERT_TRUE(std::strlen(text) <= 21);
+        }
     }
-    headerText(Notice::Ok, 40.0f, 19.0f, text, sizeof(text));
+    headerText(Notice::Ok, SlowedBy::Nothing, 40.0f, 19.0f, text, sizeof(text));
     TEST_ASSERT_EQUAL_STRING("", text);
-    headerText(Notice::Derating, 68.4f, 19.0f, text, sizeof(text));
-    TEST_ASSERT_EQUAL_STRING("Hot 68C: slowed", text);
+}
+
+// A hot motor at a low Speed, or a supply that is only too weak for Speed 100,
+// slows nothing. The header then doesn't say so.
+void test_header_says_slowed_only_when_something_is_slowed() {
+    const auto header = [](Notice n, SlowedBy slowed) {
+        static char text[24];
+        headerText(n, slowed, 68.4f, 19.2f, text, sizeof(text));
+        return text;
+    };
+    TEST_ASSERT_EQUAL_STRING("Motor hot 68C", header(Notice::Derating, SlowedBy::Nothing));
+    TEST_ASSERT_EQUAL_STRING("Hot 68C: slowed", header(Notice::Derating, SlowedBy::Heat));
+    TEST_ASSERT_EQUAL_STRING("", header(Notice::TopSpeed, SlowedBy::Nothing));
+    TEST_ASSERT_EQUAL_STRING("Supply 19V: slowed", header(Notice::TopSpeed, SlowedBy::Supply));
+    TEST_ASSERT_EQUAL_STRING("Low supply 19V", header(Notice::LowSupply, SlowedBy::Nothing));
+    TEST_ASSERT_EQUAL_STRING("Supply 19V: slowed", header(Notice::LowSupply, SlowedBy::Supply));
+    TEST_ASSERT_EQUAL_STRING("Supply 19V: slowed", header(Notice::Warm, SlowedBy::Supply));
+    // What ends play stays what it is.
+    TEST_ASSERT_EQUAL_STRING("Motor hot 68C", header(Notice::Hot, SlowedBy::Heat));
+    TEST_ASSERT_EQUAL_STRING("Motor alarm", header(Notice::Alarm, SlowedBy::Heat));
+
+    TEST_ASSERT_EQUAL(SlowedBy::Heat, slowedBy(750, 883, 1000));
+    TEST_ASSERT_EQUAL(SlowedBy::Supply, slowedBy(950, 883, 1000));
+    // Both let go, and the ceiling is still on its way up: it was the supply.
+    TEST_ASSERT_EQUAL(SlowedBy::Supply, slowedBy(1000, 1000, 1000));
+}
+
+void test_a_move_is_held_back_only_when_it_would_have_been_faster() {
+    // 1,000 mm/s asked for, 883 given (19.2 V), at 50,000 mm/s^2.
+    TEST_ASSERT_TRUE(heldBack(20000, 17660, 1000000, 2000));
+    TEST_ASSERT_TRUE(heldBack(20000, 17660, 1000000, -2000));
+    TEST_ASSERT_FALSE(heldBack(20000, 17660, 1000000, 200));  // 10 mm: 707 mm/s at most
+    TEST_ASSERT_FALSE(heldBack(17660, 17660, 1000000, 2000));
+    TEST_ASSERT_FALSE(heldBack(5000, 5000, 1000000, 2000));
+}
+
+void test_the_modes_own_header_comes_back_in_turn() {
+    uint32_t guards = 0;
+    for (uint32_t ms = 0; ms < 60000; ms += 100) guards += guardHasHeader(ms);
+    TEST_ASSERT_TRUE(guardHasHeader(0));
+    TEST_ASSERT_FALSE(guardHasHeader(headerTurnMs));
+    TEST_ASSERT_EQUAL_UINT32(300, guards);
+}
+
+// ------------------------------------------------- the guard as it is built
+
+// On the OSSM ALT a servo that stops answering takes the HAT away. The motor
+// is as hot as it was.
+void test_a_lost_servo_link_keeps_the_limits_until_play_ends() {
+    guard::begin();
+    guard::reading(72, 24);
+    driveGuard::setPlaying(true);
+    guard::runMs(20000);
+    const uint32_t ceiling = driveGuard::speedCeilingHz();
+    TEST_ASSERT_UINT32_WITHIN(200, 13000, ceiling);  // 650 of 1,000 mm/s
+    driveGuard::noteSlowed();
+    TEST_ASSERT_EQUAL_STRING("Hot 72C: slowed", guard::header());
+
+    guard::loseLink();
+    for (int s = 0; s < 60; ++s) {
+        guard::runMs(1000);
+        TEST_ASSERT_EQUAL_UINT32(ceiling, driveGuard::speedCeilingHz());
+        driveGuard::noteSlowed();
+        TEST_ASSERT_EQUAL_STRING("Hot 72C: slowed", guard::header());
+    }
+    guard::runMs(slowedHoldMs);
+    TEST_ASSERT_EQUAL_STRING("", guard::header());
+
+    // Nothing is known about the motor any more, so the next play is free.
+    driveGuard::setPlaying(false);
+    guard::runMs(100);
+    driveGuard::setPlaying(true);
+    guard::runMs(100);
+    TEST_ASSERT_EQUAL_UINT32(0, driveGuard::speedCeilingHz());
+    TEST_ASSERT_EQUAL_FLOAT(1, driveGuard::accelShare());
+    driveGuard::setPlaying(false);
+}
+
+void test_a_lost_servo_link_keeps_a_softer_brake_until_play_ends() {
+    guard::begin();
+    driveGuard::setPlaying(true);
+    guard::reading(35, 34);
+    guard::runMs(1000);
+    const float share = driveGuard::accelShare();
+    TEST_ASSERT_LESS_THAN_FLOAT(0.6f, share);
+    guard::loseLink();
+    guard::runMs(60000);
+    TEST_ASSERT_EQUAL_FLOAT(share, driveGuard::accelShare());
+    driveGuard::setPlaying(false);
+    TEST_ASSERT_EQUAL_FLOAT(1, driveGuard::accelShare());
+}
+
+// 19.2 V: too weak for Speed 100, not low enough for "Low supply".
+void test_a_weak_supply_is_named_while_it_slows_the_play() {
+    guard::begin();
+    guard::reading(35, 19.2f);
+    driveGuard::setPlaying(true);
+    guard::runMs(20000);
+    TEST_ASSERT_UINT32_WITHIN(200, 17660, driveGuard::speedCeilingHz());
+    TEST_ASSERT_EQUAL_STRING("", guard::header());
+    driveGuard::noteSlowed();
+    TEST_ASSERT_EQUAL_STRING("Supply 19V: slowed", guard::header());
+    // A slow stroke back doesn't take the word away, a slower play does.
+    guard::runMs(slowedHoldMs - 100);
+    TEST_ASSERT_EQUAL_STRING("Supply 19V: slowed", guard::header());
+    guard::runMs(200);
+    TEST_ASSERT_EQUAL_STRING("", guard::header());
+    // The next play begins without the last one's word.
+    driveGuard::noteSlowed();
+    driveGuard::setPlaying(false);
+    driveGuard::setPlaying(true);
+    TEST_ASSERT_EQUAL_STRING("", guard::header());
+    driveGuard::setPlaying(false);
 }
 
 int main(int, char **) {
@@ -342,5 +456,11 @@ int main(int, char **) {
     RUN_TEST(test_a_running_move_keeps_the_brake_it_was_planned_with);
     RUN_TEST(test_notice_is_the_most_serious);
     RUN_TEST(test_header_text_fits_the_header);
+    RUN_TEST(test_header_says_slowed_only_when_something_is_slowed);
+    RUN_TEST(test_a_move_is_held_back_only_when_it_would_have_been_faster);
+    RUN_TEST(test_the_modes_own_header_comes_back_in_turn);
+    RUN_TEST(test_a_lost_servo_link_keeps_the_limits_until_play_ends);
+    RUN_TEST(test_a_lost_servo_link_keeps_a_softer_brake_until_play_ends);
+    RUN_TEST(test_a_weak_supply_is_named_while_it_slows_the_play);
     return UNITY_END();
 }

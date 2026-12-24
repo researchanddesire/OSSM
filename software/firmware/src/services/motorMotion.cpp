@@ -124,6 +124,9 @@ public:
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         applyGuardLimits();
         const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
+        if (moves && drive_guard::heldBack(wantedSpeedHz_, guardedSpeedHz_, wantedAcceleration_,
+                                           logical - pulse_->getCurrentPosition()))
+            driveGuard::noteSlowed();
         const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
         if (result == 0) planned_.moved(pulse_->getAcceleration());
         if (result == 0 && moves) needsPulseRamp_ = false;
