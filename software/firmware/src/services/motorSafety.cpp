@@ -168,8 +168,9 @@ bool provenStopped(uint64_t revision) {
 }
 
 #if OSSM_HAT_SERIAL_BACKEND
-// The monitor calls little and never prints: about 0.8 KB at most. The report
-// opens the error page itself: about 2.3 KB at most.
+// The monitor calls little and never prints: 0.8 KB at most by the compiled
+// code. The report opens the error page itself: 2.3 KB at most. A motor fault
+// on the Test Rig took 0.6 and 1.9 KB (2026-12-24, rad-app#3746).
 constexpr uint32_t monitorStackBytes = 2048;
 constexpr uint32_t reportStackBytes = 3584;
 

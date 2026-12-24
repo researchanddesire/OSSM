@@ -93,7 +93,7 @@ static constexpr uint32_t commsStartStackBytes = 8192;
 
 // Stack of the task that watches the button. Whatever a press does runs on
 // it, up to the page or mode it opens. Playing a stored drawing with a double
-// press goes deepest: about 2.9 KB, too much for the 3 KB it had.
+// press goes deepest: 2.8 KB, too close to the 3 KB it had.
 static constexpr uint32_t buttonTaskStackBytes = 4096;
 
 static void waitForBootHoming() {

@@ -35,7 +35,7 @@ REQUIRED = (
 # starts it with these numbers and says why (a build with others stops there).
 EXACT = {
     "CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM": "4",
-    "CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM": "8",
+    "CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM": "6",
     "CONFIG_ESP32_WIFI_RX_BA_WIN": "6",
     "CONFIG_ESP32_WIFI_TX_BUFFER_TYPE": "1",
     "CONFIG_ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM": "32",
