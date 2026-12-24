@@ -16,18 +16,28 @@
 namespace {
 constexpr double stepsPerMm = 20, travelMm = 180, maxMmPerS = 1000;
 
-// As in the pulse library, new values count from the next move on, and a speed
-// or an acceleration of 0 is refused and leaves the one before. The carriage
-// is at its speed at once.
+// Speeds up, brakes and turns round with the acceleration of its move, as the
+// pulse library does. New values count from the next move on, and a speed or an
+// acceleration of 0 is refused and leaves the one before.
 class Motor : public MotionAxis {
 public:
     int moves = 0;
     double mm() const { return at_ / stepsPerMm; }
-    double mmPerS() const { return hz_ / stepsPerMm; }
+    double mmPerS() const { return std::fabs(speed_) / stepsPerMm; }
     double mmPerS2() const { return acceleration_ / stepsPerMm; }
     void pass() {  // one millisecond
-        const double most = hz_ / 1000;
-        if (running_) at_ += std::clamp(target_ - at_, -most, most);
+        constexpr double s = 1e-4;
+        for (int i = 0; i < 10 && running_; ++i) {
+            const double way = target_ - at_, change = acceleration_ * s;
+            // The fastest from which it still comes to rest at the target.
+            const double most = std::min(hz_, std::sqrt(2 * acceleration_ * std::fabs(way)));
+            const double wanted = stopping_ ? 0 : std::copysign(most, way);
+            speed_ += std::clamp(wanted - speed_, -change, change);
+            at_ += speed_ * s;
+            const bool arrived = std::fabs(target_ - at_) < 0.5 && std::fabs(speed_) <= 2 * change;
+            if (arrived && !stopping_) at_ = target_;
+            if (arrived || (stopping_ && speed_ == 0)) speed_ = running_ = 0;
+        }
     }
 
     int8_t setSpeedInHz(uint32_t hz) override {
@@ -46,14 +56,15 @@ public:
         target_ = target;
         hz_ = nextHz_;
         acceleration_ = nextAcceleration_;
-        running_ = true;
+        running_ = target != at_ || speed_ != 0;
+        stopping_ = false;
         return 0;
     }
-    bool isRunning() override { return running_ && target_ != at_; }
+    bool isRunning() override { return running_; }
     int32_t getCurrentPosition() override { return static_cast<int32_t>(std::lround(at_)); }
     void setCurrentPosition(int32_t position) override { at_ = position; }
-    void stopMove() override { running_ = false; }
-    void forceStop() override { running_ = false; }
+    void stopMove() override { stopping_ = true; }
+    void forceStop() override { speed_ = running_ = 0; }
 
     void setDirectionPin(uint8_t, bool) override {}
     bool directionPinHighCountsUp() override { return true; }
@@ -67,17 +78,17 @@ public:
     void forceStopAndNewPosition(int32_t) override {}
 
 private:
-    double at_ = 0, target_ = 0, hz_ = 0;
-    double acceleration_ = 1;
+    double at_ = 0, target_ = 0, speed_ = 0, hz_ = 0, acceleration_ = 1;
     uint32_t nextHz_ = 0, nextAcceleration_ = 0;
-    bool running_ = false;
+    bool running_ = false, stopping_ = false;
 };
 
 Motor motor;
 uint32_t now = 0;
+bool playing = false;  // not while the mode waits for a stop
 int msLeft = 0;
 struct TimeIsUp {};
-double fastestMmPerS = 0;
+double fastestMmPerS = 0, deepestMm = 0, nearestMm = 0;
 }  // namespace
 
 // ------------------------- FreeRTOS, as far as the engine asks something of it
@@ -106,10 +117,11 @@ inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return pdTRUE; }
 inline TickType_t xTaskGetTickCount() { return now; }
 inline void vTaskDelay(TickType_t ms) {
     for (; ms > 0; --ms) {
-        if (msLeft-- <= 0) throw TimeIsUp{};
-        const double from = motor.mm();
+        if (playing && msLeft-- <= 0) throw TimeIsUp{};
         motor.pass();
-        fastestMmPerS = std::max(fastestMmPerS, 1000 * std::fabs(motor.mm() - from));
+        fastestMmPerS = std::max(fastestMmPerS, motor.mmPerS());
+        deepestMm = std::max(deepestMm, motor.mm());
+        nearestMm = std::min(nearestMm, motor.mm());
         ++now;
     }
 }
@@ -160,11 +172,21 @@ public:
     // to 5 s before it takes the next move.
     double play(int ms) {
         fastestMmPerS = 0;
+        deepestMm = nearestMm = motor.mm();
         msLeft = ms;
+        playing = true;
         try {
             strokingTask(&engine);
         } catch (const TimeIsUp &) {}
+        playing = false;
         return fastestMmPerS;
+    }
+    // Plays until this is so, which must be within 5 s.
+    void playUntil(const std::function<bool()> &so) {
+        for (int ms = 0; !so(); ++ms) {
+            TEST_ASSERT_LESS_THAN(5000, ms);
+            play(1);
+        }
     }
 
 private:
@@ -234,10 +256,11 @@ void test_a_new_speed_counts_on_the_way() {
     session.stroke(0);
     session.speed(40);
     session.play(100);
+    session.play(100);
     TEST_ASSERT_DOUBLE_WITHIN(0.1, 0.4 * maxMmPerS, motor.mmPerS());
     session.speed(5);
-    session.play(20);
-    TEST_ASSERT_DOUBLE_WITHIN(0.1, 0.05 * maxMmPerS, session.play(500));
+    session.play(120);
+    TEST_ASSERT_DOUBLE_WITHIN(0.1, 0.05 * maxMmPerS, session.play(100));
     TEST_ASSERT_LESS_THAN_DOUBLE(0.6 * travelMm, motor.mm());
 }
 
@@ -252,15 +275,87 @@ void test_a_stop_on_the_way_holds_soon() {
         session.stroke(0);
         session.depth(100);
         session.speed(percent);
-        session.play(50);
-        TEST_ASSERT_TRUE(motor.isRunning());
-        const double speed = motor.mmPerS(), acceleration = motor.mmPerS2();
-        TEST_ASSERT_DOUBLE_WITHIN(0.1, percent / 100 * maxMmPerS, speed);
-        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(0.2001, speed / acceleration);
-        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(travelMm / 8 + 0.1, speed * speed / (2 * acceleration));
+        session.playUntil([&] { return motor.mmPerS() > percent / 100 * maxMmPerS - 0.1; });
+        const double from = motor.mm();
+        const uint32_t asked = now;
         session.speed(0);
+        TEST_ASSERT_LESS_OR_EQUAL(201, now - asked);
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(travelMm / 8 + 0.1, motor.mm() - from);
         TEST_ASSERT_EQUAL_DOUBLE(0, session.play(1000));
     }
+}
+
+void test_the_way_begins_gently_after_short_strokes() {
+    Session session;
+    session.stroke(2);
+    session.speed(100);
+    session.play(2000);
+    session.speed(0);
+    session.stroke(0);
+    session.depth(90);
+    session.speed(5);
+    session.play(300);
+    TEST_ASSERT_DOUBLE_WITHIN(1, 0.05 * maxMmPerS / 0.2, motor.mmPerS2());
+}
+
+// The brake of a move stays as hard as it began, or a lower speed would let the
+// carriage run past its end.
+void test_a_lower_speed_on_the_way_ends_at_the_depth() {
+    const double end = 0.9 * travelMm;
+    for (const auto &[before, after] : {std::pair(40.0f, 5.0f), std::pair(100.0f, 3.0f)}) {
+        for (double left = 1; left < 60; left += 2) {
+            Session session;
+            session.stroke(0);
+            session.depth(10);
+            session.speed(before);
+            session.play(2000);
+            session.depth(90);
+            session.playUntil([&] { return motor.mm() >= end - left; });
+            session.speed(after);
+            session.play(4000);
+            TEST_ASSERT_DOUBLE_WITHIN(0.1, end, motor.mm());
+            TEST_ASSERT_LESS_THAN_DOUBLE(end + 0.1, deepestMm);
+        }
+    }
+}
+
+// A remote sets its speed again and again, so a new Depth counts on the way.
+void test_a_depth_that_turns_round_on_the_way_is_reached() {
+    const double far = 0.9 * travelMm, near = 0.2 * travelMm;
+    for (const float before : {40.0f, 100.0f}) {
+        for (const float after : {before, 5.0f}) {
+            for (double at = near + 5; at < far; at += 5) {
+                Session session;
+                session.stroke(0);
+                session.depth(10);
+                session.speed(before);
+                session.play(2000);
+                session.depth(90);
+                session.playUntil([&] { return motor.mm() >= at; });
+                session.depth(20);
+                session.speed(after);
+                session.play(5000);
+                TEST_ASSERT_DOUBLE_WITHIN(0.1, near, motor.mm());
+                TEST_ASSERT_LESS_THAN_DOUBLE(far + 0.1, deepestMm);
+                TEST_ASSERT_GREATER_THAN_DOUBLE(near - 0.1, nearestMm);
+            }
+        }
+    }
+}
+
+// Deeper takes its first strokes in parts of the stroke. Under half a
+// millimetre no whole step is left for one.
+void test_a_stroke_too_short_for_its_pattern_goes_at_the_set_speed() {
+    Session session(new Deeper("Deeper"));
+    session.speed(100);
+    session.play(5000);
+    session.speed(0);
+    session.stroke(0.2);
+    session.depth(90);
+    session.speed(5);
+    TEST_ASSERT_DOUBLE_WITHIN(0.1, 0.05 * maxMmPerS, session.play(6000));
+    TEST_ASSERT_DOUBLE_WITHIN(0.5, 0.9 * travelMm, motor.mm());
+    TEST_ASSERT_LESS_THAN_DOUBLE(0.9 * travelMm + 0.1, deepestMm);
 }
 
 void test_speed_0_moves_nothing() {
@@ -309,6 +404,10 @@ int main() {
     RUN_TEST(test_a_new_depth_while_playing_is_reached_at_the_set_speed);
     RUN_TEST(test_a_new_speed_counts_on_the_way);
     RUN_TEST(test_a_stop_on_the_way_holds_soon);
+    RUN_TEST(test_the_way_begins_gently_after_short_strokes);
+    RUN_TEST(test_a_lower_speed_on_the_way_ends_at_the_depth);
+    RUN_TEST(test_a_depth_that_turns_round_on_the_way_is_reached);
+    RUN_TEST(test_a_stroke_too_short_for_its_pattern_goes_at_the_set_speed);
     RUN_TEST(test_speed_0_moves_nothing);
     RUN_TEST(test_a_pattern_without_a_stroke_waits_for_its_speed);
     RUN_TEST(test_a_stroke_keeps_the_speed_of_its_pattern);
