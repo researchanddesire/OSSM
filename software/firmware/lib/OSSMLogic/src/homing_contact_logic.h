@@ -65,8 +65,8 @@ class PushOnBoard {
 // (WeakPush). A carriage that runs free draws up to 1.5 (Test Rig, 2026-12-23).
 constexpr float weakStopPercent = 3.0f;
 
-// And from this many where the carriage still pushed in front of a stop that had
-// counted from 6. A stop that only just reaches those 6 never shows this much.
+// And this many a stop has to show as well, close to where it showed 6, if the
+// carriage still pushed in front of it.
 constexpr float clearStopPercent = 7.5f;
 
 // Where a seek first felt a push that stayed under the limit of a stop. Some
@@ -106,7 +106,8 @@ class WeakPush {
     // Back in front of it, at rest: has the carriage come free? One that still
     // presses shows at least half of the push (a 57AIM30 gives up half of its
     // current after some seconds).
-    static bool freeAgain(float percent) { return percent < clearlyPercent * 0.4f; }
+    static constexpr float freePercent = 1.4f;
+    static bool freeAgain(float percent) { return percent < freePercent; }
 
   private:
     // A stiff spot on the rail is shorter. At 25 mm/s this takes 0.4 s, and a

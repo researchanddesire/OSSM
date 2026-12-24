@@ -461,8 +461,41 @@ void test_a_stop_that_counts_late_is_where_the_push_began() {
     }
 }
 
-// The same with a servo that lets go for a moment after some seconds, again and
-// again: that looks like a belt that skips.
+// These show more and more while the motor presses, so every limit is reached
+// after a while, wherever the command stands by then.
+void test_a_stop_that_shows_more_and_more_is_where_the_push_began() {
+    for (const double percent : {4.0, 4.5, 5.0, 5.5}) {
+        for (const double perSecond : {0.5, 1.1, 1.25, 1.35, 2.0, 4.0}) {
+            rail::forgetWeakStops();
+            ossm.far.boardPercent = ossm.home.boardPercent = 1;
+            ossm.far.shows = ossm.home.shows = [percent, perSecond](double pressingMs) {
+                return percent + perSecond * pressingMs / 1000;
+            };
+            goHome();
+            expectStrokeOnRail();
+        }
+    }
+}
+
+// The second touch goes at half the speed, so where the first one went on for long
+// the pass needs more than its 40 s.
+void test_a_second_touch_has_time_for_the_whole_way_again() {
+    double pressedMs = 0;
+    bool first = true;
+    ossm.far.boardPercent = ossm.home.boardPercent = 5;
+    ossm.far.shows = [&](double pressingMs) {
+        if (pressingMs < pressedMs) first = false;
+        pressedMs = pressingMs;
+        return first && pressingMs > 11000 ? 1.6 : 1.0;
+    };
+    const double began = rail::nowMs();
+    goHome();
+    expectHomed(162.8);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(45000, rail::nowMs() - began);
+}
+
+// A servo that lets go for a moment after some seconds, again and again, looks like
+// a belt that skips.
 void test_a_weak_stop_is_told_from_a_belt_that_skips() {
     ossm.far.boardPercent = ossm.home.boardPercent = 5.5;
     for (const double every : {240, 260, 270, 280, 300, 350}) {
@@ -493,6 +526,18 @@ void test_a_stop_behind_a_stiff_stretch_is_found_where_it_is() {
         goHome();
         expectHomed();
         TEST_ASSERT_LESS_THAN_DOUBLE(20000, rail::nowMs() - began);
+    }
+}
+
+// One that shows hardly more than the 6 percent could just as well be a stiffer
+// place. The stroke then ends where the stiff stretch begins.
+void test_a_stop_that_only_just_shows_behind_a_stiff_stretch_makes_the_stroke_shorter() {
+    for (const double percent : {6.5, 7.0, 7.4}) {
+        rail::forgetWeakStops();
+        ossm.far.boardPercent = ossm.home.boardPercent = percent;
+        ossm.stiff = {ossm.far.atMm, ossm.far.atMm + 38.4, 5.0, 4.0};
+        goHome();
+        expectHomed(123.8);
     }
 }
 
@@ -565,7 +610,7 @@ void test_a_home_after_two_that_were_stopped_on_a_weak_stop() {
 
 // Somebody stops the home while it looks at a stop that counted late.
 void test_a_home_after_one_that_was_stopped_on_a_late_stop() {
-    for (const uint32_t after : {9900, 10100, 10300, 10600, 11000, 11500, 12500}) {
+    for (const uint32_t after : {9900, 10100, 10300, 10600, 11000, 11500, 12500, 14000}) {
         rail::forgetWeakStops();
         ossm.carriageMm = ossm.targetMm = 0;
         ossm.far.boardPercent = 6.5;
@@ -647,9 +692,12 @@ int main(int argc, char **argv) {
         RUN_TEST(test_a_weak_stop_of_a_servo_that_lets_go);
         RUN_TEST(test_a_stop_that_shows_late_is_not_taken);
         RUN_TEST(test_a_stop_that_counts_late_is_where_the_push_began);
+        RUN_TEST(test_a_stop_that_shows_more_and_more_is_where_the_push_began);
+        RUN_TEST(test_a_second_touch_has_time_for_the_whole_way_again);
         RUN_TEST(test_a_weak_stop_is_told_from_a_belt_that_skips);
         RUN_TEST(test_a_stop_that_shows_nothing_at_first_is_not_taken);
         RUN_TEST(test_a_stop_behind_a_stiff_stretch_is_found_where_it_is);
+        RUN_TEST(test_a_stop_that_only_just_shows_behind_a_stiff_stretch_makes_the_stroke_shorter);
         RUN_TEST(test_a_home_that_starts_on_a_weak_stop);
         RUN_TEST(test_a_home_after_one_that_was_stopped_on_a_weak_stop);
         RUN_TEST(test_a_home_after_two_that_were_stopped_on_a_weak_stop);

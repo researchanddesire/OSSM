@@ -590,12 +590,24 @@ second touch confirmed the wrong place, because the carriage was still pressing.
 On the simulated rail the stroke came out as much as 230 mm longer than the rail.
 
 So a pass without a HAT reads the level at rest once more, 3 mm in front of every
-stop that it found (`stillPushes`). The carriage is free there on nearly every
-machine, and the pass goes on as before. If it still shows 1.4 % or more,
-`touchAgainForSure` comes from 10 mm in front of that place, at 12.5 mm/s and with
-a limit of 7.5 %. A stop behind a stiff stretch, where the servo goes on holding
-the carriage, shows that much within 2 mm of the same place. One that showed late
-does not, and the pass goes on with steps 2 and 3.
+stop that it found (`stillPushes`), and prints it: `HOMING_REST pass= aboveRest=
+freeBelow=`. The carriage is free there on nearly every machine, and the pass goes
+on as before. If it still shows 1.4 % or more, `touchAgainForSure` goes back to
+10 mm in front of the place where the push began, so that the carriage stands
+free, and comes again at 12.5 mm/s, half the speed of the first touch. Now 6 % and
+then 7.5 % both have to show within 2 mm of the place that was found:
+
+- A stop behind a stiff stretch, where the servo goes on holding the carriage,
+  does that.
+- A reading that grows while the motor presses follows the time and not the
+  place, so at half the speed it gets to 6 % somewhere else. One that got there by
+  chance does so somewhere else, or not at all. The pass goes on with steps 2 and
+  3, and the stroke ends where the push began.
+- A stop of 6 to 7.5 % behind a stiff stretch is not confirmed either. The stroke
+  then ends in front of the stiff stretch: shorter, never longer.
+
+The second touch may have to go the whole way behind the push again, at half the
+speed. It gets the 40 s of a pass once more, and so do steps 2 and 3 after it.
 
 A home that somebody stops in this time leaves the servo's target as much as
 300 mm behind the stop. The next one goes back to 10 mm in front of the push

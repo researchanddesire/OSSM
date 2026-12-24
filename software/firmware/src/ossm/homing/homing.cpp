@@ -61,7 +61,8 @@ constexpr int32_t slowTouchPastSteps = 6_mm;
 constexpr int32_t weakBackOffSteps = 10_mm;
 // Two touches that lie further apart did not meet the same stop.
 constexpr float sameStopMm = 2.0f;
-// The whole pass, from the first step of its seek.
+// The whole pass, from the first step of its seek. Whatever has to look for the
+// stop a second time gets as long again.
 constexpr uint32_t passLimitMs = 40000;
 // A pass used at most 1,260 of 7,680 B with and without an OSSM HAT (Test Rig,
 // 2026-12-12), before it printed what its sensors showed. "Pass n done: stack
@@ -673,6 +674,13 @@ void failWithoutStop(Pass &pass, const Approach &last) {
                              : motor_safety_text::forHoming(motor_safety_text::Homing::NoStopFound));
 }
 
+// Where the carriage was still free, a little in front of the push that the pass
+// felt. Not past the pass's start: nothing has shown the way there to be free.
+int32_t inFrontOfPush(const Pass &pass, int16_t sign) {
+    const int32_t before = inSteps(pass.weakPush.fromMm()) - sign * weakBackOffSteps;
+    return sign < 0 ? std::min(before, pass.startedAt) : std::max(before, pass.startedAt);
+}
+
 // A seek has met no stop, but it felt a weak push. Goes back to where that
 // began and looks for a stop there, slowly and with a lower limit. On true the
 // carriage pushes on it. False when the pass is over.
@@ -690,10 +698,7 @@ bool lookAtWeakPush(Pass &pass, int16_t sign, StopFound &found) {
         stepper->setSpeedInHz(slowReturnHz);
         return true;
     })) return false;
-    // Not past the pass's start: nothing has shown the way there to be free.
-    const int32_t before = from - sign * weakBackOffSteps;
-    if (!leaveStop(pass, sign < 0 ? std::min(before, pass.startedAt)
-                                  : std::max(before, pass.startedAt))) return false;
+    if (!leaveStop(pass, inFrontOfPush(pass, sign))) return false;
     vTaskDelay(pdMS_TO_TICKS(150));
     const float rest = boardPercentOverOneSecond();
     if (!motorHomingTicketCurrent(pass.ticket)) return false;
@@ -704,6 +709,7 @@ bool lookAtWeakPush(Pass &pass, int16_t sign, StopFound &found) {
     if (homing_contact::WeakPush::freeAgain(rest - pass.boardAtRest.level())) {
         pass.boardAtRest = homing_contact::LevelAtRest(rest);
         pass.weakPush = {};
+        pass.seekingSinceMs = millis();
         found = StopFound{};
         found.last = approachStop(pass, from + sign * slowTouchPastSteps, slowTouchHz,
                                   homing_contact::weakStopPercent);
@@ -726,34 +732,37 @@ bool lookAtWeakPush(Pass &pass, int16_t sign, StopFound &found) {
 bool stillPushes(const Pass &pass, const StopFound &found) {
     if (pass.useHat || !std::isfinite(found.last.load.board)) return false;
     // A servo that lets go time and again looks like a belt that skips.
-    const float percent = found.skipped ? boardPercentOverOneSecond() : boardPercentAtRest();
-    return !homing_contact::WeakPush::freeAgain(percent - pass.boardAtRest.level());
+    const float percent = (found.skipped ? boardPercentOverOneSecond() : boardPercentAtRest()) -
+                          pass.boardAtRest.level();
+    Serial.printf("HOMING_REST pass=%u aboveRest=%.2f freeBelow=%.2f\n", pass.pass, percent,
+                  homing_contact::WeakPush::freePercent);
+    return !homing_contact::WeakPush::freeAgain(percent);
 }
 
 // The carriage still pushes in front of the stop that it found. Either the servo
 // holds it in a stiff place, or that stop raises the board's reading by hardly
-// more than the limit. Then it counted late, with the command far behind it, and
-// a home from there would make the stroke longer than the rail.
+// more than the limit, or by more the longer the carriage presses. Then it counted
+// late, with the command far behind it, and a home from there would make the
+// stroke longer than the rail.
 //
-// So the second touch comes from where the home would be, at half the speed of
-// the first and with a higher limit. A stop is where it was. A reading that comes
-// late comes somewhere else, or not at all, and the stop is where the push began.
+// So the carriage goes back in front of the push, to where it stood free, and comes
+// again at half the speed. A stop then shows the limit where it was found, and a
+// higher one as well. A reading that comes late comes somewhere else, or not at
+// all, and the stop is where the push began.
 bool touchAgainForSure(Pass &pass, int16_t sign, StopFound &found) {
     ESP_LOGW("Homing", "Pass %u: a stop at %.2f mm, but the carriage still pushes in front of it. "
              "The push began at %.2f mm.", pass.pass, inMm(found.at), pass.weakPush.fromMm());
-    const int32_t home = found.at - sign * Config::Driver::homingOffsetMn;
-    if (!moveAndWait(pass, sign < 0 ? std::min(home, pass.startedAt)
-                                    : std::max(home, pass.startedAt))) return false;
-    const Approach again = approachStop(pass, found.at + sign * slowTouchPastSteps, seekHz / 2,
-                                        homing_contact::clearStopPercent);
-    if (again.end == SeekEnd::Over) return false;
-    if (again.end == SeekEnd::TooLong) {
-        failWithoutStop(pass, again);
-        return false;
+    if (!moveAndWait(pass, inFrontOfPush(pass, sign))) return false;
+    pass.seekingSinceMs = millis();
+    Approach again;
+    float shiftMm = 0;
+    for (const float limit : {Config::Driver::sensorlessCurrentLimit, homing_contact::clearStopPercent}) {
+        again = approachStop(pass, found.at + sign * slowTouchPastSteps, seekHz / 2, limit);
+        if (again.end == SeekEnd::Over) return false;
+        shiftMm = sign * inMm(again.stoppedAt - found.at);
+        if (again.end != SeekEnd::Stop || std::fabs(shiftMm) > sameStopMm)
+            return lookAtWeakPush(pass, sign, found);
     }
-    const float shiftMm = sign * inMm(again.stoppedAt - found.at);
-    if (again.end != SeekEnd::Stop || std::fabs(shiftMm) > sameStopMm)
-        return lookAtWeakPush(pass, sign, found);
     found.at = again.stoppedAt;
     found.last = again;
     found.touch = 2;
