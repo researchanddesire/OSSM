@@ -39,7 +39,7 @@ Opened with the knob while there is no Wi-Fi, Pairing leads to the Wi-Fi setup f
 
 ## The sign-in after a start
 
-After the boot homing run the OSSM signs in with the dashboard once, `POST /api/ossm/auth`. The answer says whether it has an owner, and can bring a broker login of its own for MQTT (`src/services/deviceIdentity.h`). The OSSM keeps the answer (NVS namespace `pairing`, key `paired`; no key means that it has never had one).
+After the boot homing run the OSSM signs in with the dashboard once, `POST /api/ossm/auth`. The answer says whether it has an owner, and can bring a broker login of its own for MQTT (`src/services/deviceIdentity.h`). The OSSM keeps the answer (NVS namespace `pairing`, key `paired`; no key means that it has never had one) and whether a code is out (key `codeOut`).
 
 The sign-in's handshake and the MQTT client do not fit into internal RAM together, so MQTT starts when the sign-in is over. `lib/OSSMLogic/src/sign_in_schedule.h` holds the rules:
 
@@ -48,7 +48,7 @@ The sign-in's handshake and the MQTT client do not fit into internal RAM togethe
 - After a failed try, or when it did not fit in time, it tries again, first after a minute, then less and less often up to once an hour.
 - One answer ends it until the next start.
 
-`pages::mayHaveOwner()` decides whether the OSSM sends its play to the dashboard. It does with an owner, before it has ever had an answer, and after it gave up a code without knowing whether somebody had used it: its page was left, or the last question got no answer. Such a code can be used until it runs out, so a sign-in that answers "not paired" does not settle it. A new code or an owner does. What is not sent is missing from the owner's statistics.
+`pages::mayHaveOwner()` decides whether the OSSM sends its play to the dashboard. It does with an owner, before it has ever had an answer, and as long as a code is out: from the moment the dashboard gives it until the dashboard says that somebody has used it, or that nobody can any more. If the page is left, the last question gets no answer or the power goes off, nobody knows, and the OSSM goes on sending, also after a restart. A sign-in that answers "not paired" settles it only for the next start, because the code works until it runs out. What is not sent is missing from the owner's statistics.
 
 ## What it asks the dashboard
 
@@ -81,7 +81,7 @@ A read gives eight fields: `MAC;chip;wifi;md5;version;phase;detail;expiresIn`. T
 | `failed` | The window has ended without an owner | the reason | 0 |
 | `expired` | The time ran out | empty | 0 |
 
-`paired`, `failed` and `expired` stay until their page is left.
+`paired`, `failed` and `expired` stay until their page is left. An app in Bluetooth range can read the code here, as it can in the OSSM's state, so a code shows that somebody is near the OSSM, not that they see its screen.
 
 | Write | What it does |
 | --- | --- |

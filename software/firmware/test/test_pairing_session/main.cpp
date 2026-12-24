@@ -491,35 +491,55 @@ void test_play_is_reported_unless_the_dashboard_said_there_is_no_owner() {
     TEST_ASSERT_TRUE(owner.mayHaveOwner());
 }
 
-// Its page was left while the code still worked. Somebody can use it until it
-// runs out, also after the sign-in of this start has answered "not paired".
-void test_a_code_that_was_given_up_may_still_bring_an_owner() {
+// Somebody can use a code until it runs out, also after its page was left and
+// after the sign-in of this start has answered "not paired".
+void test_a_code_that_is_out_may_bring_an_owner() {
     OwnerMemory owner;
-    owner.answered(false);  // the window got its code
-    owner.giveCodeUp();
+    owner.codeIsOut(true);
+    owner.answered(false);  // the window's answer that brought it
     TEST_ASSERT_TRUE(owner.mayHaveOwner());
     owner.answered(false);  // the sign-in
     TEST_ASSERT_TRUE(owner.mayHaveOwner());
 
-    owner.codeReplaced();
+    owner.codeIsOut(false);  // it ran out, and nobody had used it
     TEST_ASSERT_FALSE(owner.mayHaveOwner());
 
     // Settled by an owner, also when that one has unpaired since.
-    owner.giveCodeUp();
+    owner.codeIsOut(true);
     owner.answered(true);
     owner.answered(false);
     TEST_ASSERT_FALSE(owner.mayHaveOwner());
 }
 
+// The power went off between a claim and the next question. The start after it
+// must not take "not paired" for an answer, not even when its sign-in fails.
+void test_a_code_that_is_out_is_remembered_over_a_restart() {
+    OwnerMemory restarted;
+    TEST_ASSERT_TRUE(restarted.restore(false, true));
+    TEST_ASSERT_EQUAL(Stored::Unpaired, restarted.stored());
+    TEST_ASSERT_TRUE(restarted.mayHaveOwner());
+    TEST_ASSERT_TRUE(restarted.answered(true));  // the owner is news
+    TEST_ASSERT_TRUE(restarted.mayHaveOwner());
+
+    // An owner settled it before the restart.
+    OwnerMemory paired;
+    paired.restore(true, true);
+    paired.answered(false);
+    TEST_ASSERT_FALSE(paired.mayHaveOwner());
+}
+
 void test_an_answer_of_this_start_beats_the_one_kept_from_the_last() {
     OwnerMemory started;
-    TEST_ASSERT_TRUE(started.restore(false));
+    TEST_ASSERT_TRUE(started.restore(false, false));
     TEST_ASSERT_EQUAL(Stored::Unpaired, started.stored());
+    TEST_ASSERT_FALSE(started.mayHaveOwner());
 
     OwnerMemory quicker;
     quicker.answered(true);  // the pairing page, before the sign-in was scheduled
-    TEST_ASSERT_FALSE(quicker.restore(false));
+    TEST_ASSERT_FALSE(quicker.restore(false, true));
     TEST_ASSERT_EQUAL(Stored::Paired, quicker.stored());
+    quicker.answered(false);
+    TEST_ASSERT_FALSE(quicker.mayHaveOwner());  // nothing of the old code
 }
 
 void test_an_owner_is_new_only_once() {
@@ -566,7 +586,8 @@ int main(int, char **) {
     RUN_TEST(test_error_codes_for_the_screen_and_the_remote);
     RUN_TEST(test_countdown);
     RUN_TEST(test_play_is_reported_unless_the_dashboard_said_there_is_no_owner);
-    RUN_TEST(test_a_code_that_was_given_up_may_still_bring_an_owner);
+    RUN_TEST(test_a_code_that_is_out_may_bring_an_owner);
+    RUN_TEST(test_a_code_that_is_out_is_remembered_over_a_restart);
     RUN_TEST(test_an_answer_of_this_start_beats_the_one_kept_from_the_last);
     RUN_TEST(test_an_owner_is_new_only_once);
     return UNITY_END();

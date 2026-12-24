@@ -209,44 +209,49 @@ inline Failure unansweredBecause(PollAnswer answer, bool wifiUp, bool hadRoom) {
 // What the dashboard last said about this OSSM's owner.
 enum class Stored : uint8_t { Unknown, Paired, Unpaired };
 
-// What this OSSM knows about its owner: the dashboard's last answer, which the
-// firmware keeps across restarts, and whether somebody may have used a code
-// since. Several tasks read it.
+// What this OSSM knows about its owner: the dashboard's last answer, and
+// whether somebody may have used a code since. The firmware keeps both across
+// restarts. Several tasks read it.
 class OwnerMemory {
    public:
     Stored stored() const { return stored_.load(); }
 
-    // The answer kept from before the restart. False when this start has
-    // brought one already.
-    bool restore(bool paired) {
+    // What was kept from before the restart. False when this start has brought
+    // an answer already.
+    bool restore(bool paired, bool codeOut) {
         Stored unknown = Stored::Unknown;
-        return stored_.compare_exchange_strong(unknown, paired ? Stored::Paired : Stored::Unpaired);
+        if (!stored_.compare_exchange_strong(unknown,
+                                             paired ? Stored::Paired : Stored::Unpaired)) {
+            return false;
+        }
+        codeOut_ = codeOut && !paired;
+        return true;
     }
 
     // The dashboard's answer to a sign-in or a window. True when it brings an
     // owner that this OSSM did not know of. "Not paired" does not settle a
-    // code that was given up: it works until it runs out.
+    // code that is out: it works until it runs out.
     bool answered(bool paired) {
         const Stored before = stored_.exchange(paired ? Stored::Paired : Stored::Unpaired);
-        if (paired) codeGivenUp_ = false;
+        if (paired) codeOut_ = false;
         return paired && before != Stored::Paired;
     }
 
-    // Nobody knows whether this code was used: its page was left, or the last
-    // question about it got no answer.
-    void giveCodeUp() { codeGivenUp_ = true; }
-    // The dashboard has made a new code, so the one before it is worthless.
-    void codeReplaced() { codeGivenUp_ = false; }
+    // From the moment a code is shown somebody can use it, and the OSSM hears
+    // of it only when it asks: the page may be left, the last question may get
+    // no answer, or the power may go off first. It is over when the dashboard
+    // says that nobody has used the code and nobody can any more.
+    void codeIsOut(bool out) { codeOut_ = out; }
 
     // Whether Stroke Engine should send the dashboard what the machine does.
     // Only a clear "not paired" keeps it quiet, because the dashboard drops
     // what an OSSM without an owner sends, and whatever is not sent is lost
     // for the owner.
-    bool mayHaveOwner() const { return stored() != Stored::Unpaired || codeGivenUp_.load(); }
+    bool mayHaveOwner() const { return stored() != Stored::Unpaired || codeOut_.load(); }
 
    private:
     std::atomic<Stored> stored_{Stored::Unknown};
-    std::atomic<bool> codeGivenUp_{false};
+    std::atomic<bool> codeOut_{false};
 };
 
 // One pairing window. Not thread-safe: the firmware guards it with a

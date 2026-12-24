@@ -71,7 +71,8 @@ static constexpr uint32_t internalRam = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 // Kept across restarts (NVS namespace "pairing"), because asking costs a TLS
 // handshake that internal RAM can hold only in a short window after a start.
-// Every answer to a sign-in or a pairing window updates it.
+// Every answer to a sign-in or a pairing window updates it. Two or three small
+// writes for each code that is shown, none in between.
 static pairing_session::OwnerMemory ownerMemory;
 // The pairing page has learned on this boot that there is an owner.
 static std::atomic<bool> pageAnswered{false};
@@ -80,7 +81,10 @@ bool isOssmPaired() { return ownerMemory.stored() == Stored::Paired; }
 
 bool mayHaveOwner() { return ownerMemory.mayHaveOwner(); }
 
-static void rememberOwner(bool paired) {
+// `codeOut`: a code can be used that the next start has to know of. A sign-in
+// that answers "not paired" settles an older one for the next start: by then it
+// has run out.
+static void rememberOwner(bool paired, bool codeOut = false) {
     const bool newOwner = ownerMemory.answered(paired);
     networkStatus.isPaired = paired;
     // The dashboard forgot what the slots hold when the last owner unpaired.
@@ -90,7 +94,15 @@ static void rememberOwner(bool paired) {
     if (!prefs.isKey("paired") || prefs.getBool("paired", false) != paired) {
         prefs.putBool("paired", paired);
     }
+    if (prefs.getBool("codeOut", false) != codeOut) prefs.putBool("codeOut", codeOut);
     prefs.end();
+}
+
+// The dashboard has given this OSSM a code, or says that nobody has used it and
+// nobody can any more. Either way there is no owner yet.
+static void rememberCode(bool out) {
+    ownerMemory.codeIsOut(out);
+    rememberOwner(false, out);
 }
 
 static void loadStoredOwner() {
@@ -98,12 +110,14 @@ static void loadStoredOwner() {
     if (!prefs.begin("pairing", false)) return;
     const bool known = prefs.isKey("paired");
     const bool paired = known && prefs.getBool("paired", false);
+    const bool codeOut = known && prefs.getBool("codeOut", false);
     prefs.end();
     if (!known) return;
     // Unless the pairing page was quicker.
-    if (!ownerMemory.restore(paired)) return;
+    if (!ownerMemory.restore(paired, codeOut)) return;
     networkStatus.isPaired = paired;
-    ESP_LOGW("PAIRING", "The dashboard's last answer: %s", paired ? "paired" : "not paired");
+    ESP_LOGW("PAIRING", "The dashboard's last answer: %s%s", paired ? "paired" : "not paired",
+             codeOut ? ", a code was still out" : "");
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +291,6 @@ class WindowRun {
                 case Session::Step::Expire: {
                     // Somebody may have typed the code in its last seconds.
                     const Failure unanswered = askForOwner(pairing_session::kPollTimeoutMs);
-                    if (codeWorks_) ownerMemory.giveCodeUp();
                     codeWorks_ = false;
                     changeWindow(number_, [unanswered](Session &window) {
                         window.expire(unanswered);
@@ -325,18 +338,17 @@ class WindowRun {
         const auto start =
             pairing_answers::start(reply.status, body.as<JsonVariantConst>());
         if (start.answer == StartAnswer::AlreadyPaired) learnOwner(body.as<JsonVariantConst>());
-        if (start.answer == StartAnswer::Code) {
-            ownerMemory.codeReplaced();
-            rememberOwner(false);
-            pairingId_ = start.pairingId;
-        }
         const uint32_t nowMs = millis();
         const bool newest = changeWindow(number_, [&start, nowMs](Session &window) {
             window.onStart(start.answer, start.code, start.expiresInS, nowMs);
         });
-        // Left meanwhile: nobody has seen this code.
-        if (start.answer != StartAnswer::Code || !newest || !shown()) return;
-        codeWorks_ = true;
+        if (start.answer != StartAnswer::Code) return;
+        // Left meanwhile: nobody has seen this code. The one before it is
+        // worthless either way.
+        codeWorks_ = newest && shown();
+        rememberCode(codeWorks_);
+        if (!codeWorks_) return;
+        pairingId_ = start.pairingId;
         code_ = start.code;
         qrUrl_ = String(RAD_SERVER) + "?ossm=" + code_;
     }
@@ -366,6 +378,7 @@ class WindowRun {
         if (answer != PollAnswer::Waiting && answer != PollAnswer::RateLimited &&
             answer != PollAnswer::Error) {
             codeWorks_ = false;
+            if (answer != PollAnswer::Paired) rememberCode(false);
         }
         const uint32_t nowMs = millis();
         changeWindow(number_, [answer, nowMs](Session &window) { window.onPoll(answer, nowMs); });
@@ -415,7 +428,6 @@ class WindowRun {
         if (!lastCall_.made() && https_.connected() && isCurrentPairingWindow(number_)) {
             askForOwner(pairing_session::kLastPollTimeoutMs);
         }
-        if (codeWorks_) ownerMemory.giveCodeUp();
     }
 
     void end() {
