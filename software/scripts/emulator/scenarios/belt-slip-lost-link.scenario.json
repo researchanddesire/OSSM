@@ -2,7 +2,7 @@
   "schema": "rad-scenario/1",
   "id": "belt-slip-lost-link",
   "name": "Belt slipped, connection lost",
-  "description": "Bench build only: it opens Tension Test Simple, pretends that the belt has slipped and loses the Bluetooth link by itself. For a minute it then asks for everything a remote and an app can ask for. After 61 seconds the OSSM's own button is pressed.",
+  "description": "Bench build only: it opens Tension Test Simple, pretends that the belt has slipped and loses the Bluetooth link by itself. For 50 seconds it then sends what the released remotes 1.0.81 and 1.0.56 send each time they connect, and what an app can ask for. After 61 seconds the OSSM's own button is pressed.",
   "boot": {"primed": true, "hat": "none"},
   "limits": {"firmware_ms": 150000, "wall_s": 7200},
   "milestones": [

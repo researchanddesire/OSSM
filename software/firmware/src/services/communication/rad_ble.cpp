@@ -213,6 +213,13 @@ String currentStateName() {
     return name;
 }
 
+// The answer on a page that only the OSSM's own button ends
+// (remote_request::waitsForOwnButton). The dashboard shows this text.
+radble::Result ownButtonFirst() {
+    return radble::Result::failure("invalid_state",
+                                   "Look at the OSSM's screen, then press its right knob");
+}
+
 bool returnToMenuSafely() {
     if (currentStateName().startsWith("menu")) return true;
     return stateMachine->process_event(ReturnToMenu{}) &&
@@ -802,8 +809,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = stateMachine->process_event(Done{});
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
-        else if (operation == "event.emit" && path == "event.home")
+        else if (operation == "event.emit" && path == "event.home") {
+            if (remote_request::waitsForOwnButton(currentStateName().c_str()))
+                return ownButtonFirst();
             handled = stateMachine->process_event(Home{});
+        }
         else if (operation == "event.emit" && path == "event.emergencyStop")
             handled = stateMachine->process_event(EmergencyStop{});
         else if (operation == "event.emit" && path == "event.updateUnavailable")
@@ -825,9 +835,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         // The same rule as for the legacy go: commands (modeRequest).
         if (remote_request::waitsForOwnButton(stateName) &&
             (path == "target.simplePenetration" || path == "target.strokeEngine" ||
-             path == "target.streaming" || path == "target.warmUp"))
-            return radble::Result::failure(
-                "invalid_state", "The OSSM waits for a press on its own button");
+             path == "target.streaming" || path == "target.warmUp" || path == "target.home"))
+            return ownButtonFirst();
         if (path == "target.menu") {
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.

@@ -12,7 +12,7 @@ namespace fake {
 
 // What the guards ask.
 bool homed = false;
-bool slipped = false;       // the belt, in the tension test that is open
+bool slipped = false;       // the belt, in a tension test, and no home since
 bool onOwnButton = false;   // the event comes from the OSSM's own button
 bool faultCurrent = true;
 bool leaving = false;       // a mode's task is on its way out
@@ -27,6 +27,7 @@ Menu option = Menu::SimplePenetration;
 int homings = 0;
 int stops = 0;
 int restarts = 0;
+int testPresses = 0;
 bool rehomeNotice = false;
 bool homingSaidWhy = false;  // the homing page named the slipped belt
 std::string page;
@@ -36,7 +37,7 @@ void reset() {
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
     option = Menu::SimplePenetration;
-    homings = stops = restarts = 0;
+    homings = stops = restarts = testPresses = 0;
     rehomeNotice = homingSaidWhy = false;
     page.clear();
     online = false;
@@ -72,7 +73,10 @@ void ossmStartHoming() {
     ++fake::homings;
     fake::homed = false;
 }
-void ossmSetHomed(const HomingPassDone &) { fake::homed = true; }
+void ossmSetHomed(const HomingPassDone &) {
+    fake::homed = true;
+    fake::slipped = false;
+}
 void ossmSetNotHomed() { fake::homed = false; }
 void ossmEmergencyStop() { ++fake::stops; }
 void ossmRestart() { ++fake::restarts; }
@@ -107,7 +111,7 @@ void ossmNoteModeHoming() {}
 void ossmSelectBeltTension(bool) {}
 void ossmClearBeltSlip() { fake::slipSeenHoming = false; }
 void ossmDrawBeltSlipAlert() { fake::page = "belt slipping"; }
-void ossmBeltTensionPress() {}
+void ossmBeltTensionPress() { ++fake::testPresses; }
 void ossmResetSettingsStreaming() {}
 void ossmIncrementControlStrokeEngine() {}
 void ossmIncrementControlStreaming() {}
@@ -197,7 +201,8 @@ void boot(Machine &machine) {
     TEST_ASSERT_TRUE(fake::homed);
 }
 
-// A press of the OSSM's own button, and one that comes from outside.
+// An event from the OSSM's own button; process_event() alone is one from
+// outside.
 template <typename Event>
 void own(Machine &machine, Event event) {
     fake::onOwnButton = true;
@@ -210,6 +215,17 @@ void openBeltTest(Machine &machine, bool withHat) {
     own(machine, ButtonPress{});
     TEST_ASSERT_EQUAL_STRING("beltTension.idle", nameOf(machine).c_str());
 }
+
+// The belt slips in the test, then `leave` ends it.
+template <typename Leave>
+void slipAndLeave(Machine &machine, Leave leave) {
+    boot(machine);
+    openBeltTest(machine, true);
+    fake::slipped = true;
+    leave(machine);
+}
+
+void loseLink(Machine &machine) { machine.process_event(ReturnToMenu{}); }
 
 void expectStillOnThePage(const Machine &machine, const char *after) {
     TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.beltSlipped", nameOf(machine).c_str(), after);
@@ -240,28 +256,44 @@ void test_a_lost_link_after_a_slip_starts_no_homing() {
 
 void test_a_long_press_after_a_slip_starts_no_homing_either() {
     Machine machine;
-    boot(machine);
-    openBeltTest(machine, true);
-    fake::slipped = true;
-    own(machine, LongPress{});
+    slipAndLeave(machine, [](Machine &open) { own(open, LongPress{}); });
     expectStillOnThePage(machine, "the long press");
     TEST_ASSERT_EQUAL_INT(1, fake::stops);
     TEST_ASSERT_EQUAL_STRING("belt slipped", fake::page.c_str());
 }
 
-// A remote asks for the menu again and again, an app opens a page or a mode
-// with a press of its own, and an app has a virtual button.
+// Only the OSSM's own button moves the rod in the test: a hand may be at the
+// screw. An app's virtual button and a home command do nothing.
+void test_nothing_from_outside_moves_the_rod_in_the_test() {
+    for (const bool slipped : {false, true}) {
+        fake::reset();
+        Machine machine;
+        boot(machine);
+        openBeltTest(machine, true);
+        fake::slipped = slipped;
+        TEST_ASSERT_FALSE(machine.process_event(Home{}));
+        TEST_ASSERT_FALSE(machine.process_event(ButtonPress{}));
+        TEST_ASSERT_EQUAL_STRING("beltTension.idle", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(0, fake::testPresses);
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+        own(machine, ButtonPress{});
+        TEST_ASSERT_EQUAL_INT(1, fake::testPresses);
+    }
+}
+
+// A remote that comes back asks for its mode again and for the menu again and
+// again, an app opens a page or a mode with a press of its own, an app has a
+// virtual button, and an app can send a home command.
 void test_nothing_from_outside_leaves_the_page_after_a_slip() {
     Machine machine;
-    boot(machine);
-    openBeltTest(machine, true);
-    fake::slipped = true;
-    machine.process_event(ReturnToMenu{});
+    slipAndLeave(machine, loseLink);
     for (int i = 0; i < 3; ++i) {
         machine.process_event(ReturnToMenu{});
         expectStillOnThePage(machine, "a menu request");
-        for (const Menu option : {Menu::StrokeEngine, Menu::Streaming, Menu::UpdateOSSM, Menu::Restart}) {
-            fake::option = option;
+        machine.process_event(Home{});
+        expectStillOnThePage(machine, "a home command");
+        for (int option = 0; option < static_cast<int>(Menu::NUM_OPTIONS); ++option) {
+            fake::option = static_cast<Menu>(option);
             machine.process_event(ButtonPress{});
             expectStillOnThePage(machine, "a press from outside");
         }
@@ -277,12 +309,18 @@ void test_nothing_from_outside_leaves_the_page_after_a_slip() {
     TEST_ASSERT_EQUAL_INT(0, fake::restarts);
 }
 
+// The menu behind the page would home for the next mode that a remote asks
+// for, so holding the button doesn't lead there.
+void test_holding_the_own_button_stays_on_that_page() {
+    Machine machine;
+    slipAndLeave(machine, loseLink);
+    own(machine, LongPress{});
+    expectStillOnThePage(machine, "holding the own button");
+}
+
 void test_the_own_button_homes_from_that_page_and_the_homing_says_why() {
     Machine machine;
-    boot(machine);
-    openBeltTest(machine, true);
-    fake::slipped = true;
-    machine.process_event(ReturnToMenu{});
+    slipAndLeave(machine, loseLink);
     own(machine, ButtonPress{});
     TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
     TEST_ASSERT_EQUAL_INT(2, fake::homings);
@@ -291,38 +329,57 @@ void test_the_own_button_homes_from_that_page_and_the_homing_says_why() {
     machine.process_event(HomingPassDone{{}, 2});
     TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
     TEST_ASSERT_TRUE(fake::homed);
-}
-
-void test_a_home_command_homes_from_that_page() {
-    Machine machine;
-    boot(machine);
-    openBeltTest(machine, true);
-    fake::slipped = true;
-    machine.process_event(ReturnToMenu{});
-    machine.process_event(Home{});
-    TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
-    TEST_ASSERT_EQUAL_INT(2, fake::homings);
-    TEST_ASSERT_TRUE(fake::homingSaidWhy);
-}
-
-void test_holding_the_own_button_leaves_that_page_without_a_homing() {
-    Machine machine;
-    boot(machine);
-    openBeltTest(machine, true);
-    fake::slipped = true;
-    machine.process_event(ReturnToMenu{});
-    own(machine, LongPress{});
+    // From here on the menu is the menu again.
+    machine.process_event(EmergencyStop{});
     TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
-    TEST_ASSERT_EQUAL_INT(1, fake::homings);
-    TEST_ASSERT_FALSE(fake::homed);
+}
+
+// Somebody stops the homing that the click started: the belt has still
+// slipped, so the page comes back.
+void test_a_stopped_homing_comes_back_to_that_page() {
+    for (const bool ownButton : {true, false}) {
+        fake::reset();
+        Machine machine;
+        slipAndLeave(machine, loseLink);
+        own(machine, ButtonPress{});
+        machine.process_event(HomingPassDone{{}, 1});
+        if (ownButton) own(machine, LongPress{});
+        else machine.process_event(EmergencyStop{});
+        TEST_ASSERT_EQUAL_STRING("menu.beltSlipped", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(2, fake::homings);
+        TEST_ASSERT_FALSE(fake::homed);
+    }
+}
+
+// A stop, the servo's alarm and a hot motor end the test as well. Each of
+// their pages leads back to the page after a slip, not past it.
+void test_every_way_out_of_the_test_leads_to_that_page() {
+    {
+        Machine machine;
+        slipAndLeave(machine, [](Machine &open) { open.process_event(EmergencyStop{}); });
+        expectStillOnThePage(machine, "an emergency stop in the test");
+    }
+    fake::reset();
+    {
+        Machine machine;
+        slipAndLeave(machine, [](Machine &open) { open.process_event(ThermalStop{}); });
+        TEST_ASSERT_EQUAL_STRING("coolDown.idle", nameOf(machine).c_str());
+        machine.process_event(ReturnToMenu{});
+        expectStillOnThePage(machine, "the cool-down page");
+    }
+    fake::reset();
+    {
+        Machine machine;
+        slipAndLeave(machine, [](Machine &open) { open.process_event(MotorSafetyFault{1}); });
+        TEST_ASSERT_EQUAL_STRING("error.idle", nameOf(machine).c_str());
+        machine.process_event(MotorSafetyReviewed{});
+        expectStillOnThePage(machine, "a reviewed motor fault");
+    }
 }
 
 void test_a_stop_and_a_motor_fault_work_on_that_page() {
     Machine machine;
-    boot(machine);
-    openBeltTest(machine, true);
-    fake::slipped = true;
-    machine.process_event(ReturnToMenu{});
+    slipAndLeave(machine, loseLink);
     TEST_ASSERT_TRUE(machine.process_event(EmergencyStop{}));
     expectStillOnThePage(machine, "an emergency stop");
     TEST_ASSERT_EQUAL_INT(2, fake::stops);
@@ -346,12 +403,13 @@ void test_leaving_a_test_without_a_slip_keeps_the_home() {
     }
 }
 
-// Every state there is, new ones included: a menu request, which is also what
-// a lost link sends, never starts a homing.
+// Every state there is, new ones included: whatever ends a page (a menu
+// request, which is also what a lost link sends, a held button, a stop) never
+// starts a homing.
 int statesTried = 0;
 
-template <typename State>
-void menuRequestIn() {
+template <typename State, typename Event>
+void endWith(Event end) {
     for (int flags = 0; flags < 32; ++flags) {
         fake::reset();
         fake::homed = flags & 1;
@@ -362,11 +420,11 @@ void menuRequestIn() {
         Machine machine;
         machine.set_current_states(sml::state<State>);
         // Some states only pass on to the next one: a mode that isn't homed
-        // goes to homing. The request comes once the machine rests.
+        // goes to homing. The event comes once the machine rests.
         machine.process_event(sml::back::anonymous{});
         const std::string before = nameOf(machine);
         const int homings = fake::homings;
-        machine.process_event(ReturnToMenu{});
+        machine.process_event(end);
         const std::string after = nameOf(machine);
         const std::string label = before + " -> " + after;
         TEST_ASSERT_EQUAL_INT_MESSAGE(homings, fake::homings, label.c_str());
@@ -375,28 +433,36 @@ void menuRequestIn() {
     ++statesTried;
 }
 
-template <typename... States>
-void menuRequestInEach(sml::aux::type_list<States...>) {
-    (menuRequestIn<States>(), ...);
+template <typename Event, typename... States>
+void endEach(Event end, sml::aux::type_list<States...>) {
+    statesTried = 0;
+    (endWith<States>(end), ...);
+    // The table has far more; this only makes sure that the list isn't empty.
+    TEST_ASSERT_GREATER_THAN_INT(60, statesTried);
 }
 
 void test_a_menu_request_starts_a_homing_from_no_state() {
-    statesTried = 0;
-    menuRequestInEach(Machine::states{});
-    // The table has far more; this only makes sure that the list isn't empty.
-    TEST_ASSERT_GREATER_THAN_INT(60, statesTried);
+    endEach(ReturnToMenu{}, Machine::states{});
+}
+
+void test_a_held_button_and_a_stop_start_a_homing_from_no_state() {
+    endEach(LongPress{}, Machine::states{});
+    endEach(EmergencyStop{}, Machine::states{});
 }
 
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_a_lost_link_after_a_slip_starts_no_homing);
     RUN_TEST(test_a_long_press_after_a_slip_starts_no_homing_either);
+    RUN_TEST(test_nothing_from_outside_moves_the_rod_in_the_test);
     RUN_TEST(test_nothing_from_outside_leaves_the_page_after_a_slip);
+    RUN_TEST(test_holding_the_own_button_stays_on_that_page);
     RUN_TEST(test_the_own_button_homes_from_that_page_and_the_homing_says_why);
-    RUN_TEST(test_a_home_command_homes_from_that_page);
-    RUN_TEST(test_holding_the_own_button_leaves_that_page_without_a_homing);
+    RUN_TEST(test_a_stopped_homing_comes_back_to_that_page);
+    RUN_TEST(test_every_way_out_of_the_test_leads_to_that_page);
     RUN_TEST(test_a_stop_and_a_motor_fault_work_on_that_page);
     RUN_TEST(test_leaving_a_test_without_a_slip_keeps_the_home);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);
+    RUN_TEST(test_a_held_button_and_a_stop_start_a_homing_from_no_state);
     return UNITY_END();
 }

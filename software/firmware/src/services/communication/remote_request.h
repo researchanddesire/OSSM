@@ -48,7 +48,9 @@ inline bool isPlayMode(const std::string &state) {
 /// the belt slip alert (it follows a home that a remote's mode request has
 /// started, the remote asks again right after it, and nobody would have read
 /// the alert before the mode ran), and the page after a slip in the test,
-/// whose click homes. A menu request still leaves the first two.
+/// whose click homes. A home command does nothing on them either: the OSSM
+/// can't tell a person's from one that a remote sends by itself. A menu
+/// request still leaves the first two.
 inline bool waitsForOwnButton(const std::string &state) {
     return startsWith(state, "beltTension") || startsWith(state, "beltSlipAlert") ||
            startsWith(state, "menu.beltSlipped");

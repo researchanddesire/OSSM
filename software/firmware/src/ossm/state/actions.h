@@ -128,8 +128,8 @@ namespace actions {
     constexpr auto markBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(true); };
     constexpr auto clearBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(false); };
     constexpr auto beltTensionAfterHoming = [](const HomingPassDone &) { return ossmBeltTensionAfterHoming(); };
-    // Leaving a tension session in which the belt slipped: a page that waits
-    // for a press before the OSSM homes again.
+    // The belt slipped in a tension test and no homing has been done since: a
+    // page takes the menu's place until the OSSM's own button is clicked.
     constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
     constexpr auto drawBeltSlipped = []() { ossmDrawBeltSlipped(); };
     constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };

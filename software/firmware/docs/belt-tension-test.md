@@ -83,13 +83,18 @@ so "Belt" was dropped.
   the home (Alex, 2026-12-14). Both tension tests work this way.
 - After a slip the OSSM has to home again, because a skipped tooth moves the
   carriage against the motor's frame. It never does that by itself: a remote
-  can fall asleep while somebody turns the tension screw. It stops, forgets
-  its home and shows "Belt Slipped / Take your hands away. The rod moves when
-  you click." (state `menu.beltSlipped`). A click on the OSSM's own button
-  homes, with "Belt Slipped / Re-homing" on the screen. Holding the button
-  goes to the menu without a homing; the next mode homes first. Over
-  Bluetooth only a home command or a restart leaves this page. Requests for
-  the menu, a mode or a menu page, and presses that an app sends, do nothing.
+  can fall asleep while somebody turns the tension screw. However the test
+  ends, the OSSM stops, forgets its home and shows "Belt Slipped / Take your
+  hands away. The rod moves when you click." (state `menu.beltSlipped`). A
+  click on the OSSM's own button homes, with "Belt Slipped / Re-homing" on the
+  screen. The page takes the menu's place until that homing is done: after a
+  homing that somebody stopped it is there again, and holding the button does
+  nothing.
+- Nothing that comes over Bluetooth starts that homing, not even a home
+  command, and only a restart leaves the page. The released RADR asks for
+  Stroke Engine up to four times each time it connects, and an OSSM that rests
+  in its menu without a home would home for that. In the test itself a mode, a
+  home command and an app's virtual button do nothing either.
 
 ## Screen while it runs
 
@@ -183,8 +188,9 @@ Values to tune from these runs: `contactPercent`, `startPercent`,
   stop (about 5 A for 0.3 s on a 56 % servo at 19 V). The homing run only
   touches the stops at 1.2 A.
 - Bluetooth: a remote's menu request (or its link dropping) ends the test,
-  after a slip on the page that waits for a click; a mode request is ignored
-  while the test runs. The test has no Bluetooth target.
+  after a slip on the page that waits for a click. Modes, a home command and
+  an app's virtual button are refused while the test runs. The test has no
+  Bluetooth target.
 - The servo halves its output after 3 s on a stall; each press holds 0.3 s
   after the command arrives, about 0.6 s in all.
 
