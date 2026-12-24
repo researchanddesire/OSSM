@@ -1015,7 +1015,8 @@ bool renewDrawnPattern(uint64_t revision) {
     return true;
 }
 
-// Called only after RAD BLE validates the connection-bound control lease.
+// RAD BLE has checked the connection-bound control lease, except for a speed
+// of zero: that is a stop, and it may come from a client without the lease.
 // Keep the speed write and decision about the current loop together so a wired
 // start or disconnect cannot take ownership between those operations.
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
@@ -1027,7 +1028,7 @@ bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
     if (local || link.owner() != connection)
         brakeLocked("stop", pattern_motor::now());
     writeBleSpeed(value, selectBleSource);
-    link.onMotionCommand(connection);
+    link.onSpeed(connection, value);
     return true;
 }
 
