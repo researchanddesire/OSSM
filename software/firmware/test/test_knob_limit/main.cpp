@@ -102,7 +102,7 @@ struct Machine {
         if (!guard_logic::isPreflightSafeLogic(average.percent(), 1.0f, alone)) return false;
         asked.reset();
         lastFromBluetooth = false;
-        if (alone) setSpeed(0);
+        if (alone || knob_limit::opensAtControllerZero(knobIsLimit, hand.holds())) setSpeed(0);
         return true;
     }
     void startAtMachine() {
@@ -485,6 +485,55 @@ void test_a_start_over_bluetooth_keeps_the_cap(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0, machine.highest);
 }
 
+// The remote shows 0 after the start and says nothing. Whoever turns the knob
+// up now wants to give the remote its speed back, not to play with the knob.
+void test_the_knob_is_not_the_speed_after_a_start_over_bluetooth_that_it_held_back(void) {
+    for (const float up : {100.0f, 93.0f, 50.0f}) {
+        for (const uint32_t turnMs : {80u, 400u, 5000u}) {
+            for (const int starts : {1, 3}) {
+                Machine machine = playing(40, 60);
+                machine.turnKnob(0, 300);
+                machine.run(1000);
+                TEST_ASSERT_TRUE(machine.hand.holds());
+                machine.watch();
+                for (int start = 0; start < starts; ++start) {
+                    machine.now += 5000;  // the menu
+                    TEST_ASSERT_TRUE(machine.startOverBluetooth());
+                    machine.run(1000);
+                }
+                machine.turnKnob(up, turnMs);
+                machine.run(5000);
+                TEST_ASSERT_EQUAL_FLOAT(0, machine.highest);
+                // The remote's next word counts: whole with the knob all the
+                // way up, else as far as the knob is up.
+                TEST_ASSERT_EQUAL(up < HandOnKnob::fullPercent, machine.hand.holds());
+                machine.setSpeed(60);
+                machine.run(1000);
+                TEST_ASSERT_FLOAT_WITHIN(0.5f, machine.hand.holds() ? up * 0.6f : 60.0f, machine.speed);
+            }
+        }
+    }
+}
+
+// A controller that chose the limit itself has given the knob the speed until
+// its first word, in this start as in any other.
+void test_a_start_with_the_limit_on_leaves_the_knob_the_speed(void) {
+    for (const bool held : {false, true}) {
+        Machine machine = playing(40, 60);
+        if (held) machine.turnKnob(0, 300);
+        else machine.pot = 0, machine.fill();
+        machine.run(1000);
+        machine.switchLimitOn();
+        TEST_ASSERT_TRUE(machine.startOverBluetooth());
+        machine.turnKnob(30, 500);
+        machine.run(500);
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, 30, machine.speed);
+        machine.setSpeed(50);
+        machine.run(500);
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, 15, machine.speed);
+    }
+}
+
 void test_neither_asking_again_nor_a_new_connection_lifts_the_cap(void) {
     Machine machine = playing(40, 60);
     machine.turnKnob(0, 300);
@@ -664,6 +713,8 @@ int main(int, char **) {
     RUN_TEST(test_a_jump_counts_only_when_it_is_large_and_lasts);
     RUN_TEST(test_a_long_jump_of_a_knob_that_rests_all_the_way_up_ends_by_itself);
     RUN_TEST(test_a_start_over_bluetooth_keeps_the_cap);
+    RUN_TEST(test_the_knob_is_not_the_speed_after_a_start_over_bluetooth_that_it_held_back);
+    RUN_TEST(test_a_start_with_the_limit_on_leaves_the_knob_the_speed);
     RUN_TEST(test_neither_asking_again_nor_a_new_connection_lifts_the_cap);
     RUN_TEST(test_a_start_with_the_button_gives_the_controller_its_speed_back);
     RUN_TEST(test_turning_the_knob_all_the_way_up_gives_the_speed_back_without_a_jump);

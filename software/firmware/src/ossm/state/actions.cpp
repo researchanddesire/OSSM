@@ -38,6 +38,7 @@
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/forceLimit.h"
+#include "services/knobLimit.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
 #include "services/stepper.h"
@@ -121,8 +122,9 @@ void ossmDrawPreflight() {
 
 // A mode entered over Bluetooth with the knob out of the speed path starts
 // stopped and under Bluetooth speed, not at whatever the knob is turned to.
+// So does one that waited for the knob because a hand had turned it down.
 static void startAtBluetoothSpeedZero() {
-    if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
+    if (bleState.startingUnderBluetoothSpeed || knobLimit::opensAtControllerZero()) writeBleSpeed(0, true);
 }
 
 // A mode that opens starts its own session: the play page's timer, stroke

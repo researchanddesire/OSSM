@@ -194,4 +194,11 @@ inline float machineSpeed(const SpeedSources &from) {
     return from.controllerSpokeLast ? *from.asked : std::min(from.knob, *from.asked);
 }
 
+// A mode that opens forgets what a controller asked for, and without that the
+// knob is the speed. While only a hand on the knob holds the controller back,
+// the mode opens at the controller's zero instead: the person turns the knob
+// up to give the controller its speed back, not to set the speed with it. A
+// start with the button has ended the hold before the mode opens.
+inline bool opensAtControllerZero(bool capped, bool handHolds) { return handHolds && !capped; }
+
 }  // namespace knob_limit
