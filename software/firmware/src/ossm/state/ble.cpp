@@ -1,5 +1,6 @@
 #include "ble.h"
 
+#include "command/commands.hpp"
 #include "settings.h"
 
 BLEState bleState;
@@ -8,6 +9,14 @@ app_speed::Limit appSpeedLimit;
 void writeBleSpeed(float value, bool selectBleSource) {
     settings.speedBLE = value;
     if (selectBleSource) bleState.lastSpeedCommandWasFromBLE = true;
+}
+
+void noteAppCommand(uint16_t connection, const std::string &command, bool knobInCharge) {
+    if (command == "go:menu") appSpeedLimit.stopRequested(connection);
+    if (command.rfind("set:speed:", 0) != 0) return;
+    // A value the parser refuses changes nothing. It reads as 0 here.
+    const auto speed = commandFromString(command.c_str());
+    if (speed.command == Commands::setSpeed) appSpeedLimit.set(connection, speed.value, knobInCharge);
 }
 
 void startModeSpeed(bool knobInCharge) {

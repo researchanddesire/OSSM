@@ -1,0 +1,365 @@
+// The firmware's own state machine with its own actions, the play page and the
+// pattern page (rad-app#2972, rad-app#3770).
+//
+// An action runs with the state machine's lock held. While it waits, a long
+// press, a menu request and the stop after a lost connection wait too, so no
+// action may wait while the machine can move.
+
+#include "ossm/streaming/drawn_pattern.h"  // before Arduino's min()
+#include "ossm/streaming/saved_pattern.h"
+#include "support/firmware_actions.h"
+
+#include <ArduinoFake.h>
+#include <freertos/FreeRTOS.h>
+#include <unity.h>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "encoder_click.h"
+#include "ui.h"
+
+// ---------------------------------------------------------------------------
+// What the pages and the transitions reach besides the actions.
+// ---------------------------------------------------------------------------
+#define OSSM_SOFTWARE_BOARD_H
+#define OSSM_SOFTWARE_DISPLAY_H
+#define OSSM_SOFTWARE_ANALOG_H
+#define OSSM_HEADERBAR_H
+#define OSSM_STATE_STATE_H
+#define OSSM_SOFTWARE_FORMAT_H
+#define OSSM_SOFTWARE_CONFIG_H
+#define OSSM_SOFTWARE_PINS_CPP
+
+namespace Config::Advanced {
+constexpr float commandDeadZonePercentage = 1.0f;
+}
+
+bool memoryFree = true;
+int waits = 0;
+std::vector<std::string> tasks;  // every one that was created
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t, const char *name, uint32_t, void *context,
+                                   UBaseType_t, TaskHandle_t *handle, BaseType_t) {
+    TEST_ASSERT_NOT_NULL(context);
+    if (!memoryFree) return 0;
+    tasks.push_back(name);
+    *handle = context;
+    return pdPASS;
+}
+
+bool USE_SPEED_KNOB_AS_LIMIT = true;
+float pollSpeedKnobPercent() { return 0; }
+EncoderClick encoderClick;
+bool showHeaderIcons = true;
+String formatTime(unsigned int) { return ""; }
+String formatDistance(double) { return ""; }
+
+// services/display.cpp, with a picture that nobody sees.
+SemaphoreHandle_t displayMutex;
+struct Picture {
+    Picture() {
+        u8g2_Setup_ssd1306_128x64_noname_f(&u8g2, U8G2_R0, bus, bus);
+        u8g2_InitDisplay(&u8g2);
+    }
+    u8g2_t *getU8g2() { return &u8g2; }
+    static uint8_t bus(u8x8_t *, uint8_t, uint8_t, void *) { return 1; }
+    u8g2_t u8g2;
+} display;
+uint32_t claims = 0;
+int pictures = 0;
+uint32_t claimScreen() { return ++claims; }
+bool ownsScreen(uint32_t claim) { return claim == claims; }
+void flushDisplay() { ++pictures; }
+
+namespace forceLimit {
+float speedScale() { return 1; }
+int takePeakPercent() { return 0; }
+}  // namespace forceLimit
+
+namespace menu {
+struct WiredPatternChoice {};
+void drawMenu() { claimScreen(); }
+void drawSavedPatterns() {}
+bool confirmSavedPattern() { return false; }
+}  // namespace menu
+
+Menu chosen = Menu::StrokeEngine;
+Menu ossmGetMenuOption() { return chosen; }
+bool knobDown = true;
+
+namespace guards {
+constexpr auto currentSafetyFault = [](const MotorSafetyFault &) { return true; };
+constexpr auto isStrokeTooShort = [] { return false; };
+constexpr auto isOption = [](Menu option) { return [option] { return chosen == option; }; };
+constexpr auto isPreflightSafe = [] { return knobDown; };
+constexpr auto isNotHomed = [] { return false; };
+constexpr auto isOnline = [] { return false; };
+constexpr auto isRemoteMenuAction = [] { return false; };
+}  // namespace guards
+
+#include "../../src/ossm/state/ble.cpp"
+#include "../../src/ossm/state/settings.cpp"
+#include "../../src/ossm/state/actions.cpp"
+#include "ossm/state/machine.h"
+
+using Machine = sml::sm<OSSMStateMachine>;
+Machine *stateMachine = nullptr;
+
+#include "../../src/ossm/pattern_controls/pattern_controls.cpp"
+#include "../../src/ossm/play_controls/play_controls.cpp"
+#include "../../src/services/pageTask.cpp"
+
+ErrorState errorState;
+CalibrationState calibration;
+NetworkStatus networkStatus;
+SessionState session;
+
+namespace Tasks {
+TaskHandle_t drawPlayControlsTaskH, drawPatternControlsTaskH;
+std::atomic<mode_start::State> modeStart{mode_start::State::Ready};
+}  // namespace Tasks
+
+namespace streaming {
+DrawnWindowEdit::DrawnWindowEdit() {}
+DrawnWindowEdit::~DrawnWindowEdit() {}
+void DrawnWindowEdit::set(float, float) {}
+bool hasSavedPattern() { return false; }
+bool drawnPatternActive() { return false; }
+bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }
+void storePatternInMenu(const SavePattern &) {}
+void selectPatternInMenu(const SelectPattern &) {}
+}  // namespace streaming
+void ossmStartUpdate() {}
+void ossmStartInstall() {}
+void ossmOpenBluetoothPairing() {}
+void ossmCloseBluetoothPairing() {}
+void ossmDrawBluetoothPairing() {}
+void ossmDrawForgetBluetooth() {}
+void ossmForgetBluetooth() {}
+
+// nimble.cpp, without the radio's lock and its lost-link ramp.
+void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
+void noteMenuOpened() { appSpeedLimit.menuOpened(); }
+
+namespace {
+// Every event of these tests goes through here. A mode's own task is left out:
+// asking for it may wait (Tasks::startOperation), but until that task runs
+// nothing moves.
+template <class Event>
+void happens(const Event &event) {
+    waits = 0;
+    stateMachine->process_event(event);
+    TEST_ASSERT_EQUAL_MESSAGE(0, waits, "an action of the state machine waited");
+}
+#define EXPECT_STATE(name) TEST_ASSERT_TRUE_MESSAGE(stateMachine->is(name##_s), name)
+void headerBarPass() {  // components/HeaderBar.cpp, ten times a second
+    play_controls::askForPageAgain();
+    pattern_controls::askForPageAgain();
+}
+
+struct Mode {
+    const char *name;
+    Menu option;
+    std::function<bool()> open;
+};
+const Mode modes[] = {
+    {"Stroke Engine", Menu::StrokeEngine, [] { return stateMachine->is("strokeEngine.idle"_s); }},
+    {"Simple Penetration", Menu::SimplePenetration, [] { return stateMachine->is("simplePenetration.idle"_s); }},
+    {"Streaming", Menu::Streaming, [] { return stateMachine->is("streaming.idle"_s); }},
+};
+const Mode &strokeEngine = modes[0];
+
+void start(const Mode &mode) {
+    EXPECT_STATE("menu.idle");
+    chosen = mode.option;
+    happens(ButtonPress{});
+    TEST_ASSERT_TRUE_MESSAGE(mode.open(), mode.name);
+}
+
+constexpr uint16_t app = 1;
+void send(const char *command) {  // nimble.cpp and OSSM::ble_click
+    noteAppCommand(app, command, USE_SPEED_KNOB_AS_LIMIT);
+    const auto parsed = commandFromString(command);
+    if (parsed.command == Commands::setSpeed) writeBleSpeed(parsed.value, true);
+}
+// What is left of a knob turned all the way up.
+float speedOfFullKnob() {
+    return app_speed::asked(100, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT, wasLastSpeedCommandFromBLE());
+}
+
+void inTheMenu() {
+    static std::optional<Machine> machine;
+    machine.emplace();
+    stateMachine = &*machine;
+    settings = {};
+    bleState = {};
+    appSpeedLimit = {};
+    memoryFree = true;
+    happens(InspectBoot{});
+    EXPECT_STATE("menu.idle");
+    tasks.clear();
+    pictures = 0;
+}
+}  // namespace
+
+void setUp() {
+    ArduinoFakeReset();
+    fakeit::When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+    inTheMenu();
+}
+void tearDown() {}
+
+// ---------------------------------------------------------------------------
+// A page that finds no memory (rad-app#2972)
+// ---------------------------------------------------------------------------
+
+void test_no_memory_for_a_page_holds_nothing_up() {
+    for (int press = 0; press < 2; ++press) {
+        inTheMenu();
+        start(strokeEngine);
+        memoryFree = false;
+        happens(DoublePress{});
+        EXPECT_STATE("strokeEngine.pattern");
+        // Back to the play page while the machine strokes.
+        if (press == 0) happens(ButtonPress{});
+        else happens(DoublePress{});
+        EXPECT_STATE("strokeEngine.idle");
+        // The button is held: the machine stops now, not when there is memory.
+        happens(LongPress{});
+        EXPECT_STATE("menu.idle");
+        TEST_ASSERT_EQUAL(1, tasks.size());  // the play page the mode began with
+    }
+}
+
+void test_a_page_comes_back_by_itself() {
+    for (const Mode &mode : modes) {
+        inTheMenu();
+        memoryFree = false;
+        start(mode);
+        headerBarPass();
+        headerBarPass();
+        TEST_ASSERT_EQUAL_MESSAGE(0, tasks.size(), mode.name);
+        TEST_ASSERT_GREATER_THAN_MESSAGE(0, pictures, mode.name);  // says why
+        memoryFree = true;
+        for (int pass = 0; pass < 3; ++pass) headerBarPass();
+        TEST_ASSERT_EQUAL_MESSAGE(1, tasks.size(), mode.name);
+        TEST_ASSERT_EQUAL_STRING("drawPlayControlsTask", tasks[0].c_str());
+        TEST_ASSERT_TRUE_MESSAGE(ownsScreen(play_controls::page.screen()), mode.name);
+    }
+}
+
+void test_the_pattern_page_and_the_way_back_too() {
+    start(strokeEngine);
+    memoryFree = false;
+    happens(DoublePress{});
+    headerBarPass();
+    memoryFree = true;
+    headerBarPass();
+    TEST_ASSERT_EQUAL(2, tasks.size());
+    TEST_ASSERT_EQUAL_STRING("drawPatternControlsTask", tasks[1].c_str());
+    TEST_ASSERT_TRUE(ownsScreen(pattern_controls::page.screen()));
+    memoryFree = false;
+    happens(ButtonPress{});
+    headerBarPass();
+    memoryFree = true;
+    headerBarPass();
+    headerBarPass();
+    TEST_ASSERT_EQUAL(3, tasks.size());
+    TEST_ASSERT_EQUAL_STRING("drawPlayControlsTask", tasks[2].c_str());
+}
+
+// The menu took the screen: neither the message nor the page may follow.
+void test_a_page_that_was_left_is_not_asked_for_any_more() {
+    memoryFree = false;
+    start(strokeEngine);
+    happens(LongPress{});
+    headerBarPass();
+    TEST_ASSERT_EQUAL(0, pictures);
+    memoryFree = true;
+    headerBarPass();
+    TEST_ASSERT_EQUAL(0, tasks.size());
+}
+
+// ---------------------------------------------------------------------------
+// An app's pause, speed 0, ends with the mode (rad-app#3770)
+// ---------------------------------------------------------------------------
+
+struct WayOut {
+    const char *name;
+    std::function<void()> take;
+};
+const WayOut waysOut[] = {
+    {"long press", [] { happens(LongPress{}); }},
+    // Also the stop after a lost connection, and an update over Bluetooth.
+    {"menu request", [] { happens(ReturnToMenu{}); }},
+    {"emergency stop", [] { happens(EmergencyStop{}); }},
+    {"fault", [] { happens(MotorSafetyFault{1}); EXPECT_STATE("error.idle"); happens(MotorSafetyReviewed{}); }},
+    {"homing", [] {
+         happens(Home{});
+         EXPECT_STATE("homing.forward");
+         happens(HomingPassDone{{}, 1});
+         happens(HomingPassDone{{}, 2});
+     }},
+    {"belt slip under a drawing", [] {
+         if (stateMachine->is("streaming.idle"_s)) happens(streaming::PatternReferenceLost{1});
+         else happens(LongPress{});
+     }},
+};
+
+void test_a_pause_ends_with_the_mode() {
+    for (const Mode &mode : modes) {
+        for (const WayOut &way : waysOut) {
+            for (const char *limit : {"set:speed:40", ""}) {
+                inTheMenu();
+                send(limit);
+                start(mode);
+                send("set:speed:0");
+                TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, speedOfFullKnob(), mode.name);
+                way.take();
+                start(mode);
+                TEST_ASSERT_EQUAL_FLOAT_MESSAGE(*limit ? 40 : 100, speedOfFullKnob(), way.name);
+            }
+        }
+    }
+}
+
+void test_a_pause_on_the_pattern_page_ends_too() {
+    for (const WayOut &way : waysOut) {
+        inTheMenu();
+        start(strokeEngine);
+        happens(DoublePress{});
+        send("set:speed:0");
+        way.take();
+        start(strokeEngine);
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(100, speedOfFullKnob(), way.name);
+    }
+}
+
+// A limit of 0 set before a mode opens is meant for that mode.
+void test_a_zero_set_in_the_menu_holds_for_the_next_mode() {
+    send("set:speed:40");
+    send("set:speed:0");
+    chosen = Menu::Help;
+    happens(ButtonPress{});
+    EXPECT_STATE("help.idle");
+    happens(ButtonPress{});
+    start(strokeEngine);
+    TEST_ASSERT_EQUAL_FLOAT(0, speedOfFullKnob());
+    happens(LongPress{});
+    start(strokeEngine);
+    TEST_ASSERT_EQUAL_FLOAT(40, speedOfFullKnob());
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_no_memory_for_a_page_holds_nothing_up);
+    RUN_TEST(test_a_page_comes_back_by_itself);
+    RUN_TEST(test_the_pattern_page_and_the_way_back_too);
+    RUN_TEST(test_a_page_that_was_left_is_not_asked_for_any_more);
+    RUN_TEST(test_a_pause_ends_with_the_mode);
+    RUN_TEST(test_a_pause_on_the_pattern_page_ends_too);
+    RUN_TEST(test_a_zero_set_in_the_menu_holds_for_the_next_mode);
+    return UNITY_END();
+}

@@ -197,8 +197,18 @@ void test_a_start_that_finds_no_memory_can_be_tried_again() {
 // The control task asks again
 // ---------------------------------------------------------------------------
 
+// The knob may be up before the task looks for the first time: it then sees no
+// change, and the pattern would wait for the next one.
+void test_the_first_look_counts_as_a_change() {
+    mode_start::PatternStart start;
+    TEST_ASSERT_TRUE(start.due(false));
+    TEST_ASSERT_TRUE(start.tried(true) == State::Ready);
+    TEST_ASSERT_FALSE(start.due(false));
+}
+
 void test_a_failed_start_is_asked_for_again_with_the_knob_left_alone() {
     mode_start::PatternStart start;
+    start.tried(true);  // the mode opened with the knob down
     TEST_ASSERT_FALSE(start.due(false));
     TEST_ASSERT_TRUE(start.due(true));  // the knob is turned up
     TEST_ASSERT_TRUE(start.tried(false) == State::Waiting);
@@ -272,22 +282,26 @@ void test_the_messages_fit_beside_the_header_icons() {
     }
 }
 
-// The same words stand on a page of their own while there is no play page.
+// The pages that stand there while there is no memory for the page itself.
 void test_the_pages_without_a_play_page_fit() {
     u8g2_t display;
     u8g2_Setup_ssd1306_128x64_noname_f(&display, U8G2_R0, noBus, noBus);
     u8g2_InitDisplay(&display);
-    for (const ui::TextPage &page : {ui::pages::modeWaitingPage, ui::pages::modeGaveUpPage}) {
+    for (const ui::TextPage &page : {ui::pages::pageWaitingPage, ui::pages::modeGaveUpPage}) {
         TEST_ASSERT_NOT_NULL(page.title);
         TEST_ASSERT_NOT_NULL(page.body);
         u8g2_SetFont(&display, ui::Font::bold);
         TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(128, u8g2_GetUTF8Width(&display, page.title), page.title);
-        u8g2_SetFont(&display, ui::Font::base);
-        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(128, u8g2_GetUTF8Width(&display, page.body), page.body);
         ui::drawTextPage(&display, page);
-        int lit = 0;
-        for (int i = 0; i < 1024; ++i) lit += u8g2_GetBufferPtr(&display)[i] != 0;
+        int lit = 0, bottom = 0;
+        for (int i = 0; i < 1024; ++i) {
+            const uint8_t column = u8g2_GetBufferPtr(&display)[i];
+            lit += column != 0;
+            if (column != 0) bottom = i / 128;
+        }
         TEST_ASSERT_GREATER_THAN(40, lit);
+        // The last line ends above the lowest 8 pixels, so nothing is cut off.
+        TEST_ASSERT_LESS_THAN_MESSAGE(7, bottom, page.body);
     }
 }
 
@@ -297,6 +311,7 @@ int main() {
     RUN_TEST(test_the_task_sleeps_until_the_first_pattern);
     RUN_TEST(test_preparing_twice_makes_one_task);
     RUN_TEST(test_a_start_that_finds_no_memory_can_be_tried_again);
+    RUN_TEST(test_the_first_look_counts_as_a_change);
     RUN_TEST(test_a_failed_start_is_asked_for_again_with_the_knob_left_alone);
     RUN_TEST(test_a_mode_with_memory_says_nothing);
     RUN_TEST(test_a_mode_without_memory_says_so_until_it_starts);

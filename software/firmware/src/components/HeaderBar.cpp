@@ -6,6 +6,8 @@
 #include <services/board.h>
 
 #include "constants/LogTags.h"
+#include "ossm/pattern_controls/pattern_controls.h"
+#include "ossm/play_controls/play_controls.h"
 #include "services/communication/nimble.h"
 #include "services/displayStats.h"
 #include "services/led.h"
@@ -111,6 +113,9 @@ BleStatus getBleStatus() {
         lastShowState = show;
 
         updateLEDForMachineStatus();
+
+        play_controls::askForPageAgain();
+        pattern_controls::askForPageAgain();
 
         // A page that hides the icons redraws the corner itself.
         const bool redraw = show && (statusChanged || shownChanged);

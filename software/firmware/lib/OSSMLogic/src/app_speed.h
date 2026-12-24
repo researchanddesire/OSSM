@@ -29,7 +29,8 @@ class Limit {
     void set(uint16_t connection, float percent, bool knobInCharge) {
         if (!knobInCharge) {
             // A speed, not a limit. Kept, it would move the machine by itself.
-            *this = {};
+            limit_.reset();
+            limitBy_ = zeroBy_ = nobody;
         } else if (percent > 0) {
             limit_ = percent;
             limitBy_ = connection;
@@ -39,9 +40,17 @@ class Limit {
         }
     }
 
-    /// The app asked for the menu. A 0 right before that was its Stop, not a
-    /// limit: the knob would be dead in the next mode.
-    void menuRequested(uint16_t connection) {
+    /// Every way out of a mode ends in the menu. A 0 the mode was open with
+    /// paused that mode; kept, it would leave the knob dead in the next one. A 0
+    /// sent in the menu stays, also when a page such as Help is opened there.
+    void menuOpened() {
+        if (modeOpened_) zeroBy_ = nobody;
+        modeOpened_ = false;
+    }
+
+    /// The app asked for a stop or for the menu, which may be open already. A 0
+    /// right before that was part of its Stop, not a limit.
+    void stopRequested(uint16_t connection) {
         if (zeroBy_ == connection) zeroBy_ = nobody;
     }
 
@@ -55,7 +64,8 @@ class Limit {
     }
 
     /// What a mode that opens now starts with; empty: the knob alone.
-    std::optional<float> atModeStart(bool knobInCharge) const {
+    std::optional<float> atModeStart(bool knobInCharge) {
+        modeOpened_ = true;
         if (!knobInCharge) return std::nullopt;
         if (zeroBy_ != nobody) return 0.0f;
         return limit_;
@@ -66,6 +76,7 @@ class Limit {
     std::optional<float> limit_;
     uint16_t limitBy_ = nobody;
     uint16_t zeroBy_ = nobody;
+    bool modeOpened_ = false;
 };
 
 }  // namespace app_speed

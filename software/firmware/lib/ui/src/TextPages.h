@@ -43,10 +43,11 @@ namespace ui {
             .body = updatingBody,
         };
 
-        // In place of the play page while there is no memory for it.
-        static const TextPage modeWaitingPage = {
+        // In place of the play page or the pattern page while there is no
+        // memory for it.
+        static const TextPage pageWaitingPage = {
             .title = modeWaiting,
-            .body = modeWaitingBody,
+            .body = pageWaitingBody,
         };
 
         static const TextPage modeGaveUpPage = {

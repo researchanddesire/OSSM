@@ -32,8 +32,9 @@ bool start(int attempts, Create create, Pause pause, Show show) {
 }
 
 /// Stroke Engine's control task looks at the speed only when it has changed.
-/// A pattern that had no task to run on has to be asked for again without
-/// that: with the knob left where it was, it never started at all.
+/// Two starts have to be asked for without that, or they never happen with the
+/// knob left where it is: the first one, because the knob may be up before the
+/// task runs, and one that had no task to run on.
 class PatternStart {
   public:
     bool due(bool speedChanged) const { return speedChanged || waiting_; }
@@ -43,7 +44,7 @@ class PatternStart {
     }
 
   private:
-    bool waiting_ = false;
+    bool waiting_ = true;
 };
 
 }  // namespace mode_start

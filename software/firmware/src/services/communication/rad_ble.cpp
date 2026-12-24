@@ -890,17 +890,19 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             else
                 return radble::Result::failure("invalid_value",
                                                "Unknown button event");
-        } else if (operation == "event.emit" && path == "event.returnToMenu")
+        } else if (operation == "event.emit" && path == "event.returnToMenu") {
             handled = stateMachine->process_event(ReturnToMenu{});
-        else if (operation == "event.emit" && path == "event.done")
+            noteBleStopRequest(radBleServer.currentRequestConnection());
+        } else if (operation == "event.emit" && path == "event.done")
             handled = stateMachine->process_event(Done{});
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home")
             handled = stateMachine->process_event(Home{});
-        else if (operation == "event.emit" && path == "event.emergencyStop")
+        else if (operation == "event.emit" && path == "event.emergencyStop") {
             handled = stateMachine->process_event(EmergencyStop{});
-        else if (operation == "event.emit" && path == "event.updateUnavailable")
+            noteBleStopRequest(radBleServer.currentRequestConnection());
+        } else if (operation == "event.emit" && path == "event.updateUnavailable")
             handled = stateMachine->process_event(UpdateUnavailable{});
         else
             return radble::Result::failure("unknown_path", "Unknown event path");
@@ -917,7 +919,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool deferred = false;
         const std::string stateName = state.c_str();
         if (path == "target.menu") {
-            noteBleMenuRequest(radBleServer.currentRequestConnection());
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
             if (remote_request::menuRequest(stateName) ==
@@ -927,6 +928,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = returnToMenuSafely();
             }
+            noteBleStopRequest(radBleServer.currentRequestConnection());
         } else if (path == "target.simplePenetration" ||
                    path == "target.strokeEngine" ||
                    path == "target.streaming") {
@@ -1021,6 +1023,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             disarmMotorSafety();
             calibration.isHomed = false;
             stateMachine->process_event(EmergencyStop{});
+            noteBleStopRequest(radBleServer.currentRequestConnection());
             // Apply the stop even if a latched error keeps its current UI.
             handled = true;
         } else if (path == "motion.position") {
