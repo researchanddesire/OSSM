@@ -598,6 +598,7 @@ void test_retry_footer_fits_the_screen() {
     u8g2_SetFont(&display, ui::Font::base);
     TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
                               u8g2_GetUTF8Width(&display, ui::strings::pairingRetry));
+}
 
 // With Wi-Fi up a click leaves Wi-Fi Setup and a hold erases the network and
 // restarts (#3454): the footer names the click, as on every other page, and

@@ -125,7 +125,7 @@ struct {
     String getCurrentState(bool) { return ""; }
 } device, *ossm = &device;
 namespace pages {
-bool isOssmPaired() { return false; }
+bool mayHaveOwner() { return false; }
 }  // namespace pages
 bool mqttConnected = false;
 esp_mqtt_client_handle_t mqttClient = nullptr;
