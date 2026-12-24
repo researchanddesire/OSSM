@@ -15,7 +15,8 @@ or after fifteen while a phone or computer is still connected to it. It stays
 open while the OSSM joins a network. The screen then says "Setup has closed",
 and a click leads back to the menu. Leaving the page on the OSSM, or choosing
 Exit in the browser, closes the network at once. So does a network that arrives
-over Bluetooth while the page is open.
+over Bluetooth while the page is open. Opened again straight away, the page has
+its network back a second or two later.
 
 The state is `wifi.closed` while that message is on the screen.
 
