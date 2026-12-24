@@ -56,12 +56,17 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Firmware Releases
 
 - `publish_firmware.yml` runs after a firmware merge into `main`, and only
-  from `main`. It allocates the next version through the dashboard, builds
-  and tests the firmware, and publishes immutable `validating` releases: V2
-  (16 MB) and V1 (4 MB), both from the current source: V2 from the
-  `production` profile and V1 from `production-4mb`, which must fit the 4 MB
-  OTA slot and keep Bluetooth. `finalize_release.yml` tags a production
-  release only after its persisted gates pass.
+  from `main`, in three jobs, so that no runner that installed packages or ran
+  the build ever holds a secret. `version` (in `firmware-production`) allocates
+  the next version through the dashboard and pushes its commit. `build` (no
+  environment, no secret) tests and builds that commit and hands on the images
+  with a list of their SHA-256. `publish` (in `firmware-production`) installs
+  nothing, checks the images against the hash the build reported, signs them
+  and publishes immutable `validating` releases: V2 (16 MB) and V1 (4 MB), both
+  from the current source: V2 from the `production` profile and V1 from
+  `production-4mb`, which must fit the 4 MB OTA slot and keep Bluetooth.
+  `finalize_release.yml` tags a production release only after its persisted
+  gates pass.
 - Releases reach Supabase only through the dashboard firmware API. Do not add
   GitHub Pages, S3, release-asset, or storage-alias publishing, and do not
   publish or attach release artifacts by hand.
@@ -76,8 +81,9 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
   deployments. A job that reads the App key runs only from `main`, declares
   one of these environments and mints its token with named `permission-*`
   inputs; pull-request workflows never read it. Each step gets only the
-  secrets it uses: PlatformIO steps see none, and the App token reaches only
-  the version push. Git writes use the `rad-version-control` app token from
+  secrets it uses, a job that installs packages or runs PlatformIO never reads
+  a secret or names an environment, and the App token reaches only the version
+  push. Git writes use the `rad-version-control` app token from
   `vars.RAD_VERSION_CONTROL_APP_ID` and `RAD_VERSION_CONTROL_PRIVATE_KEY`
   (an organization secret until it moves to these environments); do not add
   deploy keys or personal access tokens.
@@ -118,7 +124,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 ## PR hardware validation
 
-- PRs into `staging` or `main` that change the firmware directory, or the validation tooling (`software/scripts/hil/`, `pr-firmware.yml`, `hardware-run.yml`, `.github/scripts/hil_evidence.py`), build every hardware variant and run the exact staging bundle for the PR merge SHA on the shared Test Rig. Other PRs skip both; `Build validation` and `Hardware validation` then pass without work.
+- PRs into `staging` or `main` that change the firmware directory, or the validation tooling (`software/scripts/hil/`, `pr-firmware.yml`, `hardware-run.yml`, `.github/scripts/hil_evidence.py`, and `.github/requirements/` with the versions and hashes of the build tools), build every hardware variant and run the exact staging bundle for the PR merge SHA on the shared Test Rig. Other PRs skip both; `Build validation` and `Hardware validation` then pass without work.
 - `PR target policy`, `Build validation` and `Hardware validation` are required on `staging` and `main`.
 - The rig records the product's camera for the whole run; `Hardware evidence` comments on the PR with each device's video and result, pass or fail, and the result of every named step of the run, so a failure says which part failed. A picture decides one thing only: an OSSM run fails when nothing ever appeared on its controller's screen, unless the rig's host-only camera settings waive that for a screen that is out of order.
 - Merging a firmware change into `main` allocates the next version and publishes a signed candidate through `publish_firmware.yml`; staging merges do not.
@@ -165,8 +171,11 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Public repository safety
 
 - Pin every workflow action by full commit SHA with its version in a comment,
-  and tools by exact version (PlatformIO as in `pr-firmware.yml`). Pass inputs
-  and step outputs to scripts through `env:`, never `${{ }}` inside `run:`.
+  and tools by exact version. Every workflow installs PlatformIO and its
+  dependencies from `.github/requirements/platformio.txt`, by version and hash;
+  change the version in `platformio.in` and make the list again with the command
+  in its first lines. Pass inputs and step outputs to scripts through `env:`,
+  never `${{ }}` inside `run:`.
   Every workflow sets `permissions:`. A checkout sets
   `persist-credentials: false` unless its job pushes with the checkout's
   credentials; `.github/zizmor.yml` lists each exception with its reason.

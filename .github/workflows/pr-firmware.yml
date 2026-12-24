@@ -12,8 +12,9 @@ env:
   # publish_firmware.yml push paths.
   FIRMWARE_PATHS: '^software/firmware/'
   FIRMWARE_IGNORE: ''
-  # Validation tooling also runs the rig so its own changes are exercised.
-  VALIDATION_PATHS: '^(software/scripts/hil/|\.github/workflows/(pr-firmware|hardware-run|pr-queue-reconcile)\.yml$|\.github/scripts/(hil_evidence|(test_)?firmware_queue)\.py$)'
+  # Validation tooling also runs the rig so its own changes are exercised, and
+  # so do the versions and hashes of the build tools.
+  VALIDATION_PATHS: '^(software/scripts/hil/|\.github/requirements/|\.github/workflows/(pr-firmware|hardware-run|pr-queue-reconcile)\.yml$|\.github/scripts/(hil_evidence|(test_)?firmware_queue)\.py$)'
 jobs:
   changes:
     name: Firmware changes
@@ -62,7 +63,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - run: python -m pip install platformio==6.2.0
+      - name: Install PlatformIO
+        # The same hash-pinned release as every other workflow.
+        run: >-
+          python -m pip install --require-hashes --only-binary :all:
+          -r .github/requirements/platformio.txt
       - run: python -m unittest discover -s software/scripts -p 'test_capture_screen.py'
       - run: python -m unittest discover -s software/scripts -p 'test_serial_identity.py'
       - name: Compile development display capture (never upload)
@@ -83,6 +88,7 @@ jobs:
   harness_tests:
     needs: changes
     if: needs.changes.outputs.firmware == 'true'
+    timeout-minutes: 15
     # The native PlatformIO environment includes QRCode 0.0.1, which
     # declares bool itself and requires a compiler with a pre-C23 default.
     runs-on: ubuntu-24.04
@@ -93,13 +99,19 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r software/scripts/hil/requirements.txt
       - name: Install ffmpeg for the evidence video tests
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: |
+          install_ffmpeg() { sudo timeout --kill-after=10 180 sh -c 'apt-get update -qq && apt-get install -y -qq ffmpeg'; }
+          install_ffmpeg || { echo "::warning::The ffmpeg install failed or took over three minutes. Trying once more."; install_ffmpeg; }
       - run: python -m unittest discover -s software/scripts/hil -p 'test_*.py'
       - run: python .github/scripts/test_firmware_queue.py
       - run: python .github/scripts/test_hil_evidence.py
+      - name: Install PlatformIO
+        # The same hash-pinned release as every other workflow.
+        run: >-
+          python -m pip install --require-hashes --only-binary :all:
+          -r .github/requirements/platformio.txt
       - name: Test streaming, pattern playback and wired controls
         run: |
-          python -m pip install platformio==6.2.0
           pio test --project-dir software/firmware -e test -f test_funscript_streaming -f test_drawn_waveform -f test_drawn_controller -f test_encoder_click -f test_saved_pattern_library -f test_staging_probe_gate
   firmware:
     needs: changes
@@ -131,7 +143,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - run: python -m pip install platformio==6.2.0
+      - name: Install PlatformIO
+        # The same hash-pinned release as every other workflow.
+        run: >-
+          python -m pip install --require-hashes --only-binary :all:
+          -r .github/requirements/platformio.txt
       - name: Build firmware
         working-directory: software/firmware
         env:
@@ -342,7 +358,9 @@ jobs:
           name: hardware-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: hardware-evidence
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: |
+          install_ffmpeg() { sudo timeout --kill-after=10 180 sh -c 'apt-get update -qq && apt-get install -y -qq ffmpeg'; }
+          install_ffmpeg || { echo "::warning::The ffmpeg install failed or took over three minutes. Trying once more."; install_ffmpeg; }
       - name: Comment with the rig video and result
         env:
           GH_TOKEN: ${{ github.token }}
