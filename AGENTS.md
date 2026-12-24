@@ -152,7 +152,6 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Serial identity
 
 - All firmware tracks expose the read-only boot/`info` identity described in docs/serial-identity.md.
-- Wi-Fi updates install only releases signed for exactly this OSSM, and release builds take none over Bluetooth: docs/firmware-updates.md. Tests sign with keys made for one run. Never use a release key in a test, and never add a test key to `FirmwareProvenance.h`.
 - Keep one serial input reader; development screen commands register with it.
 - Report target memory and measured memory separately; a label never authorizes flashing or motion.
 - The only serial setting is the HAT switch (`hat off` / `hat auto`, next boot). Keep it serial-only; no BLE or app setting.
@@ -160,7 +159,6 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 ## Development Safety
 
-- A crash or a restart must stop the motor at once. The step pulses come from a timer that runs on through both, so `software/firmware/src/services/crashStop.cpp` takes the step pin away from it before the SDK's crash handler and restart do anything else (the `--wrap` flags in `firmware_build_metadata.py`). Keep that code in internal RAM and free of locks, logs and calls. A new way into a restart that does not end in `esp_restart_noos()` needs the same.
 - Preserve the dedicated TLS/update task and MQTT pause behavior. Keep update protocol, checksum, reboot, and rollback behavior covered by native tests.
 - Never commit credentials, local build products, or generated secrets.
 

@@ -269,11 +269,10 @@ int32_t followingErrorPulses() {
 
 }  // namespace ossm_hat
 
-// The shared HAT API on this board: the readings above feed motor:: only, and
-// no part of the STEP/DIR interlock depends on them.
+// Unsupported serial-position platforms expose no writable HAT transport.
+// The ALT telemetry API above remains available to motor:: and STEP/DIR modes.
 void initOssmHat() { ossm_hat::begin(); }
 bool ossmHatDetected() { return false; }
-step_dir_interlock::Observation getOssmHatInterlockObservation() { return {}; }
 
 ossm_hat_presence::Report getOssmHatPresence() {
     using namespace ossm_hat_presence;
@@ -296,9 +295,22 @@ OssmHatStatus getOssmHatStatus() {
     return status;
 }
 bool readOssmHatControlSnapshot(OssmHatControlSnapshot &) { return false; }
+void requestOssmHatEmergencyStop() {}
+OssmHatStopStatus getOssmHatEmergencyStopStatus() { return {}; }
+bool clearOssmHatStopAfterReview() { return true; }
 bool ossmHatOwnsPin(int pin) {
     return ossm_hat::isPresent() &&
            (pin == Pins::Hat::de || pin == Pins::Hat::tx || pin == Pins::Hat::rx);
 }
+void setOssmHatPositionValidator(OssmHatPositionValidator) {}
+bool requestOssmHatPreparePositionControl(uint64_t, int32_t, uint16_t, uint16_t) {
+    return false;
+}
+bool requestOssmHatEnablePositionControl(uint64_t) { return false; }
+bool queueOssmHatPositionTarget(uint64_t, uint32_t, int32_t, uint16_t, uint16_t,
+                               uint32_t) { return false; }
+OssmHatPositionStatus getOssmHatPositionStatus() { return {}; }
+void cancelOssmHatPositionControl() {}
+OssmHatTxAudit getOssmHatTxAudit() { return {}; }
 
 #endif  // !OSSM_HAT_SERIAL_BACKEND

@@ -36,41 +36,7 @@ inline bool isHoming(const std::string &state) {
 inline bool isPlayMode(const std::string &state) {
     return startsWith(state, "strokeEngine") ||
            startsWith(state, "simplePenetration") ||
-           startsWith(state, "streaming") ||
-           startsWith(state, "pressureHold") ||
-           startsWith(state, "teach") ||
-           startsWith(state, "findDepth") ||
-           startsWith(state, "rampTest");
-}
-
-/// The machine is in use: it homes, it is in a mode or in the belt test, it
-/// holds the carriage for a setting, or it is writing an update. A restart or
-/// a new name would break into that.
-inline bool isInUse(const std::string &state) {
-    return isHoming(state) || isPlayMode(state) || startsWith(state, "beltTension") ||
-           startsWith(state, "stiffness") || startsWith(state, "driveLab") ||
-           state == "update.installing";
-}
-
-/// A RAD BLE request that restarts or renames the machine.
-inline bool isRestartOrRename(const std::string &operation, const std::string &path) {
-    return operation == "system.restart" ||
-           (operation == "target.set" && path == "target.restart") ||
-           ((operation == "setting.write" || operation == "setting.reset") &&
-            path == "device.name");
-}
-
-/// Pages that somebody at the OSSM has to end, with its own button: the belt
-/// tension test (a mode would start under the hands that tighten the belt),
-/// the belt slip alert (it follows a home that a remote's mode request has
-/// started, the remote asks again right after it, and nobody would have read
-/// the alert before the mode ran), and the page after a slip in the test,
-/// whose click homes. A home command does nothing on them either: the OSSM
-/// can't tell a person's from one that a remote sends by itself. A menu
-/// request still leaves the first two.
-inline bool waitsForOwnButton(const std::string &state) {
-    return startsWith(state, "beltTension") || startsWith(state, "beltSlipAlert") ||
-           startsWith(state, "menu.beltSlipped");
+           startsWith(state, "streaming");
 }
 
 enum class MenuRequest {
@@ -102,23 +68,22 @@ enum class ModeRequest {
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || waitsForOwnButton(state))
+        startsWith(state, "restart"))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }
 
 /// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
 /// `state`. Getting there means leaving the current page first: that would
-/// cancel homing, on the error page the presses that leave it restart the
-/// processor, and the page after a belt slip answers only the OSSM's own
-/// button. Restart itself is a recovery action: it stays available on every
-/// page where the machine stands still, the error page included, but never
-/// breaks into a machine in use. Homing ends by itself, in the menu or on the
-/// error page, so a machine that can't home is restarted from there.
-inline bool menuActionAllowed(const std::string &state, bool isRestart) {
-    if (isRestart) return !isInUse(state);
-    return !isHoming(state) && !startsWith(state, "error") &&
-           !startsWith(state, "menu.beltSlipped");
+/// cancel homing, and on the error page the presses that leave it restart
+/// the processor. Restart itself is a recovery action and stays available
+/// everywhere.
+/// True when a requested restart has to stop a homing run first: the state
+/// machine has no menu transition out of homing, so the presses that reach
+/// the Restart entry would go nowhere and the remote, already told the
+/// restart is coming, would wait for nothing.
+inline bool restartStopsHoming(const std::string &state) {
+    return startsWith(state, "homing.");
 }
 
 // A remote's choice of a menu entry, held for the one button press that
@@ -142,6 +107,12 @@ class RemotePick {
     static constexpr int none = -1;
     std::atomic<int> pick_{none};
 };
+
+
+inline bool menuActionAllowed(const std::string &state, bool isRestart) {
+    if (isRestart) return true;
+    return !isHoming(state) && !startsWith(state, "error");
+}
 
 }  // namespace remote_request
 

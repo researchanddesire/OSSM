@@ -21,8 +21,8 @@ enum class Presence : uint8_t {
 // How a detected HAT uses the RS-485 bus.
 enum class Bus : uint8_t {
     None,         // No HAT detected.
-    Serial,       // Sole master; the drive is in RS-485 control and ignores STEP/DIR.
-    StepDir,      // Sole master; the drive follows STEP/DIR.
+    Serial,       // Sole master; the drive is in RS-485 control.
+    StepDir,      // Sole master; the drive follows STEP/DIR, the HAT reads it.
     ReceiveOnly,  // Another master owns the bus; the HAT only listens.
 };
 
@@ -65,7 +65,7 @@ inline const char *busName(Bus bus) {
 inline size_t formatLine(char *output, size_t capacity, const Report &report) {
     const char *detail = nullptr;
     switch (report.bus) {
-        case Bus::Serial: detail = "drive in RS-485 control: switch the motor off and on"; break;
+        case Bus::Serial: detail = "motion over RS-485"; break;
         case Bus::StepDir: detail = "drive in STEP/DIR control"; break;
         case Bus::ReceiveOnly: detail = "receive only: another RS-485 master is on the bus"; break;
         case Bus::None: break;

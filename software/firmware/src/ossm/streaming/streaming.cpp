@@ -1,5 +1,4 @@
 #include "streaming.h"
-#include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
 
 #include <queue>
@@ -79,15 +78,11 @@ static void startStreamingTask(void *pvParameters) {
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
         bool refillNow;
         if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
-            // Past the force ceiling, or held at the motor's own cap: the
-            // drawing's clock runs on while the carriage waits there, and it
-            // joins in again when the drawing comes back.
-            drawn_hold::Load load;
-            load.limited = forceLimit::active();
-            load.yield = forceLimit::takeYield();
-            load.waits = load.yield && forceLimit::yieldWaits();
-            load.carriage = forceLimit::heldCarriage();
-            loadDrawnPattern(load);
+            // Past the force ceiling: a drawn pattern is a timed pulse stream
+            // with no stroke to end, so it brakes the way it does on Stop.
+            // With the limit in the motor it runs on while the carriage
+            // presses at the cap, and brakes only once it is far ahead.
+            if (forceLimit::takeDrawnYield()) brakeDrawnPattern("force_limit");
             extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};

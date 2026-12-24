@@ -16,15 +16,12 @@
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
-#include "ossm/pages/health.h"
 #include "services/display.h"
-#include "services/driveGuard.h"
 #include "services/displayStats.h"
 #include "services/screenPacer.h"
 #include "guard_logic.h"
 #include "knob_filter.h"
 #include "services/encoder.h"
-#include "services/knobLimit.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
 #include "services/tasks.h"
@@ -109,7 +106,6 @@ struct ShownPlay {
     int force = -1, control = -1, strokeCount = -1;
     bool showForce = false;
     const char *header = nullptr;
-    uint32_t headerHash = 0;  // the drive guard's header changes in place
     uint32_t seconds = UINT32_MAX;
 
     bool operator==(const ShownPlay &other) const {
@@ -117,7 +113,7 @@ struct ShownPlay {
                sensation == other.sensation && buffer == other.buffer &&
                force == other.force && control == other.control &&
                strokeCount == other.strokeCount && showForce == other.showForce &&
-               header == other.header && headerHash == other.headerHash && seconds == other.seconds;
+               header == other.header && seconds == other.seconds;
     }
 };
 
@@ -153,8 +149,6 @@ static void drawPlayControlsTask(void *pvParameters) {
     // it; only missing HAT readings (with a ceiling set) hold the speed at 0.
     float requestedSpeed = settings.speed;
     char forceHeader[24];
-    char guardHeader[24] = {};
-    uint32_t guardAskedAt = 0;
 
     bool isStrokeEngine = stateMachine->is("strokeEngine"_s) ||
                           stateMachine->is("strokeEngine.idle"_s);
@@ -206,7 +200,15 @@ static void drawPlayControlsTask(void *pvParameters) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
-        next.speed = knobLimit::speed(next.speedKnob);
+        next.speed = next.speedKnob;
+        if (settings.speedBLE.has_value()) {
+            if (USE_SPEED_KNOB_AS_LIMIT) {
+                next.speed = next.speedKnob * settings.speedBLE.value() / 100;
+            } else if (::wasLastSpeedCommandFromBLE()) {
+                next.speed = settings.speedBLE.value();
+            }
+        }
+
         requestedSpeed = next.speed;
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
@@ -251,13 +253,6 @@ static void drawPlayControlsTask(void *pvParameters) {
                 setWindow(edit, loopControl, *windowValue);
         }
 
-        // The drive guard (services/driveGuard.h) ends play on a servo alarm
-        // or a motor too hot to go on.
-        if (pages::endPlayForDriveGuard()) {
-            pacer.wait();
-            continue;
-        }
-
         const uint32_t now = millis();
         const bool showForce = isStrokeEngine && forceLimit::available() &&
             (session.warmUp || loopControl == PlayControls::FORCE ||
@@ -276,22 +271,6 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
-        // The controller goes on showing the speed it asked for: say why the
-        // machine stays below it. The Force page keeps its own header.
-        if (headerText != forceHeader && knobLimit::holdsControllerBack())
-            headerText = ui::strings::knobLimitsSpeed;
-        // While the drive guard has something to say (hot, slowed, soft
-        // braking, low supply), it takes the header, except on the Force
-        // page, whose header is the setting. Ten times a second is enough.
-        if (now - guardAskedAt >= 100) {
-            guardAskedAt = now;
-            driveGuard::headerText(guardHeader, sizeof(guardHeader));
-        }
-        uint32_t headerHash = 0;
-        if (guardHeader[0] != '\0' && headerText != forceHeader) {
-            headerText = guardHeader;
-            for (const char *c = guardHeader; *c; ++c) headerHash = headerHash * 31 + static_cast<uint8_t>(*c);
-        }
 
         ShownPlay wanted;
         wanted.speed = barKey(next.speed);
@@ -305,15 +284,7 @@ static void drawPlayControlsTask(void *pvParameters) {
         wanted.strokeCount = session.strokeCount;
         wanted.showForce = showForce;
         wanted.header = headerText;
-        wanted.headerHash = headerHash;
         wanted.seconds = isStreaming ? 0 : (now - session.startTime) / 1000;
-
-        // Why it does not move yet, over any other header.
-        const auto modeStart = Tasks::modeStart.load();
-        if (modeStart != mode_start::State::Ready)
-            wanted.header = headerText = modeStart == mode_start::State::Waiting
-                                             ? ui::strings::modeWaiting
-                                             : ui::strings::modeGaveUp;
 
         // The distance travelled changes all the time in Simple Penetration:
         // format it ten times a second and redraw when the text changes.
@@ -392,36 +363,18 @@ static void drawPlayControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
-// The mode has opened and there is no memory for its play page yet.
-static void sayWhyThereIsNoPage(mode_start::State state) {
-    if (state == mode_start::State::Ready) return;  // the page draws itself
-    showHeaderIcons = false;
-    if (!beginPage()) return;
-    ui::drawTextPage(display.getU8g2(), state == mode_start::State::Waiting
-                                            ? ui::pages::modeWaitingPage
-                                            : ui::pages::modeGaveUpPage);
-    endPage();
-}
-
 void drawPlayControls() {
     // 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
     int stackSize = 4 * configMINIMAL_STACK_SIZE;
-    mode_start::start(
-        Tasks::startAttempts,
-        [&] {
-            // Claimed here, in the state machine's own thread, so a page drawn
-            // after this one always holds a later claim than this task.
-            const uintptr_t screen = claimScreen();
-            // Core 1: the radio and the 5 ms safety checks fill core 0 in play,
-            // and a task without a core stays wherever it first uses the FPU.
-            // Everything that moves the motor runs at a higher priority.
-            return xTaskCreatePinnedToCore(
-                       drawPlayControlsTask, "drawPlayControlsTask", stackSize,
-                       reinterpret_cast<void *>(screen), 1,
-                       &Tasks::drawPlayControlsTaskH, 1) == pdPASS;
-        },
-        [] { vTaskDelay(pdMS_TO_TICKS(Tasks::startPauseMs)); },
-        sayWhyThereIsNoPage);
+    // Claimed here, in the state machine's own thread, so a page drawn after
+    // this one always holds a later claim than this task.
+    const uintptr_t screen = claimScreen();
+    // Core 1: the radio and the 5 ms safety checks fill core 0 in play, and a
+    // task without a core stays wherever it first uses the FPU. Everything
+    // that moves the motor runs at a higher priority than this.
+    xTaskCreatePinnedToCore(drawPlayControlsTask, "drawPlayControlsTask", stackSize,
+                            reinterpret_cast<void *>(screen), 1,
+                            &Tasks::drawPlayControlsTaskH, 1);
 }
 
 }  // namespace play_controls

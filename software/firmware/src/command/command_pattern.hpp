@@ -3,8 +3,6 @@
 
 #include <string>
 
-#include "hat_features.h"
-
 // Single source of truth for the BLE command grammar. The NimBLE write
 // callback validates against this and the native tests exercise it, so the
 // accepted set cannot drift from commandFromString(). It is checked by hand:
@@ -12,9 +10,7 @@
 // firmware when internal RAM runs low.
 //
 //   go:(simplePenetration|strokeEngine|streaming|warmUp|menu|restart|update|pairing)
-//   go:(pressureHold|teach)     in images that offer them (hat_features.h)
 //   set:(speed|stroke|depth|sensation|buffer|pattern|force):<digits>
-//   set:stiffness:<digits>      in images that offer it
 //   set:wifi:<ssid without |>|<password>
 //   stream:<digits>:<digits>
 namespace ble_command {
@@ -33,21 +29,18 @@ inline bool isDigits(const std::string& text, size_t from, size_t to) {
 
 }  // namespace ble_command
 
-inline bool isValidBleCommand(const std::string& command,
-                              const hat_features::Features& features = hat_features::image) {
+inline bool isValidBleCommand(const std::string& command) {
     using namespace ble_command;
     static const char* const goTargets[] = {
         "simplePenetration", "strokeEngine", "streaming", "menu",
-        "restart",           "update",       "pairing",   "warmUp",
-        "pressureHold", "teach"};
+        "restart",           "update",       "pairing",   "warmUp"};
     static const char* const settings[] = {"speed",     "stroke", "depth",
                                            "sensation", "buffer", "pattern",
-                                           "force", "stiffness"};
+                                           "force"};
 
     if (startsWith(command, "go:")) {
         for (const char* target : goTargets) {
-            if (command.compare(3, std::string::npos, target) == 0)
-                return hat_features::offersMode(target, features);
+            if (command.compare(3, std::string::npos, target) == 0) return true;
         }
         return false;
     }
@@ -68,8 +61,7 @@ inline bool isValidBleCommand(const std::string& command,
             return false;
         }
         for (const char* setting : settings) {
-            if (command.compare(4, colon - 4, setting) == 0)
-                return hat_features::offersSetting(setting, features);
+            if (command.compare(4, colon - 4, setting) == 0) return true;
         }
     }
     return false;

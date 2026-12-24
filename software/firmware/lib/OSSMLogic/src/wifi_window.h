@@ -3,16 +3,15 @@
 #include <string>
 
 // When a Bluetooth write may change the machine's Wi-Fi network: the legacy
-// Wi-Fi characteristic (`set:wifi:<ssid>|<password>`), the pairing
-// characteristic (`9;<ssid>;<password>`) and RAD BLE's Wi-Fi requests all ask
-// here before they save anything.
+// Wi-Fi characteristic (`set:wifi:<ssid>|<password>`) and the pairing
+// characteristic (`9;<ssid>;<password>`) both ask here before they save
+// anything.
 //
 // A machine that is not on Wi-Fi, or not yet paired to a dashboard account,
 // is still being set up and takes new credentials. Once it is online and
 // paired, new credentials are taken only while its Wi-Fi or pairing page is
-// on the screen, a page somebody opened on the machine with its own button.
-// Never while a play mode runs: joining a network takes the radio away for
-// seconds.
+// on the screen, a page somebody opened on the machine. Never while a play
+// mode runs: joining a network takes the radio away for seconds.
 namespace wifi_window {
 
 enum class Verdict {

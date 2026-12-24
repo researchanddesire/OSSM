@@ -21,13 +21,11 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/pages/update.h"
-#include "ossm/pages/wifi.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/communication/mqtt.h"
-#include "services/communication/pattern_sync.h"
 #include "services/display.h"
 #include "ui.h"
 #include "utils/firmware_md5.h"
@@ -84,8 +82,6 @@ static volatile bool paired = false;
 static std::atomic<bool> pairedConfirmed{false};
 
 static void rememberPaired(bool value) {
-    // The dashboard forgot what the slots hold when the last owner unpaired.
-    if (value && !paired) patternSyncSlotsChanged();
     paired = value;
     networkStatus.isPaired = value;
     pairedConfirmed = true;
@@ -248,7 +244,7 @@ static void runPairing() {
     String error;
     const int status = requestDeviceAuth(true, error);
     if (status != 200) {
-        failPairing(tls.failure("pairing-failed"),
+        failPairing("pairing-failed",
                     error.isEmpty() ? "HTTP " + String(status) : error);
         return;
     }
@@ -324,7 +320,6 @@ static void pairingTask(void *pvParameters) {
 
 void checkPairing() {
     ESP_LOGI("PAIRING", "checkPairing action triggered");
-    noteSetupPageOpened();
     pairingScreen = claimScreen();
     pauseMqttForTls();  // frees MQTT's TLS buffers so the task stack fits
     if (xTaskCreatePinnedToCore(pairingTask, "pairingTask",

@@ -33,7 +33,7 @@ float getCurrent() {
            calibration.currentSensorOffset;
 }
 float getHomingCurrentLimit() {
-    return hasHat() ? Config::Hat::homingCurrentAmps
+    return hasHat() ? Config::Hat::sensorlessCurrentLimitAmps
                     : Config::Driver::sensorlessCurrentLimit;
 }
 void zeroCurrent() {

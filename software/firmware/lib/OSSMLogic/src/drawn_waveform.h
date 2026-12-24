@@ -50,7 +50,7 @@ public:
         start_ = 0;
         cachedIndex_ = count_;
         periodMs_ = period;
-        slope_ = outWitness_ = curvature_ = third_ = 0;
+        slope_ = curvature_ = third_ = 0;
         double lowerPeaks[3]{};
         // Within each run the height is constant. Only its last cell can
         // move; validate the bounds and first-minimum entry in O(run count).
@@ -65,12 +65,6 @@ public:
                 double controls[6];
                 controlPoints(last, controls);
                 boundDerivatives(controls, lowerPeaks);
-                if (sample((last + 1) % count_) > height) {
-                    // A way out: between two samples the curve never turns.
-                    double speeds[5], bound = 0;
-                    for (size_t k = 0; k < 5; ++k) speeds[k] = 5 * (controls[k+1] - controls[k]);
-                    boundPeak(speeds, outWitness_, bound);
-                }
             }
             first = last + 1;
         }
@@ -148,7 +142,6 @@ public:
     struct Pace {
         uint32_t periodMs = 0;
         double rate = 0, peak = 0, phaseAcceleration = 0, phaseJerk = 0;
-        double peakOut = 0;  // the top speed on its ways out alone
         double shapeJerkLimit = 0, fullPathJerkLimit = 0;
         const char *limit = "flat";
     };
@@ -194,7 +187,6 @@ public:
         out.periodMs = static_cast<uint32_t>(std::min(milliseconds, double(UINT32_MAX)));
         out.rate = fraction / seconds;
         out.peak = slopeWitness_ * count_ / scale() * span * out.rate;
-        out.peakOut = outWitness_ * count_ / scale() * span * out.rate;
         const double stableSlope = std::max(1., slope);
         out.phaseAcceleration = .4 * acceleration / stableSlope;
         if (curvature > 0)
@@ -244,99 +236,6 @@ public:
     double maximumCurvature(double span) const { return curvature_ * count_ * count_ / scale() * span; }
     double maximumThird(double span) const { return third_ * count_ * count_ * count_ / scale() * span; }
 
-    // From one knot to the next the drawing only rises, only falls or stands.
-    // Its turns, its dwells and every place it comes to rest at are therefore
-    // knots, and the whole-number heights there are enough to find them.
-    // Distances are in cycles from the phase that was asked about, heights in
-    // 0...1 like position().
-    struct WayOut {
-        bool out = false;           // rising here, or standing after it rose
-        double since = 0;           // so far back it began to rise
-        double turn = 0, top = 0;   // where it begins to fall, and its height there
-    };
-    WayOut wayOut(double phase) const {
-        WayOut way;
-        if (!count_) return way;
-        const double at = phase - std::floor(phase);
-        const size_t cell = std::min(count_ - 1, static_cast<size_t>(at * count_));
-        const size_t here = (start_ + cell) % count_;
-        const int step = sample((here + 1) % count_) - sample(here);
-        way.top = position(phase);
-        if (step < 0) return way;
-        if (step > 0) {
-            way.out = true;
-            way.since = at - double(cell) / count_;
-        }
-        size_t knot = here;
-        for (size_t back = 0; back < count_;) {
-            const size_t knots = stretchBefore(knot);
-            const size_t before = (knot + count_ - knots) % count_;
-            back += knots;
-            const int rose = sample(knot) - sample(before);
-            if (rose < 0) break;
-            if (rose > 0) {
-                way.out = true;
-                way.since = at - (double(cell) - double(back)) / count_;
-            }
-            knot = before;
-        }
-        if (!way.out) return way;
-        knot = here;
-        for (size_t ahead = 0; ahead <= count_;) {
-            const size_t knots = stretchAfter(knot);
-            const size_t next = (knot + knots) % count_;
-            if (sample(next) < sample(knot)) break;
-            ahead += knots;
-            knot = next;
-            way.turn = std::max(0., double(cell + ahead) / count_ - at);
-            way.top = sample(knot) / scale();
-        }
-        return way;
-    }
-
-    // The way back for a carriage that waits at `height`: the last turn before
-    // the drawing is below it (here and now if it is falling already; a dip
-    // that stays above it does not count), and the first place below it where
-    // the drawing stands still, which can be here and now as well. Any height
-    // above lowest() has one.
-    struct WayBack {
-        bool found = false;
-        double turn = 0, top = 0;
-        double rest = 0, bottom = 0;
-    };
-    WayBack wayBack(double phase, double height) const {
-        WayBack way;
-        if (!count_) return way;
-        const double at = phase - std::floor(phase);
-        const size_t cell = std::min(count_ - 1, static_cast<size_t>(at * count_));
-        size_t knot = (start_ + cell) % count_;
-        double distance = 0, here = position(phase);
-        way.top = here;
-        bool rising = wayOut(phase).out;
-        for (size_t ahead = 0; ahead <= 2 * count_;) {
-            const int step = sample((knot + 1) % count_) - sample(knot);
-            if (!rising && step >= 0 && here < height) {
-                way.found = true;
-                way.rest = distance;
-                way.bottom = here;
-                return way;
-            }
-            if (step) rising = step > 0;
-            const size_t knots = stretchAfter(knot);
-            ahead += knots;
-            knot = (knot + knots) % count_;
-            distance = std::max(0., double(cell + ahead) / count_ - at);
-            here = sample(knot) / scale();
-            if (rising) {
-                way.turn = distance;
-                way.top = here;
-            }
-        }
-        return way;
-    }
-
-    double lowest() const { return count_ ? sample(start_) / scale() : 0; }
-
 private:
     double prepareCell(double phase) const {
         if (phase >= 1 || phase < 0) phase -= std::floor(phase);
@@ -372,32 +271,17 @@ private:
     }
     double scale() const { return format_ == SampleFormat::Q8 ? 255. : 65535.; }
     int word(size_t offset) const { return (int(samples_[offset]) << 8) | samples_[offset+1]; }
-    // Find the first inclusive run end covering i; at most five comparisons.
-    size_t run(size_t i) const {
+    int sample(size_t i) const {
+        if (format_ == SampleFormat::Q8) return samples_[i];
+        if (format_ == SampleFormat::Q16) return word(2*i);
+        // Find the first inclusive run end covering i; at most five comparisons.
         size_t lo = 0, hi = runs_ - 1;
         while (lo < hi) {
             const size_t mid = (lo + hi) / 2;
             if (i <= static_cast<size_t>(word(4*mid))) hi = mid;
             else lo = mid + 1;
         }
-        return lo;
-    }
-    int sample(size_t i) const {
-        if (format_ == SampleFormat::Q8) return samples_[i];
-        if (format_ == SampleFormat::Q16) return word(2*i);
-        return word(4*run(i)+2);
-    }
-    // A walk along the knots takes the flat inside of a run in one stride.
-    size_t stretchAfter(size_t i) const {
-        if (format_ != SampleFormat::RunsQ16) return 1;
-        const size_t last = word(4*run(i));
-        return last > i ? last - i : 1;
-    }
-    size_t stretchBefore(size_t i) const {
-        if (format_ != SampleFormat::RunsQ16) return 1;
-        const size_t covering = run(i);
-        const size_t first = covering ? word(4*(covering-1)) + 1 : 0;
-        return i > first ? i - first : 1;
+        return word(4*lo+2);
     }
     Knot knot(size_t i) const {
         const double y = sample(i);
@@ -441,11 +325,8 @@ private:
     // Bernstein coefficients enclose the full polynomial. Bisect only
     // intervals whose upper bound can exceed an observed endpoint peak.
     // At the depth limit the enclosing bound remains conservative.
-    // Never inlined: the saved halves take up to 576 bytes of stack. Built
-    // into decode() they came on top of those of the next call, and a press
-    // that checks a stored drawing no longer fitted into the button's task.
     template <size_t N>
-    __attribute__((noinline)) static void boundPeak(const double (&values)[N], double &lower, double &upper) {
+    static void boundPeak(const double (&values)[N], double &lower, double &upper) {
         constexpr unsigned maximumDepth = 12;
         struct Branch { double b[N]; unsigned depth; };
         Branch saved[maximumDepth];
@@ -491,7 +372,7 @@ private:
     uint32_t periodMs_=0;
     SampleFormat format_=SampleFormat::Q8;
     uint8_t runs_=0;
-    double slope_=0, slopeWitness_=0, outWitness_=0, curvature_=0, third_=0;
+    double slope_=0, slopeWitness_=0, curvature_=0, third_=0;
     mutable size_t cachedIndex_=0;
     mutable double polynomial_[6]{};
 };

@@ -18,9 +18,8 @@
 // continuity it was taken in. The first reading that is stale or of another
 // continuity ends it, and the loss is remembered until the next homing run
 // starts. A machine that was homed on that anchor must home again before a
-// mode starts (dropsHome). This rule stops nothing that moves: a pattern that
-// loses the readings for that long is stopped by the interlock, with an Error
-// page (step_dir_interlock.h).
+// mode starts (dropsHome); a pattern that is already running is left to end
+// the way it would have.
 namespace home_reference {
 
 class Anchor {
@@ -63,8 +62,8 @@ class Anchor {
 
 // True when a homed machine must give up its home now: its measured
 // reference is gone and no pattern is running. While one runs the home is
-// kept, because stopping a pattern is the interlock's decision; the check
-// where the next mode starts drops it then.
+// kept, so the pattern is not cut off in mid-stroke; the check where the next
+// mode starts drops it then.
 inline bool dropsHome(bool homed, bool referenceLost, bool playing) {
     return homed && referenceLost && !playing;
 }

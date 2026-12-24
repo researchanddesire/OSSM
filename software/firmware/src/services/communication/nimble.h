@@ -72,31 +72,13 @@ extern NimBLEServer* pServer;
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command);
 void noteBleMotionCommand(uint16_t connHandle, const std::string& command);
 
-// A controller switches the speed knob's cap on its speed off or on. Off lasts
-// while a controller that asked for it is connected. False when the link has
-// already gone: the cap then stays (services/knobLimit.h).
-bool setSpeedKnobLimit(uint16_t connection, bool limit);
-
 streaming::PatternStart startBlePattern(uint16_t connection, const char *samples,
                                        size_t length, uint32_t periodMs, drawn_pattern::SampleFormat format,
                                        std::unique_ptr<drawn_pattern::Modifiers> modifiers);
 
 bool renewBlePattern(uint16_t connection);
 bool setLeasedBleSensation(uint16_t connection, uint8_t value);
-// Zero may come from a client without the control lease: it is a stop.
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource);
-
-// A RAD BLE request for the menu (legacy go:menu is noted by the queue). It
-// tells an app's Stop, speed 0 and then the menu, from a speed limit of 0.
-void noteBleMenuRequest(uint16_t connection);
-
-// The speed of a mode that opens (startModeSpeed, ossm/state/ble.h). Called
-// from the state machine's actions.
-void resetSpeedForModeStart();
-
-// The control lease that `connection` took with "onExpiry":"stop" ran out:
-// does what a dropped connection of that client does. RAD BLE task.
-void stopForExpiredLease(uint16_t connection);
 
 void nimbleLoop(void* pvParameters);
 void initNimble();

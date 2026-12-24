@@ -147,12 +147,12 @@ void test_reader_preempted_names_the_task_holding_its_core() {
 void test_reader_blocked_when_its_core_sat_idle() {
     Bus bus;
     bus.healthy(1000);
-    bus.recorder.point(ReaderPoint::Reconnecting);
+    bus.recorder.point(ReaderPoint::StopService);
     bus.readerStopped(150, Core::Idle);
     bus.healthy(30);
     const auto stall = latest(bus.recorder);
     TEST_ASSERT_EQUAL(Finding::ReaderBlocked, classify(stall));
-    TEST_ASSERT_EQUAL(ReaderPoint::Reconnecting, stall.point);
+    TEST_ASSERT_EQUAL(ReaderPoint::StopService, stall.point);
     TEST_ASSERT_EQUAL_STRING("", stall.otherTask);
 }
 
@@ -427,10 +427,10 @@ void test_finding_and_point_names_are_stable() {
     TEST_ASSERT_EQUAL_STRING("not-published", name(Finding::NotPublished));
     TEST_ASSERT_EQUAL_STRING("guard-only", name(Finding::GuardOnly));
     TEST_ASSERT_EQUAL_STRING("sleeping", name(ReaderPoint::Sleeping));
-    TEST_ASSERT_EQUAL_STRING("reading", name(ReaderPoint::Reading));
+    TEST_ASSERT_EQUAL_STRING("emergency", name(ReaderPoint::Emergency));
+    TEST_ASSERT_EQUAL_STRING("stop", name(ReaderPoint::StopService));
     TEST_ASSERT_EQUAL_STRING("reconnecting", name(ReaderPoint::Reconnecting));
     TEST_ASSERT_EQUAL_STRING("polling", name(ReaderPoint::Polling));
-    TEST_ASSERT_EQUAL_STRING("publishing", name(ReaderPoint::Publishing));
     TEST_ASSERT_EQUAL_STRING("unknown", name(static_cast<ReaderPoint>(200)));
 }
 

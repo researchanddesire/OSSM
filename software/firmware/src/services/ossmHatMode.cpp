@@ -2,8 +2,6 @@
 
 #if defined(ARDUINO) && !defined(PIO_UNIT_TESTING)
 #include <atomic>
-#include <Arduino.h>
-#include <esp_attr.h>
 #include <nvs.h>
 
 namespace {
@@ -12,12 +10,6 @@ using ossm_hat_mode::Mode;
 constexpr const char *storageNamespace = "ossmHat";
 constexpr const char *storageKey = "mode";
 constexpr int unknown = -1;
-
-// Survives a software restart, not a power cycle. The first boot-mode read
-// takes it and clears it, so it covers one boot.
-constexpr uint32_t offOnceMagic = 0x48415430;  // "HAT0"
-RTC_NOINIT_ATTR uint32_t offOnceRequest;
-std::atomic<bool> offThisBootOnly{false};
 
 // Fixed by the first read in a boot. A concurrent first read sees the same
 // flash value, so either reader may publish it.
@@ -48,14 +40,8 @@ int readStored() {
 Mode ossmHatBootMode() {
     int mode = bootMode.load();
     if (mode == unknown) {
-        int value = readStored();
-        if (offOnceRequest == offOnceMagic) {
-            offOnceRequest = 0;
-            offThisBootOnly.store(true);
-            value = static_cast<int>(Mode::Off);
-        }
         int expected = unknown;
-        bootMode.compare_exchange_strong(expected, value);
+        bootMode.compare_exchange_strong(expected, readStored());
         mode = bootMode.load();
     }
     return static_cast<Mode>(mode);
@@ -65,20 +51,6 @@ Mode ossmHatStoredMode() {
     ossmHatBootMode();
     const int stored = storedMode.load();
     return stored == unknown ? ossmHatBootMode() : static_cast<Mode>(stored);
-}
-
-void requestOssmHatOffForNextBoot() { offOnceRequest = offOnceMagic; }
-
-bool ossmHatOffForThisBootOnly() { return offThisBootOnly.load(); }
-
-void restartWithoutOssmHat(const char *why) {
-    requestOssmHatOffForNextBoot();
-    Serial.printf("RAD_HAT {\"mode\":\"off\",\"applies\":\"next_boot_only\",\"why\":\"%s\"}\n",
-                  why ? why : "");
-    Serial.flush();
-    delay(50);
-    ESP.restart();
-    for (;;) delay(1000);
 }
 
 bool storeOssmHatMode(Mode mode) {

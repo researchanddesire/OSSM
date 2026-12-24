@@ -16,6 +16,10 @@ void stepperTranslateFrame(StepperFrame to) {
     // strokingMachine.keepoutBoundary (6 mm) in stroke_engine.cpp.
     constexpr int32_t keepoutSteps =
         static_cast<int32_t>(6.0f * Config::Driver::stepsPerMM);
+    if (motorMotionUsesSerial()) {
+        if (mirrorMotorMotionFrame(keepoutSteps)) stepperFrame = to;
+        return;
+    }
     stepper->setCurrentPosition(
         -(stepper->getCurrentPosition() + keepoutSteps));
     stepperFrame = to;
@@ -36,11 +40,6 @@ void finishStepperDisableHold() {
 void initStepper() {
     stepperEngine.init();
     auto *pulseStepper = stepperEngine.stepperConnectToPin(Pins::Driver::motorStepPin);
-    // FastAccelStepper queues 20 ms of steps ahead by default, and a stop or
-    // a new move only changes the steps after that queue: a Stop at full
-    // speed ran on at speed for about 16 ms before it began to brake. Its
-    // documentation gives 8 ms (two fill cycles) for faster reaction.
-    if (pulseStepper != nullptr) pulseStepper->setForwardPlanningTimeInMs(8);
     stepper = pulseStepper == nullptr ? nullptr : initializeMotorMotion(pulseStepper);
     if (stepper) {
         stepper->setDirectionPin(Pins::Driver::motorDirectionPin, false);
@@ -62,10 +61,6 @@ void initStepper() {
     // The motor stays disabled until the appropriate motion mode has passed
     // its safety gate. A reboot must not energize it during HAT discovery.
     Stroker.setOutputGuard(motorSafetyCanEnableOutputs, enableMotorOutputs);
-    // Its task stays once Stroke Engine has played. Created at boot it does
-    // not have to find room beside an update check or a pairing round, which
-    // held a start up for 6.7 s (rad-app#2972).
-    Stroker.prepare();
 }
 
 bool enableMotorOutputs() {

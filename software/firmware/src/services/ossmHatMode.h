@@ -60,12 +60,3 @@ inline bool ossmHatOff() { return ossmHatBootMode() == ossm_hat_mode::Mode::Off;
 ossm_hat_mode::Mode ossmHatStoredMode();
 // Stores the mode for the next boot. False when NVS could not be written.
 bool storeOssmHatMode(ossm_hat_mode::Mode mode);
-// After the user acknowledges an RS485 error (Alex, 2026-12-15): the next
-// boot, and only that one, runs as `hat off`. Kept in RTC memory, not NVS, so
-// the boot after it (or any power cycle) is back to the stored mode.
-void requestOssmHatOffForNextBoot();
-// requestOssmHatOffForNextBoot(), a serial line saying so, then a restart.
-// Only for a stopped motor (an acknowledged error page or test stop).
-[[noreturn]] void restartWithoutOssmHat(const char *why);
-// This boot runs without the HAT because of requestOssmHatOffForNextBoot().
-bool ossmHatOffForThisBootOnly();

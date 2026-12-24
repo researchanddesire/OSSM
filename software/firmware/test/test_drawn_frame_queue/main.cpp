@@ -42,8 +42,6 @@ void equalCursor(const Cursor &expected, const Cursor &actual) {
     TEST_ASSERT_EQUAL_MEMORY(&expected.vibration, &actual.vibration, sizeof(VibrationClock));
     TEST_ASSERT_EQUAL_INT32(expected.target, actual.target);
     TEST_ASSERT_EQUAL(expected.targetKnown, actual.targetKnown);
-    TEST_ASSERT_EQUAL_MEMORY(&expected.approach, &actual.approach, sizeof(double));
-    TEST_ASSERT_EQUAL_MEMORY(&expected.hold, &actual.hold, sizeof(drawn_hold::Part));
 }
 
 void equalFrame(const Frame &expected, const Frame *actual) {
@@ -65,10 +63,6 @@ Frame advanceFrame(const Cursor &before, const MarkerIndex &index, unsigned sequ
     const double strength = (sequence / 570) % 3 * .5;
     frame.phase.advance(.002, limits, index, strength);
     frame.vibration.advance(.002, strength);
-    // Held at the Force Limit now and then, on its way back, free again.
-    if (sequence % 97 < 20)
-        frame.hold = {(sequence / 97 + 1) << 2 | (sequence % 97 < 12 ? 1u : 2u), .002f * (sequence % 97), .01 * sequence};
-    else if (sequence % 97 == 20) frame.hold = {};
     frame.from = before.target;
     frame.target = static_cast<int32_t>(frame.phase.phase * 10000) - 5000;
     frame.targetKnown = true;

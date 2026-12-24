@@ -37,48 +37,12 @@ namespace ui {
             "Simple Penetration";
         static const char strokeEngine[] PROGMEM = "Stroke Engine";
         static const char warmUp[] PROGMEM = "Warm Up Mode";
-        static const char rampTest[] PROGMEM = "Ramp Test";
-        static const char beltTension[] PROGMEM = "Tension Check RS485";
-        static const char tensionTestSimple[] PROGMEM = "Tension Check analog";
-        static const char beltSlipTitle[] PROGMEM = "Belt Slipping";
-        static const char beltSlipBody[] PROGMEM =
-            "The belt skipped teeth while homing. Check its tension.";
-        static const char beltSlipPress[] PROGMEM = "Click to test it";
-        static const char beltRehomeTitle[] PROGMEM = "Belt Slipped";
-        static const char beltRehomeBody[] PROGMEM = "Re-homing: the belt skipped during the tension test.";
-        // Before that homing: the page waits for a click.
-        static const char beltSlippedBody[] PROGMEM =
-            "Take your hands away. The rod moves when you click.";
-        static const char beltSlippedBottom[] PROGMEM = "Click to home";
-        // While homing, with the voltage the board reads. The Error page has
-        // its own text (motor_safety_text::noPower).
-        static const char lowSupplyTitle[] PROGMEM = "Low Power";
-        static const char lowSupplyBody[] PROGMEM =
-            "The motor gets only %.1f V. Plug in the OSSM's power supply.";
-        static const char lowSupplyDismiss[] PROGMEM = "Click to hide";
-        // The Error page where the OSSM can go on without the servo's
-        // readings (motor_safety_text::withOffer).
-        static const char withoutHatBottom[] PROGMEM = "Click to go on";
-        static const char powerGoodTitle[] PROGMEM = "Power Good";
-        static const char powerGoodBody[] PROGMEM = "Homing continues.";
         static const char streaming[] PROGMEM = "Streaming (beta)";
-        // The person turned the knob down while a controller plays.
-        static const char knobLimitsSpeed[] PROGMEM = "Knob limits speed";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
         static const char pairing[] PROGMEM = "Pairing";
         static const char bluetoothPairing[] PROGMEM = "Bluetooth Pairing";
         static const char forgetBluetooth[] PROGMEM = "Forget Bluetooth";
-        static const char driveLab[] PROGMEM = "Drive Tuning Lab";
-        static const char stiffness[] PROGMEM = "Stiffness";
-        static const char motorHealth[] PROGMEM = "Motor Health";
-        // Play ended because the motor is too hot; back to the menu by itself.
-        static const char coolDownTitle[] PROGMEM = "Motor too hot";
-        static const char coolDownBody[] PROGMEM =
-            "Wait until it is below %d C. Now %d C.";
-        static const char pressureHold[] PROGMEM = "Pressure Hold";
-        static const char teach[] PROGMEM = "Teach by Hand";
-        static const char findDepth[] PROGMEM = "Find Depth";
         static const char update[] PROGMEM = "Update";
         static const char wifi[] PROGMEM = "Wi-Fi";
 
@@ -93,13 +57,6 @@ namespace ui {
         static const char force[] PROGMEM = "Force";
         static const char accel[] PROGMEM = "Accel";
         static const char max[] PROGMEM = "Max";
-        // While internal RAM has no room for one of a mode's tasks, in the play
-        // page's header or, without a play page yet, on a page of its own. It
-        // starts by itself once there is room, or, after five seconds without,
-        // only when the mode is opened again.
-        static const char modeWaiting[] PROGMEM = "Waiting for memory";
-        static const char modeWaitingBody[] PROGMEM = "It starts by itself.";
-        static const char modeGaveUp[] PROGMEM = "Open the mode again";
 
         // ============================================================
         // Warnings / errors
@@ -108,6 +65,8 @@ namespace ui {
             "Decrease the speed to begin playing.";
         static const char homingTookTooLong[] PROGMEM =
             "Homing took too long. Please check your wiring and try again.";
+        static const char homingNoContact[] PROGMEM =
+            "Homing travel ended without detecting the end stop. Check motor power and wiring.";
         static const char strokeTooShort[] PROGMEM =
             "Stroke too short. Please check your drive belt.";
         static const char inDevelopment[] PROGMEM =
@@ -143,15 +102,8 @@ namespace ui {
         static const char noUpdateBottom[] PROGMEM = "Click to exit";
         static const char updatingTitle[] PROGMEM = "Updating OSSM...";
         static const char updatingBody[] PROGMEM =
-            "Update is in progress. This may take a few minutes.";
+            "Update is in progress. This may take up to 60s.";
         static const char updateFailedTitle[] PROGMEM = "Update Failed";
-        // Under reasonLowMemory. The most memory is free after a restart.
-        static const char updateLowMemoryBody[] PROGMEM =
-            "Restart the OSSM\nand try again.";
-        // An update without R+D's signature for exactly this OSSM.
-        static const char updateRefusedTitle[] PROGMEM = "Update Refused";
-        static const char updateRefusedBody[] PROGMEM =
-            "Nothing was changed.\nTry again later or\nask R+D for help.";
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";
@@ -161,8 +113,6 @@ namespace ui {
         static const char reasonLowMemory[] PROGMEM = "Not enough memory";
         static const char reasonCheckFailed[] PROGMEM = "Could not reach server";
         static const char reasonInstallFailed[] PROGMEM = "Install failed";
-        static const char reasonUpdateRefused[] PROGMEM =
-            "Not a valid R+D update";
         static const char reasonPairingFailed[] PROGMEM = "Could not reach server";
         static const char reasonUnknown[] PROGMEM = "Unknown error";
 
@@ -180,13 +130,10 @@ namespace ui {
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
-        // The setup network closed because nobody used it.
-        static const char wifiClosed[] PROGMEM = "Setup has closed";
-        static const char wifiClosedBody[] PROGMEM =
-            "Nobody used it for\na few minutes.";
-        // The hold erases the saved network and restarts the OSSM.
         static const char wifiConnected[] PROGMEM =
-            "Connected to Wi-Fi.\nHold the button to\nforget it and restart.";
+            "You are now connected to Wi-Fi!";
+        static const char longPressReset[] PROGMEM =
+            "Long press to reset Wi-Fi";
 
         // ============================================================
         // Pairing page

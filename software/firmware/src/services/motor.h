@@ -4,17 +4,18 @@
 /**
  * What the firmware asks about the motor, however it is wired.
  *
- * Every board moves the motor over STEP/DIR. A HAT supplies measured motor
- * readings; a board without one uses its pulse count and analog current
- * sensor.
+ * The classic ESP32 HAT uses guarded RS-485 absolute targets; the ALT board
+ * and boards without a HAT keep their STEP/DIR planner. A HAT supplies
+ * measured motor readings, while the legacy board uses its pulse count and
+ * analog current sensor.
  */
 namespace motor {
 
 // Detect the HAT once at boot. Call after initStepper().
 void begin();
-// The readings below come from the servo. A classic ESP32's HAT stays
-// selected after it goes silent, so stale telemetry never silently selects
-// the board's sensors; the ALT hands its readings back to them.
+// The readings below come from the servo. Classic ESP32 HAT selection is
+// latched: stale telemetry never silently selects board sensors. ALT retains
+// its existing telemetry-only behavior and hands readings back after loss.
 bool hasHat();
 // True for expansion pins the HAT is using.
 bool reservesPin(int pin);

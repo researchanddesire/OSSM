@@ -36,7 +36,6 @@ namespace Pins {
 
     namespace Driver {
         constexpr int currentSensorPin = 6;    // CSENSE
-        constexpr int supplySensePin = -1;     // no motor supply divider
         constexpr int motorStepPin = 4;        // IO_PUL
         constexpr int motorDirectionPin = 1;   // IO_DIR
         constexpr int motorEnablePin = 7;      // not connected: no ENA line
@@ -90,9 +89,6 @@ namespace Pins {
 
     namespace Driver {
         constexpr int currentSensorPin = 36;
-        // Motor supply through a 39k/1k (1:40) divider, from rev 2 on. On
-        // rev 1 this pin is the servo's alarm line (motor_supply.h).
-        constexpr int supplySensePin = 39;
 
         // Pin that pulses on servo/stepper steps - likely labelled PUL on
         // drivers.

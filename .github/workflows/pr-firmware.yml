@@ -80,14 +80,6 @@ jobs:
         run: |
           c++ -std=c++17 -DTEST -I.pio/libdeps/development-4mb/FastAccelStepper/src -Ilib/OSSMLogic/src ../scripts/verify_fas_restart.cpp -o "$RUNNER_TEMP/verify-fas-restart"
           "$RUNNER_TEMP/verify-fas-restart" >/dev/null
-      - name: Verify that a stop holds with the installed stepper driver
-        if: matrix.environment == 'development-4mb'
-        working-directory: software/firmware
-        run: |
-          mkdir -p "$RUNNER_TEMP/no-arduino"
-          touch "$RUNNER_TEMP/no-arduino/Arduino.h"
-          c++ -std=c++17 -O1 -DTEST -pthread -I"$RUNNER_TEMP/no-arduino" -I.pio/libdeps/development-4mb/FastAccelStepper/src -Ilib/OSSMLogic/src -Isrc -Isrc/services ../scripts/verify_fas_stop.cpp -o "$RUNNER_TEMP/verify-fas-stop"
-          "$RUNNER_TEMP/verify-fas-stop"
   harness_tests:
     needs: changes
     if: needs.changes.outputs.firmware == 'true'
@@ -131,10 +123,6 @@ jobs:
           - environment: production-16mb
             track: production
             variant: 16mb
-          # Not on the rig and not released yet: this only shows that it still builds.
-          - environment: ossm-alt
-            track: alt
-            variant: 8mb
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

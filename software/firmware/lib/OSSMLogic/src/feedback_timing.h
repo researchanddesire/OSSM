@@ -44,6 +44,8 @@ constexpr size_t kPipelineStages = static_cast<size_t>(Stage::GuardDecision);
 enum class ReaderPoint : uint8_t {
     Unknown,
     Sleeping,      // vTaskDelay at the end of an iteration
+    Emergency,     // the emergency-stop service
+    StopService,   // a requested serial stop
     Reading,       // taking bytes from the UART driver and decoding them
     Reconnecting,  // timeouts, baud search and UART reconfiguration
     Polling,       // the bus master's own requests (never on a shared bus)
@@ -171,6 +173,8 @@ inline const char *name(ReaderPoint point) {
     switch (point) {
         case ReaderPoint::Unknown: return "unknown";
         case ReaderPoint::Sleeping: return "sleeping";
+        case ReaderPoint::Emergency: return "emergency";
+        case ReaderPoint::StopService: return "stop";
         case ReaderPoint::Reading: return "reading";
         case ReaderPoint::Reconnecting: return "reconnecting";
         case ReaderPoint::Polling: return "polling";

@@ -110,16 +110,6 @@ void test_the_pairing_page_is_refused_where_its_handshake_cannot_fit() {
                      tls_budget::check(41532, 24576, false, kBlock, kBackground, kPage));
 }
 
-// Let in with 33,476 bytes free, the update check ran out of memory in its
-// handshake and was reported as "could not reach the server".
-void test_a_failure_is_low_memory_when_an_allocation_failed_during_the_job() {
-    TEST_ASSERT_EQUAL_STRING("check-failed", tls_budget::failureCode(0, 0, "check-failed"));
-    TEST_ASSERT_EQUAL_STRING("low-memory", tls_budget::failureCode(0, 1, "check-failed"));
-    // Failures from before the job don't count.
-    TEST_ASSERT_EQUAL_STRING("pairing-failed", tls_budget::failureCode(7, 7, "pairing-failed"));
-    TEST_ASSERT_EQUAL_STRING("low-memory", tls_budget::failureCode(UINT32_MAX, 2, "install-failed"));
-}
-
 void test_the_broker_connects_only_when_its_handshake_fits() {
     const size_t alone = tls_budget::brokerBudget(false, kBrokerAlone, kBrokerLinked);
     const size_t linked = tls_budget::brokerBudget(true, kBrokerAlone, kBrokerLinked);
@@ -291,7 +281,6 @@ int main(int, char **) {
     RUN_TEST(test_worker_needs_its_stack_in_one_block_and_the_budget_after_it);
     RUN_TEST(test_a_round_that_was_let_in_is_not_skipped_for_a_small_dip);
     RUN_TEST(test_the_pairing_page_is_refused_where_its_handshake_cannot_fit);
-    RUN_TEST(test_a_failure_is_low_memory_when_an_allocation_failed_during_the_job);
     RUN_TEST(test_the_broker_connects_only_when_its_handshake_fits);
     RUN_TEST(test_room_for_the_broker_must_be_seen_twice_in_a_row);
     RUN_TEST(test_a_client_without_a_session_is_restarted_only_when_it_is_not_mid_attempt);

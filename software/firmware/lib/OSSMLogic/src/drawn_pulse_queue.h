@@ -156,32 +156,10 @@ struct PulseBatch {
 // Raw pulses can leave FAS's last finite target behind the drained queue.
 // Its idle forceStop flag would then consume the next move to that old target.
 // Resetting an empty hardware queue also cancels an as-yet-unpublished ramp.
-//
-// FAS takes over a new target only when its task looks, every 4 ms, and a target
-// it has not seen yet cancels a forceStop() that came after it. "0 further"
-// replaces that target first, and never cancels a stop.
 template <class Driver>
 void stopPulseRamp(Driver &driver) {
-    driver.move(0);
     if (driver.isQueueRunning() || !driver.isQueueEmpty()) driver.forceStop();
     else driver.forceStopAndNewPosition(driver.getCurrentPosition());
-}
-
-// Stops, and checks every millisecond that the stop held: until nothing is
-// planned twice in a row it stops again. That takes up to 6 ms; after 10 it
-// gives up. The caller sees to it that no new target comes in meanwhile.
-template <class Stop, class Planned, class WaitOneMs>
-bool stopUntilIdle(Stop stop, Planned planned, WaitOneMs waitOneMs) {
-    stop();
-    unsigned idle = 0;
-    for (unsigned ms = 0; ms < 10 && idle < 2; ++ms) {
-        waitOneMs();
-        if (planned()) {
-            idle = 0;
-            stop();
-        } else ++idle;
-    }
-    return idle == 2;
 }
 
 // FAS may retire a leading pause in its first hardware interrupt. Fill the

@@ -4,15 +4,11 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 
-#include <atomic>
-
 #include "Strings.h"
 #include "ossm/Events.h"
-#include "ossm/state/bluetooth.h"
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/display.h"
-#include "services/setup_portal.h"
 #include "services/tasks.h"
 #include "services/wm.h"
 #include "ui.h"
@@ -25,8 +21,6 @@ namespace pages {
 namespace {
 
 constexpr int setupNetworkAttempts = 3;
-
-std::atomic<bool> openedOnDevice{false};
 
 bool setupNetworkRunning() {
     return (WiFi.getMode() & WIFI_MODE_AP) != 0 &&
@@ -53,8 +47,6 @@ void serviceSetupPortal(void *) {
     };
 
     while (isInCorrectState()) {
-        wm.setConfigPortalTimeout(setup_portal::idleLimitSeconds(
-            wifiJoinRunning(), WiFi.softAPgetStationNum()));
         wm.process();
 
         if (WiFiClass::status() == WL_CONNECTED) {
@@ -62,24 +54,11 @@ void serviceSetupPortal(void *) {
             break;
         }
 
-        // Closed by Exit in the browser or by the time limit. The page must not
-        // go on asking for a network that is gone.
-        if (!wm.getConfigPortalActive()) {
-            if (setupExitChosen()) {
-                stateMachine->process_event(ReturnToMenu{});
-            } else {
-                ESP_LOGI("WiFi", "OSSM Setup closed: nobody used it");
-                stateMachine->process_event(WifiSetupClosed{});
-            }
-            break;
-        }
-
         vTaskDelay(50);
     }
 
-    // Only stop portal if user left the screen, not on successful connection.
-    // WiFiManager must not be asked to stop one that is closed already.
-    if (WiFiClass::status() != WL_CONNECTED && wm.getConfigPortalActive()) {
+    // Only stop portal if user left the screen, not on successful connection
+    if (WiFiClass::status() != WL_CONNECTED) {
         wm.stopConfigPortal();
     }
     Tasks::wmTaskH = nullptr;
@@ -112,7 +91,6 @@ void startSetupPortal() {
 }
 
 void drawSetupPage(const ui::TextPage &offlinePage) {
-    noteSetupPageOpened();
     if (beginPage()) {
         bool isConnected = WiFiClass::status() == WL_CONNECTED;
 
@@ -144,24 +122,5 @@ void drawWiFi() { drawSetupPage(ui::pages::wifiDisconnectedPage); }
 void drawPairingWiFi() { drawSetupPage(ui::pages::pairingWifiPage); }
 
 void drawUpdateWiFi() { drawSetupPage(ui::pages::updateWifiPage); }
-
-void drawWiFiClosed() {
-    if (beginPage()) {
-        showHeaderIcons = true;
-        ui::drawTextPage(display.getU8g2(), ui::pages::wifiClosedPage);
-        endPage();
-    }
-}
-
-bool setupPageOpenedOnDevice() { return openedOnDevice; }
-
-void noteSetupPageOpened() {
-    // The setup page's own task goes on to the pairing page once the OSSM is
-    // online. Whoever opened the first page opened that one too.
-    if (Tasks::wmTaskH != nullptr &&
-        xTaskGetCurrentTaskHandle() == Tasks::wmTaskH)
-        return;
-    openedOnDevice = ossmPressedOnDevice();
-}
 
 }  // namespace pages

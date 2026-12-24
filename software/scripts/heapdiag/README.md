@@ -62,22 +62,6 @@ the traced call sites) and `report/timeline.svg`. For each snapshot it lists
 the used blocks that split free space, ranked by the hole their release would
 leave. It needs only Python 3 and the Xtensa `addr2line` from PlatformIO.
 
-## Addresses from a release's crash
-
-A crash prints addresses, and the 4 MB image leaves out the file and line of a
-failed check. No release keeps its `firmware.elf`, but a second build of the
-same commit puts every function at the same address (compared for 1.0.81, both
-images, on 2026-12-23). Build the release's version commit again, with the
-PlatformIO version `publish_firmware.yml` installs, and look the address up
-there. V1 is `production-4mb`, V2 is `production`:
-
-```sh
-cd software/firmware
-RELEASE_BUILD_SHA=$(git rev-parse HEAD) pio run -e production-4mb
-~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-addr2line \
-  -pfiaC -e .pio/build/production-4mb/firmware.elf 0x400d1234
-```
-
 ## On the Test Rig
 
 `rig_session.py` runs the standard scenarios (boot, Wi-Fi and MQTT up, homed,

@@ -36,7 +36,6 @@ PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
                "gap_ms", "button", "end", "retry_until", "retry_ms", "retries"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
-MACHINE_KEYS = {"stop_percent"}
 
 
 class ScenarioError(ValueError):
@@ -90,13 +89,6 @@ def validate(sc):
     for key in ("firmware_ms", "wall_s"):
         if key in limits and (not isinstance(limits[key], (int, float)) or limits[key] <= 0):
             raise ScenarioError(f"limits.{key} must be a positive number")
-    machine = sc.get("machine", {})
-    unknown = set(machine) - MACHINE_KEYS
-    if unknown:
-        raise ScenarioError(f"machine: unknown keys {sorted(unknown)}")
-    percent = machine.get("stop_percent", 1)
-    if not isinstance(percent, (int, float)) or not 0 < percent <= 50:
-        raise ScenarioError("machine.stop_percent must be more than 0 and at most 50")
     return sc
 
 

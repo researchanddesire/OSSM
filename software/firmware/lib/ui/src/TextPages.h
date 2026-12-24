@@ -43,17 +43,6 @@ namespace ui {
             .body = updatingBody,
         };
 
-        // In place of the play page while there is no memory for it.
-        static const TextPage modeWaitingPage = {
-            .title = modeWaiting,
-            .body = modeWaitingBody,
-        };
-
-        static const TextPage modeGaveUpPage = {
-            .title = reasonLowMemory,
-            .body = modeGaveUp,
-        };
-
         // Subtitle is the mode that asked for the homing (menuStrings). The
         // menu draws this page with that mode highlighted, so the click is the
         // menu's own press.
@@ -67,26 +56,9 @@ namespace ui {
             .bottomText = errorBottom,
         };
 
-        // After leaving a tension test in which the belt slipped.
-        static const TextPage beltSlippedPage = {
-            .title = beltRehomeTitle,
-            .body = beltSlippedBody,
-            .bottomText = beltSlippedBottom,
-        };
-
-        // Subtitle is filled at draw time with the reason (see Strings reason*),
-        // and the body with what to do about it.
+        // Subtitle is filled at draw time with the reason (see Strings reason*).
         static const TextPage updateFailedPage = {
             .title = updateFailedTitle,
-            .bottomText = skip,
-        };
-
-        // The dashboard offered something that is not a signed R+D release for
-        // this OSSM. Nothing was downloaded.
-        static const TextPage updateRefusedPage = {
-            .title = updateRefusedTitle,
-            .subtitle = reasonUpdateRefused,
-            .body = updateRefusedBody,
             .bottomText = skip,
         };
 
@@ -122,17 +94,10 @@ namespace ui {
             .qrUrl = wifiQr,
         };
 
-        static const TextPage wifiClosedPage = {
-            .title = wifiSetup,
-            .subtitle = wifiClosed,
-            .body = wifiClosedBody,
-            .bottomText = wifiBottom,
-        };
-
         static const TextPage wifiConnectedPage = {
             .title = wifiSetup,
             .body = wifiConnected,
-            .bottomText = wifiBottom,
+            .bottomText = longPressReset,
         };
 
         static const TextPage pairingPage = {

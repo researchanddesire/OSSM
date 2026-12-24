@@ -2,9 +2,7 @@
 
 #include <functional>
 
-#include "FirmwareProvenance.h"
 #include "FirmwareUpdateProtocol.h"
-#include "RefusedUpdate.h"
 
 namespace {
 
@@ -30,7 +28,7 @@ const char *VALID_RESPONSE = R"json({
     "artifacts": [
       {
         "role": "application",
-        "url": "https://meuaxbjzqrszxdvmacug.supabase.co/storage/v1/object/public/ossm-firmware/releases/1.0.35/0123456789abcdef/firmware.bin",
+        "url": "https://example.supabase.co/storage/v1/object/public/ossm-firmware/releases/1.0.35/0123456789abcdef/firmware.bin",
         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "sizeBytes": 1024,
         "installOrder": 1
@@ -237,77 +235,27 @@ void test_rejects_mismatched_report_identity() {
         firmware::validateDecisionForReport(report, decision, error));
 }
 
-const std::string STAGING_STORAGE = "https://meuaxbjzqrszxdvmacug.supabase.co";
-const std::string PRODUCTION_STORAGE =
-    "https://acjajruwevyyatztbkdf.supabase.co";
-const std::string RELEASES = "/storage/v1/object/public/ossm-firmware/releases/";
-
-// Whether an answer whose file has this address is accepted. A refused one has
-// to name the address as the reason: the OSSM then says that the update is
-// refused, not that it could not reach the server.
-bool acceptsAddress(const std::string &url) {
-    const std::string payload = mutateResponse([&](JsonDocument &document) {
-        document["update"]["artifacts"][0]["url"] = url;
-    });
+void test_rejects_wrong_bucket_and_non_https_urls() {
+    std::string payload = VALID_RESPONSE;
+    const auto bucket = payload.find("ossm-firmware");
+    payload.replace(bucket, std::string("ossm-firmware").size(), "lkbx-firmware");
     firmware::Decision decision;
     std::string error;
-    if (firmware::parseDecision(payload, "ossm", decision, error)) return true;
-    TEST_ASSERT_EQUAL_STRING_MESSAGE(firmware::FOREIGN_ARTIFACT_ADDRESS,
-                                     error.c_str(), url.c_str());
-    TEST_ASSERT_EQUAL_MESSAGE(0, decision.artifactCount, url.c_str());
-    return false;
-}
+    TEST_ASSERT_FALSE(
+        firmware::parseDecision(payload, "ossm", decision, error));
 
-void test_accepts_only_our_two_release_storages() {
-    const std::string file = RELEASES + "1.0.35/0123456789abcdef/v2/firmware.bin";
-    TEST_ASSERT_TRUE(acceptsAddress(STAGING_STORAGE + file));
-    TEST_ASSERT_TRUE(acceptsAddress(PRODUCTION_STORAGE + file));
+    payload = VALID_RESPONSE;
+    const auto scheme = payload.find("https://");
+    payload.replace(scheme, std::string("https://").size(), "http://");
+    TEST_ASSERT_FALSE(
+        firmware::parseDecision(payload, "ossm", decision, error));
 
-    for (const std::string host : {
-             "https://example.supabase.co",
-             "https://evil.example",
-             "https://supabase.co",
-             "https://acjajruwevyyatztbkdf.supabase.co.evil.example",
-             "https://xacjajruwevyyatztbkdf.supabase.co",
-             "https://acjajruwevyyatztbkdf.supabase.co:8443",
-             "https://acjajruwevyyatztbkdf.supabase.co.",
-             "https://user@acjajruwevyyatztbkdf.supabase.co",
-             "https://evil.example@acjajruwevyyatztbkdf.supabase.co",
-             "https://ACJAJRUWEVYYATZTBKDF.supabase.co",
-             "https://",
-             "http://acjajruwevyyatztbkdf.supabase.co",
-             "HTTPS://acjajruwevyyatztbkdf.supabase.co",
-             "",
-         }) {
-        TEST_ASSERT_FALSE_MESSAGE(acceptsAddress(host + file), host.c_str());
-    }
-}
-
-void test_accepts_only_plain_paths_in_the_release_folder() {
-    for (const std::string path : {
-             "/storage/v1/object/public/lkbx-firmware/releases/1.0.35/firmware.bin",
-             "/storage/v1/object/public/ossm-firmware/1.0.35/firmware.bin",
-             "/storage/v1/object/sign/ossm-firmware/releases/1.0.35/firmware.bin",
-             "/releases/firmware.bin",
-         }) {
-        TEST_ASSERT_FALSE_MESSAGE(acceptsAddress(STAGING_STORAGE + path),
-                                  path.c_str());
-    }
-    for (const std::string object : {
-             "", "/", "..", ".", "../firmware.bin", "1.0.35/../firmware.bin",
-             "1.0.35/./firmware.bin", "1.0.35//firmware.bin",
-             "1.0.35/firmware.bin/", "1.0.35/..", "%2e%2e/firmware.bin",
-             "1.0.35/%2E./firmware.bin", "1.0.35\\..\\firmware.bin",
-             "1.0.35/firmware.bin?download=1", "1.0.35/firmware.bin#x",
-             "1.0.35/firm ware.bin", "1.0.35/firmware.bin\r\nX: y",
-             "1.0.35;x/firmware.bin", "1.0.35/f\xC3\xBCr.bin",
-         }) {
-        TEST_ASSERT_FALSE_MESSAGE(
-            acceptsAddress(STAGING_STORAGE + RELEASES + object), object.c_str());
-    }
-    // Dots inside a name are part of the name.
-    TEST_ASSERT_TRUE(
-        acceptsAddress(STAGING_STORAGE + RELEASES + "1.0.35-rc..1/a_b-c.bin"));
+    payload = VALID_RESPONSE;
+    const auto trustedHost = payload.find("example.supabase.co");
+    payload.replace(trustedHost, std::string("example.supabase.co").size(),
+                    "evil.example");
+    TEST_ASSERT_FALSE(
+        firmware::parseDecision(payload, "ossm", decision, error));
 }
 
 void test_rejects_bad_hash_build_sha_and_missing_fields() {
@@ -383,173 +331,6 @@ void test_rejects_decision_with_long_target_version() {
     TEST_ASSERT_TRUE(decision.targetVersion.empty());
 }
 
-// --- What a signature has to cover -------------------------------------------
-
-struct SignedOffer {
-    firmware::DeviceReport running = matchingReport();
-    firmware::Decision decision;
-    std::string board = "v2";
-    firmware::SignedRelease release;
-
-    SignedOffer() {
-        std::string error;
-        TEST_ASSERT_TRUE(
-            firmware::parseDecision(VALID_RESPONSE, "ossm", decision, error));
-        release.track = "staging";
-        release.deviceType = "ossm";
-        release.hardwareVariant = "v2";
-        release.kind = "firmware";
-        release.version = "1.0.35";
-        release.buildSha = decision.buildSha;
-        release.applicationSha256 = std::string(64, 'a');
-        release.applicationSizeBytes = 1024;
-    }
-
-    firmware::UpdateRefusal check() const {
-        return firmware::checkSignedOffer(running, decision, board, release);
-    }
-};
-
-void assertRefusal(const firmware::UpdateRefusal expected,
-                   const std::function<void(SignedOffer &)> &change,
-                   const char *what) {
-    SignedOffer offer;
-    change(offer);
-    TEST_ASSERT_EQUAL_STRING_MESSAGE(firmware::updateRefusalCode(expected),
-                                     firmware::updateRefusalCode(offer.check()),
-                                     what);
-}
-
-void test_a_signature_covers_exactly_one_release() {
-    using firmware::UpdateRefusal;
-    assertRefusal(UpdateRefusal::NONE, [](SignedOffer &) {}, "the release");
-    // A move to the other track, as the lab's OSSMs make it, and an older
-    // release are releases like any other.
-    TEST_ASSERT_EQUAL_STRING("main", SignedOffer().running.reportedTrack.c_str());
-    assertRefusal(UpdateRefusal::NONE, [](SignedOffer &o) {
-        o.running.currentVersion = "1.0.99";
-    }, "an older release");
-    assertRefusal(UpdateRefusal::NONE, [](SignedOffer &o) {
-        o.release.buildSha = "0123456";
-    }, "a short build name");
-
-    const auto mismatch = UpdateRefusal::RELEASE_MISMATCH;
-    assertRefusal(mismatch, [](SignedOffer &o) { o.release.track = "main"; }, "track");
-    assertRefusal(mismatch, [](SignedOffer &o) { o.release.deviceType = "radr"; }, "device");
-    assertRefusal(mismatch, [](SignedOffer &o) { o.release.kind = "migration"; }, "kind");
-    assertRefusal(mismatch, [](SignedOffer &o) { o.release.version = "1.0.34"; }, "version");
-    assertRefusal(mismatch, [](SignedOffer &o) { o.release.buildSha = "fedcba9"; }, "build");
-    assertRefusal(mismatch, [](SignedOffer &o) { o.release.buildSha.clear(); }, "no build");
-    assertRefusal(mismatch, [](SignedOffer &o) {
-        o.release.applicationSha256 = std::string(64, 'b');
-    }, "checksum");
-    assertRefusal(mismatch, [](SignedOffer &o) {
-        o.release.applicationSha256.clear();
-        o.decision.artifacts[0].sha256.clear();
-    }, "no checksum");
-    assertRefusal(mismatch, [](SignedOffer &o) { ++o.release.applicationSizeBytes; }, "size");
-    assertRefusal(mismatch, [](SignedOffer &o) { o.decision.artifactCount = 0; }, "no file");
-    assertRefusal(mismatch, [](SignedOffer &o) {
-        o.decision.artifacts[0].role = "filesystem";
-    }, "no application");
-    assertRefusal(mismatch, [](SignedOffer &o) {
-        o.decision.artifacts[1] = o.decision.artifacts[0];
-        o.decision.artifactCount = 2;
-    }, "two applications");
-
-    assertRefusal(UpdateRefusal::UNSIGNED_ARTIFACT, [](SignedOffer &o) {
-        o.decision.artifacts[1] = o.decision.artifacts[0];
-        o.decision.artifacts[1].role = "filesystem";
-        o.decision.artifactCount = 2;
-    }, "a second file");
-}
-
-void test_a_release_for_the_other_board_is_refused() {
-    using firmware::UpdateRefusal;
-    const auto wrong = UpdateRefusal::WRONG_HARDWARE;
-    assertRefusal(wrong, [](SignedOffer &o) { o.board = "v1"; }, "V2 on V1");
-    assertRefusal(wrong, [](SignedOffer &o) { o.release.hardwareVariant = "v1"; }, "V1 on V2");
-    assertRefusal(wrong, [](SignedOffer &o) { o.release.hardwareVariant = "default"; }, "no board");
-    assertRefusal(wrong, [](SignedOffer &o) { o.release.hardwareVariant.clear(); }, "nothing");
-    assertRefusal(wrong, [](SignedOffer &o) {
-        o.board.clear();
-        o.release.hardwareVariant.clear();
-    }, "unknown board");
-}
-
-void test_the_board_goes_by_the_flash_chip() {
-    TEST_ASSERT_EQUAL_STRING("v1", firmware::hardwareVariantFor(4194304));
-    TEST_ASSERT_EQUAL_STRING("v2", firmware::hardwareVariantFor(16777216));
-    TEST_ASSERT_EQUAL_STRING("v1", firmware::hardwareVariantFor(8388608));
-    TEST_ASSERT_EQUAL_STRING("v1", firmware::hardwareVariantFor(0));
-}
-
-void test_every_refusal_has_its_own_code_and_words() {
-    using firmware::UpdateRefusal;
-    std::string codes, words;
-    for (const auto refusal :
-         {UpdateRefusal::MISSING_PROVENANCE, UpdateRefusal::INVALID_PROVENANCE,
-          UpdateRefusal::RELEASE_MISMATCH, UpdateRefusal::UNSIGNED_ARTIFACT,
-          UpdateRefusal::WRONG_HARDWARE, UpdateRefusal::FOREIGN_ADDRESS}) {
-        const std::string code = firmware::updateRefusalCode(refusal);
-        const std::string text = firmware::describeUpdateRefusal(refusal);
-        TEST_ASSERT_TRUE(code.size() >= 8 && code.size() <= 32);
-        TEST_ASSERT_EQUAL(std::string::npos, codes.find(code));
-        TEST_ASSERT_EQUAL(std::string::npos, words.find(text));
-        codes += code + "|";
-        words += text + "|";
-    }
-    TEST_ASSERT_EQUAL_STRING("", firmware::updateRefusalCode(UpdateRefusal::NONE));
-}
-
-void test_the_dashboard_learns_what_was_refused() {
-    firmware::RefusedUpdate refused;
-    const auto report = [&]() {
-        JsonDocument document;
-        document["version"] = "1.0.34";
-        refused.addTo(document);
-        std::string text;
-        serializeJson(document, text);
-        return text;
-    };
-    // An ordinary report stays as it is.
-    TEST_ASSERT_EQUAL_STRING(R"({"version":"1.0.34"})", report().c_str());
-
-    refused.keep(firmware::UpdateRefusal::WRONG_HARDWARE, SignedOffer().decision);
-    TEST_ASSERT_EQUAL_STRING(
-        R"({"version":"1.0.34","updateRefused":{"reason":"wrong-hardware",)"
-        R"("track":"staging","version":"1.0.35",)"
-        R"("buildSha":"0123456789abcdef0123456789abcdef01234567"}})",
-        report().c_str());
-
-    // The answer was refused before it was read to the end.
-    refused.keep(firmware::UpdateRefusal::FOREIGN_ADDRESS, {});
-    TEST_ASSERT_EQUAL_STRING(
-        R"({"version":"1.0.34","updateRefused":{"reason":"foreign-address"}})",
-        report().c_str());
-
-    refused.forget();
-    TEST_ASSERT_EQUAL_STRING(R"({"version":"1.0.34"})", report().c_str());
-}
-
-void test_a_token_has_one_spelling() {
-    std::vector<unsigned char> bytes;
-    const auto decodes = [&](const char *text) {
-        return firmware::provenance::decodeBase64Url(text, bytes);
-    };
-    TEST_ASSERT_TRUE(decodes("YWJj"));
-    TEST_ASSERT_EQUAL(3, bytes.size());
-    TEST_ASSERT_EQUAL_MEMORY("abc", bytes.data(), 3);
-    TEST_ASSERT_TRUE(decodes("YWI"));
-    TEST_ASSERT_EQUAL(2, bytes.size());
-    TEST_ASSERT_TRUE(decodes("-_8"));
-    for (const char *text : {"", "Y", "YWJjY", "YWI=", "YW==", "+_8", "-/8",
-                             "YWJ", "YWJj\n", "YW Jj", "YWJj."}) {
-        TEST_ASSERT_FALSE_MESSAGE(decodes(text), text);
-        TEST_ASSERT_TRUE_MESSAGE(bytes.empty(), text);
-    }
-}
-
 }  // namespace
 
 int main(int, char **) {
@@ -561,17 +342,10 @@ int main(int, char **) {
     RUN_TEST(test_validates_canonical_reason_decision_pairing);
     RUN_TEST(test_rejects_running_build_with_case_or_abbreviated_sha);
     RUN_TEST(test_rejects_mismatched_report_identity);
-    RUN_TEST(test_accepts_only_our_two_release_storages);
-    RUN_TEST(test_accepts_only_plain_paths_in_the_release_folder);
+    RUN_TEST(test_rejects_wrong_bucket_and_non_https_urls);
     RUN_TEST(test_rejects_bad_hash_build_sha_and_missing_fields);
     RUN_TEST(test_semver_accepts_release_pre_release_and_build_versions);
     RUN_TEST(test_semver_rejects_long_or_malformed_suffixes);
     RUN_TEST(test_rejects_decision_with_long_target_version);
-    RUN_TEST(test_a_signature_covers_exactly_one_release);
-    RUN_TEST(test_a_release_for_the_other_board_is_refused);
-    RUN_TEST(test_the_board_goes_by_the_flash_chip);
-    RUN_TEST(test_every_refusal_has_its_own_code_and_words);
-    RUN_TEST(test_the_dashboard_learns_what_was_refused);
-    RUN_TEST(test_a_token_has_one_spelling);
     return UNITY_END();
 }

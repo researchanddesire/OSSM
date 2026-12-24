@@ -33,9 +33,7 @@ static void drawPreflightTask(void *pvParameters) {
     auto isInPreflight = []() {
         return stateMachine->is("simplePenetration.preflight"_s) ||
                stateMachine->is("streaming.preflight"_s) ||
-               stateMachine->is("strokeEngine.preflight"_s) ||
-               stateMachine->is("pressureHold.preflight"_s) ||
-               stateMachine->is("rampTest.preflight"_s);
+               stateMachine->is("strokeEngine.preflight"_s);
     };
 
     showHeaderIcons = true;
@@ -48,10 +46,9 @@ static void drawPreflightTask(void *pvParameters) {
 #endif
         displayStats::loop();
         if (speedPercentage < Config::Advanced::commandDeadZonePercentage) {
-            // The start checks the knob once more (guards::isPreflightSafe). A
-            // knob that moved in between keeps this page up and is read again.
-            if (stateMachine->process_event(Done{})) break;
-        }
+            stateMachine->process_event(Done{});
+            break;
+        };
 
         // The page shows the speed as a whole percentage.
         if (static_cast<int>(speedPercentage) != shownPercentage &&

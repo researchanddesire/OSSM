@@ -46,8 +46,7 @@ void test_readable_lines() {
     report.bus = Bus::Serial;
     report.baudRate = 115200;
     formatLine(line, sizeof(line), report);
-    TEST_ASSERT_EQUAL_STRING(
-        "OSSM HAT: installed (115200 baud, drive in RS-485 control: switch the motor off and on)\n", line);
+    TEST_ASSERT_EQUAL_STRING("OSSM HAT: installed (115200 baud, motion over RS-485)\n", line);
 
     report.bus = Bus::ReceiveOnly;
     formatLine(line, sizeof(line), report);

@@ -9,10 +9,6 @@ extern WiFiManager wm;
 void initWM();
 bool setWiFiCredentials(const String& ssid, const String& password);
 bool connectWiFi();
-// connectWiFi() is running, on whichever task.
-bool wifiJoinRunning();
-// Exit was chosen on the open setup page.
-bool setupExitChosen();
 String getWiFiStatus();
 #if defined(RAD_HIL_VARIANT)
 // Staging builds only, for the Test Rig (serial `wifileave`): leaves the

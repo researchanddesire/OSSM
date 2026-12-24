@@ -38,16 +38,6 @@ inline bool isSpeedChangeSignificant(float oldSpeed, float newSpeed,
     return std::abs(newSpeed - oldSpeed) > 5 * deadZonePercentage;
 }
 
-/// After Speed 0: whether the stroke has to wait before it goes on, because the
-/// carriage is still braking. A stop takes 1 / speedPercent seconds
-/// (calculateSpeed / calculateAcceleration), so below 10 % it lasts longer than
-/// the loop's 100 ms pause. A new target would replace its brake with that of
-/// the speed now set, which is far softer near 1 %, and the carriage would run
-/// up to 31 mm past the end of its stroke.
-inline bool stopStillRuns(bool stopped, bool moving) {
-    return stopped && moving;
-}
-
 /// Calculate the target position for the next stroke.
 /// simple_penetration.cpp lines 77-82
 inline int32_t calculateTarget(bool isForward, float strokePercent,

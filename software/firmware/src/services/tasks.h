@@ -4,10 +4,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include <atomic>
-
-#include "mode_start.h"
-
 namespace Tasks {
     // Declare variables as extern
     extern TaskHandle_t drawHelloTaskH;
@@ -27,29 +23,18 @@ namespace Tasks {
     // Constants can stay in the header
     constexpr int stepperCore = 1;
     constexpr int operationTaskCore = 0;
-    // The radio controller and Wi-Fi run on CPU0. On the stepper core the
-    // drawn pattern's STEP refill comes first, below only the pulse driver.
-    // The HAT reader (it mostly waits for the bus) and BLE housekeeping
-    // (legacy commands, state notifications, the lost-link ramp) use the time
-    // the refill leaves: each of them, when it ran above the refill, starved
-    // the 16 ms STEP queue after live Speed edits. The HAT's 512-byte receive
-    // buffer covers the refill's longest turn. The MQTT client's task has no
-    // core of its own and computes for up to 0.3 s at a stretch when it
-    // connects, so it has to stay below all of them (services/priorityLoan.h).
+    // The radio controller and Wi-Fi run on CPU0. Service the bounded STEP
+    // queue beside its driver, strictly below the HAT reader and FAS tasks.
+    constexpr UBaseType_t hatReaderPriority = configMAX_PRIORITIES - 3;
     constexpr UBaseType_t streamingPriority = configMAX_PRIORITIES - 4;
-    constexpr UBaseType_t hatReaderPriority = streamingPriority - 1;
-    constexpr UBaseType_t bleLoopPriority = streamingPriority - 2;
-    constexpr UBaseType_t mqttClientPriority = 5;
+    // BLE housekeeping (legacy commands, state notifications, the lost-link
+    // ramp) shares the stepper core but only uses time the refill leaves.
+    // Above the refill it rebuilt state notifications every 20 ms during
+    // playback and starved the STEP queue after live Speed edits.
+    constexpr UBaseType_t bleLoopPriority = streamingPriority - 1;
 
-    // Why the mode that opened does not move yet, for the play page.
-    extern std::atomic<mode_start::State> modeStart;
-
-    // Internal RAM fragments while TLS sessions come and go, so a mode asks for
-    // a task this often, with this pause, before it gives up.
-    constexpr int startAttempts = 20;
-    constexpr uint32_t startPauseMs = 250;
-
-    // Start a motion mode's task, with those attempts; logs and returns false
+    // Start a motion mode's task. Internal RAM fragments while TLS sessions
+    // come and go, so retry briefly before giving up; logs and returns false
     // if the task never starts.
     bool startOperation(TaskFunction_t task, const char *name,
                         uint32_t stackSize, TaskHandle_t *handle = nullptr,

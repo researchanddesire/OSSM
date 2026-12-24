@@ -8,7 +8,6 @@
 #include "ossm/streaming/saved_pattern.h"
 #include "ossm/OSSM.h"
 #include "ossm/pages/pairing.h"
-#include "ossm/state/menu.h"
 #include "ossm/state/state.h"
 #include "press_pair.h"
 #include "services/board.h"
@@ -19,15 +18,12 @@
 #include "services/display.h"
 #include "services/encoder.h"
 #include "services/heapDiag.h"
-#include "services/knobLimit.h"
 #include "services/led.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
-#include "services/priorityLoan.h"
 #include "services/wm.h"
-#include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
 #include "utils/update.h"
 
@@ -64,24 +60,7 @@ static bool pageHasDoubleClick() {
            stateMachine->is("streaming.idle"_s);
 }
 
-static bool pressStartsMode() {
-    if (stateMachine->is("savedPatterns.idle"_s)) return true;
-    if (!stateMachine->is("menu.idle"_s)) return false;
-    switch (menuState.currentOption) {
-        case Menu::SimplePenetration:
-        case Menu::StrokeEngine:
-        case Menu::WarmUp:
-        case Menu::Streaming:
-        case Menu::PressureHold:
-        case Menu::Teach: return true;
-        default: return false;
-    }
-}
-
 static void clickPage() {
-    // A mode the person starts here is a fresh start for the controllers too:
-    // a knob they turned down in the last one no longer holds them back.
-    if (pressStartsMode()) knobLimit::startedAtMachine();
     if (stateMachine->is("savedPatterns.idle"_s))
         stateMachine->process_event(menu::WiredPatternChoice{});
     else
@@ -150,7 +129,6 @@ void __attribute__((weak)) setup() {
 #ifdef OSSM_HEAP_DIAG_ACTIVE
     heapDiagStart();  // before anything else allocates
 #endif
-    watchFailedAllocations();
 
     /** Board setup */
     initBoard(false);  // the drive-disable hold is finished below
@@ -242,10 +220,6 @@ void __attribute__((weak)) setup() {
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
-#if !OSSM_HAT_SERIAL_BACKEND
-                // The OSSM ALT has no motor safety monitor to do it.
-                priorityLoanLook();
-#endif
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },

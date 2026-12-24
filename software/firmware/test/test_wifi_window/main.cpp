@@ -59,7 +59,7 @@ void test_setup_pages_by_state_name() {
          {"", "idle", "menu", "menu.idle", "homing.forward", "help.idle",
           "update.idle", "error.idle", "pairing.failed", "pairing.success.idle",
           "savedPatterns.idle", "strokeEngine.idle", "streaming.idle",
-          "simplePenetration.idle", "wifi.closed"}) {
+          "simplePenetration.idle"}) {
         TEST_ASSERT_FALSE_MESSAGE(isSetupPage(state), state);
     }
 }
@@ -71,8 +71,7 @@ void test_motion_states_from_the_state_name() {
          {"strokeEngine", "strokeEngine.preflight", "strokeEngine.idle",
           "strokeEngine.pattern", "simplePenetration.idle",
           "simplePenetration.preflight", "streaming.idle",
-          "streaming.preflight", "pressureHold.idle", "teach.idle",
-          "findDepth.idle", "rampTest.preflight", "rampTest.running"}) {
+          "streaming.preflight"}) {
         TEST_ASSERT_TRUE_MESSAGE(remote_request::isPlayMode(state), state);
     }
     for (const char *state : {"idle", "homing.forward", "homing.backward",

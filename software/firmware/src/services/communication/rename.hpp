@@ -7,9 +7,6 @@
 #include <NimBLEUUID.h>
 #include <Preferences.h>
 
-#include "ossm/OSSM.h"
-#include "remote_request.h"
-
 std::string getDeviceName() {
     Preferences userConfig;
     userConfig.begin("UserConfig", true);
@@ -38,14 +35,6 @@ class RenameConfigCallbacks : public NimBLECharacteristicCallbacks {
 
     void onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& connInfo) override {
         u32_t currentTime = millis();
-        // A new name restarts the OSSM. A read answers with the name it keeps.
-        String state;
-        OSSM::writeStateName(state);
-        if (remote_request::isInUse(state.c_str())) {
-            Serial.printf(
-                "[RAD BLE] device name rejected reason=in_use source=legacy\n");
-            return;
-        }
         if (currentTime - lastPresetCommand > 1000) {
             String value = pCharacteristic->getValue();
             value.trim();

@@ -16,7 +16,6 @@
 #include "FastAccelStepper.h"
 #include "FastAccelStepperAxis.h"
 #include "MotionAxis.h"
-#include "held_stroke_logic.h"
 #include "motion_owner.h"
 #include "pattern.h"
 
@@ -104,14 +103,8 @@ class StrokeEngine {
     bool (*_outputEnableGuard)() = nullptr;
     bool (*_strokeYield)() = nullptr;
     bool (*_strokeYieldWaits)() = nullptr;
-    held_stroke::Carriage (*_strokeCarriage)() = nullptr;
 
   public:
-    // Creates the stroking task, which then sleeps until a pattern starts.
-    // Call it at boot, while there is certain to be room for its stack: a
-    // start that has to create it can wait for seconds. False without room;
-    // the next start then tries again.
-    bool prepare();
     // Bind before begin/startPattern. Revocation does not wait for telemetry
     // and an old worker never acquires a later binding's motion authority.
     bool bindMotionOwner(uint64_t revision, motion_owner::Validator validator);
@@ -124,18 +117,13 @@ class StrokeEngine {
     // Polled every 10 ms while a pattern runs. When it returns true the
     // running stroke ends where it is (a short, step-accurate brake) and the
     // pattern carries on with its next stroke. Used by the force limit.
-    // `waits`, asked right after a yield, says whether the carriage is
-    // pressing at the motor's own force cap. It then stays on what holds it
-    // while the stroke that was cut short would still have travelled out
-    // (following it out if it gives way, with `carriage` saying where the
-    // carriage is), turns round when that stroke would have, and comes back
-    // slower, so that it ends where and when the pattern's own retraction
-    // would have (lib/OSSMLogic/src/held_stroke_logic.h).
-    void setStrokeYield(bool (*yield)(), bool (*waits)() = nullptr,
-                        held_stroke::Carriage (*carriage)() = nullptr) {
+    // `waits`, asked right after a yield, says whether the carriage first
+    // stays where it stopped for as long as the stroke that was cut short
+    // would still have run and come back to that point (it is pressing at
+    // the motor's own force cap), so the pattern keeps its rhythm.
+    void setStrokeYield(bool (*yield)(), bool (*waits)() = nullptr) {
         _strokeYield = yield;
         _strokeYieldWaits = waits;
-        _strokeCarriage = carriage;
     }
     /**************************************************************************/
     /*!
@@ -377,9 +365,6 @@ class StrokeEngine {
     bool _applyUpdate = false;
     void _recalcTimeOfStroke();
     static void _strokingImpl(void *_this) {
-        // Every start notifies the task. Before the first one there is no
-        // servo to look at.
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         static_cast<StrokeEngine *>(_this)->_stroking();
     }
     void _stroking();

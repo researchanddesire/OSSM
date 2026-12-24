@@ -24,7 +24,6 @@ struct PulseDriver {
     bool isQueueRunning() { return hardwareActive; }
     bool isQueueEmpty() { return !hardwareActive; }
     int32_t getCurrentPosition() { return queue.pos; }
-    void move(int32_t further) { ramp.move(further); }
     void forceStop() { movingStop = true; ramp.forceStop(); }
     void forceStopAndNewPosition(int32_t position) {
         assert(!hardwareActive);

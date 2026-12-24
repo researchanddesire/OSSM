@@ -11,7 +11,6 @@
 #include "Arduino.h"
 #include "ossm/OSSM.h"
 #include "ossm/pages/pairing.h"
-#include "ossm/pages/wifi.h"
 #include "remote_request.h"
 #include "services/wm.h"
 #include "wifi_window.h"
@@ -20,17 +19,15 @@
 // (`set:wifi:`, wifi.hpp) and the pairing characteristic (`9;`, pairing.hpp).
 // Their callbacks run on the NimBLE host task.
 
-// Whether a Bluetooth request may change the Wi-Fi network now
-// (lib/OSSMLogic/src/wifi_window.h). Asked before anything is saved, by RAD
-// BLE's Wi-Fi requests too (wifi_access.h).
+// Whether a Bluetooth write may change the Wi-Fi network now
+// (lib/OSSMLogic/src/wifi_window.h). Asked before anything is saved.
 inline wifi_window::Verdict bleWifiWriteVerdict() {
     String state;
     OSSM::writeStateName(state);
     const std::string name(state.c_str());
     return wifi_window::decide(WiFi.status() == WL_CONNECTED,
                                pages::isOssmPaired(),
-                               wifi_window::isSetupPage(name) &&
-                                   pages::setupPageOpenedOnDevice(),
+                               wifi_window::isSetupPage(name),
                                remote_request::isPlayMode(name));
 }
 

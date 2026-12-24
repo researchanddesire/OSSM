@@ -17,12 +17,13 @@
 // while listening puts the whole search back on the slow timing above.
 //
 // A servo that is powered up together with the board may not answer yet when
-// the first probes go out. So a board that is known to have a HAT is probed for
-// as long as the search took before. Known is one that moved its servo over
-// RS-485 under an earlier firmware, which stored `requireHat`; nothing stores
-// it any more. On every other board a search that finds nothing ends early, and
-// a servo that answers late is found by the reader a moment later, as a HAT
-// that appears after start-up always was.
+// the first probes go out. So a search that finds nothing ends early only on
+// a board that has never had a HAT (the motor guard's stored `requireHat` is
+// set the first time one is seen and stays set); a board that has had one is
+// probed for as long as the search took before. A HAT fitted to a board for
+// the first time whose servo answers late is found by the reader a moment
+// later, as a HAT that appears after start-up always was, and is expected
+// from the next boot on.
 namespace hat_discovery {
 
 constexpr uint32_t quickListenSlotMs = 100;

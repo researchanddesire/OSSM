@@ -82,7 +82,7 @@ void test_reply_is_one_exact_json_line() {
 void test_refusal_reports_the_unchanged_mode_and_reason() {
     char frame[96];
     const size_t size =
-        ossm_hat_mode::formatReply(frame, sizeof(frame), Mode::Auto, "storage");
+        ossm_hat_mode::formatReply(frame, sizeof(frame), Mode::Auto, "motor_armed");
     TEST_ASSERT_TRUE(size > 0);
     TEST_ASSERT_EQUAL('\n', frame[size - 1]);
     TEST_ASSERT_EQUAL(0, std::strncmp(frame, "RAD_HAT ", 8));
@@ -90,7 +90,7 @@ void test_refusal_reports_the_unchanged_mode_and_reason() {
     TEST_ASSERT_FALSE(deserializeJson(doc, frame + 8));
     TEST_ASSERT_EQUAL_STRING("auto", doc["mode"]);
     TEST_ASSERT_EQUAL_STRING("next_boot", doc["applies"]);
-    TEST_ASSERT_EQUAL_STRING("storage", doc["error"]);
+    TEST_ASSERT_EQUAL_STRING("motor_armed", doc["error"]);
 }
 
 void test_reply_never_truncates() {

@@ -112,108 +112,31 @@ void test_force_limit_reported_only_with_a_hat() {
     // No HAT: the payload is exactly what it was, for every older consumer.
     TEST_ASSERT_FALSE(doc["hat"].is<JsonVariant>());
     TEST_ASSERT_FALSE(doc["force"].is<JsonVariant>());
-    TEST_ASSERT_FALSE(doc["stiffness"].is<JsonVariant>());
 
     in.hat = true;
-    in.stiffness = 40;
     doc = parse(buildStateJson(in));
     TEST_ASSERT_TRUE(doc["hat"].as<bool>());
     TEST_ASSERT_EQUAL(30, doc["force"].as<int>());
-    TEST_ASSERT_EQUAL(40, doc["stiffness"].as<int>());
-    // The drive guard's keys only when they say something.
-    TEST_ASSERT_FALSE(doc["tempC"].is<JsonVariant>());
-    TEST_ASSERT_FALSE(doc["guard"].is<JsonVariant>());
-    TEST_ASSERT_FALSE(doc["alarm"].is<JsonVariant>());
-    in.tempC = 41;
-    in.guard = "ok";
-    doc = parse(buildStateJson(in));
-    TEST_ASSERT_EQUAL(41, doc["tempC"].as<int>());
-    TEST_ASSERT_FALSE(doc["guard"].is<JsonVariant>());
-    in.guard = "derating";
-    in.alarm = 0x15;
-    doc = parse(buildStateJson(in));
-    TEST_ASSERT_EQUAL_STRING("derating", doc["guard"].as<const char*>());
-    TEST_ASSERT_EQUAL(0x15, doc["alarm"].as<int>());
-}
-
-// What a Bluetooth reader gets: the RAD BLE library adds its own keys, here
-// at their longest (Server::stateSnapshotJson; a lease lasts 30 s at most).
-static size_t bluetoothBytes(const String& json) {
-    JsonDocument doc = parse(json);
-    doc["v"] = 1;
-    doc["sequence"] = 4294967295UL;
-    doc["uptimeMs"] = 4294967295UL;
-    doc["activeOperation"] = "";
-    doc["lease"]["active"] = true;
-    doc["lease"]["expiresInMs"] = 30000;
-    TEST_ASSERT_LESS_OR_EQUAL(kStateLibraryBytes, measureJson(doc) - json.length());
-    return measureJson(doc);
-}
-
-// Every number at its longest, a paired OSSM, and all that the drive guard
-// can say.
-static StateJsonInput longestInput() {
-    StateJsonInput in = baseInput();
-    in.timestamp = 4294967295UL;
-    in.state = "simplePenetration.preflight";
-    in.speed = in.stroke = in.sensation = in.depth = in.buffer = 100;
-    in.position = -1234.56f;
-    in.firmwareProvenanceId = "0123456789012345678901234567890123456789012";
-    in.isPaired = true;
-    in.hat = true;
-    in.force = 100;
-    in.tempC = 100;
-    in.guard = "lowSupply";
-    in.alarm = 0x15;
-    return in;
-}
-
-void test_the_drive_guard_is_always_told_while_playing() {
-    StateJsonInput in = longestInput();
-    in.stiffness = 100;
-    const String json = buildStateJson(in);
-    TEST_ASSERT_LESS_OR_EQUAL(kStateMessageBytes, bluetoothBytes(json));
-    const JsonDocument doc = parse(json);
-    TEST_ASSERT_EQUAL(100, doc["force"].as<int>());
-    TEST_ASSERT_EQUAL(100, doc["stiffness"].as<int>());
-    TEST_ASSERT_EQUAL(100, doc["tempC"].as<int>());
-    TEST_ASSERT_EQUAL_STRING("lowSupply", doc["guard"].as<const char*>());
-    TEST_ASSERT_EQUAL(0x15, doc["alarm"].as<int>());
-}
-
-// An update from the remote that fails on a weak supply: the remote has to
-// see the error, so the temperature and the alarm's number give way.
-void test_a_failed_update_reaches_the_remote_on_a_weak_supply() {
-    StateJsonInput in = longestInput();
-    in.error = "update_failed";
-    in.targetVersion = "10.20.300";
-    const String json = buildStateJson(in);
-    TEST_ASSERT_LESS_OR_EQUAL(kStateMessageBytes, bluetoothBytes(json));
-    const JsonDocument doc = parse(json);
-    TEST_ASSERT_EQUAL_STRING("update_failed", doc["error"].as<const char*>());
-    TEST_ASSERT_EQUAL_STRING("10.20.300", doc["targetVersion"].as<const char*>());
-    TEST_ASSERT_EQUAL_STRING("lowSupply", doc["guard"].as<const char*>());
-    TEST_ASSERT_FALSE(doc["tempC"].is<JsonVariantConst>());
-    TEST_ASSERT_FALSE(doc["alarm"].is<JsonVariantConst>());
 }
 
 void test_longest_payload_still_fits() {
-    StateJsonInput in = longestInput();
-    in.stiffness = 100;
+    StateJsonInput in = baseInput();
+    in.timestamp = 4294967295UL;
+    in.state = "strokeEngine.preflight";
+    in.speed = in.stroke = in.sensation = in.depth = in.buffer = 100;
+    in.position = -1234.56f;
+    in.firmwareProvenanceId = "0123456789012345678901234567890123456789012";
     in.error = "update_failed";
     in.pairingCode = "ABC123";
+    in.isPaired = true;
     in.targetVersion = "10.20.300";
+    in.hat = true;
+    in.force = 100;
     const String json = buildStateJson(in);
-    TEST_ASSERT_LESS_OR_EQUAL(kStateMessageBytes, bluetoothBytes(json));
-    // Everything a remote had before the drive guard is still there.
-    const JsonDocument doc = parse(json);
-    TEST_ASSERT_EQUAL_STRING("simplePenetration.preflight", doc["state"].as<const char*>());
-    TEST_ASSERT_EQUAL_STRING("update_failed", doc["error"].as<const char*>());
-    TEST_ASSERT_EQUAL_STRING("ABC123", doc["pairingCode"].as<const char*>());
-    TEST_ASSERT_TRUE(doc["isPaired"].as<bool>());
-    TEST_ASSERT_EQUAL_STRING("10.20.300", doc["targetVersion"].as<const char*>());
-    TEST_ASSERT_TRUE(doc["hat"].as<bool>());
+    JsonDocument doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, json.c_str()));
     TEST_ASSERT_EQUAL(100, doc["force"].as<int>());
+    TEST_ASSERT_EQUAL_STRING("10.20.300", doc["targetVersion"].as<const char*>());
 }
 
 int main(int argc, char** argv) {
@@ -225,8 +148,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_mqtt_payload_leaves_out_the_pairing_code);
     RUN_TEST(test_target_version_reported_when_set);
     RUN_TEST(test_force_limit_reported_only_with_a_hat);
-    RUN_TEST(test_the_drive_guard_is_always_told_while_playing);
-    RUN_TEST(test_a_failed_update_reaches_the_remote_on_a_weak_supply);
     RUN_TEST(test_longest_payload_still_fits);
     return UNITY_END();
 }
