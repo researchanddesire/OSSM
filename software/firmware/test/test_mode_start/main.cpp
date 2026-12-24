@@ -265,7 +265,8 @@ void test_the_messages_fit_beside_the_header_icons() {
     u8g2_t display;
     u8g2_Setup_ssd1306_128x64_noname_f(&display, U8G2_R0, noBus, noBus);
     u8g2_InitDisplay(&display);
-    for (const char *text : {ui::strings::modeWaiting, ui::strings::modeGaveUp}) {
+    for (const char *text : {ui::strings::modeWaiting, ui::strings::modeGaveUp,
+                             ui::strings::speedKnobToZero, ui::strings::speedChange}) {
         ui::PlayControlsData data{};
         data.isStrokeEngine = true;
         data.activeControl = ui::PlayControl::DEPTH;

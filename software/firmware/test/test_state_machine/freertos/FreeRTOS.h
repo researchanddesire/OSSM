@@ -27,10 +27,15 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t run, const char *name, uint32_
                                    void *context, UBaseType_t priority, TaskHandle_t *handle,
                                    BaseType_t core);
 inline void vTaskDelay(TickType_t) { ++waits; }
-inline void vTaskDelayUntil(TickType_t *, TickType_t) { ++waits; }
+void pagePaused();  // a page's loop has made a pass
+inline void vTaskDelayUntil(TickType_t *, TickType_t) {
+    ++waits;
+    pagePaused();
+}
 inline void vTaskDelete(TaskHandle_t) {}
 inline TickType_t xTaskGetTickCount() { return 0; }
-inline TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }
+extern TaskHandle_t currentTask;
+inline TaskHandle_t xTaskGetCurrentTaskHandle() { return currentTask; }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) {
     ++waits;
     return pdTRUE;

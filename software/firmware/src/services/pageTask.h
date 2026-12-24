@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include <atomic>
+#include <optional>
 
 // The task behind a page that is on screen while the machine may move. Besides
 // drawing, it reads the speed knob.
@@ -39,4 +40,29 @@ class PageTask {
     const BaseType_t core_;
     std::atomic<uint32_t> screen_{0};
     std::atomic<bool> missing_{false};
+};
+
+// The speed a page writes. Only the pages read the knob and turn an app's value
+// into the speed, so nobody does while one is missing. What was asked for in
+// the meantime must not start or speed up the machine by itself when the
+// memory comes back, minutes later perhaps. The speed then only falls, on this
+// page and the next ones of the mode, until it is asked for anew: the knob has
+// been at zero. While an app sets the speed alone, the knob does not count, and
+// the app has to send another value.
+class PageSpeed {
+  public:
+    explicit PageSpeed(uint32_t screen) : screen_(screen) {}
+
+    // `asked` by the knob and the app together, with the knob at `knob`, before
+    // the Force Limit's hold: that one ends by itself.
+    float use(float asked, float knob);
+
+    // What the person has to do before the speed can rise; empty: nothing.
+    const char *hint() const { return hint_; }
+
+  private:
+    const uint32_t screen_;
+    uint32_t since_ = 0;
+    std::optional<float> waiting_;  // the app's value when this page came
+    const char *hint_ = nullptr;
 };

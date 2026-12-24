@@ -40,17 +40,24 @@ constexpr float commandDeadZonePercentage = 1.0f;
 bool memoryFree = true;
 int waits = 0;
 std::vector<std::string> tasks;  // every one that was created
-BaseType_t xTaskCreatePinnedToCore(TaskFunction_t, const char *name, uint32_t, void *context,
+std::function<void()> lastPage;
+TaskHandle_t currentTask = nullptr;
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t run, const char *name, uint32_t, void *context,
                                    UBaseType_t, TaskHandle_t *handle, BaseType_t) {
     TEST_ASSERT_NOT_NULL(context);
     if (!memoryFree) return 0;
     tasks.push_back(name);
     *handle = context;
+    lastPage = [run, context] {
+        currentTask = context;
+        run(context);
+    };
     return pdPASS;
 }
 
 bool USE_SPEED_KNOB_AS_LIMIT = true;
-float pollSpeedKnobPercent() { return 0; }
+float knob = 0;
+float pollSpeedKnobPercent() { return knob; }
 EncoderClick encoderClick;
 bool showHeaderIcons = true;
 String formatTime(unsigned int) { return ""; }
@@ -74,7 +81,8 @@ bool ownsScreen(uint32_t claim) { return claim == claims; }
 void flushDisplay() { ++pictures; }
 
 namespace forceLimit {
-float speedScale() { return 1; }
+float scale = 1;
+float speedScale() { return scale; }
 int takePeakPercent() { return 0; }
 }  // namespace forceLimit
 
@@ -190,6 +198,31 @@ float speedOfFullKnob() {
     return app_speed::asked(100, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT, wasLastSpeedCommandFromBLE());
 }
 
+// Runs the page that was opened last, the real task, until the last step is
+// done. Each step happens after ten passes of its loop, and ten more follow.
+using Steps = std::vector<std::function<void()>>;
+struct PageLeft {};
+std::function<void()> onPass;
+unsigned long nowMs = 0;
+void runPage(const Steps &steps) {
+    int passes = 0;
+    size_t next = 0;
+    onPass = [&] {
+        nowMs += 8;
+        if (++passes % 10 != 0) return;
+        if (next == steps.size()) throw PageLeft{};
+        steps[next++]();
+    };
+    try {
+        lastPage();
+        TEST_FAIL_MESSAGE("the page ended by itself");
+    } catch (const PageLeft &) {
+    }
+    onPass = nullptr;
+}
+std::function<void()> turnKnob(float to) { return [to] { knob = to; }; }
+#define EXPECT_SPEED(percent) TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01, percent, settings.speed, "speed")
+
 void inTheMenu() {
     static std::optional<Machine> machine;
     machine.emplace();
@@ -198,6 +231,7 @@ void inTheMenu() {
     bleState = {};
     appSpeedLimit = {};
     memoryFree = true;
+    knob = 0;
     happens(InspectBoot{});
     EXPECT_STATE("menu.idle");
     tasks.clear();
@@ -207,7 +241,8 @@ void inTheMenu() {
 
 void setUp() {
     ArduinoFakeReset();
-    fakeit::When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+    fakeit::When(Method(ArduinoFake(), millis)).AlwaysDo([] { return nowMs; });
+    USE_SPEED_KNOB_AS_LIMIT = true;
     inTheMenu();
 }
 void tearDown() {}
@@ -284,6 +319,161 @@ void test_a_page_that_was_left_is_not_asked_for_any_more() {
 }
 
 // ---------------------------------------------------------------------------
+// Nothing starts or speeds up by itself when a page comes late
+// ---------------------------------------------------------------------------
+
+// The memory is back, minutes later perhaps, and the page with it.
+void pageComesLate() {
+    headerBarPass();
+    memoryFree = true;
+    const size_t before = tasks.size();
+    headerBarPass();
+    TEST_ASSERT_EQUAL(before + 1, tasks.size());
+}
+
+void test_a_knob_turned_up_without_a_page_starts_nothing() {
+    for (const Mode &mode : modes) {
+        inTheMenu();
+        memoryFree = false;
+        start(mode);
+        knob = 80;
+        pageComesLate();
+        runPage({[] { EXPECT_SPEED(0); knob = 50; },
+                 [] { EXPECT_SPEED(0); knob = 100; },
+                 [] { EXPECT_SPEED(0); knob = 0; },
+                 turnKnob(30)});
+        EXPECT_SPEED(30);
+    }
+}
+
+void test_an_app_that_waited_starts_nothing() {
+    for (const Mode &mode : modes) {
+        for (float knobAt : {0, 80}) {
+            inTheMenu();
+            USE_SPEED_KNOB_AS_LIMIT = false;
+            setBLEConnectionStatus(true);
+            memoryFree = false;
+            start(mode);
+            knob = knobAt;
+            send("set:speed:60");
+            pageComesLate();
+            runPage({[] { EXPECT_SPEED(0); send("set:speed:60"); },
+                     [] { EXPECT_SPEED(0); send("set:speed:50"); },
+                     [] { EXPECT_SPEED(50); send("set:speed:70"); }});
+            EXPECT_SPEED(70);
+        }
+    }
+}
+
+// With the knob in charge an app's value is a limit: a lower one, a higher one,
+// or the first one of an app that has just connected starts nothing.
+void test_a_new_limit_starts_nothing_after_a_late_page() {
+    for (const Mode &mode : modes) {
+        for (const char *before : {"set:speed:60", ""}) {
+            inTheMenu();
+            if (*before) setBLEConnectionStatus(true);
+            send(before);
+            memoryFree = false;
+            start(mode);
+            knob = 80;
+            pageComesLate();
+            runPage({[] {
+                         EXPECT_SPEED(0);
+                         setBLEConnectionStatus(true);
+                         send("set:speed:40");
+                     },
+                     [] { EXPECT_SPEED(0); send("set:speed:90"); },
+                     [] { EXPECT_SPEED(0); send("set:speed:50"); },
+                     [] { EXPECT_SPEED(0); knob = 0; },
+                     turnKnob(80)});
+            EXPECT_SPEED(40);
+        }
+    }
+}
+
+void strokesAt(float speed) {
+    start(strokeEngine);
+    runPage({turnKnob(speed)});
+    EXPECT_SPEED(speed);
+}
+
+void test_the_way_back_from_the_pattern_page_speeds_nothing_up() {
+    strokesAt(60);
+    happens(DoublePress{});
+    runPage({});
+    memoryFree = false;
+    happens(ButtonPress{});
+    knob = 80;
+    pageComesLate();
+    EXPECT_SPEED(60);
+    runPage({[] { EXPECT_SPEED(60); knob = 40; },
+             [] { EXPECT_SPEED(40); knob = 70; },
+             [] { EXPECT_SPEED(40); knob = 0; },
+             [] { EXPECT_SPEED(0); knob = 70; }});
+    EXPECT_SPEED(70);
+}
+
+// The page after the late one keeps to it too.
+void test_a_late_pattern_page_speeds_nothing_up() {
+    strokesAt(60);
+    memoryFree = false;
+    happens(DoublePress{});
+    knob = 80;
+    pageComesLate();
+    runPage({[] { EXPECT_SPEED(60); knob = 40; }, turnKnob(70)});
+    EXPECT_SPEED(40);
+    happens(ButtonPress{});
+    runPage({[] { EXPECT_SPEED(40); knob = 0; }, turnKnob(70)});
+    EXPECT_SPEED(70);
+}
+
+// Nothing more was asked for meanwhile: the knob works at once.
+void test_a_knob_left_alone_or_turned_down_goes_on_working() {
+    for (float meanwhile : {60.0f, 60.6f, 20.0f, 0.0f}) {
+        inTheMenu();
+        strokesAt(60);
+        happens(DoublePress{});
+        memoryFree = false;
+        happens(ButtonPress{});
+        knob = meanwhile;
+        pageComesLate();
+        runPage({});
+        EXPECT_SPEED(meanwhile);
+        runPage({turnKnob(75)});
+        EXPECT_SPEED(75);
+    }
+}
+
+// The force can't be measured for a moment: speed 0, which ends by itself.
+void test_a_force_hold_over_a_late_page_does_not_hide_the_jump() {
+    for (bool pattern : {false, true}) {
+        inTheMenu();
+        memoryFree = pattern;
+        start(strokeEngine);
+        memoryFree = false;
+        if (pattern) happens(DoublePress{});
+        knob = 80;
+        forceLimit::scale = 0;
+        pageComesLate();
+        runPage({[] { forceLimit::scale = 1; }});
+        EXPECT_SPEED(0);
+    }
+}
+
+void test_the_next_mode_starts_afresh() {
+    memoryFree = false;
+    start(strokeEngine);
+    knob = 80;
+    pageComesLate();
+    runPage({});
+    happens(LongPress{});
+    TEST_ASSERT_NOT_EQUAL(0, speedUnreadSince.load());
+    knob = 0;
+    strokesAt(50);
+    TEST_ASSERT_EQUAL(0, speedUnreadSince.load());
+}
+
+// ---------------------------------------------------------------------------
 // An app's pause, speed 0, ends with the mode (rad-app#3770)
 // ---------------------------------------------------------------------------
 
@@ -353,12 +543,24 @@ void test_a_zero_set_in_the_menu_holds_for_the_next_mode() {
     TEST_ASSERT_EQUAL_FLOAT(40, speedOfFullKnob());
 }
 
+void pagePaused() {
+    if (onPass) onPass();
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_no_memory_for_a_page_holds_nothing_up);
     RUN_TEST(test_a_page_comes_back_by_itself);
     RUN_TEST(test_the_pattern_page_and_the_way_back_too);
     RUN_TEST(test_a_page_that_was_left_is_not_asked_for_any_more);
+    RUN_TEST(test_a_knob_turned_up_without_a_page_starts_nothing);
+    RUN_TEST(test_an_app_that_waited_starts_nothing);
+    RUN_TEST(test_a_new_limit_starts_nothing_after_a_late_page);
+    RUN_TEST(test_the_way_back_from_the_pattern_page_speeds_nothing_up);
+    RUN_TEST(test_a_late_pattern_page_speeds_nothing_up);
+    RUN_TEST(test_a_knob_left_alone_or_turned_down_goes_on_working);
+    RUN_TEST(test_a_force_hold_over_a_late_page_does_not_hide_the_jump);
+    RUN_TEST(test_the_next_mode_starts_afresh);
     RUN_TEST(test_a_pause_ends_with_the_mode);
     RUN_TEST(test_a_pause_on_the_pattern_page_ends_too);
     RUN_TEST(test_a_zero_set_in_the_menu_holds_for_the_next_mode);
