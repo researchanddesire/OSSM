@@ -34,7 +34,7 @@ PRESS_MS = 120            # live "press"
 LONG_MS = 1300            # live "long"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
-               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries"}
+               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "crash", "unplug", "still"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 MACHINE_KEYS = {"stop_percent"}
 
@@ -84,6 +84,12 @@ def validate(sc):
                 raise ScenarioError(f"{here}: retry_until goes with press and names a milestone")
             if ("times" in act or "gap_ms" in act) and "press" not in act:
                 raise ScenarioError(f"{here}: times and gap_ms go with press")
+            for key in ("crash", "unplug"):
+                if key in act and act[key] is not True:
+                    raise ScenarioError(f"{here}: {key} is true")
+            if "still" in act and (isinstance(act["still"], bool) or not isinstance(act["still"], (int, float))
+                                   or act["still"] <= 0):
+                raise ScenarioError(f"{here}: still is the time in ms the rod has to rest")
             if act.get("times", 1) not in (1, 2, 3):
                 raise ScenarioError(f"{here}: times is 1, 2 or 3")
     boot = sc.get("boot", {})
@@ -135,6 +141,7 @@ class Player:
         self.retry = None                     # {"until", "at", "left", "ms"}
         self.on_homing_failed = self.sc.get("on_homing_failed", "end")
         self.homing_failed_at = None
+        self.rest = None                      # (until, step pulses so far): the rod has to rest
         self.finished = False                 # the scenario reached an "end" action
 
     # -- helpers ---------------------------------------------------------------
@@ -188,6 +195,12 @@ class Player:
             else:
                 self._add(at + DISARM_LAG_MS, lambda: w.arm_button(False), keep=True)
                 fn = lambda: w.set_button(0)
+        elif act.get("crash"):
+            fn = lambda: w.crash()
+        elif act.get("unplug"):
+            fn = lambda: w.unplug()
+        elif "still" in act:
+            fn = lambda: self._watch_rest(w, act["still"])
         elif act.get("end"):
             fn = lambda: self._finish(w)
         else:
@@ -203,6 +216,9 @@ class Player:
         v0 = float(r.get("from", self.knob_nominal))
         self.knob = (t0, t0 + r["ms"], v0, float(r["to"]))
         self.knob_nominal = float(r["to"])
+
+    def _watch_rest(self, w, ms):
+        self.rest = (w.tick() + ms, w.steps_total)
 
     def _finish(self, w):
         self.finished = True
@@ -258,6 +274,15 @@ class Player:
                     w.event(label, option=w.menu_option())
                 if chapter:
                     w.chapter(chapter)
+        if self.rest is not None:
+            until, steps = self.rest
+            if w.steps_total != steps:
+                self.rest = None
+                w.event("the rod moved while it had to rest")
+                w.end("the rod moved")
+            elif now >= until:
+                self.rest = None
+                w.event("the rod rested as long as it had to")
         if self.knob is not None:
             t0, t1, v0, v1 = self.knob
             value = ramp(now, t0, t1, v0, v1)

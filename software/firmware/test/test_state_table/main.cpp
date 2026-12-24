@@ -7,12 +7,15 @@
 #include <vector>
 
 #include "ossm/state/machine.h"
+#include "restart_rest_logic.h"
+#include "services/communication/remote_request.h"
 
 namespace fake {
 
 // What the guards ask.
 bool homed = false;
 bool slipped = false;       // the belt, in a tension test, and no home since
+bool resting = false;       // after a restart that nobody asked for
 bool onOwnButton = false;   // the event comes from the OSSM's own button
 bool faultCurrent = true;
 bool leaving = false;       // a mode's task is on its way out
@@ -34,7 +37,7 @@ bool homingSaidWhy = false;  // the homing page named the slipped belt
 std::string page;
 
 void reset() {
-    homed = slipped = onOwnButton = leaving = false;
+    homed = slipped = resting = onOwnButton = leaving = false;
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
     option = Menu::SimplePenetration;
@@ -62,6 +65,7 @@ bool ossmHasForceLimit() { return fake::hasHat; }
 bool ossmBeltSlipSeen() { return fake::slipSeenHoming; }
 bool ossmBeltTensionAfterHoming() { return fake::testAfterHoming; }
 bool ossmBeltTensionSlipped() { return fake::slipped; }
+bool ossmRestsAfterRestart() { return fake::resting; }
 bool ossmPressureHoldLeaving() { return fake::leaving; }
 bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &) { return true; }
 bool ossmTeachLeaving() { return fake::leaving; }
@@ -78,6 +82,7 @@ void ossmStartHoming() {
 void ossmSetHomed(const HomingPassDone &) {
     fake::homed = true;
     fake::slipped = false;
+    fake::resting = false;
 }
 void ossmSetNotHomed() { fake::homed = false; }
 void ossmEmergencyStop() { ++fake::stops; }
@@ -92,6 +97,7 @@ void ossmDrawHoming() {
 }
 void ossmDrawMenu() { fake::page = "menu"; }
 void ossmDrawBeltSlipped() { fake::page = "belt slipped"; }
+void ossmDrawRestarted() { fake::page = "restarted"; }
 void ossmStartBeltTension() {
     fake::page = "belt test";
     fake::slipped = false;
@@ -408,6 +414,125 @@ void test_leaving_a_test_without_a_slip_keeps_the_home() {
     }
 }
 
+// ---- after a restart that nobody asked for
+
+void restartUnasked(Machine &machine) {
+    fake::resting = true;
+    machine.process_event(Done{});
+}
+
+void expectResting(const Machine &machine, const char *after) {
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.restarted", nameOf(machine).c_str(), after);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake::homings, after);
+}
+
+void test_the_rod_rests_after_a_restart_that_nobody_asked_for() {
+    Machine machine;
+    restartUnasked(machine);
+    expectResting(machine, "the start");
+    TEST_ASSERT_EQUAL_STRING("restarted", fake::page.c_str());
+}
+
+// The released RADR connects again and asks for its mode, up to four times,
+// and for the menu; an app has a home command and a virtual button.
+void test_nothing_from_outside_ends_the_rest_after_a_restart() {
+    Machine machine;
+    restartUnasked(machine);
+    for (int i = 0; i < 4; ++i) {
+        machine.process_event(ReturnToMenu{});
+        expectResting(machine, "a menu request");
+        machine.process_event(Home{});
+        expectResting(machine, "a home command");
+        for (int option = 0; option < static_cast<int>(Menu::NUM_OPTIONS); ++option) {
+            fake::option = static_cast<Menu>(option);
+            machine.process_event(ButtonPress{});
+            expectResting(machine, "a press from outside");
+        }
+        machine.process_event(DoublePress{});
+        machine.process_event(LongPress{});
+        machine.process_event(Done{});
+        machine.process_event(Error{});
+        machine.process_event(EmergencyStop{});
+        expectResting(machine, "everything else from outside");
+    }
+    own(machine, LongPress{});
+    expectResting(machine, "holding the own button");
+    TEST_ASSERT_EQUAL_INT(0, fake::restarts);
+}
+
+void test_the_own_button_ends_the_rest_and_the_next_menu_is_the_menu() {
+    Machine machine;
+    restartUnasked(machine);
+    own(machine, ButtonPress{});
+    TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
+    TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    machine.process_event(HomingPassDone{{}, 1});
+    machine.process_event(HomingPassDone{{}, 2});
+    TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+    machine.process_event(Home{});
+    TEST_ASSERT_EQUAL_INT(2, fake::homings);
+}
+
+// Somebody stops the homing that the press started. Behind the plain menu the
+// remote's next request would start it again.
+void test_a_stopped_homing_comes_back_to_the_rest() {
+    for (const bool ownButton : {true, false}) {
+        fake::reset();
+        Machine machine;
+        restartUnasked(machine);
+        own(machine, ButtonPress{});
+        if (ownButton) own(machine, LongPress{});
+        else machine.process_event(EmergencyStop{});
+        TEST_ASSERT_EQUAL_STRING("menu.restarted", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    }
+}
+
+void test_a_reviewed_motor_fault_comes_back_to_the_rest() {
+    Machine machine;
+    restartUnasked(machine);
+    machine.process_event(MotorSafetyFault{1});
+    TEST_ASSERT_EQUAL_STRING("error.idle", nameOf(machine).c_str());
+    machine.process_event(MotorSafetyReviewed{});
+    expectResting(machine, "a reviewed motor fault");
+}
+
+// The open mode is noted in flash when it starts and forgotten when the state
+// says that it is over. Every state of the table, new ones included: no play
+// mode and no homing may count as over.
+int modesChecked = 0;
+
+template <typename State>
+struct StateOf {};
+
+// The table's own entries without a name (the end of the machine).
+template <typename State>
+void checkModeIsOver(StateOf<State>) {}
+
+template <char... Name>
+void checkModeIsOver(StateOf<sml::aux::string<char, Name...>>) {
+    const char name[] = {Name..., '\0'};
+    const bool open = remote_request::isPlayMode(name) || remote_request::isHoming(name) ||
+                      remote_request::waitsForOwnButton(name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(!open, restart_rest::modeIsOver(name), name);
+    ++modesChecked;
+}
+
+template <typename... States>
+void checkEachModeIsOver(sml::aux::type_list<States...>) {
+    modesChecked = 0;
+    (checkModeIsOver(StateOf<States>{}), ...);
+    TEST_ASSERT_GREATER_THAN_INT(60, modesChecked);
+}
+
+void test_an_open_mode_is_forgotten_only_when_it_is_over() {
+    checkEachModeIsOver(Machine::states{});
+    TEST_ASSERT_TRUE(restart_rest::modeIsOver("menu.idle"));
+    TEST_ASSERT_TRUE(restart_rest::modeIsOver("error.idle"));
+    TEST_ASSERT_TRUE(restart_rest::modeIsOver("coolDown.idle"));
+    TEST_ASSERT_FALSE(restart_rest::modeIsOver("driveLab.idle"));
+}
+
 // Every state there is, new ones included: whatever ends a page (a menu
 // request, which is also what a lost link sends, a held button, a stop) never
 // starts a homing.
@@ -415,13 +540,14 @@ int statesTried = 0;
 
 template <typename State, typename Event>
 void endWith(Event end) {
-    for (int flags = 0; flags < 32; ++flags) {
+    for (int flags = 0; flags < 64; ++flags) {
         fake::reset();
         fake::homed = flags & 1;
         fake::slipped = flags & 2;
         fake::leaving = flags & 4;
         fake::slipSeenHoming = flags & 8;
         fake::testAfterHoming = flags & 16;
+        fake::resting = flags & 32;
         Machine machine;
         machine.set_current_states(sml::state<State>);
         // Some states only pass on to the next one: a mode that isn't homed
@@ -485,6 +611,12 @@ int main(int, char **) {
     RUN_TEST(test_every_way_out_of_the_test_leads_to_that_page);
     RUN_TEST(test_a_stop_and_a_motor_fault_work_on_that_page);
     RUN_TEST(test_leaving_a_test_without_a_slip_keeps_the_home);
+    RUN_TEST(test_the_rod_rests_after_a_restart_that_nobody_asked_for);
+    RUN_TEST(test_nothing_from_outside_ends_the_rest_after_a_restart);
+    RUN_TEST(test_the_own_button_ends_the_rest_and_the_next_menu_is_the_menu);
+    RUN_TEST(test_a_stopped_homing_comes_back_to_the_rest);
+    RUN_TEST(test_a_reviewed_motor_fault_comes_back_to_the_rest);
+    RUN_TEST(test_an_open_mode_is_forgotten_only_when_it_is_over);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);
     RUN_TEST(test_a_held_button_and_a_stop_start_a_homing_from_no_state);
     return UNITY_END();

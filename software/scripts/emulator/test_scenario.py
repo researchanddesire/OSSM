@@ -23,6 +23,16 @@ class FakeWorld:
         self.log = []          # (t, what)
         self.ended = False
         self.outcome = None
+        self.steps_total = 0
+        self.crashed_at = None
+
+    def crash(self):
+        self.crashed_at = self.now
+        self.log.append((self.now, "e", "crash"))
+
+    def unplug(self):
+        self.crashed_at = self.now
+        self.log.append((self.now, "e", "power cut"))
 
     def tick(self):
         return self.now
@@ -204,6 +214,44 @@ class BuiltInScenarios(unittest.TestCase):
         play(p, w, marks, 30000)
         self.assertEqual([t for t, what in w.events() if what == "encoder: one row down"], [12500])
         self.assertEqual(w.now - 1, 16000)
+
+    def crash_run(self, pulse_at=None, until=90000, name="crash-mid-stroke"):
+        """The crash or the power cut; the rod gets a step pulse `pulse_at` ms after the page opened."""
+        w, p = FakeWorld(), scenario.Player(load(name))
+        page_at, homed = [], []
+
+        def firmware(world):
+            t = world.now
+            if world.crashed_at is None:
+                if world.button and not page_at and t > 14000:
+                    return None if any(e == "stroke engine" for _, e in world.events()) else "stroke engine"
+                return {1000: "homing pass 1", 7000: "homing pass 2", 12000: "menu"}.get(t)
+            if t == world.crashed_at + 3000:
+                page_at.append(t)
+                return "restarted page"
+            if page_at and pulse_at is not None and t == page_at[0] + pulse_at:
+                world.steps_total += 1
+            if page_at and world.button and not homed:
+                homed.append(t)
+                return "homing pass 1"
+            if homed:
+                return {homed[0] + 6000: "homing pass 2", homed[0] + 11000: "menu"}.get(t)
+            return None
+
+        return play(p, w, firmware, until), p
+
+    def test_after_a_crash_the_run_goes_on_and_the_press_homes(self):
+        for name, cut in (("crash-mid-stroke", "crash"), ("power-cut-mid-stroke", "power cut")):
+            w, p = self.crash_run(name=name)
+            self.assertEqual((w.outcome, p.finished), ("scenario finished", True))
+            seen = [e for _, e in w.events()]
+            self.assertEqual(seen.count(cut), 1)
+            self.assertLess(seen.index("the rod rested as long as it had to"), seen.index("button pressed: home"))
+
+    def test_one_step_pulse_while_the_rod_has_to_rest_ends_the_run(self):
+        w, p = self.crash_run(pulse_at=5000)
+        self.assertEqual((w.outcome, p.finished), ("the rod moved", False))
+        self.assertIn("the rod moved while it had to rest", [e for _, e in w.events()])
 
     def test_failed_homing_ends_the_run(self):
         w = FakeWorld()

@@ -67,9 +67,12 @@ def clean_location(loc):
     return loc
 
 
-def parse_serial(path):
-    """-> (health lines, Arduino log rows, IDF log rows, number of boots)."""
-    health, arduino, idf, sched, last_ms, boots = [], [], [], False, 0, 0
+def parse_serial(path, restarts=()):
+    """-> (health lines, Arduino log rows, IDF log rows, number of boots).
+
+    restarts: when the run went on after a restart, in firmware ms since it
+    began. The log's own times start at 0 again there."""
+    health, arduino, idf, sched, last_ms, boots, base = [], [], [], False, 0, 0, 0
     if not os.path.exists(path):
         return health, arduino, idf, boots
     with open(path, errors="replace") as f:
@@ -77,21 +80,23 @@ def parse_serial(path):
             line = line.rstrip()
             if line.startswith("RAD_HEALTH "):
                 try:
-                    health.append(json.loads(line[11:]))
-                    last_ms = health[-1]["uptime_ms"]
+                    row = json.loads(line[11:])
+                    last_ms = row["uptime_ms"] = row["uptime_ms"] + base
+                    health.append(row)
                 except (ValueError, KeyError):
                     pass
                 continue
             if re.match(r"(ets \w+ \d+ \d{4}|rst:0x)", line):
                 boots += 1 if line.startswith("rst:0x") else 0
-                sched, last_ms = False, 0
+                base = restarts[boots - 2] if 2 <= boots <= len(restarts) + 1 else 0
+                sched, last_ms = False, base
                 continue
             if "Starting scheduler on APP CPU" in line:
                 sched = True
                 continue
             m = re.match(r"\[\s*(\d+)\]\[([EWID])\]\[([^\]]+)\] [^:]*\(\): (.*)", line)
             if m:
-                last_ms = int(m.group(1))
+                last_ms = int(m.group(1)) + base
                 arduino.append([last_ms, m.group(2), m.group(3).split(":")[0], m.group(4)])
                 continue
             m = re.match(r"([EWI]) \((\d+)\) ([^:]+): (.*)", line)
@@ -179,7 +184,9 @@ def pack_run(run_dir, elf=None, addr2line=None):
         d["enc"] = sorted(enc)
 
     # ------------------------------------------------------------ serial ----
-    health, arduino, idf, boots = parse_serial(os.path.join(run_dir, "serial.log"))
+    health, arduino, idf, boots = parse_serial(
+        os.path.join(run_dir, "serial.log"),
+        [e["t"] for e in d["events"] if e["msg"] == "firmware restarted"])
     pairs = list(zip([h["uptime_ms"] for h in health], hticks))
     n = len(pairs)
     a, b = 1.0, float(MILLIS_OFFSET)

@@ -66,13 +66,21 @@ inline bool isRestartOrRename(const std::string &operation, const std::string &p
 /// tension test (a mode would start under the hands that tighten the belt),
 /// the belt slip alert (it follows a home that a remote's mode request has
 /// started, the remote asks again right after it, and nobody would have read
-/// the alert before the mode ran), and the page after a slip in the test,
-/// whose click homes. A home command does nothing on them either: the OSSM
-/// can't tell a person's from one that a remote sends by itself. A menu
-/// request still leaves the first two.
+/// the alert before the mode ran), and the two pages below, whose click homes.
+/// A home command does nothing on them either: the OSSM can't tell a person's
+/// from one that a remote sends by itself. A menu request still leaves the
+/// first two.
+
+/// These two stand in for the menu until a home is done: the page after a slip
+/// in the belt tension test, and the page after a restart that nobody asked
+/// for. Only the OSSM's own button or a restart leaves them.
+inline bool isHomeFirstPage(const std::string &state) {
+    return startsWith(state, "menu.beltSlipped") || startsWith(state, "menu.restarted");
+}
+
 inline bool waitsForOwnButton(const std::string &state) {
     return startsWith(state, "beltTension") || startsWith(state, "beltSlipAlert") ||
-           startsWith(state, "menu.beltSlipped");
+           isHomeFirstPage(state);
 }
 
 enum class MenuRequest {
@@ -112,15 +120,16 @@ inline ModeRequest modeRequest(const std::string &state) {
 /// True when a remote may open a menu page (update, Wi-Fi, help) in `state`.
 /// Getting there means leaving the current page first: that would cancel
 /// homing, on the error page the presses that leave it restart the processor,
-/// and the page after a belt slip answers only the OSSM's own button. Pairing
-/// has a stricter rule of its own, below. Restart itself is a recovery action: it stays available on every
-/// page where the machine stands still, the error page included, but never
-/// breaks into a machine in use. Homing ends by itself, in the menu or on the
-/// error page, so a machine that can't home is restarted from there.
+/// and two pages answer only the OSSM's own button (isHomeFirstPage). Pairing
+/// has a stricter rule of its own, below. Restart itself is a recovery action:
+/// it stays available on every page where the machine stands still, the error
+/// page included, but never breaks into a machine in use. Homing ends by itself,
+/// in the menu or on the error page, so a machine that can't home is restarted
+/// from there.
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return !isInUse(state);
     return !isHoming(state) && !startsWith(state, "error") &&
-           state != "update.installing" && !startsWith(state, "menu.beltSlipped");
+           state != "update.installing" && !isHomeFirstPage(state);
 }
 
 // A remote's choice of a menu entry, held for the one button press that

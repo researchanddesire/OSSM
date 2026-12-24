@@ -26,6 +26,7 @@
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
+#include "services/restartRest.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
@@ -199,10 +200,15 @@ void __attribute__((weak)) setup() {
     const bool imageHashesStored = loadStoredImageHashes();
     streaming::loadSavedPattern();
 
+    // A crash, a dip in the supply or a power cut in a mode: the OSSM rests
+    // until its own button is pressed. No homing run is about to start, so a
+    // new image is hashed here, before that press can start one.
+    if (restartRest::begin(imageHashesStored) && !imageHashesStored) cacheSketchMd5();
+
     // The production health boot record carries the image's SHA-256. It
     // registers its Wi-Fi hook before the communication task starts Wi-Fi;
     // on a new image's first start that task sends it after hashing.
-    if (imageHashesStored) ossmHealthBoot();
+    if (imageHashesReady()) ossmHealthBoot();
 
     // Initialize state machine after global state is set up
     initStateMachine();
@@ -248,6 +254,7 @@ void __attribute__((weak)) setup() {
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
+                restartRest::tick();
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
