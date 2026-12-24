@@ -17,10 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: points-small-dev, sha: "2397b7b2e60ff6e6b515989c1f90dd9af37e3ff8", environment: development-4mb }
-          - { name: points-dev, sha: "2397b7b2e60ff6e6b515989c1f90dd9af37e3ff8", environment: development-16mb }
-          - { name: points, sha: "2397b7b2e60ff6e6b515989c1f90dd9af37e3ff8", environment: staging-16mb }
-          - { name: points-production, sha: "2397b7b2e60ff6e6b515989c1f90dd9af37e3ff8", environment: production-16mb }
+          - { name: points, sha: "4d61ae6d20cbccf6da4bc17ced7a8e1502254a25", environment: staging-16mb }
+          - { name: points-small, sha: "4d61ae6d20cbccf6da4bc17ced7a8e1502254a25", environment: production-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
