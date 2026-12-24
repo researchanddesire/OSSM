@@ -104,6 +104,9 @@ namespace ui {
         static const char updatingBody[] PROGMEM =
             "Update is in progress. This may take up to 60s.";
         static const char updateFailedTitle[] PROGMEM = "Update Failed";
+        // Under reasonLowMemory. The most memory is free after a restart.
+        static const char updateLowMemoryBody[] PROGMEM =
+            "Restart the OSSM\nand try again.";
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";
