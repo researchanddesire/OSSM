@@ -175,18 +175,8 @@ OSSM_FAST_CODE bool readHat(Reading &out) {
     return true;
 }
 
-// The shared step counter, read from the esp_timer task. A STEP/DIR machine
-// reads the pulse generator directly. The motion axis's own
-// getCurrentPosition() may select the serial backend on its first call, so
-// it is used only once that selection has been made. There it also folds the
-// newest HAT sample into the axis's position estimate, as every other caller
-// does; watch() keeps it out of homing, where that estimate is re-referenced.
+// The shared step counter, read from the esp_timer task.
 OSSM_FAST_CODE bool carriageCounter(int32_t &position) {
-    if (motorMotionSerialLatched()) {
-        if (stepper == nullptr) return false;
-        position = stepper->getCurrentPosition();
-        return true;
-    }
     FastAccelStepper *pulse = getMotorPulseStepper();
     if (pulse == nullptr) return false;
     position = pulse->getCurrentPosition();
@@ -227,7 +217,7 @@ OSSM_FAST_CODE bool atRest() {
 #if OSSM_HAT_SERIAL_BACKEND
     if (capArmed.load() || capRestoreOwed.load() || capRelease.load() || capResting.load()) return false;
 #endif
-    if (motorMotionSerialLatched() || motorHomingSessionActive()) return false;
+    if (motorHomingSessionActive()) return false;
     FastAccelStepper *pulse = getMotorPulseStepper();
     return pulse == nullptr || !pulse->isRunning();
 }
@@ -287,7 +277,7 @@ OSSM_FAST_CODE void watch(void *) {
         in.limitShare = limitShareNow();
         in.resting = capResting.load();
         in.original = original;
-        FastAccelStepper *pulse = motorMotionSerialLatched() ? nullptr : getMotorPulseStepper();
+        FastAccelStepper *pulse = getMotorPulseStepper();
         const uint32_t takenAt = yieldTakenAtMs.load();
         const bool braking = takenAt != 0 && now - takenAt < brakeWindowMs;
         if (counter && pulse != nullptr && pulse->isRampGeneratorActive() && !braking) {
@@ -346,7 +336,7 @@ OSSM_FAST_CODE void watch(void *) {
     // carriage that cannot keep up with a short fast stroke draws what the
     // commanded speed costs, so the faster of the two is looked up.
     float commandedMmS = 0;
-    if (FastAccelStepper *pulse = motorMotionSerialLatched() ? nullptr : getMotorPulseStepper())
+    if (FastAccelStepper *pulse = getMotorPulseStepper())
         commandedMmS = pulse->getCurrentSpeedInMilliHz() / 1000.0f / Config::Driver::stepsPerMM;
     const float load =
         fresh ? force_limit::aboveFreeTravel(
@@ -443,7 +433,7 @@ bool releaseDriveCap(uint32_t timeoutMs) {
     bool released = false;
     for (;;) {
         const OssmHatBusMode mode = getOssmHatBusMode();
-        // No HAT, another master on the bus, or a drive in serial control:
+        // No HAT, another master on the bus, or a drive in RS-485 control:
         // this board never lowered the cap there and cannot write it.
         if (mode != OssmHatBusMode::StepDir) {
             released = true;
