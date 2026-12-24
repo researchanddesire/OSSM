@@ -391,6 +391,15 @@ inline uint32_t clampSpeedHz(uint32_t requestedHz, uint32_t ceilingHz) {
     return ceilingHz != 0 && requestedHz > ceilingHz ? ceilingHz : requestedHz;
 }
 
+// Whether the ceiling really slows a move of `steps` down. A short one never
+// gets up to the speed it was asked for: with its acceleration it reaches the
+// square root of acceleration times distance at most.
+inline bool heldBack(uint32_t askedHz, uint32_t givenHz, int32_t acceleration, int32_t steps) {
+    if (givenHz >= askedHz) return false;
+    const float given = static_cast<float>(givenHz);
+    return given * given < static_cast<float>(acceleration) * std::fabs(static_cast<float>(steps));
+}
+
 inline int32_t scaleAcceleration(int32_t requested, float share) {
     if (requested <= 0 || !(share < 1.0f)) return requested;
     const float scaled = requested * std::max(0.05f, share);
@@ -449,16 +458,38 @@ inline Notice notice(const NoticeInput &in) {
     return Notice::Ok;
 }
 
+// What holds the play back, below the speed that is set. The header says so
+// only while it is true, and `slowedHoldMs` longer: many patterns have a fast
+// stroke one way and a slow one back.
+enum class SlowedBy : uint8_t { Nothing, Heat, Supply };
+constexpr uint32_t slowedHoldMs = 3000;
+
+// The lower of the two holds it back. The ceiling rises slowly after either
+// has let go; only a supply can let go that fast.
+inline SlowedBy slowedBy(float heatMmS, float supplyMmS, float topMmS) {
+    return heatMmS < topMmS && heatMmS <= supplyMmS ? SlowedBy::Heat : SlowedBy::Supply;
+}
+
+// On the play screen the guard's header takes turns with the mode's own, which
+// says how to stop a drawing. `sinceMs`: since the guard has something to say.
+constexpr uint32_t headerTurnMs = 3000;
+inline bool guardHasHeader(uint32_t sinceMs) { return sinceMs / headerTurnMs % 2 == 0; }
+
 // The play screen's header while the guard has something to say (fits the
-// header: at most 21 characters). Empty for Ok and TopSpeed, which the play
-// screen does not interrupt the pattern's name for.
-inline void headerText(Notice n, float tempC, float volts, char *out, size_t size) {
+// header: at most 21 characters). Empty for Ok, and for a TopSpeed that holds
+// nothing back.
+inline void headerText(Notice n, SlowedBy slowed, float tempC, float volts, char *out, size_t size) {
     const int t = std::isfinite(tempC) ? static_cast<int>(std::lround(tempC)) : 0;
     const int v = std::isfinite(volts) ? static_cast<int>(std::lround(volts)) : 0;
+    if (slowed != SlowedBy::Nothing && n != Notice::Alarm && n != Notice::Hot) {
+        if (slowed == SlowedBy::Heat) snprintf(out, size, "Hot %dC: slowed", t);
+        else snprintf(out, size, "Supply %dV: slowed", v);
+        return;
+    }
     switch (n) {
         case Notice::Alarm: snprintf(out, size, "Motor alarm"); break;
-        case Notice::Hot: snprintf(out, size, "Motor hot %dC", t); break;
-        case Notice::Derating: snprintf(out, size, "Hot %dC: slowed", t); break;
+        case Notice::Hot:
+        case Notice::Derating: snprintf(out, size, "Motor hot %dC", t); break;
         case Notice::Softening: snprintf(out, size, "%dV: soft braking", v); break;
         case Notice::LowSupply: snprintf(out, size, "Low supply %dV", v); break;
         case Notice::Warm: snprintf(out, size, "Motor warm %dC", t); break;

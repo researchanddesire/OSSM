@@ -23,6 +23,8 @@ double carriageMm();
 // The protection's share of every acceleration, and its speed ceiling in mm/s
 // (0 = none), from now on.
 void protect(float share, double ceilingMmS = 0);
+// How many moves the axis has reported as slower than asked for.
+int slowedMoves();
 // Warm Up's lead limit in mm/s (0 = the mode's own speed back).
 void leadLimit(double mmS);
 // Whether Warm Up Mode plays. Then the carriage follows its pulses at no more
