@@ -38,7 +38,7 @@ PRESS_MS = 120            # live "press"
 LONG_MS = 1300            # live "long"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
-               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "save", "router"}
+               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "save", "router", "point"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 MACHINE_KEYS = {"stop_percent"}
 
@@ -100,6 +100,8 @@ def validate(sc):
             if "router" in act and not (_two_texts(act["router"]) and act["router"][0] in routers
                                         and act["router"][1] in ("on", "off")):
                 raise ScenarioError(f"{here}: router is [a name in routers, 'on' or 'off']")
+            if "point" in act and not _point(act["point"]):
+                raise ScenarioError(f"{here}: point is [position 0 to 100, milliseconds 0 to 60000]")
     limits = sc.get("limits", {})
     for key in ("firmware_ms", "wall_s"):
         if key in limits and (not isinstance(limits[key], (int, float)) or limits[key] <= 0):
@@ -116,6 +118,11 @@ def validate(sc):
 
 def _two_texts(value):
     return isinstance(value, list) and len(value) == 2 and all(isinstance(v, str) for v in value)
+
+
+def _point(value):
+    return (isinstance(value, list) and len(value) == 2 and all(type(v) is int for v in value)
+            and 0 <= value[0] <= 100 and 0 <= value[1] <= 60000)
 
 
 def ramp(t, t0, t1, v0, v1):
@@ -214,6 +221,8 @@ class Player:
             fn = lambda: w.radio.save(*act["save"])
         elif "router" in act:
             fn = lambda: w.radio.switch(act["router"][0], act["router"][1] == "on")
+        elif "point" in act:
+            fn = lambda: w.stream_point(*act["point"])
         elif act.get("end"):
             fn = lambda: self._finish(w)
         else:

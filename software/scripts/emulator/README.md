@@ -122,6 +122,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 | `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 53 s |
 | `wifi-setup` | home, Wi-Fi Setup, a phone saves a network, the OSSM gets on it; its router goes off for six seconds, and the OSSM is on it again. Not in the workflow's default list | about 50 s |
+| `streaming` | home, Streaming at Speed 60: an app sends one move of 5 seconds, then a point every 0.6 seconds, each with Speed 0 on the way. Not in the workflow's default list | about 35 s |
 
 ### The summary
 
@@ -234,6 +235,8 @@ milliseconds after the milestone.
   `network joined` and `network stored` come when the OSSM is on a network, and when one that lets it in
   is in the flash; a refused login, a network that is not there and a stored wrong password are events of
   the run. A login takes 4 seconds, a search without a result 2.5.
+- `"point": [0, 5000]` is an app's `stream:0:5000` in Streaming: go to position 0 (as far out as Depth allows;
+  100 is home) in 5 seconds. The scenario `streaming` plays a slow move and a stream, each with Speed 0 on the way.
 - `"machine": {"stop_percent": 4.07}` sets how much a stop raises the current sensor's reading (12.2
   if left out; homing's limit is 6).
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,

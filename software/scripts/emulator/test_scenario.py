@@ -68,6 +68,9 @@ class FakeWorld:
         assert on or not self.button, "the GPIO hook goes off while the button is down"
         self.armed = bool(on)
 
+    def stream_point(self, position, ms):
+        self.log.append((self.now, "p", (position, ms)))
+
     def menu_option(self):
         return 0
 
@@ -200,6 +203,14 @@ class BuiltInScenarios(unittest.TestCase):
                           (37000, ("on", "Home"))])
         self.assertTrue(p.finished)
 
+    def test_streaming_sends_its_points_as_written(self):
+        sc = load("streaming")
+        w = FakeWorld()
+        play(scenario.Player(sc), w, {0: "homing pass 1", 100: "homing pass 2", 200: "menu", 3400: "streaming"}, 30000)
+        sent = [(3400 + a["at"], tuple(a["point"])) for a in sc["steps"][-1]["do"] if "point" in a]
+        self.assertGreater(len(sent), 10)
+        self.assertEqual([(t, what) for t, kind, what in w.log if kind == "p"], sent)
+
     def test_a_click_that_is_not_taken_is_repeated_then_given_up(self):
         w = FakeWorld()
         p = scenario.Player(load("stroke-engine"))
@@ -278,6 +289,10 @@ class Validation(unittest.TestCase):
             self.base(routers=self.HOME, steps=[{"after": "menu", "do": [{"at": 0, "save": "Home"}]}]),
             self.base(routers=self.HOME, steps=[{"after": "menu", "do": [{"at": 0, "router": ["Hotel", "off"]}]}]),
             self.base(routers=self.HOME, steps=[{"after": "menu", "do": [{"at": 0, "router": ["Home", False]}]}]),
+            self.base(steps=[{"after": "menu", "do": [{"at": 0, "point": 50}]}]),
+            self.base(steps=[{"after": "menu", "do": [{"at": 0, "point": [101, 500]}]}]),
+            self.base(steps=[{"after": "menu", "do": [{"at": 0, "point": [50, 60001]}]}]),
+            self.base(steps=[{"after": "menu", "do": [{"at": 0, "point": [50.5, 500]}]}]),
         ]
         for sc in bad:
             with self.subTest(sc=sc):

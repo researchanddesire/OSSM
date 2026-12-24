@@ -152,6 +152,7 @@ class World:
         self.settings_addr = addr_of("settings")
         self.last_settings = None
         self.radio = None         # Wi-Fi (fake_router.py), in a scenario with routers
+        self.queue_addrs = None   # Streaming's queue, once a scenario sends a point
         # speed
         self.speed_wall = self.wall_start
         self.speed_tick = 0
@@ -165,6 +166,22 @@ class World:
 
     def wr(self, addr, data):
         self.inf.write_memory(addr, data)
+
+    def stream_point(self, position, ms):
+        """An app's stream:<position>:<ms>: put it at the end of the queue, as the firmware does with the command."""
+        if self.queue_addrs is None:
+            self.queue_addrs = [addr_of(f"targetQueue.items_._M_impl.{k}") for k in
+                                ("_M_start._M_cur", "_M_finish._M_cur", "_M_finish._M_first", "_M_finish._M_last")]
+        start, finish, first, last = (struct.unpack("<I", self.rd(a, 4))[0] for a in self.queue_addrs)
+        if start == finish:           # empty: begin its block of memory again, so it never needs another one
+            finish = first
+            self.wr(self.queue_addrs[0], struct.pack("<I", first))
+        point = struct.pack("<BxH4xqi4x", position, ms, 0, 0)      # PositionTime
+        if finish + len(point) >= last:
+            self.event("point left out: the queue's block is full")
+            return
+        self.wr(finish, point)
+        self.wr(self.queue_addrs[1], struct.pack("<I", finish + len(point)))
 
     def emit(self, kind, t, **kw):
         kw["k"] = kind

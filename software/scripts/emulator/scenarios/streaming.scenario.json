@@ -1,0 +1,39 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "streaming",
+  "name": "Streaming",
+  "description": "Home, Streaming at Depth 50 %, Speed 60 %. The app sends a move of 5 seconds, and Speed is 0 for a while on its way. Then a point every 0.6 seconds, with Speed 0 for a while in the middle of a stroke.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 120000, "wall_s": 5400},
+  "milestones": [{"symbol": "streaming::startStreaming", "label": "streaming"}],
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder_ramp": {"steps": 2, "each": 6, "every_ms": 600}, "label": "encoder: down to Streaming"},
+      {"at": 3000, "press": 120, "label": "button pressed: Streaming", "retry_until": "streaming"}
+    ]},
+    {"after": "streaming", "do": [
+      {"at": 800, "knob_ramp": {"to": 60, "ms": 200}, "label": "Speed 60"},
+      {"at": 2000, "point": [0, 5000], "label": "the app sends a move of 5 seconds", "chapter": "One move"},
+      {"at": 4200, "knob_ramp": {"to": 0, "ms": 60}, "label": "Speed 0"},
+      {"at": 6000, "knob_ramp": {"to": 60, "ms": 60}, "label": "Speed 60 again"},
+      {"at": 7000, "point": [100, 1500], "label": "the app sends the next move"},
+      {"at": 10000, "point": [20, 600], "label": "a point every 0.6 seconds", "chapter": "A stream"},
+      {"at": 10600, "point": [90, 600]},
+      {"at": 11200, "point": [20, 600]},
+      {"at": 11800, "point": [90, 600]},
+      {"at": 12400, "point": [20, 600]},
+      {"at": 12700, "knob_ramp": {"to": 0, "ms": 60}, "label": "Speed 0"},
+      {"at": 13000, "point": [90, 600]},
+      {"at": 13600, "point": [20, 600]},
+      {"at": 14200, "point": [90, 600]},
+      {"at": 14500, "knob_ramp": {"to": 60, "ms": 60}, "label": "Speed 60 again"},
+      {"at": 14800, "point": [20, 600]},
+      {"at": 15400, "point": [90, 600]},
+      {"at": 16000, "point": [20, 600]},
+      {"at": 16600, "point": [100, 600]},
+      {"at": 18500, "end": true}
+    ]}
+  ]
+}
