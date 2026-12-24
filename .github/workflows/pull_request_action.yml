@@ -69,9 +69,6 @@ jobs:
       - name: Test the SDK fix
         run: python -m unittest discover -s software/scripts -p 'test_patch_sdk.py'
 
-      - name: Test that macOS and Windows find the C library's headers
-        run: python software/scripts/test_header_names.py
-
       - name: Build PlatformIO Project
         run: |
           cd software/firmware
@@ -85,6 +82,10 @@ jobs:
               --build-dir "software/firmware/.pio/build/$environment" \
               --output "software/firmware/.pio/build/$environment/web-installer.bin"
           done
+
+      - name: Test the headers' names
+        # After a build, which installs the packages whose names it reads.
+        run: python software/scripts/test_header_names.py
 
       - name: Test immutable publisher
         run: |
