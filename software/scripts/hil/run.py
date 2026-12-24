@@ -22,6 +22,7 @@ from monitor import HAT_PREFIX, Monitor, PREFIX, parse_hat_status
 from ossm_guard import COUNTS_PER_MM, GuardWatch
 from ossm_play import OssmPlay
 from perf import PERF_PREFIX, PerfLog, safe_perf
+from public import public, public_error, public_record, public_result
 from runlog import RunLog
 from video import Recorder
 
@@ -153,7 +154,7 @@ def esptool(port, spec, args, log, timeout=90, after='no_reset'):
                '--baud', '460800', '--after', after, *args]
     completed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding='utf-8', errors='replace', timeout=timeout)
-    log.write(completed.stdout); log.flush()
+    log.write(public(completed.stdout)); log.flush()
     if completed.returncode:
         raise RuntimeError('esptool failed: '+args[0])
     return completed.stdout
@@ -218,7 +219,7 @@ class RadarHold:
                     self.event(variant, 'parked in its ROM loader before the Radar was released')
                 self.record['ossm_parked'] = True
             except self.FAILURES as error:
-                self.record['errors'].append(f'OSSM not parked, so the Radar stays held: {error}')
+                self.record['errors'].append(f'OSSM not parked, so the Radar stays held: {public_error(error)}')
                 self.event('radr', 'left in its ROM loader: the OSSM could not be parked')
                 return
             try:
@@ -226,7 +227,7 @@ class RadarHold:
                 self.record['released'] = True
                 self.event('radr', 'released into its application')
             except self.FAILURES as error:
-                self.record['errors'].append(f'Radar not reset into its application: {error}')
+                self.record['errors'].append(f'Radar not reset into its application: {public_error(error)}')
 
 
 def probe(port, spec, device, log):
@@ -266,12 +267,16 @@ def flash(port, spec, device, bundle, log):
     command += ['--physical-flash-bytes', str(device['flash_bytes'])]
     if device.get('allow_larger_flash') is True:
         command.append('--allow-larger-flash')
+    output = b''
     try:
-        completed = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=240)
+        completed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+        output = completed.stdout
     except subprocess.TimeoutExpired as error:
+        output = error.stdout or b''
         raise RuntimeError('flashing timed out; no retry is permitted') from error
     finally:
-        log.flush()
+        # Through the filter first: esptool prints the board's factory MAC.
+        log.write(public(output.decode('utf-8', 'replace').replace('\r\n', '\n'))); log.flush()
     if completed.returncode:
         raise RuntimeError('verified flash failed; no retry is permitted')
 
@@ -322,7 +327,7 @@ def _safe_health(line, prefix, fields):
                 return True
             return False
         if isinstance(record, dict) and all(safe_value(k, v) for k, v in record.items()):
-            return prefix+json.dumps(record, separators=(',', ':'))
+            return public(prefix+json.dumps(public_record(record), separators=(',', ':')))
     except ValueError:
         pass
     return '[malformed or unexpected health record redacted]'
@@ -562,7 +567,7 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
     except Exception as error:
         if monitor:
             result = monitor.result(time.monotonic())
-        result.update(status='failed', error=str(error))
+        result.update(status='failed', error=public_error(error))
     # The step that was running when the run failed carries the failure.
     steps.fail_running(result.get('error') or 'the run ended here')
     if play is not None:
@@ -588,8 +593,9 @@ def test_device(variant, device, manifest, bundle, output, recorder=None, guard=
     result['steps'] = steps.result()
     steps.finish(result['status'], result.get('error') or _tally(result['steps']))
     event(variant, result['status'] + (': ' + result['error'] if result.get('error') else ''))
-    (output/(variant+'-result.json')).write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
-    print(f'{variant}: {result["status"]} {result.get("error", "")}', flush=True)
+    result = public_result(result)
+    (output/(variant+'-result.json')).write_text(public(json.dumps(result, indent=2))+'\n', encoding='utf-8')
+    print(public(f'{variant}: {result["status"]} {result.get("error", "")}'), flush=True)
     return result
 
 
@@ -638,8 +644,8 @@ def main():
                 try:
                     radar_hold.hold()
                 except RadarHold.FAILURES as error:
-                    radar_record['errors'].append(str(error))
-                    raise RuntimeError(f'the rig Radar could not be held in its ROM loader ({error}); '
+                    radar_record['errors'].append(public_error(error))
+                    raise RuntimeError(f'the rig Radar could not be held in its ROM loader ({public_error(error)}); '
                                        'refusing to run the OSSM beside it') from error
             if product == 'ossm':
                 # No OSSM image is written unless the RS-485 guard protects the motor.
@@ -657,26 +663,26 @@ def main():
                            for v, d in devices.items()]
                 results = [f.result() for f in futures]
     except Exception as error:
-        results = [dict(variant='preflight', status='failed', error=str(error))]
+        results = [dict(variant='preflight', status='failed', error=public_error(error))]
     finally:
         if guard:
             guard.close()
         if recorder:
             recorder.stop()
     if radar_record is not None:
-        print('radar: ' + json.dumps(radar_record), flush=True)
+        print('radar: ' + public(json.dumps(radar_record)), flush=True)
     report = dict(schema=2, repository=args.repository, build_sha=args.build_sha,
                   run_id=args.run_id, run_attempt=args.run_attempt,
                   completed_at=datetime.now(timezone.utc).isoformat(), devices=results)
     if radar_record is not None:
         report['radar'] = radar_record
-    (args.output/'results.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+    (args.output/'results.json').write_text(public(json.dumps(report, indent=2))+'\n', encoding='utf-8')
     failures = sum(r['status'] != 'passed' for r in results)
     suite = ET.Element('testsuite', name='Hardware validation', tests=str(len(results)), failures=str(failures))
     for result in results:
         case = ET.SubElement(suite, 'testcase', name=result['variant'], classname=args.repository)
         if result['status'] != 'passed':
-            ET.SubElement(case, 'failure', message=result.get('error', 'incomplete hardware evidence'))
+            ET.SubElement(case, 'failure', message=public(result.get('error', 'incomplete hardware evidence')))
     ET.ElementTree(suite).write(args.output/'junit.xml', encoding='utf-8', xml_declaration=True)
     return 1 if failures or not results else 0
 
