@@ -1,0 +1,33 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "power-cut-mid-stroke",
+  "name": "Power cut in a stroke",
+  "description": "Power on, home, Stroke Engine at 40 %, then the power goes away in the middle of a stroke and comes back. After that start the rod has to rest: twelve seconds, a turn of the encoder included. A press on the OSSM's own button homes, and the menu opens.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 150000, "wall_s": 5400},
+  "milestones": [{"symbol": "pages::drawRestarted", "label": "restarted page"}],
+  "expect": {"homing": "ok", "restarts_at_least": 1, "restarts_at_most": 1},
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 2600, "press": 120, "label": "button pressed", "retry_until": "stroke engine"}
+    ]},
+    {"after": "stroke engine", "timeout_ms": 60000, "do": [
+      {"at": 1000, "encoder_ramp": {"steps": 30, "each": 4, "every_ms": 50}, "label": "encoder: depth up to 70 %"},
+      {"at": 3500, "knob_ramp": {"to": 40, "ms": 2000}, "label": "speed knob turned up", "chapter": "Stroking"},
+      {"at": 10000, "unplug": true, "chapter": "Power cut"}
+    ]},
+    {"after": "restarted page", "chapter": "Rest", "timeout_ms": 40000, "do": [
+      {"at": 100, "still": 12000},
+      {"at": 3000, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 13000, "press": 120, "label": "button pressed: home", "retry_until": "homing pass 1"}
+    ]},
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "label": "back on the menu", "chapter": "Menu", "do": [
+      {"at": 3000, "end": true}
+    ]}
+  ]
+}

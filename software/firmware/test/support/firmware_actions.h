@@ -73,6 +73,7 @@ bool isCurrentPairingWindow(uint32_t) { return true; }
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
+void drawRestarted() {}
 void drawLowSupply() {}
 void drawStiffness() {}
 void drawHealth(bool) {}
@@ -193,3 +194,8 @@ PatternCatalog getPatternCatalog() { return {}; }
 [[noreturn]] void restartWithoutOssmHat(const char *) { std::abort(); }
 bool motorSafetyEventCurrent(uint64_t) { return true; }
 void logHomeDropped(const char *) {}
+namespace restartRest {
+void modeStarts() {}
+void homed() {}
+bool waitsForPress() { return false; }
+}  // namespace restartRest

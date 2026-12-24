@@ -409,6 +409,15 @@ void test_notice_pages_keep_their_text_clear_of_the_footer() {
     TEST_ASSERT_LESS_OR_EQUAL(
         SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::beltSlippedBottom));
 
+    assertFooterStandsAlone(ui::pages::restartedPage, "restarted");
+    for (int x = ui::ICON_AREA_X; x < SCREEN_WIDTH; ++x)
+        for (int y = 0; y < ui::HEADER_HEIGHT; ++y)
+            TEST_ASSERT_FALSE_MESSAGE(lit(x, y), "restarted: header icons");
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(
+        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::restartedBottom));
+
     std::snprintf(body, sizeof(body), ui::strings::coolDownBody, 60, 100);
     page.title = ui::strings::coolDownTitle;
     page.body = body;
