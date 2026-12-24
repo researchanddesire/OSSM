@@ -134,9 +134,6 @@ bool mqttConnected = false;
 esp_mqtt_client_handle_t mqttClient = nullptr;
 String mqttTopic() { return ""; }
 
-#include "constants/UserConfig.h"
-float UserConfig::mqttPublishFrequencyHz = 1;
-
 // ossm/state
 #define OSSM_STATE_STATE_H
 #include "boost/sml.hpp"
@@ -165,6 +162,9 @@ bool motorSafetyBeginNormalOperation(uint64_t) { return true; }
 bool motorSafetyCanEnableOutputs() { return true; }
 bool motorSafetyEventCurrent(uint64_t) { return true; }
 MotorSafetyStatus getMotorSafetyStatus() { return {}; }
+
+#include "ossm/session_reporter.h"
+void session_reporter::count(uint64_t) {}
 
 #include "../../src/ossm/stroke_engine/stroke_engine.cpp"
 
