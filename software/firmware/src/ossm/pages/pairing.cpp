@@ -21,6 +21,7 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/pages/update.h"
+#include "ossm/pages/wifi.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
@@ -94,14 +95,15 @@ static void rememberPaired(bool value) {
     prefs.end();
 }
 
-static void loadStoredPaired() {
+void loadStoredPairing() {
     Preferences prefs;
-    if (!prefs.begin("pairing", false)) return;
+    // Read only: this runs while the machine homes, and creating the namespace
+    // would write to flash.
+    if (!prefs.begin("pairing", true)) return;
     const bool stored = prefs.getBool("paired", false);
     prefs.end();
     if (!stored) return;
     paired = true;
-    networkStatus.isPaired = true;
     ESP_LOGW("PAIRING", "Pairing status: paired, from the last answer stored");
 }
 
@@ -323,6 +325,7 @@ static void pairingTask(void *pvParameters) {
 
 void checkPairing() {
     ESP_LOGI("PAIRING", "checkPairing action triggered");
+    noteSetupPageOpened();
     pairingScreen = claimScreen();
     pauseMqttForTls();  // frees MQTT's TLS buffers so the task stack fits
     if (xTaskCreatePinnedToCore(pairingTask, "pairingTask",
@@ -535,7 +538,8 @@ static void startPairingStatusRound(void *) {
 
 void startPairingStatusCheck() {
     if (pairingStatusTimer != nullptr) return;  // already scheduled
-    loadStoredPaired();
+    // Every entry to the menu clears it, the one after the boot homing too.
+    if (paired) networkStatus.isPaired = true;
     // Read here, on the boot task, so the MQTT service never reads NVS.
     loadDeviceIdentity();
 

@@ -44,6 +44,7 @@ void ossmDrawErrorHelp();
 void ossmDrawWiFi();
 void ossmDrawPairingWiFi();
 void ossmDrawUpdateWiFi();
+void ossmDrawWiFiClosed();
 void ossmDrawUpdate();
 void ossmDrawNoUpdate();
 void ossmDrawUpdating();
@@ -165,6 +166,7 @@ namespace actions {
     // Pairing and Update with no Wi-Fi: the setup page under their own title.
     constexpr auto drawPairingWiFi = []() { ossmDrawPairingWiFi(); };
     constexpr auto drawUpdateWiFi = []() { ossmDrawUpdateWiFi(); };
+    constexpr auto drawWiFiClosed = []() { ossmDrawWiFiClosed(); };
 
     constexpr auto drawUpdate = []() { ossmDrawUpdate(); };
 
