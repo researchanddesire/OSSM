@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include <Update.h>
+#include "bench_update.h"
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <mbedtls/sha256.h>
@@ -133,7 +134,7 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                    static_cast<std::uint64_t>(contentLength) !=
                        artifact.sizeBytes) {
             error = "artifact content length mismatch";
-        } else if (!Update.begin(artifact.sizeBytes, updateCommand)) {
+        } else if (!bench::thrown.begin(artifact.sizeBytes, updateCommand)) {
             error = "update partition rejected artifact";
         } else {
             mbedtls_sha256_context sha;
@@ -147,7 +148,7 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                         client, reinterpret_cast<char *>(buffer),
                         sizeof(buffer))) > 0) {
                 if (total + read > artifact.sizeBytes ||
-                    Update.write(buffer, read) != static_cast<std::size_t>(read)) {
+                    bench::thrown.write(buffer, read) != static_cast<std::size_t>(read)) {
                     streamOk = false;
                     error = "artifact write failed";
                     break;
@@ -161,11 +162,11 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
 
             if (!streamOk || read < 0 || total != artifact.sizeBytes) {
                 if (error.isEmpty()) error = "artifact download was incomplete";
-                Update.abort();
+                bench::thrown.abort();
             } else if (sha256Hex(digest) != artifact.sha256) {
                 error = "artifact SHA-256 mismatch";
-                Update.abort();
-            } else if (!Update.end(true)) {
+                bench::thrown.abort();
+            } else if (!bench::thrown.end(true)) {
                 error = "artifact finalization failed";
             } else {
                 success = true;
