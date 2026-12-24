@@ -438,7 +438,10 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     if (askedFraction > 0) {
         caps.fraction = paceCeiling.limit(askedFraction, caps.ceiling, curve, double(caps.to) - caps.from,
                                           caps.fullSpeed, caps.acceleration, drawn_pattern::pulseFrameMs);
-        if (caps.fraction < askedFraction) caps.speed = caps.fullSpeed * caps.fraction;
+        if (caps.fraction < askedFraction) {
+            caps.speed = caps.fullSpeed * caps.fraction;
+            pattern_motor::noteSlowed();
+        }
     }
     const bool zero = caps.fraction == 0;
     if (!(caps.fullSpeed > 0 && caps.stepsPerMm > 0 && caps.fraction >= 0 && caps.fraction <= 1 &&

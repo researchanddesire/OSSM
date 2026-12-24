@@ -32,7 +32,7 @@ io::Park parkState;
 unsigned parkPolls;
 int entrySubmissions;
 int entryUpdates;
-unsigned finiteReads, legacyQueueReads;
+unsigned finiteReads, legacyQueueReads, slowedNotes;
 double entrySpeed, entryAcceleration;
 bool timedPulses = false, simulateReserve = false;
 // Most tests start a loop with the shaft already resting on the drawing's
@@ -102,6 +102,7 @@ void readFiniteState(State &out, bool checkQueue) {
     }
 }
 uint32_t now() { return clockMs; }
+void noteSlowed() { ++slowedNotes; }
 bool current(uint64_t ticket) { return ticket == revision; }
 bool configureEntry(uint64_t ticket, const State &caps) {
     if (!read(ticket).ready) return false;
@@ -1415,14 +1416,24 @@ void test_a_ceiling_slows_a_drawing_without_a_jump_and_keeps_its_stroke() {
         TEST_ASSERT_INT32_WITHIN(2, motor.to, m.highest);
         return m;
     };
+    // The play screen says "slowed" all the time while a ceiling holds the
+    // drawing back, and never otherwise.
+    const auto notes = [&](unsigned ms, const std::function<double(unsigned)> &ceiling) {
+        slowedNotes = 0;
+        play(ms, ceiling);
+        return slowedNotes;
+    };
     const auto start = frames.size();
     TEST_ASSERT_DOUBLE_WITHIN(500, 20000, steady(0).fastest);
     TEST_ASSERT_EQUAL_DOUBLE(20000, 20 * std::round(drawnPatternStatus().speed.plannedPeakMmS / 10) * 10);
+    TEST_ASSERT_EQUAL_UINT(0, notes(1000, [](unsigned) { return 0.; }));
 
     TEST_ASSERT_DOUBLE_WITHIN(350, 17480, steady(17480).fastest); // a supply of 19 V
     TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(874, drawnPatternStatus().speed.plannedPeakMmS);
+    TEST_ASSERT_EQUAL_UINT(1000, notes(1000, [](unsigned) { return 17480.; }));
     TEST_ASSERT_DOUBLE_WITHIN(350, 10000, steady(10000).fastest); // a motor at 75 C
     TEST_ASSERT_DOUBLE_WITHIN(500, 20000, steady(0).fastest);
+    TEST_ASSERT_EQUAL_UINT(0, notes(1000, [](unsigned) { return 0.; }));
 
     // 1 % of the speed at a time, down and up again, as drive_guard reports it.
     const auto moving = play(12000, [](unsigned at) {

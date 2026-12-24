@@ -12,9 +12,9 @@ The toy mounting guide then shows how to mount a toy on the finished OSSM.
 | --- | --- | --- |
 | [stand-1.0.pdf](stand-1.0.pdf) | OSSM Stand Build Guide, PitClamp stand | 1.0.14 |
 | [actuator-1.0.pdf](actuator-1.0.pdf) | OSSM Actuator Build Guide, 24 mm thread with a separate belt clamp | 1.0.18 |
-| [wiring-1.0.pdf](wiring-1.0.pdf) | OSSM Wiring Guide, V2.3 board | 1.0.12 |
-| [remote-1.0.pdf](remote-1.0.pdf) | OSSM Wired Remote Guide, Remote V2 | 1.0.8 |
-| [toy-mounting-1.0.pdf](toy-mounting-1.0.pdf) | OSSM Toy Mounting Guide, flange plates and Vac-U-Lock | 1.0.3 |
+| [wiring-1.0.pdf](wiring-1.0.pdf) | OSSM Wiring Guide, V2.3 board | 1.0.13 |
+| [remote-1.0.pdf](remote-1.0.pdf) | OSSM Wired Remote Guide, Remote V2 | 1.0.9 |
+| [toy-mounting-1.0.pdf](toy-mounting-1.0.pdf) | OSSM Toy Mounting Guide, flange plates and Vac-U-Lock | 1.0.4 |
 
 Stand 1.0 and Actuator 1.0 are the latest released editions.
 

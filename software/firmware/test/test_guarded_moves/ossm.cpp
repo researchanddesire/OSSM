@@ -169,7 +169,8 @@ public:
     void runIfDue() {
         if (!started() || ended_ || static_cast<int32_t>(nowMs() - wakeAt_) < 0) return;
         if (waits_ && !notified_) return;
-        waits_ = notified_ = false;
+        // A notice from before the wait is kept for it, as FreeRTOS does.
+        if (waits_) waits_ = notified_ = false;
         giveTurn();
     }
     void end() {
@@ -279,6 +280,8 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 #define OSSM_STATE_SESSION_H
 struct {
     bool warmUp = false;
+    int strokeCount = 0;  // for test_simple_penetration
+    double distanceMeters = 0;
 } session;
 #include "../../src/services/leadLimit.cpp"
 
@@ -288,9 +291,10 @@ CalibrationState calibration;
 void logHomeDropped(const char *) {}
 
 namespace {
-constexpr uint64_t owner = 1;
+uint64_t owner = 1;
 float share = 1.0f;
 uint32_t ceilingHz = 0, generation = 0;
+int slowed = 0;
 }  // namespace
 
 namespace driveGuard {
@@ -298,6 +302,7 @@ uint32_t speedCeilingHz() { return ceilingHz; }
 float accelShare() { return share; }
 uint32_t limitsGeneration() { return generation; }
 bool braking() { return false; }
+void noteSlowed() { ++slowed; }
 }  // namespace driveGuard
 
 bool motorSafetyEventCurrent(uint64_t revision) { return revision == owner; }
@@ -358,6 +363,8 @@ void protect(float newShare, double ceilingMmS) {
     ceilingHz = static_cast<uint32_t>(ceilingMmS * stepsPerMm);
     ++generation;
 }
+
+int slowedMoves() { return slowed; }
 
 void leadLimit(double mmS) { setMotorLeadLimitHz(static_cast<uint32_t>(mmS * stepsPerMm)); }
 

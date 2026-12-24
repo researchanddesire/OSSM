@@ -28,6 +28,8 @@ constexpr double baseAcceleration(double maximum) { return .5 * maximum; }
 using drawn_pattern::Frame;
 using drawn_pattern::FrameResult;
 State read(uint64_t revision, bool annotated = false);
+// The drawing plays slower than its Speed, because of `State::ceiling`.
+void noteSlowed();
 void readFiniteState(State &state, bool checkQueue);
 void setSensation(uint8_t value);
 uint32_t now();
