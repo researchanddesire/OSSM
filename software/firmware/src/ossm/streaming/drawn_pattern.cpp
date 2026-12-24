@@ -44,6 +44,20 @@ std::mutex lock;
 // A same-owner Stop or edit waiting on the mailbox takes precedence over
 // optional refill writes. The actual physical guard revokes independently.
 std::atomic<unsigned> pendingControl{0};
+// Stroke and Depth change as a pair, for the tasks that plan strokes and read
+// both without the mailbox: they never wait for a slower task here.
+#ifdef ESP_PLATFORM
+portMUX_TYPE windowMux = portMUX_INITIALIZER_UNLOCKED;
+struct WindowGuard {
+    WindowGuard() { portENTER_CRITICAL(&windowMux); }
+    ~WindowGuard() { portEXIT_CRITICAL(&windowMux); }
+};
+#else
+std::mutex windowMux;
+struct WindowGuard {
+    std::lock_guard<std::mutex> guard{windowMux};
+};
+#endif
 struct ControlRequest {
     ControlRequest() { ++pendingControl; }
     ~ControlRequest() { --pendingControl; }
@@ -875,17 +889,24 @@ DrawnWindowEdit::DrawnWindowEdit() : guard_(lock, std::defer_lock) {
 
 DrawnWindowEdit::~DrawnWindowEdit() { --pendingControl; }
 
-void DrawnWindowEdit::set(float stroke, float depth) {
+void DrawnWindowEdit::set(float stroke, float depth, bool gradual) {
     if (!std::isfinite(stroke) || !std::isfinite(depth) ||
         stroke < 0 || stroke > 100 || depth < 0 || depth > 100) return;
+    if (gradual) settings.gradualTravel = true;
     if (settings.stroke == stroke && settings.depth == depth) return;
     if (stage != Stage::Idle) {
         const int32_t span = streaming_logic::calculateMaxStroke(stroke, depth, windowRail);
         const int32_t offset = streaming_logic::calculateDepthOffset(windowRail, span, depth);
         confirmWindow(-offset - span, -offset, settings.speed == 0, pattern_motor::now());
     }
+    WindowGuard pair;
     settings.stroke = stroke;
     settings.depth = depth;
+}
+
+PlayWindow playWindow() {
+    WindowGuard pair;
+    return {settings.stroke, settings.depth, settings.gradualTravel};
 }
 
 bool patternOwnerCurrent(const PatternReferenceLost &event) {

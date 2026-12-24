@@ -46,6 +46,10 @@ enum Menu {
     // Every board, under Get Help (after Belt Tension when that is shown):
     // full-torque step scan past the rear stop (src/ossm/belt_tension).
     TensionTestSimple,
+    // Every board, under Streaming: whether the knob sets Depth and Stroke or
+    // the nearest and the deepest point in play (docs/stroke-points.md). A
+    // press changes it and stays in the menu.
+    KnobChoice,
     NUM_OPTIONS
 };
 
@@ -60,8 +64,13 @@ static const char* menuStrings[Menu::NUM_OPTIONS] = {
     ui::strings::motorHealth,       ui::strings::pressureHold,
     ui::strings::teach,             ui::strings::findDepth,
     ui::strings::rampTest,          ui::strings::beltTension,
-    ui::strings::tensionTestSimple,
+    ui::strings::tensionTestSimple, ui::strings::knobDepthStroke,
 };
+
+// The row's name. Knob Choice says what the knob sets now.
+inline const char* menuLabel(Menu option, bool knobSetsPoints) {
+    return option == Menu::KnobChoice && knobSetsPoints ? ui::strings::knobPoints : menuStrings[option];
+}
 
 // The main menu's rows, top to bottom. Warm Up Mode sits under Stroke Engine
 // and only on a machine that can limit force; the Bluetooth rows sit under
@@ -74,7 +83,8 @@ static const char* menuStrings[Menu::NUM_OPTIONS] = {
 // machine with an OSSM HAT; Ramp Test follows Warm Up Mode only on
 // tuning-test builds. The belt tension test sits under Help, on the same
 // machines as Warm Up Mode, followed on every board by the simple tension
-// test. Returns the row count.
+// test. Knob Choice sits under Streaming on every board. Returns the row
+// count.
 inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
                               bool bluetooth = false, bool driveLab = false,
                               bool stiffness = false, bool health = false,
@@ -87,9 +97,11 @@ inline int visibleMenuOptions(bool warmUp, Menu out[Menu::NUM_OPTIONS],
             option == Menu::Stiffness || option == Menu::MotorHealth ||
             option == Menu::PressureHold || option == Menu::Teach ||
             option == Menu::FindDepth || option == Menu::RampTest ||
-            option == Menu::BeltTension || option == Menu::TensionTestSimple)
+            option == Menu::BeltTension || option == Menu::TensionTestSimple ||
+            option == Menu::KnobChoice)
             continue;
         out[count++] = static_cast<Menu>(option);
+        if (option == Menu::Streaming) out[count++] = Menu::KnobChoice;
         if (option == Menu::Help && health) out[count++] = Menu::MotorHealth;
         if (option == Menu::Help && driveLab) out[count++] = Menu::DriveLab;
         if (option == Menu::StrokeEngine && warmUp) out[count++] = Menu::WarmUp;

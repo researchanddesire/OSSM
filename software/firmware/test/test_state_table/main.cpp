@@ -28,6 +28,7 @@ int homings = 0;
 int stops = 0;
 int restarts = 0;
 int testPresses = 0;
+int knobChanges = 0;
 bool rehomeNotice = false;
 bool homingSaidWhy = false;  // the homing page named the slipped belt
 std::string page;
@@ -37,7 +38,7 @@ void reset() {
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
     option = Menu::SimplePenetration;
-    homings = stops = restarts = testPresses = 0;
+    homings = stops = restarts = testPresses = knobChanges = 0;
     rehomeNotice = homingSaidWhy = false;
     page.clear();
     online = false;
@@ -115,6 +116,7 @@ void ossmBeltTensionPress() { ++fake::testPresses; }
 void ossmResetSettingsStreaming() {}
 void ossmIncrementControlStrokeEngine() {}
 void ossmIncrementControlStreaming() {}
+void ossmToggleKnobChoice() { ++fake::knobChanges; }
 void ossmStartSimplePenetration() {}
 void ossmStartStrokeEngine() {}
 void ossmDrawHelp() {}
@@ -441,6 +443,23 @@ void endEach(Event end, sml::aux::type_list<States...>) {
     TEST_ASSERT_GREATER_THAN_INT(60, statesTried);
 }
 
+// Knob Choice is a setting in the menu, not a mode: nothing opens or moves.
+void test_the_knob_choice_changes_without_leaving_the_menu() {
+    Machine machine;
+    boot(machine);
+    fake::option = Menu::KnobChoice;
+    for (int press = 1; press <= 3; ++press) {
+        own(machine, ButtonPress{});
+        TEST_ASSERT_EQUAL_INT(press, fake::knobChanges);
+        TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_STRING("menu", fake::page.c_str());
+    }
+    TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    fake::option = Menu::Help;
+    own(machine, ButtonPress{});
+    TEST_ASSERT_EQUAL_INT(3, fake::knobChanges);
+}
+
 void test_a_menu_request_starts_a_homing_from_no_state() {
     endEach(ReturnToMenu{}, Machine::states{});
 }
@@ -453,6 +472,7 @@ void test_a_held_button_and_a_stop_start_a_homing_from_no_state() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_a_lost_link_after_a_slip_starts_no_homing);
+    RUN_TEST(test_the_knob_choice_changes_without_leaving_the_menu);
     RUN_TEST(test_a_long_press_after_a_slip_starts_no_homing_either);
     RUN_TEST(test_nothing_from_outside_moves_the_rod_in_the_test);
     RUN_TEST(test_nothing_from_outside_leaves_the_page_after_a_slip);

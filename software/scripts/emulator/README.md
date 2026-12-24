@@ -120,6 +120,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
+| `stroke-points` | home, the knob set to Near + Deepest in the menu, Stroke Engine: both points moved while it strokes, from a 2 % travel to the full one. Not in the workflow's default list | about 75 s |
 
 ### The summary
 

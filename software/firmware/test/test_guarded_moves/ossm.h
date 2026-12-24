@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "MotionAxis.h"
+#include "stroke_points_logic.h"
 
 namespace ossm {
 
@@ -36,13 +37,28 @@ bool lookAtLead();
 // way it never asks for less than it has asked for before.
 void streamTo(double mm, double timeMs);
 
-// Stroke Engine's Simple Stroke between 0 and `mm`.
+// The rail that Strokes plays on and what Stroke Engine keeps free at its ends.
+constexpr float railMm = 200;
+constexpr float keepoutMm = 6;
+// Stroke Engine's patterns, in the menu's order.
+constexpr int patterns = 7;
+const char *patternName(int pattern);
+
+// Stroke Engine's Simple Stroke between 0 and `mm`, or any pattern in a travel.
 class Strokes {
 public:
     Strokes(double mm, double speedPercent);
+    Strokes(int pattern, float sensation, stroke_points::Span travel, double speedPercent);
     ~Strokes();
+    // What the play loop does while the nearest and the deepest point are
+    // used: the travel goes one step towards the wanted one. Gives the travel
+    // that the next stroke is planned with.
+    stroke_points::Span follow(stroke_points::Span wanted);
     // What the play loop does ten times a second while a remote owns the speed.
     void remoteSpeed(double speedPercent);
+
+private:
+    stroke_points::Glide glide_;
 };
 
 }  // namespace ossm

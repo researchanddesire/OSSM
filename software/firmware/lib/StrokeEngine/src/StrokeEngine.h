@@ -197,6 +197,18 @@ class StrokeEngine {
 
     /**************************************************************************/
     /*!
+      @brief  Set depth and stroke length together, so that no stroke is ever
+      planned with one of them new and the other one old. Settings take effect
+      with next stroke, or at once.
+      @param depth Depth in [mm]. Is constrained from 0 to TRAVEL
+      @param stroke Stroke length in [mm]. Is constrained from 0 to TRAVEL
+      @param applyNow Set to true if changes should take effect immediately
+    */
+    /**************************************************************************/
+    void setWindow(float depth, float stroke, bool applyNow);
+
+    /**************************************************************************/
+    /*!
       @brief  Get the stroke length of a stroke.
       @return Stroke length in [mm].
     */

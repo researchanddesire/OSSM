@@ -2,6 +2,7 @@
 #define UI_DRAW_EXTENSIONS_H
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
@@ -182,6 +183,51 @@ static void settingBarSmall(u8g2_t* u8g2, float value, int x = 0, int y = 0,
     int lineH = boxHeight > 0 ? clampInt(h - boxHeight - 2, 0, h) : h;
     u8g2_DrawVLine(u8g2, x + mid, barTopY, lineH);
     u8g2_DrawBox(u8g2, x, barFillY, w, boxHeight);
+}
+
+// The travel between two points of the rail: filled from the nearest to the
+// deepest one, at least one line high. `right` is the bar's right edge. The
+// wide one has an arrow at the end that the knob moves.
+static void travelBar(u8g2_t* u8g2, float nearest, float deepest, int right, int w) {
+    const int h = 50;
+    const int bottom = u8g2_GetDisplayHeight(u8g2);
+    const auto level = [h](float percent) {
+        const float held = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+        return static_cast<int>(held * h / 100 + 0.5f);
+    };
+    int from = level(nearest), to = level(deepest);
+    if (to <= from) to = from + 1;
+    if (to > h) from = (to = h) - 1;
+    const int x = right - w;
+    if (w > 3) {
+        u8g2_DrawFrame(u8g2, x, bottom - h, w, h);
+    } else {
+        u8g2_DrawVLine(u8g2, x + w / 2, bottom - h, h);
+    }
+    u8g2_DrawBox(u8g2, x, bottom - to, w, to - from);
+}
+
+static void travelBarActive(u8g2_t* u8g2, const char* name, float nearest, float deepest, bool deepestActive,
+                            int right, int textPadding) {
+    const int w = 10, h = 50, padding = 4;
+    travelBar(u8g2, nearest, deepest, right, w);
+    const float value = deepestActive ? deepest : nearest;
+    const float held = value < 0 ? 0 : (value > 100 ? 100 : value);
+    const int bottom = u8g2_GetDisplayHeight(u8g2);
+    int tip = bottom - static_cast<int>(held * h / 100 + 0.5f);
+    // The whole arrow stays beside the bar.
+    if (tip < bottom - h + 2) tip = bottom - h + 2;
+    if (tip > bottom - 3) tip = bottom - 3;
+    const int x = right - w - 2;
+    for (int column = 0; column < 3; ++column)
+        u8g2_DrawVLine(u8g2, x - column, tip - column, 2 * column + 1);
+
+    char percent[8];
+    snprintf(percent, sizeof(percent), "%d%%", static_cast<int>(held + 0.5f));
+    u8g2_SetFont(u8g2, Font::bold);
+    const int textRight = right - w - padding - textPadding;
+    u8g2_DrawUTF8(u8g2, textRight - u8g2_GetUTF8Width(u8g2, name), bottom - h + 10, name);
+    u8g2_DrawUTF8(u8g2, textRight - u8g2_GetUTF8Width(u8g2, percent), bottom - h + 22, percent);
 }
 
 // The motor's load over the last few seconds, newest at the right edge, as a

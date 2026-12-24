@@ -1,0 +1,50 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "stroke-points",
+  "name": "Nearest and deepest point",
+  "description": "Power on, home, Knob: Depth + Stroke in the menu pressed to Near + Deepest, Stroke Engine. While it strokes: the deepest point to 60 %, the nearest one up to 55 % (a narrow travel), on until it stops 2 % before the deepest one, back to 0, the deepest one to 100 % and down to 25 %. Knob to zero, long press (stop, back to the menu).",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 150000, "wall_s": 5400},
+  "milestones": [
+    {"symbol": "play_controls::togglePointsKnob", "label": "knob choice"},
+    {"symbol": "ossmIncrementControlStrokeEngine", "label": "next setting"}
+  ],
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu", "do": [
+      {"at": 1500, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 2100, "encoder": 6, "label": "encoder: one row down"},
+      {"at": 2700, "encoder": 6, "label": "encoder: one row down, Knob: Depth + Stroke"},
+      {"at": 4200, "press": 120, "label": "button pressed: the knob sets the two points", "retry_until": "knob choice"}
+    ]},
+    {"after": "knob choice", "chapter": "Knob: Near + Deepest", "timeout_ms": 20000, "do": [
+      {"at": 1800, "encoder": -6, "label": "encoder: one row up"},
+      {"at": 2400, "encoder": -6, "label": "encoder: one row up, Stroke Engine"},
+      {"at": 3600, "press": 120, "label": "button pressed", "retry_until": "stroke engine"}
+    ]},
+    {"after": "stroke engine", "timeout_ms": 30000, "do": [
+      {"at": 1000, "encoder_ramp": {"steps": 25, "each": 4, "every_ms": 50}, "label": "encoder: deepest point up to 60 %"},
+      {"at": 3500, "knob_ramp": {"to": 40, "ms": 1500}, "label": "speed knob turned up", "chapter": "Stroking"},
+      {"at": 9000, "press": 120, "label": "button pressed: Sensation", "retry_until": "next setting"}
+    ]},
+    {"after": "next setting", "timeout_ms": 20000, "do": [
+      {"at": 1000, "press": 120, "label": "button pressed: Nearest", "retry_until": "next setting"}
+    ]},
+    {"after": "next setting", "nth": 2, "timeout_ms": 30000, "do": [
+      {"at": 1000, "encoder_ramp": {"steps": 22, "each": 5, "every_ms": 50}, "label": "encoder: nearest point up to 55 %", "chapter": "Narrow travel"},
+      {"at": 6500, "encoder_ramp": {"steps": 10, "each": 5, "every_ms": 50}, "label": "encoder: nearest point against the deepest one"},
+      {"at": 10000, "encoder_ramp": {"steps": 34, "each": -5, "every_ms": 50}, "label": "encoder: nearest point down to 0 %"},
+      {"at": 14000, "press": 120, "label": "button pressed: Deepest", "retry_until": "next setting"}
+    ]},
+    {"after": "next setting", "nth": 3, "timeout_ms": 45000, "do": [
+      {"at": 1000, "encoder_ramp": {"steps": 24, "each": 5, "every_ms": 50}, "label": "encoder: deepest point up to 100 %", "chapter": "Full travel"},
+      {"at": 8000, "encoder_ramp": {"steps": 30, "each": -5, "every_ms": 50}, "label": "encoder: deepest point down to 25 %", "chapter": "Shallow"},
+      {"at": 13000, "knob_ramp": {"to": 0, "ms": 1500}, "label": "speed knob back to zero", "chapter": "Stop"},
+      {"at": 16000, "press": 1300, "label": "button held: stop"}
+    ]},
+    {"after": "menu", "label": "back on the menu", "chapter": "Menu", "do": [
+      {"at": 3000, "end": true}
+    ]}
+  ]
+}

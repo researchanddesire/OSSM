@@ -210,6 +210,12 @@ void OSSM::ble_click(String commandString) {
         case Commands::setDepth:
             play_controls::setRemoteControl(PlayControls::DEPTH, command.value);
             break;
+        case Commands::setMin:
+            play_controls::setRemotePoint(stroke_points::Point::Nearest, command.value);
+            break;
+        case Commands::setMax:
+            play_controls::setRemotePoint(stroke_points::Point::Deepest, command.value);
+            break;
         case Commands::setSensation:
             play_controls::setRemoteControl(PlayControls::SENSATION, command.value);
             break;

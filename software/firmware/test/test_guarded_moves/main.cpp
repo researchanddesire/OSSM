@@ -122,6 +122,113 @@ void test_strokes_stay_in_place_whatever_changes_on_the_way() {
     }
 }
 
+// ------------------------------- the nearest and the deepest point in play
+
+// The travel changes in the middle of a stroke, at any moment, in any pattern:
+// one point, the other one, or the whole travel at once as when a remote sends
+// the Depth that it knew before. Until the machine is in the new travel it
+// stays between the old one and the new one, and it gets deeper by no more
+// than 100 mm a second. A remote owns the speed in every other run.
+void test_a_travel_that_changes_in_a_stroke_never_leaves_the_old_and_the_new_one() {
+    using stroke_points::Span;
+    std::mt19937 random(2896);
+    const auto pick = [&](float from, float to) { return std::uniform_real_distribution<float>(from, to)(random); };
+    const auto travel = [&] {
+        const float nearest = pick(0, 170), deepest = nearest + pick(4, 188 - nearest);
+        return Span{nearest, std::min(deepest, 188.0f)};
+    };
+    for (int pattern = 0; pattern < ossm::patterns; ++pattern) {
+        double wider = 0;
+        for (int run = 0; run < 60; ++run) {
+            const Span old = travel();
+            Span wanted = travel();
+            if (run % 3 == 0) wanted.nearest = std::min(old.nearest, wanted.deepest - 4);
+            if (run % 3 == 1) wanted = {std::min(wanted.nearest, old.deepest - 4), old.deepest};
+            const float speed = pick(20, 100), sensation = pick(-100, 100);
+            char what[160];
+            std::snprintf(what, sizeof what, "%s, run %d: %.1f..%.1f mm to %.1f..%.1f mm, Speed %.0f, Sensation %.0f",
+                          ossm::patternName(pattern), run, old.nearest, old.deepest, wanted.nearest, wanted.deepest,
+                          speed, sensation);
+            ossm::begin();
+            ossm::Strokes strokes(pattern, sensation, old, speed);
+            // It comes from the near end of the rail first, slowly if the travel is short.
+            int at = 0;
+            while (ossm::carriageMm() < old.nearest && ++at < 60000) ossm::runMs(1);
+            const int arrived = at;
+            at += 200 + static_cast<int>(pick(0, 2000));
+            const double least = std::min(old.nearest, wanted.nearest) - oneStep;
+            const double most = std::max(old.deepest, wanted.deepest) + oneStep;
+            // Stop'n'Go may stand at the old end for 10 seconds first.
+            const int settled = at + (pattern == 5 ? 12000 : 5000);
+            for (int t = arrived; t < settled + 1000; ++t) {
+                if (run % 2 && t % 100 == 50) strokes.remoteSpeed(speed);
+                if (t >= at && t % 50 == 0) strokes.follow(wanted);
+                ossm::runMs(1);
+                const double mm = ossm::carriageMm();
+                TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE((t < at ? old.deepest + oneStep : most), mm, what);
+                TEST_ASSERT_GREATER_OR_EQUAL_DOUBLE_MESSAGE((t < at ? old.nearest - oneStep : least), mm, what);
+                if (t < at) continue;
+                // The first step of a change may be a whole 100 ms.
+                TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(old.deepest + 10 + 0.1 * (t - at) + oneStep, mm, what);
+                wider = std::max(wider, mm - old.deepest);
+                if (t < settled) continue;
+                TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(wanted.deepest + oneStep, mm, what);
+                TEST_ASSERT_GREATER_OR_EQUAL_DOUBLE_MESSAGE(wanted.nearest - oneStep, mm, what);
+            }
+        }
+        // It did use the room it was given.
+        TEST_ASSERT_GREATER_THAN_DOUBLE_MESSAGE(20, wider, ossm::patternName(pattern));
+    }
+}
+
+// The same in Streaming, with the points of a script: 0 is the deepest and
+// 100 the nearest one.
+void test_a_travel_that_changes_in_a_stream_never_leaves_the_old_and_the_new_one() {
+    using stroke_points::StreamTravel;
+    using stroke_points::Travel;
+    constexpr float railSteps = ossm::railMm * ossm::stepsPerMm;
+    std::mt19937 random(2896);
+    const auto pick = [&](float from, float to) { return std::uniform_real_distribution<float>(from, to)(random); };
+    for (int run = 0; run < 400; ++run) {
+        const Travel old{pick(5, 100), pick(5, 100)}, wanted{pick(5, 100), pick(5, 100)};
+        const auto ends = [&](Travel travel) {
+            const double deepest = 0.01 * travel.depth * ossm::railMm;
+            return std::pair<double, double>(deepest * (1 - 0.01 * travel.stroke), deepest);
+        };
+        const auto [oldNearest, oldDeepest] = ends(old);
+        const auto [newNearest, newDeepest] = ends(wanted);
+        constexpr double slack = 3 * oneStep;  // both ends are cut to whole steps
+        const int at = 3000 + static_cast<int>(pick(0, 1000));
+        char what[128];
+        std::snprintf(what, sizeof what, "run %d: %.1f..%.1f mm to %.1f..%.1f mm", run, oldNearest, oldDeepest,
+                      newNearest, newDeepest);
+        ossm::begin();
+        StreamTravel travel;
+        for (int t = 0, next = 0; t < at + 5000; ++t) {
+            travel.pass(t < at ? old : wanted, t >= at, railSteps, ossm::stepsPerMm, static_cast<uint32_t>(t));
+            if (t >= next) {
+                const int timeMs = static_cast<int>(pick(80, 600));
+                next = t + timeMs;
+                const int32_t target = -streaming_logic::scaleStreamPosition(static_cast<int>(pick(0, 101)),
+                                                                             travel.length(), travel.nearest());
+                ossm::streamTo(target / ossm::stepsPerMm, timeMs);
+            }
+            ossm::runMs(1);
+            const double mm = ossm::carriageMm();
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE((t < at ? oldDeepest : std::max(oldDeepest, newDeepest)) + slack,
+                                                     mm, what);
+            if (t < 2000) continue;
+            TEST_ASSERT_GREATER_OR_EQUAL_DOUBLE_MESSAGE(
+                (t < at ? oldNearest : std::min(oldNearest, newNearest)) - slack, mm, what);
+            if (t < at) continue;
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(oldDeepest + 0.1 * (t - at + 1) + slack, mm, what);
+            if (t < at + 4000) continue;
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(newDeepest + slack, mm, what);
+            TEST_ASSERT_GREATER_OR_EQUAL_DOUBLE_MESSAGE(newNearest - slack, mm, what);
+        }
+    }
+}
+
 // The way back from the Force Limit gets a new target on the way, but no new
 // speed or acceleration.
 void test_move_that_only_gets_another_target_keeps_its_brake() {
@@ -284,6 +391,8 @@ int main() {
     RUN_TEST(test_streamed_point_is_not_run_past_when_the_share_drops_on_the_way);
     RUN_TEST(test_stroke_is_not_run_past_when_the_share_drops_on_the_way);
     RUN_TEST(test_strokes_stay_in_place_whatever_changes_on_the_way);
+    RUN_TEST(test_a_travel_that_changes_in_a_stroke_never_leaves_the_old_and_the_new_one);
+    RUN_TEST(test_a_travel_that_changes_in_a_stream_never_leaves_the_old_and_the_new_one);
     RUN_TEST(test_move_that_only_gets_another_target_keeps_its_brake);
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);
     RUN_TEST(test_next_move_from_rest_is_softer);

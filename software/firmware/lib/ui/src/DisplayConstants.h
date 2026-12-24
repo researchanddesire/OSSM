@@ -48,6 +48,8 @@ constexpr int FORCE_CHART_X = 14;
 constexpr int FORCE_CHART_Y = 27;
 constexpr int FORCE_CHART_W = 84;
 constexpr int FORCE_CHART_H = 26;
+// Its top while the value of the nearest or the deepest point is shown.
+constexpr int POINT_CHART_Y = 39;
 
 constexpr int HAT_ICON_X = ICON_AREA_X;
 constexpr int WIFI_ICON_X = 104;

@@ -185,6 +185,26 @@ void StrokeEngine::setStroke(float stroke, bool applyNow = false) {
     }
 }
 
+void StrokeEngine::setWindow(float depth, float stroke, bool applyNow) {
+    if (xSemaphoreTake(_patternMutex, portMAX_DELAY) == pdTRUE) {
+        _depth = constrain(int(depth * _motor->stepsPerMillimeter), _minStep,
+                           _maxStep);
+        _stroke = constrain(int(stroke * _motor->stepsPerMillimeter), _minStep,
+                            _maxStep);
+
+        pattern->setDepth(_depth);
+        pattern->setStroke(_stroke);
+
+        _recalcTimeOfStroke();
+        pattern->setTimeOfStroke(_timeOfStroke);
+
+        // The stroking thread applies it to the stroke that is running.
+        if (_state == PATTERN && applyNow) _applyUpdate = true;
+
+        xSemaphoreGive(_patternMutex);
+    }
+}
+
 float StrokeEngine::getStroke() {
     // Convert stroke from steps into mm
     return _stroke / _motor->stepsPerMillimeter;
