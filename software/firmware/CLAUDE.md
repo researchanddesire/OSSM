@@ -97,6 +97,14 @@ Pins for the ESP32 reference board and `OSSM_ALT` are in `src/constants/Pins.h`.
   homing or running
 - **Bluetooth disconnect:** keeps the speed for 1 s, then eases it to zero over 2 s
   (`motion_link::DisconnectSpeed`), never an instant stop
+- **A controller that goes quiet:** a client that takes the RAD BLE control lease with
+  `"onExpiry":"stop"` gets the machine stopped when the lease runs out while its link still
+  stands. That is the same code as for a dropped link (`motion_link::controllerGone`,
+  `services/communication/controller_loss.h`); keep it one path. Without the argument the
+  machine goes on, as every app before it expects
+- **A stop counts from every client:** `target.emergencyStop` and a speed of zero need no
+  lease and never take the motion (`motion_link::Owner::onSpeed`), so nothing changes when
+  the client that only stopped it leaves
 - **Keepout boundaries:** soft endstops (`keepoutBoundary`) keep travel inside the
   safe range
 

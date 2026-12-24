@@ -64,6 +64,11 @@ constexpr uint16_t R = radble::RESOURCE_READABLE |
 constexpr uint16_t RW = R | radble::RESOURCE_WRITABLE |
                         radble::RESOURCE_LEASE_REQUIRED;
 constexpr uint16_t RWS = RW | radble::RESOURCE_SAFETY_CRITICAL;
+// The emergency stop: every connected client may send it, with or without the
+// control lease (RadBLE's README, "Stopping without the lease"). A speed of
+// zero is the other stop; motion.speed keeps the flag for every other speed.
+constexpr uint16_t RWStop = R | radble::RESOURCE_WRITABLE |
+                            radble::RESOURCE_SAFETY_CRITICAL;
 constexpr uint16_t RS = R | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWST = RWS | radble::RESOURCE_STREAMABLE;
@@ -177,7 +182,7 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"help", "target.help", "target", "event", "", RW, ""},
     {"restart", "target.restart", "target", "event", "", RW, ""},
     {"home", "target.home", "target", "event", "", RWS, ""},
-    {"emergency", "target.emergencyStop", "target", "event", "", RWS, ""},
+    {"emergency", "target.emergencyStop", "target", "event", "", RWStop, ""},
     {"return_to_menu", "event.returnToMenu", "event", "event", "", RW,
      ""},
     {"home_event", "event.home", "event", "event", "", RWS, ""},
@@ -1237,6 +1242,9 @@ bool initRadBle(NimBLEServer* server) {
             },
             .otaVerifyHandler = nullptr,
             .authorizeHandler = authorizeRadBle,
+            .leaseStopHandler = [](uint16_t connection, void*) {
+                stopForExpiredLease(connection);
+            },
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,

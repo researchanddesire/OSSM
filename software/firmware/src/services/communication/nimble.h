@@ -83,6 +83,7 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
 
 bool renewBlePattern(uint16_t connection);
 bool setLeasedBleSensation(uint16_t connection, uint8_t value);
+// Zero may come from a client without the control lease: it is a stop.
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource);
 
 // A RAD BLE request for the menu (legacy go:menu is noted by the queue). It
@@ -92,6 +93,10 @@ void noteBleMenuRequest(uint16_t connection);
 // The speed of a mode that opens (startModeSpeed, ossm/state/ble.h). Called
 // from the state machine's actions.
 void resetSpeedForModeStart();
+
+// The control lease that `connection` took with "onExpiry":"stop" ran out:
+// does what a dropped connection of that client does. RAD BLE task.
+void stopForExpiredLease(uint16_t connection);
 
 void nimbleLoop(void* pvParameters);
 void initNimble();
