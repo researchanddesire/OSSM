@@ -225,13 +225,15 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    `reachMmSPerVolt` (expected 42-46 on a 19 V supply). If it differs from
    46 by more than 5 %, `guard set reach <value>` and repeat: the cap should
    sit 0-5 % above the fitted reach.
-   Then a drawing: Streaming, stroke 100 %, `set:speed:100`, a smooth curve
-   over the whole height, 20 s without and 20 s with `guard sim volts 19`
-   (cap 874 mm/s).
+   Then a drawing, slowly, so that a short rail is enough: Streaming, stroke
+   50 %, depth 70 %, one smooth wave over the whole height, `set:speed:30`
+   (196 mm/s at most on a stroke of 57 mm). 20 s as it is, 20 s with
+   `guard set minspeed 0.1` and `guard sim temp 78` (cap 100 mm/s), 20 s after
+   `guard sim off`. At the end `guard set minspeed 0.5`.
    Log: `pattern.speed`, `FORCE,` (`force stream 50`).
-   Pass: with 19 V `plannedPeakMmS` at most 874 and `speedPct` still 100, the
-   carriage's peak speed below the cap + 8 %, the same ends as without, and no
-   jump when the cap comes and goes.
+   Pass: with the cap `plannedPeakMmS` at most 100 and `speedPct` still 30,
+   the carriage's peak speed below the cap + 8 %, the same ends as without it,
+   no jump when the cap comes and goes, and the first pace again at the end.
 
 6. **Turn-round pumps and softer braking.**
    Steps: `guard reset`; Simple Penetration stroke 100 %, speed 100, 20 s;
