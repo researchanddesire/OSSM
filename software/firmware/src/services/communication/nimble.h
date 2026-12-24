@@ -80,6 +80,14 @@ bool renewBlePattern(uint16_t connection);
 bool setLeasedBleSensation(uint16_t connection, uint8_t value);
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource);
 
+// A RAD BLE request for the menu (legacy go:menu is noted by the queue). It
+// tells an app's Stop, speed 0 and then the menu, from a speed limit of 0.
+void noteBleMenuRequest(uint16_t connection);
+
+// The speed of a mode that opens (startModeSpeed, ossm/state/ble.h). Called
+// from the state machine's actions.
+void resetSpeedForModeStart();
+
 void nimbleLoop(void* pvParameters);
 void initNimble();
 

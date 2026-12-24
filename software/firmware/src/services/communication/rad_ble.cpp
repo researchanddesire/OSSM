@@ -924,6 +924,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool deferred = false;
         const std::string stateName = state.c_str();
         if (path == "target.menu") {
+            noteBleMenuRequest(radBleServer.currentRequestConnection());
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
             if (remote_request::menuRequest(stateName) ==
