@@ -8,6 +8,7 @@
 #include "drawn_modifiers.h"
 
 namespace motion_link { class Owner; }
+namespace drawn_hold { struct Load; }
 
 namespace streaming {
 // Take the producer mailbox before the knob lock when publishing a range edit.
@@ -136,4 +137,8 @@ PatternPlannerLifetime drawnPatternPlannerLifetime();
 void setDrawnPatternReady(uint64_t revision, bool ready, const char *exitReason = "mode_exit");
 uint32_t patternServiceMicros();
 bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs = 0, bool *refillNow = nullptr);
+// What the Force Limit reports, after every turn of serviceDrawnPattern(). A
+// carriage that meets something is held there while the drawing's clock runs
+// on, and joins in again on the drawing's way back (drawn_hold_logic.h).
+void loadDrawnPattern(const drawn_hold::Load &load);
 }

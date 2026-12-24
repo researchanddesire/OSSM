@@ -247,7 +247,7 @@ static void runPairing() {
     String error;
     const int status = requestDeviceAuth(true, error);
     if (status != 200) {
-        failPairing("pairing-failed",
+        failPairing(tls.failure("pairing-failed"),
                     error.isEmpty() ? "HTTP " + String(status) : error);
         return;
     }

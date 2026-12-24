@@ -600,11 +600,12 @@ struct FakeAxis {
     bool running = true;
     uint32_t acceleration = 4000;
     uint32_t speedMilliHz = 2000000;
-    int applied = 0, stops = 0;
+    int applied = 0, stops = 0, brakes = 0, ramps = 0;
     uint32_t stopAcceleration = 0;
     bool isRunning() { return running; }
     uint32_t getAcceleration() { return acceleration; }
-    int8_t setAcceleration(int32_t value) { acceleration = value; return 0; }
+    int8_t setAcceleration(int32_t value) { ++ramps; acceleration = value; return 0; }
+    int8_t setBrakeAcceleration(int32_t value) { ++brakes; acceleration = value; return 0; }
     uint32_t getSpeedInMilliHz() { return speedMilliHz; }
     // The move that runs. Its settings above are for the next one.
     uint32_t plannedAcceleration = 4000, runningMilliHz = 2000000;
@@ -626,6 +627,9 @@ void test_end_stroke_brakes_then_restores_the_ramp() {
     TEST_ASSERT_EQUAL_UINT32(50000, axis.stopAcceleration);
     TEST_ASSERT_EQUAL_UINT32(4000, axis.acceleration);
     TEST_ASSERT_EQUAL(3, waits);
+    // The brake has a call of its own: the motor protection never softens it.
+    TEST_ASSERT_EQUAL(1, axis.brakes);
+    TEST_ASSERT_EQUAL(1, axis.ramps);
 }
 
 void test_end_stroke_brakes_no_gentler_than_the_move_was_planned() {
@@ -696,14 +700,19 @@ void test_force_joins_the_stroke_engine_click_cycle_only_when_offered() {
 void test_warm_up_mode_is_listed_only_with_a_hat() {
     Menu rows[Menu::NUM_OPTIONS];
     const int without = visibleMenuOptions(false, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 3, without);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 11, without);
     for (int row = 0; row < without; ++row) {
         TEST_ASSERT_TRUE(rows[row] != Menu::WarmUp);
-        // Without a HAT the menu is exactly what it was before.
-        TEST_ASSERT_EQUAL(row, rows[row]);
+        TEST_ASSERT_TRUE(rows[row] != Menu::BeltTension);
     }
+    // Without a HAT the menu is what it was before, plus Tension Test Simple
+    // under Get Help.
+    const int helpRow = menuRowOf(Menu::Help, rows, without);
+    for (int row = 0; row <= helpRow; ++row) TEST_ASSERT_EQUAL(row, rows[row]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[helpRow + 1]);
+    for (int row = helpRow + 2; row < without; ++row) TEST_ASSERT_EQUAL(row - 1, rows[row]);
     const int with = visibleMenuOptions(true, rows);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 2, with);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 9, with);
     TEST_ASSERT_EQUAL(Menu::SimplePenetration, rows[0]);
     TEST_ASSERT_EQUAL(Menu::StrokeEngine, rows[1]);
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
@@ -715,6 +724,17 @@ void test_warm_up_mode_is_listed_only_with_a_hat() {
     TEST_ASSERT_EQUAL(0, menuRowOf(Menu::WarmUp, rows, gone));
 }
 
+void test_belt_tension_is_listed_under_help_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int with = visibleMenuOptions(true, rows);
+    const int help = menuRowOf(Menu::Help, rows, with);
+    TEST_ASSERT_EQUAL(Menu::BeltTension, rows[help + 1]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[help + 2]);
+    TEST_ASSERT_EQUAL(Menu::Restart, rows[help + 3]);
+    TEST_ASSERT_EQUAL_STRING("Tension Check RS485", menuStrings[Menu::BeltTension]);
+    TEST_ASSERT_EQUAL_STRING("Tension Check analog", menuStrings[Menu::TensionTestSimple]);
+}
+
 void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
     Menu rows[Menu::NUM_OPTIONS];
     // Builds without pairing (development, OSSM ALT) list neither row.
@@ -724,7 +744,7 @@ void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
         TEST_ASSERT_TRUE(rows[row] != Menu::ForgetBluetooth);
     }
     const int paired = visibleMenuOptions(false, rows, true);
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, paired);
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 9, paired);
     const int wifi = menuRowOf(Menu::WiFiSetup, rows, paired);
     TEST_ASSERT_EQUAL(Menu::BluetoothPairing, rows[wifi + 1]);
     TEST_ASSERT_EQUAL(Menu::ForgetBluetooth, rows[wifi + 2]);
@@ -732,8 +752,71 @@ void test_bluetooth_rows_follow_wifi_setup_only_when_pairing() {
     TEST_ASSERT_EQUAL_STRING("Bluetooth Pairing", menuStrings[Menu::BluetoothPairing]);
     TEST_ASSERT_EQUAL_STRING("Forget Bluetooth", menuStrings[Menu::ForgetBluetooth]);
     // Every option fits, with a HAT too.
-    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, visibleMenuOptions(true, rows, true));
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS, visibleMenuOptions(true, rows, true, true, true, true, true, true, true, true));
+    // Only tuning-test builds offer Ramp Test.
+    TEST_ASSERT_EQUAL(Menu::NUM_OPTIONS - 1, visibleMenuOptions(true, rows, true, true, true, true, true, true, true));
     TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
+}
+
+void test_drive_lab_sits_under_help_only_when_offered() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::DriveLab);
+    const int with = visibleMenuOptions(true, rows, false, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    const int help = menuRowOf(Menu::Help, rows, with);
+    TEST_ASSERT_EQUAL(Menu::DriveLab, rows[help + 1]);
+    TEST_ASSERT_EQUAL(Menu::BeltTension, rows[help + 2]);
+    TEST_ASSERT_EQUAL(Menu::TensionTestSimple, rows[help + 3]);
+    TEST_ASSERT_EQUAL(Menu::Restart, rows[help + 4]);
+    TEST_ASSERT_EQUAL_STRING("Drive Tuning Lab", menuStrings[Menu::DriveLab]);
+}
+
+void test_stiffness_sits_under_warm_up_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, false, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::Stiffness);
+    const int with = visibleMenuOptions(true, rows, false, false, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
+    TEST_ASSERT_EQUAL(Menu::Stiffness, rows[3]);
+    TEST_ASSERT_EQUAL(Menu::Streaming, rows[4]);
+    TEST_ASSERT_EQUAL_STRING("Stiffness", menuStrings[Menu::Stiffness]);
+}
+
+void test_motor_health_sits_under_help_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, true, true, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::MotorHealth);
+    const int with = visibleMenuOptions(true, rows, false, true, true, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    const int help = menuRowOf(Menu::Help, rows, with);
+    TEST_ASSERT_EQUAL(Menu::MotorHealth, rows[help + 1]);
+    TEST_ASSERT_EQUAL(Menu::DriveLab, rows[help + 2]);
+    TEST_ASSERT_EQUAL_STRING("Motor Health", menuStrings[Menu::MotorHealth]);
+}
+
+void test_pressure_hold_sits_under_stiffness_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, false, true, false, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::PressureHold);
+    const int with = visibleMenuOptions(true, rows, false, false, true, false, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    TEST_ASSERT_EQUAL(Menu::Stiffness, rows[3]);
+    TEST_ASSERT_EQUAL(Menu::PressureHold, rows[4]);
+    TEST_ASSERT_EQUAL(Menu::Streaming, rows[5]);
+    TEST_ASSERT_EQUAL_STRING("Pressure Hold", menuStrings[Menu::PressureHold]);
+}
+
+void test_ramp_test_follows_warm_up_only_on_tuning_builds() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int plain = visibleMenuOptions(true, rows, true);
+    for (int row = 0; row < plain; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::RampTest);
+    const int with = visibleMenuOptions(true, rows, true, false, false, false, false, false, false, true);
+    TEST_ASSERT_EQUAL(plain + 1, with);
+    TEST_ASSERT_EQUAL(Menu::WarmUp, rows[2]);
+    TEST_ASSERT_EQUAL(Menu::RampTest, rows[3]);
+    TEST_ASSERT_EQUAL_STRING("Ramp Test", menuStrings[Menu::RampTest]);
 }
 
 void test_existing_menu_values_did_not_move() {
@@ -745,6 +828,39 @@ void test_existing_menu_values_did_not_move() {
     TEST_ASSERT_EQUAL(9, Menu::WarmUp);
     TEST_ASSERT_EQUAL(10, Menu::BluetoothPairing);
     TEST_ASSERT_EQUAL(11, Menu::ForgetBluetooth);
+    TEST_ASSERT_EQUAL(12, Menu::DriveLab);
+    TEST_ASSERT_EQUAL(13, Menu::Stiffness);
+    TEST_ASSERT_EQUAL(14, Menu::MotorHealth);
+    TEST_ASSERT_EQUAL(15, Menu::PressureHold);
+    TEST_ASSERT_EQUAL(16, Menu::Teach);
+    TEST_ASSERT_EQUAL(17, Menu::FindDepth);
+    TEST_ASSERT_EQUAL(18, Menu::RampTest);
+    TEST_ASSERT_EQUAL(19, Menu::BeltTension);
+    TEST_ASSERT_EQUAL(20, Menu::TensionTestSimple);
+}
+
+void test_teach_sits_under_pressure_hold_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, false, true, false, true, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::Teach);
+    const int with = visibleMenuOptions(true, rows, false, false, true, false, true, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    TEST_ASSERT_EQUAL(Menu::PressureHold, rows[4]);
+    TEST_ASSERT_EQUAL(Menu::Teach, rows[5]);
+    TEST_ASSERT_EQUAL(Menu::Streaming, rows[6]);
+    TEST_ASSERT_EQUAL_STRING("Teach by Hand", menuStrings[Menu::Teach]);
+}
+
+void test_find_depth_sits_under_teach_only_with_a_hat() {
+    Menu rows[Menu::NUM_OPTIONS];
+    const int without = visibleMenuOptions(true, rows, false, false, true, false, true, true, false);
+    for (int row = 0; row < without; ++row) TEST_ASSERT_TRUE(rows[row] != Menu::FindDepth);
+    const int with = visibleMenuOptions(true, rows, false, false, true, false, true, true, true);
+    TEST_ASSERT_EQUAL(without + 1, with);
+    TEST_ASSERT_EQUAL(Menu::Teach, rows[5]);
+    TEST_ASSERT_EQUAL(Menu::FindDepth, rows[6]);
+    TEST_ASSERT_EQUAL(Menu::Streaming, rows[7]);
+    TEST_ASSERT_EQUAL_STRING("Find Depth", menuStrings[Menu::FindDepth]);
 }
 
 void test_readings_slow_down_at_rest_and_are_back_at_the_next_step() {
@@ -807,7 +923,15 @@ int main() {
     RUN_TEST(test_end_stroke_leaves_a_stopped_axis_alone_and_gives_up_when_told);
     RUN_TEST(test_force_joins_the_stroke_engine_click_cycle_only_when_offered);
     RUN_TEST(test_warm_up_mode_is_listed_only_with_a_hat);
+    RUN_TEST(test_belt_tension_is_listed_under_help_only_with_a_hat);
     RUN_TEST(test_bluetooth_rows_follow_wifi_setup_only_when_pairing);
+    RUN_TEST(test_drive_lab_sits_under_help_only_when_offered);
+    RUN_TEST(test_stiffness_sits_under_warm_up_only_with_a_hat);
+    RUN_TEST(test_motor_health_sits_under_help_only_with_a_hat);
+    RUN_TEST(test_pressure_hold_sits_under_stiffness_only_with_a_hat);
+    RUN_TEST(test_ramp_test_follows_warm_up_only_on_tuning_builds);
     RUN_TEST(test_existing_menu_values_did_not_move);
+    RUN_TEST(test_find_depth_sits_under_teach_only_with_a_hat);
+    RUN_TEST(test_teach_sits_under_pressure_hold_only_with_a_hat);
     return UNITY_END();
 }
