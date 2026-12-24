@@ -224,6 +224,10 @@ meaning for good; the missing numbers belonged to motion over RS-485.
 G codes come from a fault that stopped the motor, B codes from a refusal before
 anything moved, H codes from homing and A codes from the servo.
 
+If G16 or B2 comes back every time you switch the motor's power off and on,
+another tool has saved RS-485 control in the servo itself. This firmware never
+does that. Set the servo back to STEP/DIR control with that tool, and save it.
+
 **No fault is stored in flash.** A restart starts over, and the board homes
 again only if the servo answers and follows STEP/DIR at that moment. Earlier
 releases kept a fault across restarts, but only for a servo in RS-485 control.
