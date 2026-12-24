@@ -372,6 +372,8 @@ bool consoleCommand(const char *command) {
     return true;
 }
 
+bool consoleBusy() { return streamIntervalMs.load() != 0; }
+
 void consolePoll() {
     const uint32_t intervalMs = streamIntervalMs.load();
     if (intervalMs == 0) return;

@@ -110,7 +110,9 @@ void headerText(char *out, unsigned size);
 // `guard set <name> <value>` (docs/drive-guard.md). True when the command
 // was one of these.
 bool consoleCommand(const char *command);
-// From the console task, every pass: the stream's lines.
+// From the console task, every pass while the stream is on: its lines.
 void consolePoll();
+// True while a stream of it is on: only then consolePoll() has anything to do.
+bool consoleBusy();
 
 }  // namespace driveGuard

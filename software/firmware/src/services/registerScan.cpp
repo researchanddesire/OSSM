@@ -131,6 +131,8 @@ bool consoleCommand(const char *command) {
     return false;
 }
 
+bool consoleBusy() { return mode != Mode::Idle; }
+
 void consolePoll() {
     if (mode == Mode::Idle) return;
     const uint32_t now = millis();
@@ -189,6 +191,7 @@ void consolePoll() {
 namespace registerScan {
 bool consoleCommand(const char *) { return false; }
 void consolePoll() {}
+bool consoleBusy() { return false; }
 }  // namespace registerScan
 
 #endif

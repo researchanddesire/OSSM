@@ -74,6 +74,8 @@ Status status();
 // command was one of these.
 bool consoleCommand(const char *command);
 void consolePoll();
+// True while a stream of it is on: only then consolePoll() has anything to do.
+bool consoleBusy();
 
 }  // namespace pressure_hold
 

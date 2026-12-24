@@ -69,5 +69,7 @@ Status status();
 // menu, knob restored). True when it was one.
 bool consoleCommand(const char *command);
 void consolePoll();
+// True while a stream of it is on: only then consolePoll() has anything to do.
+bool consoleBusy();
 
 }  // namespace leadLimit
