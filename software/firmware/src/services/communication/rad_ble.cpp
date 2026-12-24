@@ -212,6 +212,13 @@ String currentStateName() {
     return name;
 }
 
+// The answer on a page that only the OSSM's own button ends
+// (remote_request::waitsForOwnButton). The dashboard shows this text.
+radble::Result ownButtonFirst() {
+    return radble::Result::failure("invalid_state",
+                                   "Look at the OSSM's screen, then press its right knob");
+}
+
 bool returnToMenuSafely() {
     if (currentStateName().startsWith("menu")) return true;
     return stateMachine->process_event(ReturnToMenu{}) &&
@@ -788,8 +795,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = stateMachine->process_event(Done{});
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
-        else if (operation == "event.emit" && path == "event.home")
+        else if (operation == "event.emit" && path == "event.home") {
+            if (remote_request::waitsForOwnButton(currentStateName().c_str()))
+                return ownButtonFirst();
             handled = stateMachine->process_event(Home{});
+        }
         else if (operation == "event.emit" && path == "event.emergencyStop")
             handled = stateMachine->process_event(EmergencyStop{});
         else if (operation == "event.emit" && path == "event.updateUnavailable")
@@ -808,6 +818,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool handled = false;
         bool deferred = false;
         const std::string stateName = state.c_str();
+        // The same rule as for the legacy go: commands (modeRequest).
+        if (remote_request::waitsForOwnButton(stateName) &&
+            (path == "target.simplePenetration" || path == "target.strokeEngine" ||
+             path == "target.streaming" || path == "target.warmUp" || path == "target.home"))
+            return ownButtonFirst();
         if (path == "target.menu") {
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
@@ -856,7 +871,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         } else if (path == "target.pairing") {
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
-                    "invalid_state", "Not available while homing or on the error page");
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
             // Success as well when the page has a code already.
             if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
                 return radble::Result::failure("busy", "Not while the OSSM plays or updates");
@@ -866,7 +882,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
-                    "invalid_state", "Not available while homing or on the error page");
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
             handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
