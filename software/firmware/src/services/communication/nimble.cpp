@@ -80,6 +80,7 @@ void noteBleMotionCommand(uint16_t connection, const std::string &command) {
 
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
     if (command == "go:menu") bench_stop::commandCame();
+    if (command.rfind("set:speed:", 0) == 0) bench_stop::speedCame(command == "set:speed:0");
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     // A rejected overflow does not take ownership or alter queued speed.
     if (command != "go:menu" && messageQueue.size() >= MessageQueue::capacity) return false;
@@ -102,6 +103,7 @@ static bool runNextLegacyCommand() {
             // Same validated legacy parser and setter as OSSM::ble_click;
             // never run an SML action while holding this ownership lock.
             const auto parsed = commandFromString(command);
+            if (parsed.command == Commands::setSpeed && parsed.value == 0) bench_stop::moment(1);
             if (parsed.command == Commands::setSpeed) writeBleSpeed(parsed.value, true);
             return true;
         }

@@ -16,4 +16,9 @@ void targetGiven(int32_t target, bool fresh);  // by a mode; fresh: a new one wh
 void stopBegins();                    // the command lock is in hand
 void stopHolds();                     // and goes back next
 void stopReturned();                  // it is back
+// The way of one Speed 0 from Bluetooth to the pulse library: 0 it arrived, 1 read from
+// the queue, 2 taken over by the screen's task, 3 seen by Stroke Engine's loop, 4 the
+// brake is given to the pulse library, 5 the pulses have ended. `benchstop delay` tells.
+void speedCame(bool zero);
+void moment(int which);
 }  // namespace bench_stop

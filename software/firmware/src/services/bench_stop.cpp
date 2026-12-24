@@ -16,6 +16,9 @@ TaskHandle_t forcer = nullptr, watcher = nullptr;
 volatile bool armed = false, forcedNow = false, recording = false;
 volatile uint32_t missed = 0, commandUs = 0, givenUs = 0, modeStack = 0;
 volatile int32_t lastTarget = 0;
+volatile uint32_t momentUs[6] = {};
+volatile int32_t momentAt[6] = {};
+volatile int passed = 6;
 
 struct Halt {
     bool forced, today, pending, queueRan;
@@ -82,6 +85,18 @@ void begin(FastAccelStepper *stepper) { pulse = stepper; }
 
 void commandCame() { commandUs = micros(); }
 
+void moment(int which) {
+    if (passed != which || pulse == nullptr) return;
+    momentUs[which] = micros();
+    momentAt[which] = pulse->getCurrentPosition();
+    passed = which + 1;
+}
+
+void speedCame(bool zero) {
+    passed = zero ? 0 : 6;
+    if (zero) moment(0);
+}
+
 void targetGiven(int32_t target, bool fresh) {
     if (fresh) {
         givenUs = micros();
@@ -130,6 +145,15 @@ bool command(const char *line) {
         xTaskCreatePinnedToCore(force, "benchForce", 4096, nullptr, 23, &forcer, 1);
     }
     uint32_t n = 0;
+    if (strcmp(line, "benchstop delay") == 0) {
+        Serial.printf("RAD_BENCH delay now=%lu passed=%d us=%lu,%lu,%lu,%lu,%lu,%lu at=%ld,%ld,%ld,%ld,%ld,%ld form=%s depth=%s\n",
+                      (unsigned long)micros(), passed,
+                      (unsigned long)momentUs[0], (unsigned long)momentUs[1], (unsigned long)momentUs[2],
+                      (unsigned long)momentUs[3], (unsigned long)momentUs[4], (unsigned long)momentUs[5],
+                      long(momentAt[0]), long(momentAt[1]), long(momentAt[2]), long(momentAt[3]), long(momentAt[4]), long(momentAt[5]),
+                      today ? "today" : "repaired", benchOldDepth ? "old" : "new");
+        return true;
+    }
     if (strcmp(line, "benchstop today") == 0) today = true;
     else if (strcmp(line, "benchstop repaired") == 0) today = false;
     else if (strcmp(line, "benchstop arm") == 0) { missed = 0; armed = true; }

@@ -1,4 +1,5 @@
 #include "play_controls.h"
+#include "services/bench_stop.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/saved_pattern.h"
 
@@ -213,7 +214,10 @@ static void drawPlayControlsTask(void *pvParameters) {
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
 
-        if (next.speed != settings.speed) settings.speed = next.speed;
+        if (next.speed != settings.speed) {
+            if (next.speed < 0.1f) bench_stop::moment(2);
+            settings.speed = next.speed;
+        }
 
         settings.speedKnob = next.speedKnob;
 

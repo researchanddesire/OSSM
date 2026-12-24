@@ -1,4 +1,5 @@
 #include "stroke_engine.h"
+#include "services/bench_stop.h"
 
 #include <mqtt_client.h>
 #include <new>
@@ -88,7 +89,9 @@ static void startStrokeEngineTask(void *pvParameters) {
             wasLastSpeedCommandFromBLE()) {
             // Speed is float, so give a little wiggle room here to assume 0
             if (settings.speed < 0.1f) {
+                bench_stop::moment(3);
                 Stroker.stopMotionForOwner(safetyRevision);
+                bench_stop::moment(5);
             } else if (Stroker.getState() == READY) {
                 Stroker.startPatternForOwner(safetyRevision);
             }

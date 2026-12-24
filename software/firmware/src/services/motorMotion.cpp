@@ -365,7 +365,7 @@ public:
     void stopMoveForOwner(uint64_t ownerRevision,
                           bool (*ownerValidator)(uint64_t)) override {
         if (ownerValidator != nullptr && !ownerValidator(ownerRevision)) return;
-        if (!serialSelected()) { pulse_->stopMove(); return; }
+        if (!serialSelected()) { pulse_->stopMove(); bench_stop::moment(4); return; }
         const uint64_t session = authorizedSession();
         const auto status = getOssmHatPositionStatus();
         if (session == 0 || (ownerValidator != nullptr && !ownerValidator(ownerRevision))) return;
