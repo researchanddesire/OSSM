@@ -17,8 +17,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ceilall-small, sha: "052602598258a10e274ad76452a7a7bc83ec578e", environment: production-4mb }
-          - { name: ceilall-final, sha: "052602598258a10e274ad76452a7a7bc83ec578e", environment: staging-16mb }
+          - { name: devlevel, sha: "d539f157b2f3a31e88b4a29a68b8629aa52bd766", environment: development-4mb }
+          - { name: devwarn, sha: "7ff5373c2177457dd42a8df521d44831edf5a17c", environment: development-4mb }
+          - { name: devboth, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: development-4mb }
+          - { name: devnolab, sha: "496614c264f1e34b8e814e564d4bb68e371406df", environment: development-4mb }
+          - { name: all-staging-4mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: staging-4mb }
+          - { name: all-production-4mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: production-4mb }
+          - { name: all-tuning-tests-4mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: tuning-tests-4mb }
+          - { name: all-staging-16mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: staging-16mb }
+          - { name: all-production-16mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: production-16mb }
+          - { name: all-development-16mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: development-16mb }
+          - { name: all-tuning-tests-16mb, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: tuning-tests-16mb }
+          - { name: all-ossm-alt, sha: "fda82d11a64f0b03a8d86cd6e580fc3af9876588", environment: ossm-alt }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
