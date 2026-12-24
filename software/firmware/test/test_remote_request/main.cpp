@@ -19,7 +19,8 @@ static const char *const kPlay[] = {
     "strokeEngine",        "strokeEngine.preflight", "strokeEngine.idle",
     "strokeEngine.pattern", "simplePenetration",     "simplePenetration.preflight",
     "simplePenetration.idle", "streaming",           "streaming.preflight",
-    "streaming.idle"};
+    "streaming.idle", "pressureHold",        "pressureHold.preflight",
+    "pressureHold.idle", "teach", "teach.idle"};
 static const char *const kError[] = {"error", "error.idle", "error.help"};
 static const char *const kPages[] = {
     "help.idle",        "pairing.idle",  "pairing.failed", "pairing.success.idle",
@@ -71,6 +72,41 @@ void test_mode_request_is_not_a_press_in_a_play_mode() {
 void test_mode_request_leaves_info_pages_first() {
     for (const char *state : kPages)
         TEST_ASSERT_TRUE_MESSAGE(modeRequest(state) == ModeRequest::LeaveThenPress, state);
+}
+
+void test_mode_request_does_not_end_the_belt_tension_test() {
+    TEST_ASSERT_TRUE(modeRequest("beltTension.idle") == ModeRequest::Ignore);
+}
+
+// A remote asks for its mode again as soon as homing ends. The page says that
+// the belt has slipped: only a person leaves it, at the machine or by going to
+// the menu on the remote.
+void test_mode_request_does_not_clear_the_belt_slip_alert() {
+    TEST_ASSERT_TRUE(modeRequest("beltSlipAlert") == ModeRequest::Ignore);
+    TEST_ASSERT_TRUE(menuRequest("beltSlipAlert") == MenuRequest::Leave);
+}
+
+// After the belt has slipped in the tension test, the next thing to move is
+// the homing, and only the OSSM's own button starts it. Its state's name
+// begins with "menu", so a remote that asks for the menu until it is there is
+// content (every released RADR does that).
+void test_nothing_from_outside_ends_the_page_after_a_belt_slip() {
+    TEST_ASSERT_TRUE(modeRequest("menu.beltSlipped") == ModeRequest::Ignore);
+    TEST_ASSERT_FALSE(menuActionAllowed("menu.beltSlipped", false));
+    TEST_ASSERT_TRUE(menuActionAllowed("menu.beltSlipped", true));
+}
+
+void test_only_the_belt_pages_wait_for_the_own_button() {
+    using remote_request::waitsForOwnButton;
+    TEST_ASSERT_TRUE(waitsForOwnButton("beltTension.idle"));
+    TEST_ASSERT_TRUE(waitsForOwnButton("beltSlipAlert"));
+    TEST_ASSERT_TRUE(waitsForOwnButton("menu.beltSlipped"));
+    TEST_ASSERT_FALSE(waitsForOwnButton("menu"));
+    TEST_ASSERT_FALSE(waitsForOwnButton("menu.idle"));
+    for (const char *state : kPlay)
+        TEST_ASSERT_FALSE_MESSAGE(waitsForOwnButton(state), state);
+    for (const char *state : kPages)
+        TEST_ASSERT_FALSE_MESSAGE(waitsForOwnButton(state), state);
 }
 
 void test_mode_request_ignored_while_restarting() {
@@ -129,6 +165,10 @@ int main(int, char **) {
     RUN_TEST(test_mode_request_presses_only_in_the_menu);
     RUN_TEST(test_mode_request_never_presses_on_the_error_page);
     RUN_TEST(test_mode_request_waits_out_homing);
+    RUN_TEST(test_mode_request_does_not_end_the_belt_tension_test);
+    RUN_TEST(test_mode_request_does_not_clear_the_belt_slip_alert);
+    RUN_TEST(test_nothing_from_outside_ends_the_page_after_a_belt_slip);
+    RUN_TEST(test_only_the_belt_pages_wait_for_the_own_button);
     RUN_TEST(test_mode_request_is_not_a_press_in_a_play_mode);
     RUN_TEST(test_mode_request_leaves_info_pages_first);
     RUN_TEST(test_mode_request_ignored_while_restarting);

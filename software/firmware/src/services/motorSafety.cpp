@@ -69,8 +69,10 @@ bool outputEnabled() {
 
 MotorSafetyTexts textsFor(Fault fault, step_dir_interlock::State state, bool sharedBus) {
     if (fault != Fault::None)
-        return {step_dir_interlock::reason(fault, sharedBus), motor_safety_text::forFault(fault)};
-    return {step_dir_interlock::reason(state, sharedBus), motor_safety_text::forState(state)};
+        return {step_dir_interlock::reason(fault, sharedBus), motor_safety_text::forFault(fault),
+                fault == Fault::TelemetryStale};
+    return {step_dir_interlock::reason(state, sharedBus), motor_safety_text::forState(state),
+            state == step_dir_interlock::State::MonitorSilent};
 }
 
 Fault latchedFault() {
@@ -204,10 +206,13 @@ OSSM_FAST_CODE_WHOLE void monitor(void *) {
 // event below one of the past.
 bool announceFault(const MotorSafetyStatus &status) {
     const MotorSafetyTexts texts = textsFor(status.fault, status.interlock, status.receiveOnly);
-    calibration.isHomed = false;
+    if (calibration.isHomed) {
+        calibration.isHomed = false;
+        logHomeDropped("motor-safety fault latched");
+    }
     settings.speed = 0;
     settings.speedBLE = 0;
-    errorState.message = texts.customer;
+    errorState.set(texts.customer, texts.motorSilent);
     setHomingActive(false, false);
     setLEDStatusError();
     Serial.printf("RAD_GUARD fault=%u reason=%s; pulses stopped and ENA high, motor power remains connected\n",
@@ -343,6 +348,7 @@ bool completeMotorHomingSession(MotorHomingTicket ticket) {
 }
 
 MotorHomingTicket beginMotorHomingSession() {
+    HomeDropLog dropLog("homing started");
     // Reserve intent before any mutex/task allocation can block. A Stop during
     // the following command flush invalidates this exact ticket permanently.
     portENTER_CRITICAL(&safetyMux);
@@ -398,7 +404,7 @@ bool motorSafetyBeginNormalOperation(uint64_t expectedRevision) {
         const MotorSafetyTexts texts =
             textsFor(fault, step_dir_interlock::evaluate(seen), seen.receiveOnly);
         ESP_LOGE("Motor", "The mode may not use the motor: %s", texts.reason);
-        errorState.message = texts.customer;
+        errorState.set(texts.customer, texts.motorSilent);
     }
     return begun;
 }

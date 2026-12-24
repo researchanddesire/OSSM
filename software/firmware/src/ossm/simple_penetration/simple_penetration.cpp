@@ -90,14 +90,10 @@ static void startSimplePenetrationTask(void *pvParameters) {
             stopped = true;
             vTaskDelay(100);
             continue;
-        } else if (stopped) {
-            // The first move already goes at this session's own speed.
-            if (lastSpeed == 0) {
-                stepper->setAcceleration(acceleration);
-                stepper->setSpeedInHz(speed);
-            }
-            stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
-            stopped = false;
+        }
+        if (simple_pen_logic::stopStillRuns(stopped, stepper->isRunning())) {
+            vTaskDelay(1);
+            continue;
         }
 
         // If the speed is greater than the dead-zone, and the speed has changed
@@ -107,6 +103,12 @@ static void startSimplePenetrationTask(void *pvParameters) {
             lastSpeed = speed;
             stepper->setAcceleration(acceleration);
             stepper->setSpeedInHz(speed);
+        }
+        // Go on after a stop, with the speed and brake that are set above: the
+        // stepper takes both only together with a target.
+        if (stopped) {
+            stepper->moveToForOwner(targetPosition, safetyRevision, motorSafetyEventCurrent, false);
+            stopped = false;
         }
 
         // Past the force ceiling on the way out: this stroke ends here.

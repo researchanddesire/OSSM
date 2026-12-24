@@ -11,6 +11,7 @@
 #include "../Events.h"
 #include "../streaming/saved_pattern.h"
 #include "../../utils/update.h"
+#include "../ramp_test/ramp_test.h"
 
 namespace sml = boost::sml;
 
@@ -19,6 +20,8 @@ struct OSSMStateMachine {
         using namespace sml;
         using namespace actions;
         using namespace guards;
+        // Tuning-test builds with an OSSM HAT (false everywhere else).
+        auto rampTestOffered = [] { return ramp_test::offered(); };
 
         return make_transition_table(
         // clang-format off
@@ -51,6 +54,11 @@ struct OSSMStateMachine {
             "help.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "blePairing.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (closeBluetoothPairing, setNotHomed) = "error"_s,
             "bleForget.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.choose"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.preflight"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.running"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "rampTest.finished"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "beltTension.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "error.idle"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
             "error.help"_s + event<MotorSafetyReviewed> / setNotHomed = "menu"_s,
 #ifdef AJ_DEVELOPMENT_HARDWARE
@@ -66,22 +74,47 @@ struct OSSMStateMachine {
             // No ReturnToMenu here: a menu request (a remote, its link dropping)
             // never cancels homing. Only the stops below do.
             "homing.forward"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "homing.forward"_s + buttonPress / dismissLowSupply,
             "homing.forward"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "homing.forward"_s + event<HomingPassDone>[forwardHomeDone] / startSecondHoming = "homing.backward"_s,
             "homing.backward"_s [homingStartupFailed] / emergencyStop = "error"_s,
             "homing.backward"_s + error / emergencyStop = "error"_s,
             "homing.backward"_s + event<HomingFailed>[currentHomeFailure] / (setHomingError, emergencyStop) = "error"_s,
             "homing.backward"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "homing.backward"_s + buttonPress / dismissLowSupply,
             "homing.backward"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && (isStrokeTooShort)] / emergencyStop = "error"_s,
-            // Completion always returns to a menu. A subsequent mode needs an
+            // A pass stopped on a skipping belt: homed on the furthest the
+            // command went; tell the user and take them to the tension test.
+            "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltSlipSeen] / (setHomed, drawBeltSlipAlert) = "beltSlipAlert"_s,
+            // Homing that a tension test asked for goes on into that test.
+            "homing.backward"_s + event<HomingPassDone>[backwardHomeDone && beltTensionAfterHoming] / (setHomed, clearBeltTensionAfterHoming) = "beltTension"_s,
+            // Completion otherwise returns to a menu. A subsequent mode needs an
             // explicit request; stale completion cannot trigger automatic Home.
             // When a mode chosen on the OSSM's own button asked for this homing,
             // the menu says "Homing done" and names it (noteModeHoming): its
             // click is that request.
             "homing.backward"_s + event<HomingPassDone>[backwardHomeDone] / setHomed = "menu"_s,
+            "beltSlipAlert"_s + event<MotorSafetyFault>[currentSafetyFault] / (clearBeltSlip, setNotHomed) = "error"_s,
+            "beltSlipAlert"_s + buttonPress / (clearBeltSlip, selectTensionTestSimple) = "beltTension"_s,
+            "beltSlipAlert"_s + longPress / clearBeltSlip = "menu"_s,
+            "beltSlipAlert"_s + event<ReturnToMenu> / clearBeltSlip = "menu"_s,
+            "beltSlipAlert"_s + emergencyStopEvent / (emergencyStop, clearBeltSlip) = "menu"_s,
 
-            "menu"_s / (drawMenu, clearRemoteMenuAction) = "menu.idle"_s,
+            // After a slip in the belt tension test every way back to the menu
+            // ends on a page of its own until a homing is done: a skipped
+            // tooth moved the carriage against the motor's frame, and somebody
+            // may still have a hand at the tension screw. The page says that
+            // the rod moves next, and only the OSSM's own button starts it. A
+            // remote can't, not even with a home command: the released RADR
+            // asks for its mode again each time it connects, and the menu of
+            // an unhomed OSSM would home for that. The page's name begins with
+            // "menu" because a remote asks for the menu until the name does.
+            "menu"_s [beltTensionSlipped] / (drawBeltSlipped, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.beltSlipped"_s,
+            "menu.beltSlipped"_s + buttonPress[pressedOnDevice] / noteRehomeAfterSlip = "homing"_s,
+            "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
+            "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },
             "menu.idle"_s + buttonPress[isOption(Menu::SavedPatterns)] / [] { menu::drawSavedPatterns(); } = "savedPatterns.idle"_s,
@@ -96,6 +129,11 @@ struct OSSMStateMachine {
             // Warm Up Mode is Stroke Engine with a force ceiling: same states.
             "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
+            // Tuning-test builds only (src/ossm/ramp_test, docs/ramp-test.md).
+            "menu.idle"_s + buttonPress[(isOption(Menu::RampTest)) && rampTestOffered] = "rampTest"_s,
+            // Belt tension test: wired remote only (no Bluetooth target).
+            "menu.idle"_s + buttonPress[(isOption(Menu::BeltTension)) && hasForceLimit] / selectBeltTension = "beltTension"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::TensionTestSimple))] / selectTensionTestSimple = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
@@ -142,6 +180,26 @@ struct OSSMStateMachine {
             "strokeEngine.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
             "strokeEngine.pattern"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
 
+            // The drive guard (services/driveGuard.h, docs/drive-guard.md):
+            // a servo alarm ends play on the error page with the alarm's
+            // message and recovery step; a motor too hot ends it on the
+            // cool-down page, which goes back to the menu once it cooled.
+            "simplePenetration.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "strokeEngine.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "strokeEngine.pattern"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "streaming.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "simplePenetration.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "strokeEngine.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "strokeEngine.pattern"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "streaming.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "coolDown"_s / drawCoolDown = "coolDown.idle"_s,
+            "coolDown.idle"_s + buttonPress = "menu"_s,
+            "coolDown.idle"_s + doublePress = "menu"_s,
+            "coolDown.idle"_s + longPress = "menu"_s,
+            "coolDown.idle"_s + returnToMenu = "menu"_s,
+            "coolDown.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "coolDown.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+
             "streaming"_s [isNotHomed] / noteModeHoming = "homing"_s,
             "streaming"_s [isPreflightSafe] / (resetSettingsStreaming, drawPlayControls, startStreaming) = "streaming.idle"_s,
             "streaming"_s / drawPreflight = "streaming.preflight"_s,
@@ -156,6 +214,51 @@ struct OSSMStateMachine {
             "streaming.preflight"_s + home / setNotHomed = "homing"_s,
             "streaming.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
             "streaming.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+
+            // Ramp Test: pick a program, pass the knob preflight, run. Stops
+            // as Stroke Engine does; the run puts register 0x03 back itself.
+            "rampTest"_s [isNotHomed] = "homing"_s,
+            "rampTest"_s / [] { ramp_test::drawChooser(); } = "rampTest.choose"_s,
+            "rampTest.choose"_s + buttonPress / [] { ramp_test::choose(); } = "rampTest.check"_s,
+            "rampTest.choose"_s + longPress = "menu"_s,
+            "rampTest.choose"_s + returnToMenu = "menu"_s,
+            "rampTest.choose"_s + emergencyStopEvent / setNotHomed = "menu"_s,
+            "rampTest.check"_s [isPreflightSafe] / [] { ramp_test::start(); } = "rampTest.running"_s,
+            "rampTest.check"_s / drawPreflight = "rampTest.preflight"_s,
+            "rampTest.preflight"_s + done / [] { ramp_test::start(); } = "rampTest.running"_s,
+            "rampTest.preflight"_s + longPress = "menu"_s,
+            "rampTest.preflight"_s + returnToMenu = "menu"_s,
+            "rampTest.preflight"_s + emergencyStopEvent / setNotHomed = "menu"_s,
+            "rampTest.preflight"_s + home / setNotHomed = "homing"_s,
+            "rampTest.running"_s + buttonPress / [] { ramp_test::skipStep(); },
+            "rampTest.running"_s + done = "rampTest.finished"_s,
+            "rampTest.running"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "rampTest.running"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
+            "rampTest.running"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "rampTest.running"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "rampTest.running"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "rampTest.running"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "rampTest.finished"_s + buttonPress = "menu"_s,
+            "rampTest.finished"_s + longPress = "menu"_s,
+            "rampTest.finished"_s + returnToMenu = "menu"_s,
+
+            // Belt tension test (src/ossm/belt_tension, docs/belt-tension-test.md).
+            // It needs a home and goes on by itself once a home it asked for is
+            // done.
+            "beltTension"_s [isNotHomed] / markBeltTensionAfterHoming = "homing"_s,
+            "beltTension"_s / startBeltTension = "beltTension.idle"_s,
+            // Only the OSSM's own button moves the rod here, and there is no
+            // row for a home command: somebody has a hand at the tension screw.
+            "beltTension.idle"_s + buttonPress[pressedOnDevice] / beltTensionPress,
+            // Leaving keeps the home unless the belt slipped in this session.
+            // After a slip "menu" shows its own page first (see there).
+            "beltTension.idle"_s + longPress[beltTensionSlipped] / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + longPress / emergencyStop = "menu"_s,
+            "beltTension.idle"_s + event<ReturnToMenu>[beltTensionSlipped] / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
+            "beltTension.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "beltTension.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "beltTension.idle"_s + event<ThermalStop> / (emergencyStop, setNotHomed) = "coolDown"_s,
 
             "pairing"_s / checkPairing = "pairing.idle"_s,
             "pairing.idle"_s + done = "pairing.success"_s,
@@ -215,11 +318,134 @@ struct OSSMStateMachine {
             "bleForget.idle"_s + buttonPress = "menu"_s,
             "bleForget.idle"_s + returnToMenu = "menu"_s,
 
+#ifdef OSSM_DRIVE_LAB
+            // Drive Tuning Lab: bench tests of the servo's loop settings,
+            // run from the wired remote. Every way out goes through the menu,
+            // the error page or homing, which put the drive's own values back.
+            "menu.idle"_s + buttonPress[isOption(Menu::DriveLab) && hasForceLimit] = "driveLab"_s,
+            "driveLab"_s [isNotHomed] = "homing"_s,
+            "driveLab"_s / startDriveLab = "driveLab.idle"_s,
+            "driveLab.idle"_s + buttonPress / driveLabPress = "driveLab.idle"_s,
+            "driveLab.idle"_s + doublePress / driveLabBack = "driveLab.idle"_s,
+            "driveLab.idle"_s + longPress / (emergencyStop, setNotHomed) = "menu"_s,
+            "driveLab.idle"_s + event<ReturnToMenu> / emergencyStop = "menu"_s,
+            "driveLab.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "driveLab.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "driveLab.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+#endif
+
+            // Stiffness: a setting page (turn to set, press to go back). It
+            // writes nothing to the drive; play applies it.
+            "menu.idle"_s + buttonPress[isOption(Menu::Stiffness) && hasForceLimit] = "stiffness"_s,
+            // The page holds the carriage so each setting can be felt: home first.
+            "stiffness"_s [isNotHomed] = "homing"_s,
+            "stiffness"_s / drawStiffness = "stiffness.idle"_s,
+            "stiffness.idle"_s + buttonPress / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + doublePress / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + longPress / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + returnToMenu / emergencyStop = "menu"_s,
+            "stiffness.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "stiffness.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "stiffness.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
+            // Constant-pressure hold and grind (src/ossm/pressure_hold,
+            // docs/pressure-hold.md). The speed knob is the pressure, so the
+            // knob must be at zero to start, as in every play mode. A long
+            // press or a menu request asks the mode's task to retract first;
+            // it posts PressureHoldLeft when done, and a second long press
+            // while it retracts stops at once. Every way out drops the cap to
+            // the least (emergencyStop -> pressure_hold::slack).
+            "menu.idle"_s + buttonPress[isOption(Menu::PressureHold) && hasForceLimit] = "pressureHold"_s,
+            "pressureHold"_s [isNotHomed] = "homing"_s,
+            "pressureHold"_s [isPreflightSafe] / (resetSettingsPressureHold, startPressureHold) = "pressureHold.idle"_s,
+            "pressureHold"_s / drawPreflight = "pressureHold.preflight"_s,
+            "pressureHold.preflight"_s + done / (resetSettingsPressureHold, startPressureHold) = "pressureHold.idle"_s,
+            "pressureHold.preflight"_s + longPress = "menu"_s,
+            "pressureHold.preflight"_s + returnToMenu = "menu"_s,
+            "pressureHold.preflight"_s + emergencyStopEvent / setNotHomed = "menu"_s,
+            "pressureHold.preflight"_s + home / setNotHomed = "homing"_s,
+            "pressureHold.preflight"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+            "pressureHold.idle"_s + buttonPress / pressureHoldPress,
+            "pressureHold.idle"_s + doublePress / pressureHoldRelease,
+            "pressureHold.idle"_s + longPress[pressureHoldLeaving] / (emergencyStop, setNotHomed) = "menu"_s,
+            "pressureHold.idle"_s + longPress / pressureHoldLeaveUnhomed,
+            "pressureHold.idle"_s + event<ReturnToMenu>[pressureHoldLeaving] / emergencyStop = "menu"_s,
+            "pressureHold.idle"_s + event<ReturnToMenu> / pressureHoldLeave,
+            "pressureHold.idle"_s + event<PressureHoldLeft>[pressureHoldLeftCurrent && pressureHoldLeftUnhomes] / (emergencyStop, setNotHomed) = "menu"_s,
+            "pressureHold.idle"_s + event<PressureHoldLeft>[pressureHoldLeftCurrent] / emergencyStop = "menu"_s,
+            "pressureHold.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "pressureHold.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "pressureHold.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "pressureHold.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "pressureHold.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
+            // Teach by hand (src/ossm/teach, docs/teach-by-hand.md). The
+            // knob is not used, so there is no preflight; a saved stroke plays
+            // from Streaming, which has its own. A long press or a menu
+            // request asks the mode's task to stop recording and put the
+            // drive's own 0x01 and gains back; it posts TeachLeft when done
+            // (unhome when the carriage moved against home), and a second
+            // long press while it does stops at once. Every way out leaves
+            // the cap at its least and restores the drive (emergencyStop).
+            "menu.idle"_s + buttonPress[isOption(Menu::Teach) && hasForceLimit] = "teach"_s,
+            "teach"_s [isNotHomed] = "homing"_s,
+            "teach"_s / startTeach = "teach.idle"_s,
+            "teach.idle"_s + buttonPress / teachPress,
+            "teach.idle"_s + doublePress / teachAgain,
+            "teach.idle"_s + longPress[teachLeaving] / (emergencyStop, setNotHomed) = "menu"_s,
+            "teach.idle"_s + longPress / teachLeaveUnhomed,
+            "teach.idle"_s + event<ReturnToMenu>[teachLeaving] / emergencyStop = "menu"_s,
+            "teach.idle"_s + event<ReturnToMenu> / teachLeave,
+            "teach.idle"_s + event<TeachLeft>[teachLeftCurrent && teachLeftUnhomes] / (emergencyStop, setNotHomed) = "menu"_s,
+            "teach.idle"_s + event<TeachLeft>[teachLeftCurrent] / emergencyStop = "menu"_s,
+            "teach.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "teach.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "teach.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "teach.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "teach.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
+            // Find Depth (src/ossm/find_depth, docs/auto-depth.md). The knob
+            // is not used: a press touches (slow approach at Warm Up Mode's
+            // cap, stop on contact, retract at once), so there is no
+            // preflight. A long press or a menu request asks the task to
+            // retract if the carriage is out; it posts FindDepthLeft when
+            // done, and a second long press while it does stops at once.
+            // Every way out drops the cap to the least (emergencyStop).
+            "menu.idle"_s + buttonPress[isOption(Menu::FindDepth) && hasForceLimit] = "findDepth"_s,
+            "findDepth"_s [isNotHomed] = "homing"_s,
+            "findDepth"_s / startFindDepth = "findDepth.idle"_s,
+            "findDepth.idle"_s + buttonPress / findDepthPress,
+            "findDepth.idle"_s + doublePress / findDepthForget,
+            "findDepth.idle"_s + longPress[findDepthLeaving] / emergencyStop = "menu"_s,
+            "findDepth.idle"_s + longPress / findDepthLeave,
+            "findDepth.idle"_s + event<ReturnToMenu>[findDepthLeaving] / emergencyStop = "menu"_s,
+            "findDepth.idle"_s + event<ReturnToMenu> / findDepthLeave,
+            "findDepth.idle"_s + event<FindDepthLeft>[findDepthLeftCurrent] / emergencyStop = "menu"_s,
+            "findDepth.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "findDepth.idle"_s + home / (emergencyStop, setNotHomed) = "homing"_s,
+            "findDepth.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
+            "findDepth.idle"_s + event<ThermalStop> / emergencyStop = "coolDown"_s,
+            "findDepth.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (emergencyStop, setNotHomed) = "error"_s,
+
+            // Motor Health: temperature, supply and alarms (a readout; press
+            // to go back). It writes nothing.
+            "menu.idle"_s + buttonPress[isOption(Menu::MotorHealth) && hasForceLimit] = "health"_s,
+            "health"_s / drawHealth = "health.idle"_s,
+            "health.idle"_s + buttonPress = "menu"_s,
+            "health.idle"_s + doublePress = "menu"_s,
+            "health.idle"_s + longPress = "menu"_s,
+            "health.idle"_s + returnToMenu = "menu"_s,
+            "health.idle"_s + emergencyStopEvent / (emergencyStop, setNotHomed) = "menu"_s,
+            "health.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
+
             "help"_s / drawHelp = "help.idle"_s,
             "help.idle"_s + buttonPress = "menu"_s,
             "help.idle"_s + returnToMenu = "menu"_s,
 
             "error"_s / drawError = "error.idle"_s,
+            // The servo stopped answering and the page offers to go on
+            // without its readings.
+            "error.idle"_s + buttonPress[withoutHatOffered] / restartWithoutHat = X,
             "error.idle"_s + buttonPress / drawErrorHelp = "error.help"_s,
             "error.help"_s + buttonPress / restart = X,
 

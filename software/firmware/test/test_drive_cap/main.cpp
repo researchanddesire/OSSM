@@ -195,7 +195,6 @@ void test_a_carriage_left_behind_and_not_moving_is_held_after_two_readings() {
     // Beyond the bound the mode stops feeding steps.
     TEST_ASSERT_TRUE(press.sample(3, 3.4f, 20.0f, 0.0f));
     TEST_ASSERT_TRUE(press.holdDue());
-    TEST_ASSERT_FALSE(press.brakeDue());
     // It stays held while the command is ahead, whatever the speed...
     TEST_ASSERT_TRUE(press.sample(4, 1.0f, -20.0f, 0.0f));
     // ...and ends when the command has come back to the carriage.
@@ -242,16 +241,6 @@ void test_a_bad_reading_neither_starts_nor_ends_a_press() {
     TEST_ASSERT_FALSE(press.sample(3, 2.5f, 20.0f, 0.5f));
     TEST_ASSERT_TRUE(press.sample(4, 2.5f, 20.0f, 0.5f));
     TEST_ASSERT_TRUE(press.sample(5, NAN, 20.0f, 0.5f));
-}
-
-void test_a_stream_far_ahead_of_a_held_carriage_is_braked() {
-    PressDetector press;
-    press.sample(1, 20.0f, 50.0f, 0.0f);
-    press.sample(2, 25.0f, 50.0f, 0.0f);
-    TEST_ASSERT_TRUE(press.holdDue());
-    TEST_ASSERT_FALSE(press.brakeDue());
-    press.sample(3, 31.0f, 50.0f, 0.0f);
-    TEST_ASSERT_TRUE(press.brakeDue());
 }
 
 void test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back() {
@@ -635,7 +624,6 @@ struct Bench {
     float delayed[4] = {};     // 15 ms of history for the reading's age
     Controller::Output last;
     uint32_t holdYields = 0;
-    uint32_t brakeYields = 0;
     uint16_t highestCap = 0;
     uint16_t lowestCap = UINT16_MAX;
 
@@ -675,7 +663,6 @@ struct Bench {
         in.original = original;
         last = controller.tick(in);
         if (last.holdYield) ++holdYields;
-        if (last.brakeYield) ++brakeYields;
         if (last.cap != 0) {
             if (last.cap > highestCap) highestCap = last.cap;
             if (last.cap < lowestCap) lowestCap = last.cap;
@@ -942,12 +929,20 @@ void test_without_readings_nothing_is_held_and_nothing_is_raised() {
     TEST_ASSERT_TRUE(out.cap < 560);
 }
 
-void test_a_stream_far_ahead_is_told_to_brake_once() {
+void test_a_command_that_runs_on_is_told_to_wait_again_and_again() {
     Bench bench;
     bench.obstacle = 5.0f;
     bench.run(50.0f, 1500);
     TEST_ASSERT_TRUE(bench.last.pressing);
-    TEST_ASSERT_EQUAL_UINT32(1, bench.brakeYields);
+    // One hold, however often it is said.
+    TEST_ASSERT_EQUAL_UINT32(1, bench.controller.holds());
+    TEST_ASSERT_UINT32_WITHIN(1, 8, bench.holdYields);
+    // Not once the command stands or comes back.
+    const auto said = bench.holdYields;
+    bench.run(0.0f, 500);
+    bench.run(-20.0f, 500);
+    TEST_ASSERT_TRUE(bench.last.pressing);
+    TEST_ASSERT_EQUAL_UINT32(said, bench.holdYields);
 }
 
 void test_the_counter_changing_frame_forgets_the_motion() {
@@ -1001,7 +996,6 @@ int main() {
     RUN_TEST(test_one_slow_reading_between_fast_ones_is_not_held);
     RUN_TEST(test_a_motor_turning_round_far_behind_a_fast_pattern_is_not_held);
     RUN_TEST(test_a_bad_reading_neither_starts_nor_ends_a_press);
-    RUN_TEST(test_a_stream_far_ahead_of_a_held_carriage_is_braked);
     RUN_TEST(test_retraction_gets_the_drives_own_cap_only_once_the_command_is_back);
     RUN_TEST(test_a_fast_pattern_keeps_the_pressing_cap_unless_the_carriage_is_held_in);
     RUN_TEST(test_a_carriage_that_is_only_late_is_not_held_in);
@@ -1027,7 +1021,7 @@ int main() {
     RUN_TEST(test_when_play_ends_a_free_carriage_gets_the_drives_own_cap_back);
     RUN_TEST(test_when_play_ends_a_held_carriage_keeps_its_cap_until_it_is_free);
     RUN_TEST(test_without_readings_nothing_is_held_and_nothing_is_raised);
-    RUN_TEST(test_a_stream_far_ahead_is_told_to_brake_once);
+    RUN_TEST(test_a_command_that_runs_on_is_told_to_wait_again_and_again);
     RUN_TEST(test_the_counter_changing_frame_forgets_the_motion);
     RUN_TEST(test_a_faster_setting_does_not_raise_the_cap_on_a_held_carriage);
     return UNITY_END();
