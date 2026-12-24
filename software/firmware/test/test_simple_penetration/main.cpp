@@ -17,6 +17,7 @@ constexpr double strokeMm = 160;
 // Simple Penetration, and how far the carriage went on both sides.
 struct Mode : ossm::SimplePenetration {
     explicit Mode(double mm = strokeMm) : SimplePenetration(mm) {}
+    Mode(double mm, double percent) : SimplePenetration(mm, percent) {}
     double least = 0, most = 0;
     void run(double ms) {
         for (double t = 0; t < ms; ++t) {
@@ -162,16 +163,26 @@ void test_strokes_stay_in_place_whatever_the_speed_does() {
     }
 }
 
-void test_session_plays_its_own_stroke() {
-    {
-        Mode last;
-        last.speed(50);
-        last.msUntil(strokeMm / 2, true);
+// A session may have its speed only later, or in its first pass already.
+void test_session_begins_at_the_retracted_end() {
+    for (double percent : {0.0, 5.0}) {
+        {
+            Mode last;
+            last.speed(50);
+            last.msUntil(strokeMm / 2, true);
+        }
+        const double leftAt = ossm::outMm();
+        TEST_ASSERT_DOUBLE_WITHIN(5, strokeMm / 2, leftAt);
+        Mode mode(20, percent);
+        mode.speed(5);
+        mode.msUntil(0, false);
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, ossm::outMm());
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(leftAt, mode.most);
+        mode.most = 0;
+        mode.run(3000);
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 20, mode.most);
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
     }
-    Mode mode(20);
-    mode.speed(5);
-    mode.run(3000);
-    TEST_ASSERT_DOUBLE_WITHIN(oneStep, 20, mode.most);
 }
 
 // ------------------------------------------------------ what still stops it
@@ -235,7 +246,7 @@ int main() {
     RUN_TEST(test_softer_brake_waits_for_the_last_step);
     RUN_TEST(test_hard_brake_is_not_planned_anew_at_the_very_end);
     RUN_TEST(test_strokes_stay_in_place_whatever_the_speed_does);
-    RUN_TEST(test_session_plays_its_own_stroke);
+    RUN_TEST(test_session_begins_at_the_retracted_end);
     RUN_TEST(test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed);
     RUN_TEST(test_nothing_moves_while_the_carriage_waits_after_the_force_limit);
     RUN_TEST(test_stop_inside_a_pass_wins_over_the_new_speed);

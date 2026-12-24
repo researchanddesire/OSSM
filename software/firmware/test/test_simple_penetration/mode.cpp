@@ -93,7 +93,14 @@ void endTask() {
 SimplePenetration::SimplePenetration(double strokeMm) {
     endTask();  // a check that failed leaves its test at once
     stepper = &begin();
+    play(strokeMm, 0);
+}
+
+SimplePenetration::SimplePenetration(double strokeMm, double percent) { play(strokeMm, percent); }
+
+void SimplePenetration::play(double strokeMm, double percent) {
     settings = {};
+    settings.speed = static_cast<float>(percent);
     settings.stroke = 100;
     calibration.measuredStrokeSteps = static_cast<float>(strokeMm * stepsPerMm);
     calibration.isForward = true;
@@ -103,7 +110,11 @@ SimplePenetration::SimplePenetration(double strokeMm) {
     runMs(10);
 }
 
-SimplePenetration::~SimplePenetration() { endTask(); }
+SimplePenetration::~SimplePenetration() {
+    endTask();
+    stepper->forceStop();
+    runMs(20);
+}
 
 void SimplePenetration::speed(double percent) { settings.speed = static_cast<float>(percent); }
 int SimplePenetration::strokes() const { return session.strokeCount; }
