@@ -16,7 +16,6 @@
 #include "services/ossmHatMode.h"
 #include "services/factoryId.h"
 #include "services/ossmHealthProtocol.h"
-#include "services/radHilReport.h"
 #include "services/serialIdentity.h"
 
 #ifndef FIRMWARE_BUILD_SHA
@@ -54,18 +53,9 @@ bool hatDetected() {
 }
 
 void wifiConnected(WiFiEvent_t, WiFiEventInfo_t info) {
-    const esp_ip4_addr_t address = info.got_ip.ip_info.ip;
-#if defined(RAD_HIL_VARIANT)
-    // Staging builds run on the Test Rig, which keeps their serial log: like
-    // RAD_HEALTH, they say that the address is usable, not which it is.
-    const char *ip = rad_hil::reportedAddress(rad_hil::usableStationAddress(IP2STR(&address)));
-#else
-    char ip[16];
-    snprintf(ip, sizeof(ip), IPSTR, IP2STR(&address));
-#endif
     char frame[160];
     emit(frame, ossm_health::formatWifiConnected(frame, sizeof(frame), bootId.load(),
-                                                 uptimeMs(), ip));
+                                                 uptimeMs(), info.got_ip.ip_info.ip.addr));
 }
 }  // namespace
 

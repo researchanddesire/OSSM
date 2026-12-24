@@ -3,8 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 
-// What the staging-only hardware observer (radHil.cpp) reports about the
-// network. Plain logic so test/test_rad_hil_report runs it on the host.
+// What the staging-only hardware observer (radHil.cpp) and the OSSM_HEALTH line
+// of every build (ossmHealthProtocol.h) report about the network. Plain logic
+// so test/test_rad_hil_report runs it on the host.
 namespace rad_hil {
 
 // SHA-256 of the bench network's name (SSID bytes, no terminator). The
@@ -35,7 +36,7 @@ inline bool usableStationAddress(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
     return true;
 }
 
-// The heartbeat's "ip" field. The address itself stays off the log: a usable
+// The "ip" field of both. The address itself stays off the log: a usable
 // one is reported as 192.0.2.1 (TEST-NET-1, RFC 5737, never a real host),
 // none as 0.0.0.0. The rig accepts the first and refuses the second, as it
 // did with the real address.

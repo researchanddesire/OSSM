@@ -125,7 +125,7 @@ bool connectWiFi() {
         return false;
     }
 
-    ESP_LOGI("WM", "Attempting to connect to WiFi: %s", ssid.c_str());
+    ESP_LOGI("WM", "Connecting to the stored Wi-Fi network");
 
     // The keeper stays out of an attempt that is running, and counts its
     // wait from the attempt's end.
@@ -155,7 +155,7 @@ bool connectWiFi() {
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-        ESP_LOGI("WM", "Connected to WiFi. IP: %s", WiFi.localIP().toString().c_str());
+        ESP_LOGI("WM", "Connected to Wi-Fi");
         return true;
     } else {
         ESP_LOGW("WM", "Failed to connect to WiFi. Status: %d", WiFi.status());
