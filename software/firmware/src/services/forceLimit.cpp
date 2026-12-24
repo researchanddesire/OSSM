@@ -16,6 +16,7 @@
 #include "force_limit_logic.h"
 #include "hat_features.h"
 #include "ossm/state/settings.h"
+#include "services/bench_cpu.h"
 #include "services/driveGuard.h"
 #include "services/leadLimit.h"
 #include "services/motor.h"
@@ -288,6 +289,7 @@ OSSM_FAST_CODE bool atRest() {
 
 #if OSSM_HAT_SERIAL_BACKEND
 OSSM_FAST_CODE_WHOLE drive_cap::Controller::Output capTick(const drive_cap::Controller::Input &in) {
+    BenchSpan span(BenchPart::Cap);
     return capController.tick(in);
 }
 #endif
@@ -296,6 +298,7 @@ OSSM_FAST_CODE_WHOLE drive_cap::Controller::Output capTick(const drive_cap::Cont
 // no task or stack of its own, because internal RAM is what this firmware runs
 // short of. Nothing here blocks or allocates.
 OSSM_FAST_CODE void watch(void *) {
+    BenchSpan whole(BenchPart::Watch);
     if (!pace.due(atRest())) return;
     if (!motor::hasHat()) {
         scale = 1.0f;
@@ -378,10 +381,14 @@ OSSM_FAST_CODE void watch(void *) {
         lagNow = out.lagMm;
         // Warm Up Mode's lead limit eases the pulses while the carriage is
         // behind them (services/leadLimit.h), from this same reading.
-        leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
-                        in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
-                        counter && frame == StepperFrame::StrokeEngine);
-        const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
+        uint16_t simCap;
+        {
+            BenchSpan span(BenchPart::Lead);
+            leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
+                            in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
+                            counter && frame == StepperFrame::StrokeEngine);
+            simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
+        }
         holdCount = capController.holds();
         const bool armed = capArmed.load() && original != 0;
         // Without a reading of where the carriage is, a held carriage cannot
@@ -460,6 +467,7 @@ OSSM_FAST_CODE void watch(void *) {
     // Worked out once per telemetry reading (about every 20 ms), not on
     // every 5 ms pass: this runs on the shared esp_timer task.
     if (fresh && reading.sequence != estimatedSequence) {
+        BenchSpan span(BenchPart::Force);
         estimatedSequence = reading.sequence;
         portENTER_CRITICAL(&estimateMux);
         const force_estimate::Constants constants = estimateConstants;
