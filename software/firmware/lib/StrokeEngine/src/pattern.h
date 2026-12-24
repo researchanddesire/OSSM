@@ -361,6 +361,10 @@ class HalfnHalf : public Pattern {
             // pattern started for the very fist time, so we start gentle with a
             // half move
             _half = true;
+        } else if (index % 2 == 0 && int(index) != _index) {
+            // every second move is half. A setting that arrives on the way
+            // asks for the same index again: that is still the same move.
+            _half = !_half;
         }
 
         // set-up the stroke length
@@ -379,8 +383,6 @@ class HalfnHalf : public Pattern {
             _nextMove.acceleration =
                 int(3.0 * float(_nextMove.speed) / _timeOfOutStroke);
             _nextMove.stroke = _depth - _stroke;
-            // every second move is half
-            _half = !_half;
             // even stroke is moving in
         } else {
             // maximum speed of the trapezoidal motion

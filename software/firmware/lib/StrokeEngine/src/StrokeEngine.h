@@ -105,6 +105,11 @@ class StrokeEngine {
     bool (*_strokeYieldWaits)() = nullptr;
 
   public:
+    // Creates the stroking task, which then sleeps until a pattern starts.
+    // Call it at boot, while there is certain to be room for its stack: a
+    // start that has to create it can wait for seconds. False without room;
+    // the next start then tries again.
+    bool prepare();
     // Bind before begin/startPattern. Revocation does not wait for telemetry
     // and an old worker never acquires a later binding's motion authority.
     bool bindMotionOwner(uint64_t revision, motion_owner::Validator validator);
@@ -365,6 +370,9 @@ class StrokeEngine {
     bool _applyUpdate = false;
     void _recalcTimeOfStroke();
     static void _strokingImpl(void *_this) {
+        // Every start notifies the task. Before the first one there is no
+        // servo to look at.
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         static_cast<StrokeEngine *>(_this)->_stroking();
     }
     void _stroking();
