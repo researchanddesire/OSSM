@@ -9,6 +9,25 @@ namespace pages {
  */
 void drawError();
 
+/**
+ * Belt slip alert after a homing run that stopped on a skipping belt.
+ * A press opens Tension Test Simple (machine.h).
+ */
+void drawBeltSlipAlert();
+// Homing after leaving a tension test in which the belt slipped.
+void drawBeltRehoming();
+// Non-blocking: shown in place of the homing page while the board reads
+// its motor supply under boardSupply::lowVolts.
+void drawLowSupply();
+// The Error page on the screen offers to go on without the servo's readings:
+// its press restarts the OSSM once without the HAT (Alex, 2026-12-15). Only
+// after the servo stopped answering this board, never for another fault.
+bool withoutHatOffered();
+// Called by the header task every pass (freshReading after each 5 s supply
+// read): keeps the Low Power page's reading current, swaps it for a short
+// Power Good page once the supply recovers, then returns to the homing page.
+void tickSupplyPages(bool freshReading);
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_ERROR_H

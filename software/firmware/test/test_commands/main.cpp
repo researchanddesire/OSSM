@@ -78,12 +78,18 @@ void test_grammar_accepts_set_stream_and_wifi() {
     TEST_ASSERT_TRUE(isValidBleCommand("set:speed:50"));
     TEST_ASSERT_TRUE(isValidBleCommand("set:pattern:3"));
     TEST_ASSERT_TRUE(isValidBleCommand("stream:40:250"));
+    TEST_ASSERT_TRUE(isValidBleCommand("stream:40:250:now"));
     TEST_ASSERT_TRUE(isValidBleCommand("set:wifi:MySSID|MyPass"));
 }
 
 void test_grammar_rejects_junk() {
     const char* rejected[] = {"go:unknown", "go:", "update", "go:update ",
                               "set:speed:abc", "set:speed:", "stream:40",
+                              "stream:40:now", "stream:now", "stream::250:now",
+                              "stream:40::now", "stream:40:250:", "stream:40:250:no",
+                              "stream:40:250:later", "stream:40:250:now ",
+                              "stream:40:250:NOW", "stream:40:250:now:now",
+                              "stream:40:250now", "stream:40:250:1:now",
                               "restart", ""};
     for (const char* cmd : rejected) {
         TEST_ASSERT_FALSE_MESSAGE(isValidBleCommand(cmd), cmd);
@@ -170,6 +176,20 @@ void test_streamCommandValue_valid() {
     TEST_ASSERT_EQUAL(Commands::streamPosition, result.command);
     TEST_ASSERT_EQUAL(50, result.value);
     TEST_ASSERT_EQUAL(200, result.time);
+}
+
+// The word at the end: this target instead of the running move.
+void test_streamCommandValue_now() {
+    TEST_ASSERT_FALSE(streamCommandValue(String("stream:50:200")).now);
+    const std::string longest = "stream:100:60000:now";
+    TEST_ASSERT_EQUAL_MESSAGE(20, longest.size(), "fits the smallest Bluetooth packet");
+    auto result = commandFromString(String(longest.c_str()));
+    TEST_ASSERT_EQUAL(Commands::streamPosition, result.command);
+    TEST_ASSERT_EQUAL(100, result.value);
+    TEST_ASSERT_EQUAL(60000, result.time);
+    TEST_ASSERT_TRUE(result.now);
+    for (const char* cmd : {"stream:101:200:now", "stream:50:60001:now", "stream:50:now"})
+        TEST_ASSERT_EQUAL_MESSAGE(Commands::ignore, commandFromString(String(cmd)).command, cmd);
 }
 
 void test_streamCommandValue_zeroBoundary() {
@@ -294,13 +314,16 @@ void test_grammar_rejects_control_characters_and_case() {
 
 void test_every_valid_set_value_round_trips() {
     const char* settings[] = {"speed", "stroke", "depth", "sensation", "buffer",
-                              "pattern", "force"};
+                              "pattern", "force", "stiffness"};
+    // An image with every setting; a release image leaves some out
+    // (test/test_hat_features).
+    constexpr auto features = hat_features::forTrack("staging");
     for (const char* setting : settings) {
         for (int value = 0; value <= 100; value++) {
             const std::string cmd =
                 std::string("set:") + setting + ":" + std::to_string(value);
-            TEST_ASSERT_TRUE_MESSAGE(isValidBleCommand(cmd), cmd.c_str());
-            const auto result = commandFromString(String(cmd.c_str()));
+            TEST_ASSERT_TRUE_MESSAGE(isValidBleCommand(cmd, features), cmd.c_str());
+            const auto result = commandFromString(String(cmd.c_str()), features);
             TEST_ASSERT_NOT_EQUAL_MESSAGE(Commands::ignore, result.command,
                                           cmd.c_str());
             TEST_ASSERT_EQUAL(value, result.value);
@@ -320,6 +343,25 @@ void test_force_limit_and_warm_up_commands() {
     TEST_ASSERT_TRUE(isValidBleCommand("go:warmUp"));
     TEST_ASSERT_FALSE(isValidBleCommand("go:warmup"));
     TEST_ASSERT_EQUAL(Commands::goToWarmUp, commandFromString(String("go:warmUp")).command);
+}
+
+void test_commands_of_the_modes_on_trial() {
+    constexpr auto features = hat_features::forTrack("staging");
+    TEST_ASSERT_TRUE(isValidBleCommand("go:pressureHold", features));
+    TEST_ASSERT_EQUAL(Commands::goToPressureHold, commandFromString(String("go:pressureHold"), features).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("go:teach", features));
+    TEST_ASSERT_EQUAL(Commands::goToTeach, commandFromString(String("go:teach"), features).command);
+}
+
+void test_stiffness_command() {
+    constexpr auto features = hat_features::forTrack("staging");
+    auto stiffness = commandFromString(String("set:stiffness:40"), features);
+    TEST_ASSERT_EQUAL(Commands::setStiffness, stiffness.command);
+    TEST_ASSERT_EQUAL(40, stiffness.value);
+    TEST_ASSERT_EQUAL(100, commandFromString(String("set:stiffness:100"), features).value);
+    TEST_ASSERT_EQUAL(Commands::ignore, commandFromString(String("set:stiffness:101"), features).command);
+    TEST_ASSERT_TRUE(isValidBleCommand("set:stiffness:0", features));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:stiffness:", features));
 }
 
 int main(int argc, char** argv) {
@@ -352,6 +394,7 @@ int main(int argc, char** argv) {
 
     // streamCommandValue
     RUN_TEST(test_streamCommandValue_valid);
+    RUN_TEST(test_streamCommandValue_now);
     RUN_TEST(test_streamCommandValue_zeroBoundary);
     RUN_TEST(test_streamCommandValue_pos101_returnsIgnore);
     RUN_TEST(test_streamCommandValue_posNegative_returnsIgnore);
@@ -371,6 +414,8 @@ int main(int argc, char** argv) {
     RUN_TEST(test_grammar_rejects_control_characters_and_case);
     RUN_TEST(test_every_valid_set_value_round_trips);
     RUN_TEST(test_force_limit_and_warm_up_commands);
+    RUN_TEST(test_commands_of_the_modes_on_trial);
+    RUN_TEST(test_stiffness_command);
 
     return UNITY_END();
 }

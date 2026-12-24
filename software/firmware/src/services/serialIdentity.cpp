@@ -11,6 +11,15 @@
 #include "services/feedbackTiming.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
+#include "services/stiffness.h"
+#include "services/leadLimit.h"
+#include "services/forceLimit.h"
+#include "services/driveGuard.h"
+#include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
+#include "services/registerScan.h"
+#include "ossm/stall_test/stall_test.h"
 #include "services/heapDiag.h"
 #include "services/wm.h"
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
@@ -19,6 +28,7 @@
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
+#include "services/telemetryStream.h"
 #include <ArduinoJson.h>
 #include <serialIdentityBuild.h>
 #if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
@@ -82,11 +92,13 @@ void announce() {
 [[gnu::noinline]] void appendHatSafety(JsonDocument &doc) {
     const auto safety = getMotorSafetyStatus();
     doc["guardReady"] = safety.ready;
-    doc["guardArmed"] = safety.armed;
+    // Always false: the guard it named watched RS-485 motion, which is gone.
+    // The bench monitor refuses a record that lacks the field.
+    doc["guardArmed"] = false;
     doc["guardLatched"] = safety.latched;
-    doc["guardFault"] = safety.fault;
-    doc["outputDisabled"] = safety.outputDisableVerified;
-    doc["externalGuard"] = getMotorSerialSafetyStatus().externalGuard;
+    doc["guardFault"] = static_cast<uint8_t>(safety.fault);
+    doc["outputDisabled"] = !safety.outputsEnabled;
+    doc["externalGuard"] = safety.hatDetected && safety.receiveOnly;
     // The serial setting in effect for this boot.
     doc["mode"] = ossm_hat_mode::name(ossmHatBootMode());
 }
@@ -107,6 +119,24 @@ void announce() {
 }
 
 #if OSSM_HAT_SERIAL_BACKEND
+// The Stiffness setting and what the drive holds for it, one line of JSON
+// (docs/stiffness.md). Read-only; adds no RS-485 traffic.
+void announceStiffness() {
+    const auto st = stiffness::status();
+    Serial.printf("RAD_STIFFNESS {\"percent\":%d,\"available\":%s,\"playing\":%s,\"session\":%s,"
+                  "\"pending\":%s,\"waitingForRest\":%s,\"failed\":%s,"
+                  "\"own\":[%u,%u,%u],\"applied\":[%u,%u,%u],\"target\":[%u,%u,%u],"
+                  "\"lagScale\":%.2f,\"changes\":%lu,\"failures\":%lu}\n",
+                  st.percent, st.available ? "true" : "false", st.playing ? "true" : "false",
+                  st.session ? "true" : "false", st.pending ? "true" : "false",
+                  st.waitingForRest ? "true" : "false", st.failed ? "true" : "false",
+                  st.own.position, st.own.speed, st.own.integral,
+                  st.applied.position, st.applied.speed, st.applied.integral,
+                  st.target.position, st.target.speed, st.target.integral,
+                  st.lagScale, static_cast<unsigned long>(st.changes),
+                  static_cast<unsigned long>(st.failures));
+}
+
 void announceDriveConfig() {
     OssmHatDriveConfig config;
     if (!readOssmHatDriveConfig(config)) {
@@ -139,11 +169,13 @@ void announcePatternTime(uint32_t sequence) {
         Serial.printf("RAD_PATTERN_TIME unavailable %lu\n", static_cast<unsigned long>(sequence));
         return;
     }
-    Serial.printf("RAD_PATTERN_TIME %lu %lu %lu %lld %lld %lld %u %u %u %u\n",
+    // The ninth field was 1 for RS-485 motion. It stays, always 0, so that
+    // the one after it keeps its place.
+    Serial.printf("RAD_PATTERN_TIME %lu %lu %lu %lld %lld %lld %u %u 0 %u\n",
                   static_cast<unsigned long>(stamp.sequence), static_cast<unsigned long>(stamp.atMs),
                   static_cast<unsigned long>(stamp.periodMs), std::llround(stamp.phase * 1e9),
                   std::llround(stamp.rateHz * 1e6), std::llround(stamp.phaseAcceleration * 1e6),
-                  unsigned(stamp.leadBoundMs), unsigned(stamp.first), unsigned(stamp.serial), unsigned(stamp.leadKnown));
+                  unsigned(stamp.leadBoundMs), unsigned(stamp.first), unsigned(stamp.leadKnown));
 }
 
 void announcePatternFeel(uint32_t sequence) {
@@ -284,12 +316,10 @@ void announcePatternFeel(uint32_t sequence) {
 }
 
 // `hat off` / `hat auto`: stored for the next boot, answered with one line.
+// Taken at any time, also while the machine homes: the release check stores the
+// setting right after a boot and stops the board before that homing goes on.
 void setHatMode(ossm_hat_mode::Mode mode) {
-    const char* error = nullptr;
-    // Flash writes stall the armed ESP32 motor guard's observer, so the
-    // setting is not stored while that guard is armed.
-    if (getMotorSafetyStatus().armed) error = "motor_armed";
-    else if (!storeOssmHatMode(mode)) error = "storage";
+    const char* error = storeOssmHatMode(mode) ? nullptr : "storage";
     char frame[96];
     const size_t size = ossm_hat_mode::formatReply(
         frame, sizeof(frame), error ? ossmHatStoredMode() : mode, error);
@@ -340,9 +370,19 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
+            else if (strcmp(command, "stiffness") == 0) announceStiffness();
+#endif
+#if OSSM_HAT_SERIAL_BACKEND && defined(VERSIONDEV)
+            // Development builds only: set the Stiffness setting for the
+            // bench checklist (docs/stiffness.md), as the wired remote would.
+            else if (serialIdentity::unsignedArgument(command, "stiffness", argument) && argument <= 100) {
+                stiffness::setPercent(static_cast<int>(argument));
+                announceStiffness();
+            }
 #endif
 #if defined(RAD_HIL_VARIANT)
             else if (strcmp(command, "wifileave") == 0) wifiLeaveForTest();
@@ -352,6 +392,32 @@ void console(void*) {
             // prints its code here (never in production builds).
             else if (strcmp(command, "blepair") == 0) ble_pairing::openWindowFromConsole();
 #endif
+            // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
+            // and on development builds the source and constants.
+            else if (forceLimit::consoleCommand(command)) {}
+            // Warm Up Mode's lead limit (docs/warm-up-lead-limit.md): `lead`,
+            // `lead stream <hz>`, `lead reset`; development builds `lead
+            // on|off`, `lead mm|band|trail|creep <value>`, `lead sim ...`.
+            else if (leadLimit::consoleCommand(command)) {}
+            // The drive guard (docs/drive-guard.md): `guard`, `guard stream
+            // <hz>`, `guard reset`; development builds `guard sim ...`,
+            // `guard set ...`.
+            else if (driveGuard::consoleCommand(command)) {}
+            // The constant-pressure hold (docs/pressure-hold.md): `pressure`,
+            // `pressure stream <hz>`; development builds `pressure enter`,
+            // `pressure knob ...` and the rest of its bench commands.
+            else if (pressure_hold::consoleCommand(command)) {}
+            // Teach by hand (docs/teach-by-hand.md): `teach`, `teach stream
+            // <hz>`, `teach pattern`; development builds `teach enter`,
+            // `teach record` and the rest of its bench commands.
+            else if (teach::consoleCommand(command)) {}
+            // Find Depth (docs/auto-depth.md): `finddepth`, `finddepth stream
+            // <hz>`; development builds `finddepth enter|go|margin|repeat ...`.
+            else if (find_depth::consoleCommand(command)) {}
+            // Development builds: read-only scan of undocumented drive
+            // registers (docs/force-reading.md, "Register scan").
+            else if (registerScan::consoleCommand(command)) {}
+            else if (stall_test::consoleCommand(command)) {}
             else if (ossm_hat_mode::parseCommand(command, hatMode)) setHatMode(hatMode);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
             else if (heapDiagCommand(command)) {}
@@ -363,7 +429,15 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
+        forceLimit::consolePoll();
+        leadLimit::consolePoll();
+        driveGuard::consolePoll();
+        pressure_hold::consolePoll();
+        teach::consolePoll();
+        find_depth::consolePoll();
+        registerScan::consolePoll();
         ossmHealthHeartbeat();
+        telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
         heapDiagPoll();

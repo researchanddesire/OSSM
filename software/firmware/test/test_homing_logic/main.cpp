@@ -90,14 +90,21 @@ void test_isStrokeTooShort_equal_to_min(void) {
     TEST_ASSERT_TRUE(homing_logic::isStrokeTooShortLogic(50.0f, 50.0f));
 }
 
-void test_sensorless_seek_requires_contact_before_travel_ends(void) {
+void test_seek_requires_contact_before_travel_ends(void) {
     using namespace homing_logic;
     // Current rise and default threshold from the reported missed end stop.
-    TEST_ASSERT_TRUE(evaluateSensorlessSeek(false, true, 4.07f, 6) == SeekResult::Seeking);
-    TEST_ASSERT_TRUE(evaluateSensorlessSeek(false, false, 4.07f, 6) == SeekResult::TravelEnded);
-    TEST_ASSERT_TRUE(evaluateSensorlessSeek(false, false, 7, 6) == SeekResult::TravelEnded);
-    TEST_ASSERT_TRUE(evaluateSensorlessSeek(false, true, 7, 6) == SeekResult::Contact);
-    TEST_ASSERT_TRUE(evaluateSensorlessSeek(true, true, 7, 6) == SeekResult::TimedOut);
+    const bool missed = isCurrentOverLimit(4.07f, 0, 6);
+    const bool pushing = isCurrentOverLimit(7, 0, 6);
+    TEST_ASSERT_TRUE(evaluateSeek(false, true, missed) == SeekResult::Seeking);
+    TEST_ASSERT_TRUE(evaluateSeek(false, false, missed) == SeekResult::TravelEnded);
+    TEST_ASSERT_TRUE(evaluateSeek(false, false, pushing) == SeekResult::TravelEnded);
+    TEST_ASSERT_TRUE(evaluateSeek(false, true, pushing) == SeekResult::Contact);
+    TEST_ASSERT_TRUE(evaluateSeek(true, true, pushing) == SeekResult::TimedOut);
+}
+
+// A reading that is missing is no contact.
+void test_a_missing_reading_is_no_contact(void) {
+    TEST_ASSERT_FALSE(homing_logic::isCurrentOverLimit(NAN, 0, 6));
 }
 
 // ─── RestUnload: a servo left pressing on a stop ───
@@ -353,7 +360,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_final_home_park_stays_in_calibrated_travel);
     RUN_TEST(test_first_pass_uses_measured_return_independent_of_park_setting);
 
-    RUN_TEST(test_sensorless_seek_requires_contact_before_travel_ends);
+    RUN_TEST(test_seek_requires_contact_before_travel_ends);
+    RUN_TEST(test_a_missing_reading_is_no_contact);
     RUN_TEST(test_isHomingTimedOut_not_timed_out);
     RUN_TEST(test_isHomingTimedOut_timed_out);
 

@@ -6,22 +6,25 @@
 
 MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper);
 
-// True once the serial backend was selected. Unlike motorMotionUsesSerial()
-// this never selects it, so the safety observer may call it at any time.
-bool motorMotionSerialLatched();
-
-// Selects the serial backend soon after an OSSM HAT that owns its bus has
-// answered, even if nothing uses the motor then. For a task that runs anyway:
-// the serial motion task exists only once that backend is selected.
-void pollMotorMotionBackend();
-
-// Raw pulse engine for the ALT telemetry reader's PCNT observer.
+// The pulse engine itself, for readers of its counters: the Force Limit and
+// the ALT telemetry reader's pulse counter.
 FastAccelStepper *getMotorPulseStepper();
 
+// Warm Up Mode's lead limit (services/leadLimit.h): hold the running STEP/DIR
+// move at most at `hz` pulses a second; 0 gives the mode its own speed back.
+// The speed the mode asked for is never changed. Never blocks.
+void setMotorLeadLimitHz(uint32_t hz);
+// The speed the mode asked for, under the drive guard's ceiling (pulses a
+// second; 0 before the first move).
+uint32_t motorGuardedSpeedHz();
+
+// The library still works out pulses for a target. What already waits in its
+// queue, a few ms of travel, runs out by itself.
+bool motorPulsesPlanned();
+
 // Timed, already acceleration-limited points from an owned pattern curve.
-// Retry never advances the player's phase. The serial backend enforces
-// feedback, following distance, verified drive limits and absolute bounds.
-drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, bool serial, uint16_t crossing, unsigned followingHolds,
-                                           bool appendSeparateTail = true);
-drawn_pattern::Park parkPatternMotion(uint64_t revision, int32_t target, bool draining);
+// Retry never advances the player's phase.
+drawn_pattern::FrameResult submitPatternFrame(int32_t target, uint64_t revision, uint16_t crossing,
+                                           unsigned followingHolds, bool appendSeparateTail = true);
+drawn_pattern::Park parkPatternMotion(int32_t target, bool draining);
 void stopPatternMotion(uint64_t revision);

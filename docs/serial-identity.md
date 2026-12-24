@@ -66,11 +66,19 @@ OSSM HAT: not checked (HAT off; send "hat auto" and restart to look for one)
 The read-only `hat` command returns the `RAD_HAT` status record. Its
 `installed` field is `yes`, `no`, `checking` (the board is still looking) or
 `off` (the `hat off` setting below is in effect, so the board does not look).
-With a HAT installed, `busMode` says how it uses the bus: `serial` (the board
-drives the motor over RS-485), `stepdir` (the drive follows STEP/DIR and the
-HAT reads it) or `receive_only` (another master, such as the Test Rig's guard,
-owns the bus). Over BLE, the `motor.hat` reading carries the same `installed`
-and `busMode`, plus `mode` (`auto` or `off`).
+With a HAT installed, `busMode` says how it uses the bus: `stepdir` (the drive
+follows STEP/DIR and the HAT reads it), `receive_only` (another master, such as
+the Test Rig's guard, owns the bus) or `serial` (the drive is in RS-485 control,
+where it ignores STEP/DIR: the motor does not move until its power has been
+switched off and on). Earlier releases could move a drive in that state over
+RS-485. Over BLE, the `motor.hat` reading carries the same `installed` and
+`busMode`, plus `mode` (`auto` or `off`).
+
+Of the record's fields about safety, `guardLatched` and `guardFault` report a
+fault that stopped the motor (its number is the one in the Error page's G code),
+`outputDisabled` that the board holds the motor's enable line off, and
+`externalGuard` that another master on the bus watches the motor. `guardArmed`
+belonged to motion over RS-485 and is always `false`.
 
 There is no presence pin: a HAT counts as installed once its motor answers, so
 a HAT whose motor is unpowered or unplugged reads as `no`. A board that found
@@ -84,10 +92,11 @@ line during boot, and typing `hat` into the console returns the record.
 The OSSM also accepts `hat off` and `hat auto` on the same port. The setting is
 stored on the device and applies from the next boot; `auto` is the default. The
 reply is one line, for example `RAD_HAT {"mode":"off","applies":"next_boot"}`.
-If the setting cannot be stored, the reply adds `"error"` (`motor_armed` while
-the onboard motor guard is armed, or `storage`) and `mode` is the unchanged
-stored value. The `hat` status record reports the `mode` in effect for this
-boot.
+The setting is taken at any time, also while the machine homes. If it cannot be
+stored, the reply adds `"error":"storage"` and `mode` is the unchanged stored
+value. (Earlier releases could also answer `motor_armed`, on a board that moved
+its motor over RS-485.) The `hat` status record reports the `mode` in effect for
+this boot.
 
 With `off`, the OSSM boots as if no HAT were fitted: it never starts the HAT
 reader, holds the RS-485 transmitter off so it never sends on the bus, and homes
