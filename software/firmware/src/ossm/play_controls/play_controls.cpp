@@ -265,10 +265,6 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
-        // Why it does not move. Over any other header.
-        const auto modeStart = Tasks::modeStart.load();
-        if (modeStart == mode_start::State::Waiting) headerText = ui::strings::modeWaiting;
-        if (modeStart == mode_start::State::GaveUp) headerText = ui::strings::modeGaveUp;
 
         ShownPlay wanted;
         wanted.speed = barKey(next.speed);
@@ -283,6 +279,13 @@ static void drawPlayControlsTask(void *pvParameters) {
         wanted.showForce = showForce;
         wanted.header = headerText;
         wanted.seconds = isStreaming ? 0 : (now - session.startTime) / 1000;
+
+        // Why it does not move yet, over any other header.
+        const auto modeStart = Tasks::modeStart.load();
+        if (modeStart != mode_start::State::Ready)
+            wanted.header = headerText = modeStart == mode_start::State::Waiting
+                                             ? ui::strings::modeWaiting
+                                             : ui::strings::modeGaveUp;
 
         // The distance travelled changes all the time in Simple Penetration:
         // format it ten times a second and redraw when the text changes.
