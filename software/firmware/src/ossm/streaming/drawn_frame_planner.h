@@ -30,9 +30,14 @@ struct Inputs {
     double strength = 0, dt = 0;
     int32_t lower = 0, upper = 0;
     bool zero = false, vibrationEnabled = false;
-    // The smooth approach from the resting position to the first point.
+    // The smooth approach from the resting position to the first point. It
+    // stands still while the carriage is held on that way (approachHeld).
     drawn_pattern::PhaseLimits approach{};
     int32_t approachFrom = 0, approachTo = 0;
+    bool approachHeld = false;
+    // What the command does while something holds the carriage. A cursor of
+    // an older plan is where this one starts.
+    drawn_hold::Plan hold;
 };
 
 // One row of the approach. Progress is monotone, so the first STEP edge is
@@ -45,7 +50,7 @@ inline void approachRow(const Inputs &in, const Cursor &begin, Frame &frame) {
     };
     static_cast<Cursor &>(frame) = begin;
     auto &clock = frame.phase.clock;
-    clock.setGoal(in.zero ? 0 : in.approach.rate, in.approach.acceleration, in.approach.jerk);
+    clock.setGoal(in.zero || in.approachHeld ? 0 : in.approach.rate, in.approach.acceleration, in.approach.jerk);
     const auto ramp = clock;
     const double progress = begin.approach + clock.advance(in.dt);
     frame.target = at(progress);
@@ -92,6 +97,57 @@ struct RowCarry {
     int32_t target = 0;
 };
 
+// One row while the command is not simply the drawing: held at the Force
+// Limit, or on its way back to the drawing (drawn_hold_logic.h). The drawing's
+// own clock, with its pauses, runs exactly as it would without. Effects fade
+// out meanwhile.
+inline void heldRow(const Inputs &in, const Cursor &begin, const drawn_hold::Part &part, Frame &frame,
+                    const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex &index) {
+    const auto &plan = in.hold;
+    const double span = double(in.upper) - in.lower;
+    drawn_pattern::FrameBrake brake;
+    if (index.holds) brake.bounds = &in.brake;
+    drawn_pattern::CarrierLookup lookup;
+    const auto advance = [&](auto &p, auto &v, auto &h, double seconds) {
+        const double before = p.phase;
+        if (in.zero) p.brakeForUser(seconds, in.limits);
+        else p.advance(seconds, in.limits, index, in.strength, &brake);
+        if (index.hasVibration) v.advance(seconds, 0);
+        plan.advance(h, drawn_pattern::cyclesBetween(before, p.phase), seconds);
+    };
+    const auto extension = [&](const auto &p, const auto &v, const auto &h) {
+        const double drawing = h.mode() == drawn_hold::Mode::Held ? 0 : span * curve.position(p.phase);
+        const double height = std::max(0., std::min(span, plan.height(h, drawing)));
+        return v.gain.atZero() ? height : height + v.offset(height / span, p.phase, index, in.budget, &lookup);
+    };
+    static_cast<Cursor &>(frame) = begin;
+    frame.hold = part;
+    advance(frame.phase, frame.vibration, frame.hold, in.dt);
+    const double end = extension(frame.phase, frame.vibration, frame.hold);
+    frame.target = in.upper - static_cast<int32_t>(std::lround(end));
+    frame.targetKnown = true;
+    frame.crossing = 32768;
+    if (begin.targetKnown && begin.target == frame.target) {
+        frame.from = begin.target;
+        return;
+    }
+    const double opening = extension(begin.phase, begin.vibration, part);
+    frame.from = begin.targetKnown ? begin.target : in.upper - static_cast<int32_t>(std::lround(opening));
+    if (frame.from == frame.target) return;
+    const double threshold = double(in.upper) - frame.from + (frame.target < frame.from ? .5 : -.5);
+    const double estimate = (threshold - opening) / (end - opening);
+    const unsigned guess = std::isfinite(estimate) && estimate > 0
+        ? static_cast<unsigned>(std::min(1., estimate) * drawn_pattern::crossingGrid)
+        : 0;
+    frame.crossing = drawn_pattern::encodeStepCrossing(drawn_pattern::gallopingStepCrossing(guess, [&](unsigned grid) {
+        auto p = begin.phase;
+        auto v = begin.vibration;
+        auto h = part;
+        advance(p, v, h, in.dt * (double(grid) / drawn_pattern::crossingGrid));
+        return in.upper - static_cast<int32_t>(std::lround(extension(p, v, h))) == frame.from;
+    }));
+}
+
 inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
                       const drawn_pattern::Waveform &curve, const drawn_pattern::MarkerIndex *markers,
                       RowCarry *carry = nullptr) {
@@ -100,6 +156,14 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     const uint32_t start = patternServiceMicros();
     if (begin.approach < 1) {
         approachRow(in, begin, frame);
+        frame.valid = true;
+        frame.offered = false;
+        frame.planUs = patternServiceMicros() - start;
+        return;
+    }
+    const auto hold = begin.hold.plan() == in.hold.number ? begin.hold : in.hold.start();
+    if (hold.mode() != drawn_hold::Mode::Drawing) {
+        heldRow(in, begin, hold, frame, curve, index);
         frame.valid = true;
         frame.offered = false;
         frame.planUs = patternServiceMicros() - start;
@@ -136,6 +200,7 @@ inline void calculate(const Inputs &in, const Cursor &begin, Frame &frame,
     // left by that lane's previous row (an approach progress, say) must not
     // reach the ring.
     static_cast<Cursor &>(frame) = begin;
+    frame.hold = hold;
     advance(frame.phase, frame.vibration, in.dt);
     // A marked row keeps its unrounded end for the edge estimate. Without a
     // carrier it is exactly the plain target's span * position.
@@ -243,6 +308,18 @@ public:
     PatternSpeedStatus previousSpeed;
     drawn_pattern::VibrationBudget previousBudget;
     double previousStrength = 0;
+    // The carriage held at the Force Limit, also the consumer's alone: the
+    // plan of the rows to come, the one before it, and the first row of the
+    // new one. They live here because the feeder's stack is short.
+    drawn_hold::Plan hold, holdBefore;
+    drawn_hold::Watch holdWatch;
+    drawn_pattern::MarkedPhase ahead;
+    uint32_t holdCount = 0, holdFrom = 0;
+    bool approachHeld = false;
+    // A new hold keeps this many ready rows (8 ms): the shortest prefix with
+    // which the feeder, which plans rows itself while the ring is short,
+    // never has to wait for the other core.
+    static constexpr unsigned holdPrefix = 4;
     struct Counters {
         uint32_t produced = 0, discarded = 0, emptyTurns = 0, peakDepth = 0;
         uint32_t pauseComputed = 0, pauseAdopted = 0, pauseChanges = 0, pauseMaxUs = 0;
@@ -351,11 +428,13 @@ public:
 
     // Keep the first rows of the applied law. Their final cursor is the sole
     // origin for the new generation, whether that law is a new positive
-    // Speed, braking to zero or a resume from braking. Old work outside this
-    // prefix, including any calculation on either CPU, cannot publish. The
-    // hardware keeps receiving these ready rows while the new law is planned,
-    // so a Speed edit never waits for a row calculated on demand.
-    void retarget(drawn_pattern::VibrationClock &boundaryVibration, bool toZero = false) {
+    // Speed, braking to zero, a resume from braking or a carriage that is held
+    // or free again. Old work outside this prefix, including any calculation
+    // on either CPU, cannot publish. The hardware keeps receiving these ready
+    // rows while the new law is planned, so a Speed edit never waits for a row
+    // calculated on demand. The answer is that final cursor, good until the
+    // next configure() or follow().
+    const Cursor &cut(unsigned prefix, bool toZero = false) {
         unsigned limit, before;
         {
             std::lock_guard<RingMutex> guard(mux_);
@@ -364,17 +443,16 @@ public:
             before = rows_.size();
             // Once every applied row is consumed the pending law is at the
             // front. A further edit then retains a full prefix of that law.
-            limit = positivePending_ && retained_ ? retained_ : retargetPrefix;
+            limit = positivePending_ && retained_ ? retained_ : prefix;
         }
-        // Neither producer can push into an unconfigured new generation and
-        // only this serialized consumer pops. Decode the retained prefix
-        // with interrupts enabled, then publish the cut under the ring lock.
-        Cursor tail;
-        const auto kept = rows_.prefix(limit, tail);
+        // Neither producer can push into an unconfigured new generation or
+        // read its tail, and only this serialized consumer pops. Decode the
+        // retained prefix with interrupts enabled, then publish the cut under
+        // the ring lock.
+        const auto kept = rows_.prefix(limit, tail_);
         {
             std::lock_guard<RingMutex> guard(mux_);
             rows_.keep(kept);
-            tail_ = tail;
             retained_ = kept.rows;
             counters_.discarded += before - kept.rows;
             if (toZero) {
@@ -383,7 +461,23 @@ public:
             }
             positivePending_ = true;
         }
-        if (kept.rows) boundaryVibration = tail.vibration;
+        return tail_;
+    }
+    void retarget(drawn_pattern::VibrationClock &boundaryVibration, bool toZero = false) {
+        const Cursor &boundary = cut(retargetPrefix, toZero);
+        if (retained_) boundaryVibration = boundary.vibration;
+    }
+    unsigned retainedRows() const { return retained_; }
+
+    // Everything but the hold stays as it was configured.
+    void follow() {
+        {
+            std::lock_guard<RingMutex> guard(mux_);
+            inputs_.hold = hold;
+            inputs_.approachHeld = approachHeld;
+            configured_ = true;
+        }
+        wake();
     }
 
     // Only the serialized motor consumer reads or changes these two fields.

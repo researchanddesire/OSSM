@@ -5,6 +5,7 @@
 #include <string>
 
 #include "Arduino.h"
+#include "hat_features.h"
 
 // These are BLE commands that we will process and send to the state machine.
 // The state machine will execute these commands if appropiate
@@ -24,6 +25,10 @@ enum class Commands {
     goToUpdate,
     goToPairing,
     goToWarmUp,
+    // Constant-pressure hold and grind (needs an OSSM HAT that owns the bus).
+    goToPressureHold,
+    // Teach by hand (needs an OSSM HAT that owns the bus).
+    goToTeach,
 
     // SET VALUES
     setDepth,
@@ -35,6 +40,9 @@ enum class Commands {
     setBuffer,
     // Force Limit, 0-100 %; 100 switches it off. Needs an OSSM HAT.
     setForce,
+    // Stiffness, 0-100 %; 100 is the drive's own gains. Needs an OSSM HAT
+    // that owns the bus (services/stiffness.h).
+    setStiffness,
 
     // STREAMING
     streamPosition,
@@ -53,7 +61,8 @@ struct WiFiCredentials {
     String password;
 };
 
-inline CommandValue setCommandValue(const String& str) {
+inline CommandValue setCommandValue(const String& str,
+                                    const hat_features::Features& features = hat_features::image) {
     // Check if string starts with "set:" and has two colons
     int firstColon = str.indexOf(':');
     int lastColon = str.lastIndexOf(':');
@@ -86,6 +95,8 @@ inline CommandValue setCommandValue(const String& str) {
         return {Commands::setBuffer, value, 0};
     } else if (command == "force") {
         return {Commands::setForce, value, 0};
+    } else if (command == "stiffness" && features.stiffness) {
+        return {Commands::setStiffness, value, 0};
     } else {
         return {Commands::ignore, 0, 0};
     }
@@ -159,7 +170,8 @@ inline WiFiCredentials parseWiFiCommand(const String& str) {
     return {ssid, password};
 }
 
-inline CommandValue commandFromString(const String& str) {
+inline CommandValue commandFromString(const String& str,
+                                      const hat_features::Features& features = hat_features::image) {
     if (str.startsWith("go:")) {
         if (str == "go:strokeEngine") return {Commands::goToStrokeEngine, 0, 0};
         if (str == "go:simplePenetration")
@@ -170,6 +182,11 @@ inline CommandValue commandFromString(const String& str) {
         if (str == "go:update") return {Commands::goToUpdate, 0, 0};
         if (str == "go:pairing") return {Commands::goToPairing, 0, 0};
         if (str == "go:warmUp") return {Commands::goToWarmUp, 0, 0};
+        // isValidBleCommand has turned away a mode this image doesn't offer;
+        // here it changes nothing, instead of leaving for the menu.
+        if (str == "go:pressureHold")
+            return {features.pressureHold ? Commands::goToPressureHold : Commands::ignore, 0, 0};
+        if (str == "go:teach") return {features.teachByHand ? Commands::goToTeach : Commands::ignore, 0, 0};
         return {Commands::goToMenu, 0, 0};  // Default
     }
 
@@ -178,7 +195,7 @@ inline CommandValue commandFromString(const String& str) {
     }
 
     if (str.startsWith("set:")) {
-        return setCommandValue(str);
+        return setCommandValue(str, features);
     }
 
     if (str.startsWith("stream:")) {

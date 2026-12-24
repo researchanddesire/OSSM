@@ -43,6 +43,13 @@ OssmHatTelemetry publishedSample;
 OssmHatControlSnapshot publishedControls;
 OssmHatDriveConfig publishedDriveConfig;
 std::atomic<bool> driveConfigReadAsked{false};
+std::atomic<bool> followingErrorWanted{false};
+// Development register scan: one read asked for (under stateMux), and its
+// answer.
+bool registerReadAsked = false;
+uint16_t registerReadStart = 0, registerReadCount = 0;
+uint32_t registerReadSerial = 0;
+OssmHatRegisterRead publishedRegisterRead;
 // The board remembers a HAT from the time when it moved its servo over RS-485
 // (read once, before the reader starts).
 bool hatExpectedAtBoot = false;
@@ -57,7 +64,16 @@ bool lookupSkipped = false;
 // only the reader sends it, between two telemetry reads.
 uint16_t capWanted = 0;
 bool capUrgent = false;
+// Write the wanted cap once more even though the drive holds it
+// (requestOssmHatOutputCapRewrite).
+bool capRewrite = false;
 OssmHatOutputCap publishedCap;
+// Drive tuning (drive_tuning_logic.h). Requests and results under stateMux;
+// only the reader sends, one register write between two telemetry reads.
+OssmHatTuning tuningState;
+// Bumped by every request, so a result is only recorded against the request
+// it was sent for.
+uint32_t tuningRequestSerial[drive_tuning::registerCount] = {};
 // Reader only: the servo's echo of the register write that was sent last.
 drive_cap::LateEcho ownEcho;
 
@@ -186,6 +202,19 @@ void reader(void *) {
     bool attempted = false;
     bool awaiting = false;
     bool awaitingControls = false;  // the outstanding poll is the full read
+    bool awaitingScan = false;      // ...or a development register scan read
+    uint32_t lastScanAt = 0;
+    auto finishScan = [&](OssmHatRegisterRead::Outcome outcome, const ossm_hat::Decoder *from) {
+        portENTER_CRITICAL(&stateMux);
+        publishedRegisterRead.outcome = outcome;
+        publishedRegisterRead.atMs = millis();
+        if (from != nullptr) {
+            publishedRegisterRead.exception = from->capturedException();
+            const uint16_t count = from->capturedCount();
+            for (uint16_t i = 0; i < count && i < 16; ++i) publishedRegisterRead.words[i] = from->capturedWord(i);
+        }
+        portEXIT_CRITICAL(&stateMux);
+    };
     // How long the pending read may wait for its reply.
     uint32_t replyWaitMs = ossm_hat::replyTimeoutMs;
     uint32_t slotAt = millis();
@@ -244,6 +273,33 @@ void reader(void *) {
     uint16_t capKnown = 0;
     uint32_t capFailures = 0;
     uint32_t capConfirmedAt = 0;
+    // Drive tuning: when the last tuning write went out, and whether it failed.
+    uint32_t tuningAttemptAt = 0;
+    bool tuningFailed = false;
+
+    // A full read carries every tunable register: record what the drive
+    // holds, and settle the requests that were waiting for it.
+    auto learnTuning = [&](const uint8_t *frame, uint32_t at) {
+        portENTER_CRITICAL(&stateMux);
+        tuningState.frameAtMs = at;
+        for (size_t i = 0; i < drive_tuning::registerCount; ++i) {
+            auto &entry = tuningState.registers[i];
+            const uint16_t value = drive_tuning::fromFrame(frame, drive_tuning::registers[i]);
+            entry.known = true;
+            entry.value = value;
+            entry.readAtMs = at;
+            if (!entry.requested) continue;
+            if (value == entry.wanted) {
+                entry.verified = true;
+                // The drive's own value is back: nothing more is asked for.
+                if (entry.restoring) entry.requested = false;
+            } else if (entry.echoed && !entry.verified) {
+                // Answered, but not taken (or not kept).
+                entry.rejected = true;
+            }
+        }
+        portEXIT_CRITICAL(&stateMux);
+    };
 
     auto publishDecoder = [&]() {
         const uint32_t at = millis();
@@ -312,6 +368,13 @@ void reader(void *) {
                 const bool own = ownEcho.push(byte, now, AimFrame::crc16);
                 const uint8_t events = decoder.push(byte, now);
                 ++bytesSinceSample;
+                if ((events & ossm_hat::Decoder::Captured) && awaitingScan) {
+                    awaitingScan = false;
+                    awaiting = false;
+                    finishScan(decoder.capturedException() ? OssmHatRegisterRead::Outcome::Exception
+                                                           : OssmHatRegisterRead::Outcome::Words,
+                               &decoder);
+                }
                 if (events & ossm_hat::Decoder::Controls) {
                     const bool stepDir = decoder.controls().modbusEnable == 0;
                     if (!controlsSeen || stepDir != status.stepDirDrive)
@@ -320,8 +383,10 @@ void reader(void *) {
                     controlsSeen = true;
                     status.stepDirDrive = stepDir;
                     // The full read carries the drive's own output cap.
-                    if (driveConfig.continuity != 0 && driveConfig.observedAtMs == now)
+                    if (driveConfig.continuity != 0 && driveConfig.observedAtMs == now) {
                         capKnown = driveConfig.value(drive_cap::outputCapRegister);
+                        learnTuning(driveConfig.frame, now);
+                    }
                 }
                 if (events & ossm_hat::Decoder::Telemetry) {
                     bytesSinceSample = 0;
@@ -384,6 +449,11 @@ void reader(void *) {
             decoder.reset();
             controlsPolled = ossm_hat::controlsPolledAfterLostReply(controlsPolled, awaitingControls);
             awaitingControls = false;
+            if (awaitingScan) {
+                awaitingScan = false;
+                decoder.cancelCapture();
+                finishScan(OssmHatRegisterRead::Outcome::NoReply, nullptr);
+            }
         }
 
         if (lockedBaud && static_cast<uint32_t>(now - lastFrameAt) >= reconnectAfterMs) {
@@ -419,22 +489,91 @@ void reader(void *) {
             portENTER_CRITICAL(&stateMux);
             const uint16_t wanted = capWanted;
             const bool urgent = capUrgent;
+            const bool rewrite = capRewrite;
+            // A tuning request holds 0x18 until the drive's own value is back.
+            const bool tuningHoldsCap =
+                tuningState.registers[drive_tuning::indexOf(drive_tuning::outputCapRegister)].requested;
             portEXIT_CRITICAL(&stateMux);
             const bool capPossible = settingsPossible && capKnown != 0;
-            if (capPossible && !awaiting && wanted >= drive_cap::minimumRegister &&
+            if (capPossible && !tuningHoldsCap && !awaiting && wanted >= drive_cap::minimumRegister &&
                 wanted <= drive_cap::maximumRegister + 9 &&
                 static_cast<uint32_t>(now - lastByteAt) >= 3U &&
-                capWriter.due(wanted, capKnown, urgent, now)) {
+                capWriter.due(wanted, rewrite ? 0 : capKnown, urgent, now)) {
                 const RegisterWrite write = writeRegister(drive_cap::outputCapRegister, wanted);
                 now = millis();
                 capWriter.attempted(write.confirmed, now);
-                if (write.confirmed) capConfirmedAt = now;
-                else if (capFailures != UINT32_MAX) ++capFailures;
+                if (write.confirmed) {
+                    capConfirmedAt = now;
+                    portENTER_CRITICAL(&stateMux);
+                    if (capWanted == wanted) capRewrite = false;
+                    portEXIT_CRITICAL(&stateMux);
+                } else if (capFailures != UINT32_MAX) {
+                    ++capFailures;
+                }
                 // Also when the drive answered with another value than the
                 // one sent: that is what it holds.
                 if (write.answered && write.value >= drive_cap::minimumRegister) capKnown = write.value;
             }
+            // Drive tuning: at most one register write per pass, spaced like
+            // the cap's, and never in the same pass as a cap write (that one
+            // has just moved lastByteAt).
+            now = millis();
+            if (settingsPossible && !status.passive && !awaiting &&
+                static_cast<uint32_t>(now - lastByteAt) >= 3U &&
+                static_cast<uint32_t>(now - tuningAttemptAt) >=
+                    (tuningFailed ? drive_cap::Writer::retryMs : drive_cap::Writer::spacingMs)) {
+                int pick = -1;
+                uint16_t value = 0;
+                uint32_t serial = 0;
+                bool restoring = false;
+                portENTER_CRITICAL(&stateMux);
+                for (size_t i = 0; i < drive_tuning::registerCount && pick < 0; ++i) {
+                    auto &entry = tuningState.registers[i];
+                    if (!entry.requested || !entry.known || entry.rejected ||
+                        entry.value == entry.wanted)
+                        continue;
+                    const bool allowed = ossm_hat::settingRegister(entry.reg) &&
+                        (entry.restoring ? drive_tuning::originalUsable(entry.reg, entry.wanted)
+                                         : drive_tuning::writable(entry.reg, entry.wanted, entry.value));
+                    if (!allowed) {
+                        entry.rejected = true;
+                        continue;
+                    }
+                    pick = static_cast<int>(i);
+                    value = entry.wanted;
+                    serial = tuningRequestSerial[i];
+                    restoring = entry.restoring;
+                }
+                portEXIT_CRITICAL(&stateMux);
+                if (pick >= 0) {
+                    const uint16_t reg = drive_tuning::registers[pick];
+                    const RegisterWrite write = writeRegister(reg, value);
+                    tuningAttemptAt = now = millis();
+                    tuningFailed = !write.confirmed;
+                    if (reg == drive_tuning::outputCapRegister && write.answered &&
+                        write.value >= drive_cap::minimumRegister) {
+                        capKnown = write.value;
+                        if (write.confirmed) capConfirmedAt = now;
+                    }
+                    portENTER_CRITICAL(&stateMux);
+                    auto &entry = tuningState.registers[pick];
+                    if (write.confirmed) ++entry.writes;
+                    else ++entry.failures;
+                    // Also when the drive answered with another value than
+                    // the one sent: that is what it holds.
+                    if (write.answered) entry.value = write.value;
+                    if (tuningRequestSerial[pick] == serial) entry.echoed = write.confirmed;
+                    portEXIT_CRITICAL(&stateMux);
+                    // The next read is the full one: it shows whether the
+                    // drive kept the value.
+                    if (write.confirmed) driveConfigReadAsked.store(true, std::memory_order_relaxed);
+                    ESP_LOGD(tag, "Drive tuning: 0x%02X <- %u%s %s", static_cast<unsigned>(reg),
+                             static_cast<unsigned>(value), restoring ? " (drive's own)" : "",
+                             write.confirmed ? "answered" : "not answered");
+                }
+            }
             portENTER_CRITICAL(&stateMux);
+            tuningState.possible = settingsPossible && !status.passive;
             publishedCap.possible = capPossible && !status.passive;
             publishedCap.unreliable = capWriter.unreliable();
             publishedCap.known = capKnown;
@@ -457,16 +596,41 @@ void reader(void *) {
                 (lockedBaud ? 3U : bootSearch.quietBeforeProbeMs(quietBeforeProbeMs));
         if (standalonePoll) {
             uint8_t request[8];
-            const bool fullReadAsked =
-                driveConfigReadAsked.exchange(false, std::memory_order_relaxed);
-            const bool includeControls = fullReadAsked ||
+            // A development register scan read takes this slot. Never in place
+            // of a full read that is due (the controls snapshot gates STEP/DIR
+            // motion), and at most one in three slots, so telemetry keeps
+            // coming at least every 50 ms.
+            const bool controlsDue = driveConfigReadAsked.load(std::memory_order_relaxed) ||
                 ossm_hat::fullControlPoll(controlsPolled, now, lastControlPollAt);
-            const uint16_t firstRegister = includeControls ? 0 : ossm_hat::telemetryStart;
-            const uint16_t registerCount = includeControls ? 26 : ossm_hat::telemetryCount;
+            portENTER_CRITICAL(&stateMux);
+            const bool scanNow = registerReadAsked && lockedBaud && status.detected && !controlsDue &&
+                                 static_cast<uint32_t>(now - lastScanAt) >= 50;
+            const uint16_t scanStart = registerReadStart, scanCount = registerReadCount;
+            if (scanNow) registerReadAsked = false;
+            portEXIT_CRITICAL(&stateMux);
+            if (awaitingScan) {
+                // Its exchange was cut short (a reconnect, a write): say so.
+                awaitingScan = false;
+                finishScan(OssmHatRegisterRead::Outcome::NoReply, nullptr);
+            }
+            const bool fullReadAsked = !scanNow &&
+                driveConfigReadAsked.exchange(false, std::memory_order_relaxed);
+            const bool includeControls = !scanNow && (fullReadAsked ||
+                ossm_hat::fullControlPoll(controlsPolled, now, lastControlPollAt));
+            const bool widen = followingErrorWanted.load(std::memory_order_relaxed);
+            const uint16_t firstRegister = scanNow ? scanStart : includeControls ? 0
+                : widen ? ossm_hat::widenedTelemetryStart : ossm_hat::telemetryStart;
+            const uint16_t registerCount = scanNow ? scanCount : includeControls ? 26
+                : widen ? ossm_hat::widenedTelemetryCount : ossm_hat::telemetryCount;
             const size_t length = AimFrame::buildRead(
                 request, ossm_hat::motorId, firstRegister, registerCount);
             decoder.reset();
             decoder.expectRead(ossm_hat::motorId, firstRegister, registerCount, now);
+            if (scanNow) {
+                decoder.captureNext();
+                awaitingScan = true;
+                lastScanAt = now;
+            }
             if (includeControls) {
                 controlsPolled = true;
                 lastControlPollAt = now;
@@ -498,6 +662,10 @@ void reader(void *) {
 
 void initOssmHat() {
     if (initialized) return;
+    portENTER_CRITICAL(&stateMux);
+    for (size_t i = 0; i < drive_tuning::registerCount; ++i)
+        tuningState.registers[i].reg = drive_tuning::registers[i];
+    portEXIT_CRITICAL(&stateMux);
 #ifdef OSSM_HAT_DISABLED
     portENTER_CRITICAL(&stateMux);
     publishedStatus.discoveryComplete = true;
@@ -516,7 +684,10 @@ void initOssmHat() {
         publishedStatus.discoveryComplete = true;
         lookupSkipped = true;
         portEXIT_CRITICAL(&stateMux);
-        ESP_LOGW(tag, "HAT off (serial setting): RS485 unused; send hat auto to restore");
+        if (ossmHatOffForThisBootOnly())
+            Serial.printf("OSSM HAT: off for this boot after an acknowledged RS485 error; next restart uses it again\n");
+        else
+            ESP_LOGW(tag, "HAT off (serial setting): RS485 unused; send hat auto to restore");
         return;
     }
     if (Pins::Hat::tx == Pins::Remote::displayClock ||
@@ -635,6 +806,39 @@ OSSM_FAST_CODE bool readOssmHatControlSnapshot(OssmHatControlSnapshot &out) {
     return out.valid;
 }
 
+uint32_t requestOssmHatRegisterRead(uint16_t start, uint16_t count) {
+    // Never the documented registers (see ossmHat.h), never more than the
+    // decoder keeps, never past the 16-bit address space.
+    if (start < 0x1A || count == 0 || count > 16 || uint32_t{start} + count > 0x10000U) return 0;
+    portENTER_CRITICAL(&stateMux);
+    const bool refused = publishedStatus.passive || !publishedStatus.detected;
+    uint32_t serial = 0;
+    if (!refused) {
+        serial = ++registerReadSerial;
+        if (serial == 0) serial = ++registerReadSerial;
+        registerReadAsked = true;
+        registerReadStart = start;
+        registerReadCount = count;
+        publishedRegisterRead = OssmHatRegisterRead{};
+        publishedRegisterRead.serial = serial;
+        publishedRegisterRead.start = start;
+        publishedRegisterRead.count = count;
+    }
+    portEXIT_CRITICAL(&stateMux);
+    return serial;
+}
+
+OssmHatRegisterRead getOssmHatRegisterRead() {
+    portENTER_CRITICAL(&stateMux);
+    const OssmHatRegisterRead out = publishedRegisterRead;
+    portEXIT_CRITICAL(&stateMux);
+    return out;
+}
+
+void requestOssmHatFollowingError(bool wanted) {
+    followingErrorWanted.store(wanted, std::memory_order_relaxed);
+}
+
 void requestOssmHatDriveConfigRead() {
     driveConfigReadAsked.store(true, std::memory_order_relaxed);
 }
@@ -663,8 +867,52 @@ OSSM_FAST_CODE OssmHatOutputCap getOssmHatOutputCap() {
 
 void requestOssmHatOutputCap(uint16_t value, bool urgent) {
     portENTER_CRITICAL(&stateMux);
+    if (value != capWanted) capRewrite = false;
     capWanted = value;
     capUrgent = urgent;
+    portEXIT_CRITICAL(&stateMux);
+}
+
+void requestOssmHatOutputCapRewrite() {
+    portENTER_CRITICAL(&stateMux);
+    if (capWanted != 0) capRewrite = true;
+    portEXIT_CRITICAL(&stateMux);
+}
+
+OssmHatTuning getOssmHatTuning() {
+    portENTER_CRITICAL(&stateMux);
+    const auto tuning = tuningState;
+    portEXIT_CRITICAL(&stateMux);
+    return tuning;
+}
+
+bool requestOssmHatTuning(uint16_t reg, uint16_t value, bool restoring) {
+    const int index = drive_tuning::indexOf(reg);
+    if (index < 0) return false;
+    portENTER_CRITICAL(&stateMux);
+    auto &entry = tuningState.registers[index];
+    const bool same = entry.requested && entry.wanted == value && entry.restoring == restoring;
+    if (!same) {
+        ++tuningRequestSerial[index];
+        entry.requested = true;
+        entry.restoring = restoring;
+        entry.wanted = value;
+        entry.echoed = false;
+        entry.verified = entry.known && entry.value == value;
+        entry.rejected = false;
+        // Already there and only the drive's own value was asked for.
+        if (restoring && entry.verified) entry.requested = false;
+    }
+    portEXIT_CRITICAL(&stateMux);
+    return true;
+}
+
+void cancelOssmHatTuning(uint16_t reg) {
+    const int index = drive_tuning::indexOf(reg);
+    if (index < 0) return;
+    portENTER_CRITICAL(&stateMux);
+    ++tuningRequestSerial[index];
+    tuningState.registers[index].requested = false;
     portEXIT_CRITICAL(&stateMux);
 }
 
