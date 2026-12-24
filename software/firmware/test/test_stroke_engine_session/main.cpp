@@ -94,7 +94,8 @@ struct {
     int getState() const { return state; }
 
     bool bindMotionOwner(uint64_t, bool (*)(uint64_t)) { return true; }
-    void setStrokeYield(bool (*)(), bool (*)()) {}
+    template <class... Any>
+    void setStrokeYield(Any...) {}
     template <class Motor>
     void begin(machineGeometry *, motorProperties *, Motor *) {}
     void thisIsHome(float, bool) {}
@@ -153,6 +154,7 @@ CalibrationState calibration{};
 namespace forceLimit {
 bool takeYield() { return false; }
 bool yieldWaits() { return false; }
+held_stroke::Carriage heldCarriage() { return {}; }
 }  // namespace forceLimit
 
 #include "services/motorSafety.h"

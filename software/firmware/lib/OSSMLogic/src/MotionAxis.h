@@ -17,6 +17,9 @@ public:
     virtual bool disableOutputs() = 0;
     virtual int8_t setSpeedInHz(uint32_t speed) = 0;
     virtual int8_t setAcceleration(int32_t acceleration) = 0;
+    // For the brake that ends a stroke against a body: an axis that softens
+    // its moves leaves this one as hard as it is asked for.
+    virtual int8_t setBrakeAcceleration(int32_t acceleration) { return setAcceleration(acceleration); }
     virtual uint32_t getAcceleration() = 0;
     virtual uint32_t getSpeedInMilliHz() = 0;
     // The move that runs: the acceleration it was planned with, and how fast
