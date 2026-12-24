@@ -92,14 +92,16 @@ static void startStrokeEngineTask(void *pvParameters) {
         startStatePublisherWhenUseful();
         if (patternStart.due(isChangeSignificant(lastSetting.speed, settings.speed) ||
                              wasLastSpeedCommandFromBLE())) {
-            bool started = true;
+            bool hasTask = true;
             // Speed is float, so give a little wiggle room here to assume 0
             if (settings.speed < 0.1f) {
                 Stroker.stopMotionForOwner(safetyRevision);
             } else if (Stroker.getState() == READY) {
-                started = Stroker.startPatternForOwner(safetyRevision);
+                // Its task is there from boot, unless memory was short then.
+                hasTask = Stroker.prepare();
+                if (hasTask) Stroker.startPatternForOwner(safetyRevision);
             }
-            Tasks::modeStart = patternStart.tried(started);
+            Tasks::modeStart = patternStart.tried(hasTask);
 
             Stroker.setSpeed(settings.speed, true);
             lastSetting.speed = settings.speed;

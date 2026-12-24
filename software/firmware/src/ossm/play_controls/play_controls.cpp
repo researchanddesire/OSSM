@@ -367,18 +367,36 @@ static void drawPlayControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
+// The mode has opened and there is no memory for its play page yet.
+static void sayWhyThereIsNoPage(mode_start::State state) {
+    if (state == mode_start::State::Ready) return;  // the page draws itself
+    showHeaderIcons = false;
+    if (!beginPage()) return;
+    ui::drawTextPage(display.getU8g2(), state == mode_start::State::Waiting
+                                            ? ui::pages::modeWaitingPage
+                                            : ui::pages::modeGaveUpPage);
+    endPage();
+}
+
 void drawPlayControls() {
     // 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
     int stackSize = 4 * configMINIMAL_STACK_SIZE;
-    // Claimed here, in the state machine's own thread, so a page drawn after
-    // this one always holds a later claim than this task.
-    const uintptr_t screen = claimScreen();
-    // Core 1: the radio and the 5 ms safety checks fill core 0 in play, and a
-    // task without a core stays wherever it first uses the FPU. Everything
-    // that moves the motor runs at a higher priority than this.
-    xTaskCreatePinnedToCore(drawPlayControlsTask, "drawPlayControlsTask", stackSize,
-                            reinterpret_cast<void *>(screen), 1,
-                            &Tasks::drawPlayControlsTaskH, 1);
+    mode_start::start(
+        Tasks::startAttempts,
+        [&] {
+            // Claimed here, in the state machine's own thread, so a page drawn
+            // after this one always holds a later claim than this task.
+            const uintptr_t screen = claimScreen();
+            // Core 1: the radio and the 5 ms safety checks fill core 0 in play,
+            // and a task without a core stays wherever it first uses the FPU.
+            // Everything that moves the motor runs at a higher priority.
+            return xTaskCreatePinnedToCore(
+                       drawPlayControlsTask, "drawPlayControlsTask", stackSize,
+                       reinterpret_cast<void *>(screen), 1,
+                       &Tasks::drawPlayControlsTaskH, 1) == pdPASS;
+        },
+        [] { vTaskDelay(pdMS_TO_TICKS(Tasks::startPauseMs)); },
+        sayWhyThereIsNoPage);
 }
 
 }  // namespace play_controls

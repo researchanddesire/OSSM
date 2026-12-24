@@ -7,25 +7,23 @@
 
 namespace mode_start {
 
-/// What the play page has to say about the mode that opened.
+/// What the screen has to say about the mode that opened.
 enum class State : uint8_t {
     Ready,    // nothing: the mode moves when it is asked to
     Waiting,  // no room for its task yet; it is asked for again by itself
     GaveUp,   // no room for its task; the mode has to be opened again
 };
 
-/// Creates a mode's task: at once, then after each pause until `attempts`
-/// are used up. `show` is told what to put on the screen.
+/// Creates one of a mode's tasks: at once, then after each pause until
+/// `attempts` are used up. `show` hears each change of what there is to say.
 template <class Create, class Pause, class Show>
 bool start(int attempts, Create create, Pause pause, Show show) {
     show(State::Ready);
     for (int attempt = 0; attempt < attempts; ++attempt) {
-        if (attempt > 0) {
-            show(State::Waiting);
-            pause();
-        }
+        if (attempt == 1) show(State::Waiting);
+        if (attempt > 0) pause();
         if (create()) {
-            show(State::Ready);
+            if (attempt > 0) show(State::Ready);
             return true;
         }
     }
@@ -34,14 +32,14 @@ bool start(int attempts, Create create, Pause pause, Show show) {
 }
 
 /// Stroke Engine's control task looks at the speed only when it has changed.
-/// A pattern that could not start has to be asked for again without that:
-/// with the knob left where it was, it never started at all.
+/// A pattern that had no task to run on has to be asked for again without
+/// that: with the knob left where it was, it never started at all.
 class PatternStart {
   public:
     bool due(bool speedChanged) const { return speedChanged || waiting_; }
-    State tried(bool started) {
-        waiting_ = !started;
-        return started ? State::Ready : State::Waiting;
+    State tried(bool hasTask) {
+        waiting_ = !hasTask;
+        return hasTask ? State::Ready : State::Waiting;
     }
 
   private:

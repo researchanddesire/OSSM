@@ -57,10 +57,12 @@ namespace ui {
         static const char force[] PROGMEM = "Force";
         static const char accel[] PROGMEM = "Accel";
         static const char max[] PROGMEM = "Max";
-        // The play page's header while internal RAM has no room for the task
-        // that moves the motor: it starts by itself once there is, or, after
-        // five seconds without, only when the mode is opened again.
+        // While internal RAM has no room for one of a mode's tasks, in the play
+        // page's header or, without a play page yet, on a page of its own. It
+        // starts by itself once there is room, or, after five seconds without,
+        // only when the mode is opened again.
         static const char modeWaiting[] PROGMEM = "Waiting for memory";
+        static const char modeWaitingBody[] PROGMEM = "It starts by itself.";
         static const char modeGaveUp[] PROGMEM = "Open the mode again";
 
         // ============================================================

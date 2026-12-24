@@ -233,9 +233,8 @@ void test_a_mode_without_memory_says_so_until_it_starts() {
     Shown shown;
     TEST_ASSERT_TRUE(shown.start(20, 4));
     TEST_ASSERT_EQUAL(3, shown.pauses);
-    TEST_ASSERT_TRUE(shown.states.front() == State::Ready);  // not the last mode's
-    TEST_ASSERT_TRUE(shown.states[1] == State::Waiting);
-    TEST_ASSERT_TRUE(shown.states.back() == State::Ready);
+    // The first Ready takes away what the last mode left there.
+    TEST_ASSERT_TRUE((shown.states == std::vector<State>{State::Ready, State::Waiting, State::Ready}));
 }
 
 void test_a_mode_that_never_gets_memory_says_what_to_do() {
@@ -243,11 +242,11 @@ void test_a_mode_that_never_gets_memory_says_what_to_do() {
     TEST_ASSERT_FALSE(shown.start(20, 1000));
     TEST_ASSERT_EQUAL(20, shown.tries);
     TEST_ASSERT_EQUAL(19, shown.pauses);
-    TEST_ASSERT_TRUE(shown.states.back() == State::GaveUp);
+    TEST_ASSERT_TRUE((shown.states == std::vector<State>{State::Ready, State::Waiting, State::GaveUp}));
 }
 
 // ---------------------------------------------------------------------------
-// The play page
+// The words on the screen
 // ---------------------------------------------------------------------------
 
 static uint8_t noBus(u8x8_t *, uint8_t, uint8_t, void *) { return 1; }
@@ -273,6 +272,25 @@ void test_the_messages_fit_beside_the_header_icons() {
     }
 }
 
+// The same words stand on a page of their own while there is no play page.
+void test_the_pages_without_a_play_page_fit() {
+    u8g2_t display;
+    u8g2_Setup_ssd1306_128x64_noname_f(&display, U8G2_R0, noBus, noBus);
+    u8g2_InitDisplay(&display);
+    for (const ui::TextPage &page : {ui::pages::modeWaitingPage, ui::pages::modeGaveUpPage}) {
+        TEST_ASSERT_NOT_NULL(page.title);
+        TEST_ASSERT_NOT_NULL(page.body);
+        u8g2_SetFont(&display, ui::Font::bold);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(128, u8g2_GetUTF8Width(&display, page.title), page.title);
+        u8g2_SetFont(&display, ui::Font::base);
+        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(128, u8g2_GetUTF8Width(&display, page.body), page.body);
+        ui::drawTextPage(&display, page);
+        int lit = 0;
+        for (int i = 0; i < 1024; ++i) lit += u8g2_GetBufferPtr(&display)[i] != 0;
+        TEST_ASSERT_GREATER_THAN(40, lit);
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_pattern_starts_at_once_without_any_memory_left);
@@ -284,5 +302,6 @@ int main() {
     RUN_TEST(test_a_mode_without_memory_says_so_until_it_starts);
     RUN_TEST(test_a_mode_that_never_gets_memory_says_what_to_do);
     RUN_TEST(test_the_messages_fit_beside_the_header_icons);
+    RUN_TEST(test_the_pages_without_a_play_page_fit);
     return UNITY_END();
 }
