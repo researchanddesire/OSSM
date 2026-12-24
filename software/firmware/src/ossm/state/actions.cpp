@@ -134,6 +134,7 @@ void ossmResetSettingsStrokeEngine() {
     resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 10;
+    settings.gradualTravel = false;
     settings.sensation = 50;
     session.playControl = PlayControls::DEPTH;
     // Warm Up Mode is Stroke Engine with a gentle force ceiling already set
@@ -199,6 +200,7 @@ void ossmResetSettingsSimplePen() {
     resetSpeedForModeStart();
     settings.stroke = 0;
     settings.depth = 50;
+    settings.gradualTravel = false;
     settings.sensation = 50;
     settings.force = force_limit::offPercent;
     forceLimit::restart();
@@ -218,6 +220,7 @@ void ossmResetSettingsStreaming() {
     resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 50;
+    settings.gradualTravel = false;
     settings.sensation = 50;
     settings.buffer = 100;
     settings.force = force_limit::offPercent;
@@ -261,10 +264,10 @@ void ossmIncrementControlStrokeEngine() {
             encoder.setEncoderValue(settings.force);
             break;
         case PlayControls::STROKE:
-            encoder.setEncoderValue(settings.stroke);
+            encoder.setEncoderValue(play_controls::knobValue(PlayControls::STROKE));
             break;
         case PlayControls::DEPTH:
-            encoder.setEncoderValue(settings.depth);
+            encoder.setEncoderValue(play_controls::knobValue(PlayControls::DEPTH));
             break;
         case PlayControls::SENSATION:
             encoder.setEncoderValue(settings.sensation);
@@ -278,10 +281,10 @@ void ossmIncrementControlStreaming() {
     session.playControl = static_cast<PlayControls>((session.playControl + 1) % 4);
     switch (session.playControl) {
         case PlayControls::STROKE:
-            encoder.setEncoderValue(settings.stroke);
+            encoder.setEncoderValue(play_controls::knobValue(PlayControls::STROKE));
             break;
         case PlayControls::DEPTH:
-            encoder.setEncoderValue(settings.depth);
+            encoder.setEncoderValue(play_controls::knobValue(PlayControls::DEPTH));
             break;
         case PlayControls::SENSATION:
             encoder.setEncoderValue(settings.sensation);
@@ -293,6 +296,8 @@ void ossmIncrementControlStreaming() {
             break;
     }
 };
+
+void ossmToggleKnobChoice() { play_controls::togglePointsKnob(); }
 
 void ossmStartSimplePenetration() {
     // The drive guard limits moves while play runs (services/driveGuard.h).

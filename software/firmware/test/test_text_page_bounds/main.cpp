@@ -722,6 +722,101 @@ void test_the_knob_line_of_the_play_page_fits_beside_the_icons(void) {
     TEST_ASSERT_LESS_OR_EQUAL(ui::ICON_AREA_X, u8g2_GetStrWidth(&display, line.c_str()));
 }
 
+// ---- the nearest and the deepest point
+
+// The frame round the chosen row is 120 pixels wide and the text starts at 6.
+void test_every_menu_row_fits_its_frame() {
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::bold);
+    for (int option = 0; option < Menu::NUM_OPTIONS; ++option) {
+        for (const bool points : {false, true}) {
+            const char *name = menuLabel(static_cast<Menu>(option), points);
+            TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(118 - 6, u8g2_GetUTF8Width(&display, name), name);
+        }
+    }
+}
+
+// Whether no pixel is lit from (left, top) up to but not (right, bottom).
+bool empty(int left, int right, int top, int bottom) {
+    for (int x = left; x < right; ++x)
+        for (int y = top; y < bottom; ++y)
+            if (lit(x, y)) return false;
+    return true;
+}
+
+void test_the_page_with_both_points_fits_from_the_narrowest_to_the_full_travel() {
+    using ui::PlayControl;
+    uint8_t trace[ui::FORCE_CHART_W];
+    std::memset(trace, 100, sizeof trace);
+    const struct { float nearest, deepest; } travels[] = {{42, 47}, {0, 100}, {0, 2}, {98, 100}, {20, 60}, {0, 0}, {100, 100}};
+    // Stroke Engine, the same with Force Limit and its trace, and Streaming.
+    for (int mode = 0; mode < 3; ++mode) {
+        for (const auto &travel : travels) {
+            for (const PlayControl control : {PlayControl::STROKE, PlayControl::DEPTH}) {
+                ui::PlayControlsData data{};
+                data.speed = 100;
+                data.sensation = data.force = data.buffer = 100;
+                data.isStrokeEngine = mode < 2;
+                data.isStreaming = mode == 2;
+                data.showForce = mode == 1;
+                if (mode == 1) {
+                    data.forceTrace = trace;
+                    data.forceTraceCount = ui::FORCE_CHART_W;
+                }
+                data.showPoints = true;
+                data.nearest = travel.nearest;
+                data.deepest = travel.deepest;
+                data.activeControl = control;
+                data.speedLabel = "Speed";
+                data.strokeLabel = "Stroke";
+                data.timeStr = "1:23:45";
+                resetDisplay();
+                ui::drawPlayControls(&display, data);
+                char what[96];
+                std::snprintf(what, sizeof what, "mode %d, %.0f..%.0f %%, control %d", mode, travel.nearest,
+                              travel.deepest, static_cast<int>(control));
+
+                // The bar is ten wide, its right edge at 118, or 123 without a
+                // fourth bar. Filled from the nearest to the deepest point.
+                const int right = mode == 0 ? 123 : 118, left = right - 10;
+                const int top = SCREEN_HEIGHT - 50;
+                int filled = 0;
+                for (int y = top + 1; y < SCREEN_HEIGHT - 1; ++y) {
+                    const float percent = 2 * (SCREEN_HEIGHT - y - 0.5f);
+                    if (lit(left + 4, y)) ++filled;
+                    if (percent > travel.nearest + 2 && percent < travel.deepest - 2)
+                        TEST_ASSERT_TRUE_MESSAGE(lit(left + 4, y), what);
+                    if (percent < travel.nearest - 2 || percent > travel.deepest + 4)
+                        TEST_ASSERT_FALSE_MESSAGE(lit(left + 4, y), what);
+                }
+                // The narrowest travel can still be seen, unless it is at an
+                // end, where the frame is.
+                if (travel.nearest > 0 && travel.deepest < 100) TEST_ASSERT_GREATER_THAN_MESSAGE(0, filled, what);
+                // The next bar stands clear of it.
+                TEST_ASSERT_TRUE_MESSAGE(empty(right, right + 2, top, SCREEN_HEIGHT), what);
+
+                // The name and the value stand between Speed and the arrow.
+                u8g2_SetFont(&display, ui::Font::bold);
+                const bool deepest = control == PlayControl::DEPTH;
+                const int name = u8g2_GetUTF8Width(&display, deepest ? ui::strings::deepest : ui::strings::nearest);
+                const int textRight = left - 9;
+                const int speed = 14 + u8g2_GetUTF8Width(&display, "Speed");
+                TEST_ASSERT_GREATER_THAN_MESSAGE(speed + 4, textRight - name, what);
+                TEST_ASSERT_TRUE_MESSAGE(empty(speed, textRight - name, top, top + 12), what);
+                TEST_ASSERT_TRUE_MESSAGE(empty(textRight, left - 4, top, SCREEN_HEIGHT), what);
+                TEST_ASSERT_FALSE_MESSAGE(empty(textRight - name, textRight, top, top + 11), what);
+                TEST_ASSERT_FALSE_MESSAGE(empty(textRight - 20, textRight, top + 13, top + 22), what);
+                // The value and the load trace keep apart, and the arrow is whole.
+                if (mode == 1) TEST_ASSERT_TRUE_MESSAGE(empty(14, 99, top + 22, ui::POINT_CHART_Y), what);
+                int arrow = 0;
+                for (int y = top; y < SCREEN_HEIGHT; ++y) arrow += lit(left - 2, y);
+                for (int y = top; y < SCREEN_HEIGHT; ++y) arrow += lit(left - 4, y);
+                TEST_ASSERT_EQUAL_INT_MESSAGE(1 + 5, arrow, what);
+            }
+        }
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -761,5 +856,7 @@ int main(int, char **) {
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
     RUN_TEST(test_the_knob_line_of_the_play_page_fits_beside_the_icons);
+    RUN_TEST(test_every_menu_row_fits_its_frame);
+    RUN_TEST(test_the_page_with_both_points_fits_from_the_narrowest_to_the_full_travel);
     return UNITY_END();
 }

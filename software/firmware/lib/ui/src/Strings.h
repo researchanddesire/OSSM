@@ -79,6 +79,9 @@ namespace ui {
         static const char pressureHold[] PROGMEM = "Pressure Hold";
         static const char teach[] PROGMEM = "Teach by Hand";
         static const char findDepth[] PROGMEM = "Find Depth";
+        // The menu line that says what the knob sets in play, and changes it.
+        static const char knobDepthStroke[] PROGMEM = "Knob: Depth + Stroke";
+        static const char knobPoints[] PROGMEM = "Knob: Near + Deepest";
         static const char update[] PROGMEM = "Update";
         static const char wifi[] PROGMEM = "Wi-Fi";
 
@@ -89,6 +92,8 @@ namespace ui {
         static const char stroke[] PROGMEM = "Stroke";
         static const char sensation[] PROGMEM = "Sensation";
         static const char depth[] PROGMEM = "Depth";
+        static const char nearest[] PROGMEM = "Nearest";
+        static const char deepest[] PROGMEM = "Deepest";
         static const char buffer[] PROGMEM = "Buffer";
         static const char force[] PROGMEM = "Force";
         static const char accel[] PROGMEM = "Accel";
