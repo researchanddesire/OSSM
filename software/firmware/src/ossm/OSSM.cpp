@@ -26,6 +26,7 @@
 #include "services/communication/queue.h"
 #include "services/communication/remote_request.h"
 #include "services/motor.h"
+#include "services/ownHand.h"  // BENCH ONLY
 #include "services/stepper.h"
 
 namespace sml = boost::sml;
@@ -147,6 +148,7 @@ static void requestModeFromBle(Menu option, const String &stateName) {
 }
 
 void OSSM::ble_click(String commandString) {
+    if (own_hand::deaf(commandString.c_str())) return;  // BENCH ONLY
     CommandValue command = commandFromString(commandString);
     ESP_LOGD("OSSM", "COMMAND: %d", command.command);
 

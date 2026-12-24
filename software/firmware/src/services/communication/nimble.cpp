@@ -78,6 +78,9 @@ void noteBleMotionCommand(uint16_t connection, const std::string &command) {
 }
 
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
+    // BENCH ONLY. Never a Wi-Fi name or password, which can come this way too.
+    if (command.rfind("set:wifi", 0) != 0 && (command.rfind("set:", 0) == 0 || command.rfind("go:", 0) == 0))
+        Serial.printf("RAD_GOT {\"from\":%u,\"text\":\"%.24s\",\"uptime_ms\":%lu}\n", connection, command.c_str(), millis());
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     // A rejected overflow does not take ownership or alter queued speed.
     if (command != "go:menu" && messageQueue.size() >= MessageQueue::capacity) return false;
@@ -220,6 +223,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         feedbackTimingMilestone(feedback_timing::Milestone::BleConnected);
         radHilBleConnected(true);
         mqttCentralLinked(true);
+        Serial.printf("RAD_LINK {\"up\":true,\"uptime_ms\":%lu}\n", millis());  // BENCH ONLY
         ESP_LOGI(NIMBLE_TAG, "Client connected: %s",
                  connInfo.getAddress().toString().c_str());
         ESP_LOGI(NIMBLE_TAG, "Connection count: %d",
@@ -235,6 +239,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo,
                       int reason) override {
+        Serial.printf("RAD_LINK {\"up\":false,\"reason\":%d,\"uptime_ms\":%lu}\n", reason, millis());  // BENCH ONLY
         ESP_LOGI(NIMBLE_TAG, "Client disconnected: %s, reason: %d",
                  connInfo.getAddress().toString().c_str(), reason);
         ESP_LOGI(NIMBLE_TAG, "Connection count: %d",
