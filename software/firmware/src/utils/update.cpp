@@ -96,6 +96,8 @@ firmware::DeviceReport makeDeviceReport() {
 }
 
 void failUpdate(const char *code, const String &detail) {
+    // A download that runs out of memory half way says so in its error.
+    if (detail.startsWith("low-memory")) code = "low-memory";
     ESP_LOGE(UPDATE_TAG, "Firmware update failed (%s): %s", code, detail.c_str());
     networkStatus.error = code;
     stateMachine->process_event(UpdateFailed{});
@@ -170,7 +172,7 @@ void runCheck() {
 // rules as the check. Reboots on success.
 void runInstall() {
     // First, before any return: it owns the MQTT pause ossmStartInstall took.
-    TlsSession tls("update-install");
+    TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL);
     networkStatus.clearError();
     if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
@@ -244,7 +246,7 @@ void ossmStartInstall() {
     disarmMotorSafety();
     pauseMqttForTls();
     if (xTaskCreatePinnedToCore(installTask, "installTask",
-                                20 * configMINIMAL_STACK_SIZE, nullptr, 1,
+                                16 * configMINIMAL_STACK_SIZE, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
         failUpdate("low-memory", "could not create install task");

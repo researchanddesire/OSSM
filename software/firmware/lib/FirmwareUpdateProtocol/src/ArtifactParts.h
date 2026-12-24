@@ -1,0 +1,240 @@
+#pragma once
+
+// An update image is loaded in small parts (HTTP Range), one after the other
+// over one connection (researchanddesire/rad-app#3761).
+//
+// A server encrypts its answer in pieces (TLS records), and a piece has to be
+// held in one block of free memory before its first byte can be read. Asked
+// for a whole image, our storage sends pieces of 1.4 KB, then of 4.3 KB and,
+// from about 220 KB on, of 16 KB. While an OSSM updates it rarely has 16 KB
+// free in one block, so its update broke off there. A piece is never larger
+// than the answer it belongs to: asked for 4 KB at a time, 5.6 KB in one block
+// are enough for the whole image.
+//
+// No Arduino code in here: test/test_artifact_parts loads whole images through
+// it, from a server that cuts its pieces the way our storage does. The
+// connection and the flash are in FirmwareUpdateRuntime.h.
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+namespace firmware::parts {
+
+// The size of a part, and what a short memory or broken answers bring it down
+// to.
+constexpr std::uint32_t LARGEST = 4096;
+constexpr std::uint32_t SMALLEST = 1024;
+
+// In the same block as a part: the answer's headers (1,077 to 1,086 B from our
+// storage, 2026-12-24) and what mbedTLS needs around a piece.
+constexpr std::size_t HEADER_ROOM = 1536;
+constexpr std::size_t TLS_ROOM = 365;
+
+// The block of memory that an answer with `size` bytes of the image needs.
+constexpr std::size_t blockFor(std::uint32_t size) {
+    return size + HEADER_ROOM + TLS_ROOM;
+}
+
+// The largest part, up to `limit`, whose answer fits into `room` bytes. 0 if
+// not even the smallest does.
+constexpr std::uint32_t sizeFor(std::size_t room, std::uint32_t limit) {
+    for (std::uint32_t size = limit; size >= SMALLEST; size /= 2) {
+        if (blockFor(size) <= room) return size;
+    }
+    return 0;
+}
+
+// Bytes `first` to `last` of the image, both included.
+struct Range {
+    std::uint32_t first;
+    std::uint32_t last;
+    constexpr std::uint32_t length() const { return last - first + 1; }
+};
+
+// The part of up to `size` bytes that follows the first `offset` of `total`.
+constexpr Range nextRange(std::uint32_t offset, std::uint32_t size,
+                          std::uint32_t total) {
+    return {offset, total - offset > size ? offset + size - 1 : total - 1};
+}
+
+// The names of an answer's headers come in any case. strcasecmp() would need
+// <strings.h>, which on a Mac is the ui library's Strings.h.
+inline bool sameText(const char *left, const char *right) {
+    for (; *left != '\0' || *right != '\0'; ++left, ++right) {
+        if (std::tolower(static_cast<unsigned char>(*left)) !=
+            std::tolower(static_cast<unsigned char>(*right))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Instead of an HTTP status.
+constexpr int NOT_CONNECTED = 0;
+constexpr int NO_ANSWER = -1;  // the request went out, no headers came back
+
+// What comes before the bytes.
+struct Answer {
+    int status = NOT_CONNECTED;
+    std::int64_t length = 0;
+    const char *contentRange = "";
+};
+
+enum class Verdict {
+    Part,     // the bytes that were asked for follow
+    Whole,    // the server ignores Range: the whole image follows
+    Again,    // another request may do better
+    Refused,  // another request would get the same answer
+};
+
+inline Verdict judge(const Answer &answer, const Range &range,
+                     std::uint32_t total) {
+    if (answer.status == 206) {
+        char expected[48];
+        snprintf(expected, sizeof(expected), "bytes %lu-%lu/%lu",
+                 static_cast<unsigned long>(range.first),
+                 static_cast<unsigned long>(range.last),
+                 static_cast<unsigned long>(total));
+        return answer.length == range.length() &&
+                       strcmp(answer.contentRange, expected) == 0
+                   ? Verdict::Part
+                   : Verdict::Again;
+    }
+    if (answer.status == 200 && range.first == 0) {
+        return answer.length == total ? Verdict::Whole : Verdict::Refused;
+    }
+    switch (answer.status) {
+        case NOT_CONNECTED:
+        case NO_ANSWER:
+        case 200:  // the whole image, but a part of it is here already
+        case 408:
+        case 425:
+        case 429: return Verdict::Again;
+        default:
+            return answer.status >= 500 ? Verdict::Again : Verdict::Refused;
+    }
+}
+
+// A download that broke goes on where it broke, over a new connection: TRIES
+// in a row without a new byte, 1, 2, 4, 8 and 16 s apart, and LONGEST_MS in
+// all.
+constexpr int TRIES = 6;
+constexpr std::uint32_t FIRST_PAUSE_MS = 1000;
+constexpr std::uint32_t LONGEST_MS = 15 * 60 * 1000;
+
+constexpr const char *INCOMPLETE = "artifact download was incomplete";
+constexpr const char *LOW_MEMORY = "low-memory: no block for a part";
+
+// How a download went. `error` is nullptr when the whole image was written.
+struct Result {
+    const char *error = nullptr;
+    int status = NOT_CONNECTED;  // of the last answer
+    std::uint32_t bytes = 0;     // written, in order, each of them once
+    std::uint32_t requests = 0;
+    std::uint32_t failures = 0;
+};
+
+enum class Step {
+    Done,
+    BrokeOff,  // the answer, or before its first byte
+    Again,     // no connection, or not the answer that was asked for
+    Stop,
+};
+
+// One request and its answer.
+template <typename Connection, typename Write>
+Step loadPart(Connection &connection, Write &write, const Range &range,
+              std::uint32_t total, Result &result) {
+    const Answer answer = connection.ask(range);
+    ++result.requests;
+    result.status = answer.status;
+    const Verdict verdict = judge(answer, range, total);
+    if (verdict == Verdict::Again || verdict == Verdict::Refused) {
+        if (answer.status == NO_ANSWER) {
+            result.error = INCOMPLETE;
+            return Step::BrokeOff;
+        }
+        result.error = answer.status == NOT_CONNECTED
+                           ? "artifact connection failed"
+                           : "artifact server gave another answer";
+        return verdict == Verdict::Again ? Step::Again : Step::Stop;
+    }
+
+    unsigned char buffer[1024];
+    std::uint32_t left = verdict == Verdict::Whole ? total : range.length();
+    while (left > 0) {
+        const int read = connection.read(
+            buffer, std::min<std::size_t>(left, sizeof(buffer)));
+        if (read <= 0) {
+            result.error = INCOMPLETE;
+            return Step::BrokeOff;
+        }
+        if (!write(buffer, static_cast<std::size_t>(read))) {
+            result.error = "artifact write failed";
+            return Step::Stop;
+        }
+        result.bytes += read;
+        left -= read;
+    }
+    return Step::Done;
+}
+
+// Loads the `total` bytes of an image and hands them to
+// write(unsigned char *bytes, std::size_t size), which returns false to stop.
+//
+// Connection:
+//   bool isOpen()
+//   std::size_t room()          the memory that one answer may take
+//   Answer ask(const Range &)   sends the request, over the open connection or
+//                               a new one, and reads the answer's headers
+//   int read(unsigned char *, std::size_t)  the answer's next bytes; 0 or less
+//                               when it broke off
+//   void close()
+//   std::uint32_t now()         in milliseconds
+//   void pause(std::uint32_t ms, const Result &)  before the next try
+template <typename Connection, typename Write>
+Result load(Connection &connection, std::uint32_t total, Write &&write) {
+    Result result;
+    const std::uint32_t started = connection.now();
+    std::uint32_t limit = LARGEST;
+    int failedInARow = 0;
+    while (result.bytes < total) {
+        if (connection.now() - started >= LONGEST_MS) {
+            result.error = "artifact download took too long";
+            return result;
+        }
+        // How much memory a connection leaves shows once it is open, so its
+        // first part is the smallest.
+        const std::uint32_t size =
+            connection.isOpen() ? sizeFor(connection.room(), limit) : SMALLEST;
+        const std::uint32_t before = result.bytes;
+        if (size == 0) {
+            result.error = LOW_MEMORY;
+        } else {
+            const Step step =
+                loadPart(connection, write,
+                         nextRange(result.bytes, size, total), total, result);
+            if (step == Step::Stop) return result;
+            if (step == Step::Done) {
+                failedInARow = 0;
+                continue;
+            }
+            // An answer that breaks off may be one that the memory could not
+            // hold after all.
+            if (step == Step::BrokeOff) limit = std::max(SMALLEST, limit / 2);
+            connection.close();
+        }
+        ++result.failures;
+        if (result.bytes > before) failedInARow = 0;
+        if (++failedInARow == TRIES) return result;
+        connection.pause(FIRST_PAUSE_MS << (failedInARow - 1), result);
+    }
+    result.error = nullptr;
+    return result;
+}
+
+}  // namespace firmware::parts
