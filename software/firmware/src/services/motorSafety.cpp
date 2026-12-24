@@ -1113,7 +1113,8 @@ static bool enableOutputsForTicket(const MotorHomingTicket *ticket) {
                      (!localExclusive.load() || !hat.passive)));
     // FastAccelStepper's enableOutputs is only GPIO writes for these native
     // pins. Check and assert under the same lock as fault/disarm transitions.
-    bool enabled = allowed && stepper->enableOutputs();
+    bool enabled = false;  // this bench image never lets the motor go
+    (void)allowed;
     if (deadlineTripped) enabled = false;
     if (!enabled) digitalWrite(Pins::Driver::motorEnablePin, HIGH);
     enabled = enabled && digitalRead(Pins::Driver::motorEnablePin) == LOW;
