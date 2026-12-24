@@ -24,6 +24,17 @@ struct Stop {
     // sensor (homing's limit is 6), and amps on the servo's (1.2).
     double boardPercent = 40;
     double servoAmps = 2.8;
+    // How much of that shows after so many milliseconds of pressing. Not set:
+    // all of it, all the time.
+    std::function<double(double pressingMs)> shows;
+};
+
+// A stretch of rail that runs stiffly.
+struct Stiff {
+    double fromMm = 0, toMm = 0;
+    double boardPercent = 0;
+    // What the servo still draws there once it stands, held by the friction.
+    double atRestPercent = 0;
 };
 
 struct Ossm {
@@ -39,6 +50,7 @@ struct Ossm {
     // A spot this often along the rail that brakes a carriage at seek speed
     // and that a slow one slides over. 0: none.
     double roughEveryMm = 0;
+    Stiff stiff;  // at any speed
 
     bool hat = false;
     bool sharedBus = false;  // another master on the servo's bus
@@ -47,6 +59,7 @@ struct Ossm {
 
     // What happened, for the tests.
     double fastestArrivalMmS = 0;  // at a stop
+    double longestPressMs = 0;     // on a stop, without a break
     long sensorReads = 0;          // conversions of the board's current sensor
 
     double pressMm() const;  // how far the target lies behind a stop
@@ -64,5 +77,8 @@ void waitMs(uint32_t ms);
 struct TaskEnds {};  // thrown to end a task
 // Runs `first` as a task, and ends all others when it is done.
 void run(std::function<void()> first);
+
+// What homing knows about its machine is gone, as after a restart.
+void forgetWeakStops();
 
 }  // namespace rail
