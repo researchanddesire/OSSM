@@ -31,6 +31,9 @@
 namespace sml = boost::sml;
 using namespace sml;
 
+void benchBeltTouching();  // bench only
+void benchBeltJudged();
+
 namespace belt_tension_test {
 namespace {
 
@@ -1016,9 +1019,11 @@ class Scan {
             hatA_ = hat.amps;
             lag_ = lagMm;
             live(true);
+            if (detector.touching()) benchBeltTouching();
             if (outcome != belt_scan::Outcome::Running) break;
         }
         summary.outcome = detector.outcome();
+        benchBeltJudged();
         if (detector.touching()) summary.contactMm = detector.contactMm();
         if (summary.outcome == belt_scan::Outcome::Slip) summary.slipAtMm = detector.slipAtMm();
         if (detector.touching()) {
@@ -1298,6 +1303,8 @@ void setResumeAfterHoming(bool resume) { resumeAfterHomingFlag.store(resume); }
 bool resumeAfterHoming() { return resumeAfterHomingFlag.load(); }
 
 bool beltSlippedThisSession() { return slippedThisSession.load(); }
+
+void pretendSlip() { slippedThisSession.store(true); }
 
 namespace {
 std::atomic<bool> rehomeNotice{false};
