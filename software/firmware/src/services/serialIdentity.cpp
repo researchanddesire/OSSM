@@ -25,6 +25,7 @@
 #if defined(RAD_HIL_VARIANT) || defined(VERSIONDEV)
 #include "services/communication/ble_pairing.h"
 #endif
+#include "services/crashBench.h"
 #include "services/ossmHealth.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
@@ -371,6 +372,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (telemetryStream::command(command)) {}
+            else if (crash_bench::consoleCommand(command)) {}  // BENCH ONLY
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -436,6 +438,7 @@ void console(void*) {
         teach::consolePoll();
         find_depth::consolePoll();
         registerScan::consolePoll();
+        crash_bench::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
@@ -471,7 +474,8 @@ void startSerialIdentity() {
     if (identityTask) return;
     // Read the eFuse record here, in setup(), before any report needs it.
     loadFactoryId();
-    if (xTaskCreate(console, "serialIdentity", consoleStackBytes, nullptr, 1, &identityTask) != pdPASS)
+    if (xTaskCreate(console, "serialIdentity", 3 * consoleStackBytes, nullptr, 1, &identityTask) != pdPASS)  // BENCH ONLY: 3 *
+       
         Serial.println("RAD_ID_ERROR console_task");
 }
 

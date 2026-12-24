@@ -5,6 +5,7 @@
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/boardSupply.h"
+#include "services/crashBench.h"
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
@@ -85,7 +86,9 @@ void initBoard(bool waitForDisableHold) {
     pollSpeedKnobPercent();
     analogRead(Pins::Driver::currentSensorPin);
     boardSupply::begin();
+    crash_bench::beforeStepper();  // BENCH ONLY
     initStepper();
+    crash_bench::afterStepper();  // BENCH ONLY
     motor::begin();
     initMotorSafety();
     forceLimit::begin();
