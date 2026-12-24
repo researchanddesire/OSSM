@@ -8,6 +8,7 @@
 #include "ossm/Events.h"
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
+#include "services/bench_load.h"
 #include "services/display.h"
 #include "services/tasks.h"
 #include "services/wm.h"
@@ -61,6 +62,7 @@ void serviceSetupPortal(void *) {
     if (WiFiClass::status() != WL_CONNECTED) {
         wm.stopConfigPortal();
     }
+    benchPortalEnds();
     Tasks::wmTaskH = nullptr;
     vTaskDelete(nullptr);
 }

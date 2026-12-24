@@ -118,7 +118,8 @@ bool enableOutputs(const MotorHomingTicket *ticket) {
         (ticket ? authority.mayEnable(seen, *ticket) : authority.mayEnable(seen));
     // FastAccelStepper's enableOutputs is only GPIO writes for these native
     // pins. Look and enable under the lock that every stop and fault takes.
-    bool enabled = allowed && stepper->enableOutputs();
+    bool enabled = false;  // this bench image never lets the motor go
+    (void)allowed;
     if (!enabled) cutOutput();
     enabled = enabled && outputEnabled();
     portEXIT_CRITICAL(&safetyMux);
