@@ -6,6 +6,7 @@
 
 #include "MenuItems.h"
 #include "QrCapacity.h"
+#include "motor_safety_text.h"
 #include "ui.h"
 
 using ui::qr::byteCapacityLow;
@@ -316,12 +317,31 @@ void test_error_page_footer_stays_clear_of_every_long_error_message() {
         ui::strings::homingTookTooLong,
         ui::strings::homingNoContact,
         ui::strings::strokeTooShort,
-        // The longest texts homing and the motor guard put on this page
-        // (their lowest text row is 51).
+        // The longest text homing puts on this page (its lowest text row
+        // is 51).
         "Motor is pressing on something and could not be freed. Turn the "
         "motor power off and on.",
-        "Serial motion needs reviewed UART-timer preflights and a finite stop "
-        "qualification after each boot",
+    };
+    for (const char *message : messages) {
+        ui::TextPage page = ui::pages::errorPage;
+        page.body = message;
+        assertFooterStandsAlone(page, message);
+    }
+}
+
+// Every text the motor interlock can put on the Error page (#3462): each
+// fault, each state that refuses pulses, and a refusal with no reason left.
+void test_error_page_footer_stays_clear_of_every_motor_guard_text() {
+    using step_dir_interlock::Fault;
+    using step_dir_interlock::State;
+    const char *messages[] = {
+        motor_safety_text::forFault(Fault::TelemetryStale),
+        motor_safety_text::forFault(Fault::MonitorNotRunning),
+        motor_safety_text::forFault(Fault::DriveNotStepDir),
+        motor_safety_text::forState(State::MonitorSilent),
+        motor_safety_text::forState(State::DriveNotStepDir),
+        motor_safety_text::forState(State::HatMissing),
+        motor_safety_text::unexplained(),
     };
     for (const char *message : messages) {
         ui::TextPage page = ui::pages::errorPage;
@@ -475,6 +495,7 @@ int main(int, char **) {
     RUN_TEST(test_a_page_without_a_scroll_bar_still_wraps_at_the_full_width);
     RUN_TEST(test_wifi_page_footers_fit);
     RUN_TEST(test_error_page_footer_stays_clear_of_every_long_error_message);
+    RUN_TEST(test_error_page_footer_stays_clear_of_every_motor_guard_text);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
