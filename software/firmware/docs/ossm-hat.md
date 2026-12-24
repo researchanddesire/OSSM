@@ -1372,7 +1372,9 @@ no measured carriage position (it comes back with the next homing run)
   carriage is extending end that stroke. The mode brakes within 40 ms without
   losing steps (a millimetre or two at warm-up speeds; no harder than a
   pattern's own turn-around at high speed) and carries on with its next
-  stroke, the retraction. Simple Penetration and Stroke Engine turn around.
+  stroke, the retraction. The brake is never gentler than the stroke's own,
+  so a stroke that ends early ends at or before its set depth. Simple
+  Penetration and Stroke Engine turn around.
   A streamed position stops where it is and takes no deeper point until the
   stream asks for a retraction of at least 1 mm; it then follows the stream
   again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
