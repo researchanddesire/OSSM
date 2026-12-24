@@ -15,6 +15,7 @@ namespace knobLimit {
 namespace {
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 knob_limit::HandOnKnob hand;  // under mux: play pages, button and Bluetooth
+}  // namespace
 
 bool handHolds() {
     portENTER_CRITICAL(&mux);
@@ -22,7 +23,6 @@ bool handHolds() {
     portEXIT_CRITICAL(&mux);
     return holds;
 }
-}  // namespace
 
 bool limits() { return USE_SPEED_KNOB_AS_LIMIT || handHolds(); }
 
@@ -54,10 +54,6 @@ float speed(float knobPercent) {
 }
 
 bool holdsControllerBack() { return settings.speedBLE.value_or(0) > 0 && handHolds(); }
-
-bool opensAtControllerZero() {
-    return knob_limit::opensAtControllerZero(USE_SPEED_KNOB_AS_LIMIT, handHolds());
-}
 
 void startedAtMachine() {
     portENTER_CRITICAL(&mux);

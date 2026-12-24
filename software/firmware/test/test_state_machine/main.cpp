@@ -78,6 +78,7 @@ int takePeakPercent() { return 0; }
 namespace knobLimit {
 float speed(float knobPercent);
 bool holdsControllerBack() { return false; }
+bool handHolds() { return false; }
 void startedAtMachine() {}
 }  // namespace knobLimit
 
@@ -171,7 +172,7 @@ float knobLimit::speed(float knobPercent) {
 }
 
 // nimble.cpp, without the radio's lock and its lost-link ramp.
-void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT, false); }
+void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
 void noteMenuOpened() { appSpeedLimit.menuOpened(); }
 
 namespace {

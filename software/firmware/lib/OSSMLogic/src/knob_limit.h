@@ -210,10 +210,17 @@ inline float machineSpeed(const SpeedSources &from) {
 }
 
 // A mode that opens forgets what a controller asked for, and without that the
-// knob is the speed. While only a hand on the knob holds the controller back,
-// the mode opens at the controller's zero instead: the person turns the knob
-// up to give the controller its speed back, not to set the speed with it. A
-// start with the button has ended the hold before the mode opens.
-inline bool opensAtControllerZero(bool capped, bool handHolds) { return handHolds && !capped; }
+// knob is the speed. Two modes open at the controller's zero instead, wherever
+// the knob is:
+// - One that a controller starts while it has the speed alone
+//   (guard_logic::startsUnderBluetoothSpeed).
+// - One that opens while only a hand on the knob holds the controller back.
+//   The person turns the knob up to give the controller its speed back, not to
+//   set the speed with it. A start with the button has ended the hold before.
+// This is the whole rule. startModeSpeed() (src/ossm/state/ble.cpp) asks it for
+// every mode, and test_knob_limit runs that function.
+inline bool opensAtControllerZero(bool startsUnderBluetoothSpeed, bool capped, bool handHolds) {
+    return startsUnderBluetoothSpeed || (handHolds && !capped);
+}
 
 }  // namespace knob_limit

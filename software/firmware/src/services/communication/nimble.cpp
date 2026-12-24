@@ -178,8 +178,7 @@ void resetSpeedForModeStart() {
     // The ramp of a lost remote would take the limit of an app that is still
     // connected down to 0.
     disconnectSpeed.cancel();
-    const bool knobInCharge = knobInChargeLocked();
-    startModeSpeed(knobInCharge, !knobInCharge && knobLimit::opensAtControllerZero());
+    startModeSpeed(knobInChargeLocked());
 }
 
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {

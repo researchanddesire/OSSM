@@ -53,9 +53,8 @@ SessionState session;
 // nimble.cpp, without the radio's lock and its lost-link ramp.
 // `handHolds`: the person turned the knob down while a controller drove.
 bool handHolds = false;
-void resetSpeedForModeStart() {
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT, knob_limit::opensAtControllerZero(USE_SPEED_KNOB_AS_LIMIT, handHolds));
-}
+void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
+bool knobLimit::handHolds() { return ::handHolds; }
 void noteMenuOpened() { appSpeedLimit.menuOpened(); }
 
 namespace {
