@@ -17,6 +17,7 @@ public:
     ~SimplePenetration();
     // In percent, as PlayControls hands it over from the knob or a remote.
     void speed(double percent);
+    void stroke(double percent);
     int strokes() const;
     // The force limit ends the running stroke here, and the carriage waits until
     // the stroke would have been back.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -60,6 +61,20 @@ inline int32_t calculateTarget(bool isForward, float strokePercent,
         return -std::abs((strokePercent / 100.0f) * measuredStrokeSteps);
     }
     return 0;
+}
+
+/// Where the stroke that is on its way ends. A smaller Stroke counts at once,
+/// a larger one from the next stroke.
+inline int32_t targetOnTheWay(int32_t target, bool isForward,
+                              float strokePercent, float measuredStrokeSteps) {
+    if (!isForward) return target;
+    return std::max(target, calculateTarget(true, strokePercent, measuredStrokeSteps));
+}
+
+/// Whether the stroke is over. On the way out its end may have moved behind
+/// the carriage: then it turns around where it is.
+inline bool isStrokeOver(int32_t stepsLeft, bool isForward) {
+    return stepsLeft == 0 || (isForward && stepsLeft > 0);
 }
 
 /// Calculate distance traveled in one stroke, in meters.
