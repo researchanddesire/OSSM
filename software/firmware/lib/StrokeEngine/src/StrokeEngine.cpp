@@ -7,6 +7,11 @@
 #include "held_stroke_logic.h"
 #include "pattern.h"
 
+namespace {
+// From a stop until the carriage stands.
+constexpr uint32_t longestStopMs = 200;
+}  // namespace
+
 #ifdef DEBUG_TALKATIVE
 namespace {
 void printStrokeEngineState(ServoState state) {
@@ -387,11 +392,23 @@ void StrokeEngine::_stopMotion(motion_owner::Ticket owner) {
         if (!bound) return;
 
         // Stop _servo motor as fast as legally allowed
+        uint32_t strokesAcceleration = 0;
         if (owner.validator == nullptr) {
             _servo->setAcceleration(_maxStepAcceleration);
             _servo->applySpeedAcceleration();
             _servo->stopMove();
         } else {
+            // The stroke's own brake, or a harder one to stand in time. The
+            // drive guard softens that one as it does a stroke's.
+            const uint32_t own = _servo->runningAcceleration();
+            const uint32_t brake = force_limit::brakeAcceleration(
+                _servo->runningSpeedInMilliHz() / 1000, own, longestStopMs,
+                static_cast<uint32_t>(_maxStepAcceleration));
+            if (brake > own) {
+                strokesAcceleration = _servo->getAcceleration();
+                _servo->setAcceleration(static_cast<int32_t>(brake));
+                _servo->applySpeedAcceleration();
+            }
             _servo->stopMoveForOwner(owner.revision, owner.validator);
         }
 
@@ -404,6 +421,10 @@ void StrokeEngine::_stopMotion(motion_owner::Ticket owner) {
             if (!_ownerCurrent(owner) ||
                 (_outputGuard != nullptr && !_outputGuard())) break;
             vTaskDelay(pdMS_TO_TICKS(1));
+        }
+        // The brake was for this stop, not for the next stroke.
+        if (strokesAcceleration > 0 && _ownerCurrent(owner)) {
+            _servo->setAcceleration(static_cast<int32_t>(strokesAcceleration));
         }
 
         // Send telemetry data

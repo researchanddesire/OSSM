@@ -200,6 +200,51 @@ void test_force_limits_brake_is_never_softened() {
     TEST_ASSERT_DOUBLE_WITHIN(oneStep, way[0], way[1]);
 }
 
+// ------------------------------------------------------------- Speed 0
+
+// The carriage stands within 0.2 s. Where the stroke's own brake is shorter
+// than that, it stays.
+void test_stop_is_short_at_every_speed() {
+    constexpr double mm = 160;
+    for (double speed : {1.0, 3.0, 10.0, 20.0, 40.0, 70.0, 100.0}) {
+        const double mmS = 10 * speed;
+        const double seconds = std::min(0.2, mm / 2 / mmS);
+        for (double part : {0.1, 0.3, 0.5, 0.7, 0.9}) {
+            char what[64];
+            std::snprintf(what, sizeof what, "Speed %.0f, at %.0f %% of the stroke", speed, part * 100);
+            ossm::begin();
+            ossm::Strokes strokes(mm, speed);
+            while (ossm::carriageMm() < mm * part) ossm::runMs(1);
+            const double from = ossm::carriageMm();
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(1000 * seconds + 20, strokes.stop(), what);
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(mmS * (seconds / 2 + 0.02) + oneStep,
+                                                     ossm::carriageMm() - from, what);
+            const double at = ossm::carriageMm();
+            ossm::runMs(500);
+            TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(at, ossm::carriageMm(), what);
+        }
+    }
+}
+
+// Near the over-voltage alarm the drive guard softens every brake.
+void test_stop_takes_the_drive_guards_share() {
+    ossm::begin();
+    ossm::protect(0.4f);
+    ossm::Strokes strokes(160, 10);
+    while (ossm::carriageMm() < 80) ossm::runMs(1);
+    TEST_ASSERT_DOUBLE_WITHIN(20, 200 / 0.4, strokes.stop());
+}
+
+void test_stroke_after_a_stop_starts_as_gently_as_the_ones_before() {
+    ossm::begin();
+    ossm::Strokes strokes(80, 10);
+    while (ossm::carriageMm() < 60) ossm::runMs(1);
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(220, strokes.stop());
+    strokes.start(10);
+    // Speed 10 is 100 mm/s: over 80 mm in thirds of 0.4 s.
+    TEST_ASSERT_DOUBLE_WITHIN(10, msOfRamp(250), msForFiveMm());
+}
+
 // ---------------------------------------- Warm Up's lead limit, and its end
 
 namespace {
@@ -288,6 +333,9 @@ int main() {
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);
     RUN_TEST(test_next_move_from_rest_is_softer);
     RUN_TEST(test_force_limits_brake_is_never_softened);
+    RUN_TEST(test_stop_is_short_at_every_speed);
+    RUN_TEST(test_stop_takes_the_drive_guards_share);
+    RUN_TEST(test_stroke_after_a_stop_starts_as_gently_as_the_ones_before);
     RUN_TEST(test_lead_limit_has_no_work_outside_warm_up);
     RUN_TEST(test_lead_limit_slows_the_pulses_in_warm_up_and_ends_with_it);
     RUN_TEST(test_lead_record_stays_until_reset_and_a_new_session_learns_afresh);

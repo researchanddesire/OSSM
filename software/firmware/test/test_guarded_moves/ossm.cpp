@@ -321,9 +321,17 @@ struct {
     uint32_t sequence, atMs;
     float mm, lagMm;
 } reading;
+std::unique_ptr<StrokeEngine> engine;
+
+void endStrokes() {
+    if (strokingTask != nullptr) strokingTask->end();
+    strokingTask.reset();
+    engine.reset();
+}
 }  // namespace
 
 MotionAxis &begin() {
+    endStrokes();  // of a test that failed on the way
     ticksNow = nextFill = 0;
     carriageSteps = 0;
     heldAtMm = heldAtMs = 0;
@@ -394,7 +402,6 @@ void streamTo(double mm, double timeMs) {
 namespace {
 machineGeometry geometry{200.0f, 6.0f};
 motorProperties motorLimits{};
-std::unique_ptr<StrokeEngine> engine;
 }  // namespace
 
 Strokes::Strokes(double mm, double speedPercent) {
@@ -412,12 +419,19 @@ Strokes::Strokes(double mm, double speedPercent) {
     engine->startPatternForOwner(owner);
 }
 
-Strokes::~Strokes() {
-    if (strokingTask != nullptr) strokingTask->end();
-    strokingTask.reset();
-    engine.reset();
-}
+Strokes::~Strokes() { endStrokes(); }
 
 void Strokes::remoteSpeed(double speedPercent) { engine->setSpeed(static_cast<float>(speedPercent), true); }
+
+double Strokes::stop() {
+    const uint32_t from = nowMs();
+    engine->stopMotionForOwner(owner);
+    return nowMs() - from;
+}
+
+void Strokes::start(double speedPercent) {
+    engine->startPatternForOwner(owner);
+    remoteSpeed(speedPercent);
+}
 
 }  // namespace ossm
