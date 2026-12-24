@@ -2,6 +2,7 @@
 #include "streaming.h"
 #include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
+#include "drawn_pulse_queue.h"
 
 #include <queue>
 #include <chrono>
@@ -68,6 +69,7 @@ static void startStreamingTask(void *pvParameters) {
     PositionTime targetPositionTime{};
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
+    bool drawing = false; // a drawn pattern had the last turn
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -78,24 +80,30 @@ static void startStreamingTask(void *pvParameters) {
             break;
         }
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
-        bool refillNow;
-        if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
+        if (drawing) {
             // Past the force ceiling, or held at the motor's own cap: the
             // drawing's clock runs on while the carriage waits there, and it
-            // joins in again when the drawing comes back.
+            // joins in again when the drawing comes back. This comes before
+            // the next row goes out, which then already knows it.
             drawn_hold::Load load;
             load.limited = benchForceLimited(forceLimit::active());
             load.yield = benchForceYield(forceLimit::takeYield());
             load.waits = load.yield && forceLimit::yieldWaits();
             load.carriage = forceLimit::heldCarriage();
             loadDrawnPattern(load);
+        }
+        bool refillNow;
+        uint32_t overUs;
+        drawing = serviceDrawnPattern(safetyRevision, wakeUs, &refillNow, &overUs);
+        if (drawing) {
             extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
             // A depleted raw queue gets another separately guarded turn.
-            // All other paths, including driver retries, yield a full tick.
-            if (!refillNow) vTaskDelay(1);
+            // All other paths, including driver retries, yield a full tick,
+            // or up to three while the driver has no room for the next row.
+            if (!refillNow) vTaskDelay(pdMS_TO_TICKS(drawn_pattern::feederSleepMs(overUs)));
             continue;
         }
         // Past the force ceiling, or held at the motor's own cap: stop the
