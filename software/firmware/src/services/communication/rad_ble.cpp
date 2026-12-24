@@ -8,6 +8,7 @@
 
 #include <Preferences.h>
 #include <WiFi.h>
+#include <array>
 #include <cmath>
 
 #include "FirmwareProvenance.h"
@@ -18,7 +19,10 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
+#include "ossm/state_json.hpp"
 #include "guard_logic.h"
+#include "hat_answers_json.h"
+#include "hat_features.h"
 #include "ossm/state/actions.h"
 #include "ossm/state/ble.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -35,6 +39,11 @@
 #include "services/communication/nimble.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
+#include "services/driveGuard.h"
+#include "ossm/pressure_hold/pressure_hold.h"
+#include "ossm/teach/teach.h"
+#include "ossm/find_depth/find_depth.h"
+#include "services/stiffness.h"
 #include "services/motor.h"
 #include "services/stepper.h"
 #include "services/motorFeedback.h"
@@ -59,7 +68,7 @@ constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWST = RWS | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWP = RW | radble::RESOURCE_PERSISTENT;
 
-const radble::Resource RESOURCES[] = {
+constexpr radble::Resource ALL_RESOURCES[] = {
     {"essential", "essential.live", "essential", "object", "", RS,
      "{\"characteristic\":\"2010\",\"changeDriven\":true,\"maxRateHz\":4}"},
     {"enter", "button.enter", "button", "bool", "", R,
@@ -82,6 +91,14 @@ const radble::Resource RESOURCES[] = {
     {"motor_guard_control", "motor.guardControl", "motor", "object", "", RS, ""},
     {"motor_drive_safety", "motor.driveSafety", "motor", "object", "", RS, ""},
     {"motor_drive", "motor.drive", "motor", "object", "", RS, ""},
+    // Thermal and supply guard, alarm text (services/driveGuard.h).
+    {"motor_health", "motor.health", "motor", "object", "", RS, ""},
+    // Constant-pressure hold and grind (src/ossm/pressure_hold).
+    {"motion_pressure_hold", "motion.pressureHold", "motion", "object", "", RS, ""},
+    // Teach by hand (src/ossm/teach).
+    {"motion_teach", "motion.teach", "motion", "object", "", RS, ""},
+    // Find Depth (src/ossm/find_depth).
+    {"motion_find_depth", "motion.findDepth", "motion", "object", "", RS, ""},
     {"guard_reviewed_reset", "target.guardReset", "target", "event", "", RWS,
      "{\"requiresReviewed\":true}"},
     {"emergency_stop", "button.emergencyStop", "button", "bool", "", RS,
@@ -112,6 +129,10 @@ const radble::Resource RESOURCES[] = {
     // Force Limit: 100 is off. Takes effect only with an OSSM HAT.
     {"force_limit", "motion.forceLimit", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100,\"off\":100}"},
+    // Stiffness: 100 is the drive's own gains. Takes effect only with an
+    // OSSM HAT that owns the bus (services/stiffness.h).
+    {"stiffness", "motion.stiffness", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100,\"default\":100}"},
     {"pattern", "motion.pattern", "setting", "int", "index", RWT,
      "{\"min\":0,\"max\":6}"},
     {"speed_ble", "motion.speedBle", "setting", "float", "percent", RW,
@@ -167,6 +188,23 @@ const radble::Resource RESOURCES[] = {
      RW, ""},
 };
 
+// The rows of features that this image offers (hat_features.h), picked while
+// compiling: a feature on trial is not listed in a release image at all.
+constexpr size_t offeredResources() {
+    size_t count = 0;
+    for (const auto &resource : ALL_RESOURCES)
+        if (hat_features::offersPath(resource.path)) ++count;
+    return count;
+}
+constexpr auto pickResources() {
+    std::array<radble::Resource, offeredResources()> picked{};
+    size_t count = 0;
+    for (const auto &resource : ALL_RESOURCES)
+        if (hat_features::offersPath(resource.path)) picked[count++] = resource;
+    return picked;
+}
+constexpr auto RESOURCES = pickResources();
+
 String currentStateName() {
     String name;
     OSSM::writeStateName(name);
@@ -174,6 +212,13 @@ String currentStateName() {
     // Preserve that observation when a client reads only the state label.
     (void)motorPositionUsesRs485();
     return name;
+}
+
+// The answer on a page that only the OSSM's own button ends
+// (remote_request::waitsForOwnButton). The dashboard shows this text.
+radble::Result ownButtonFirst() {
+    return radble::Result::failure("invalid_state",
+                                   "Look at the OSSM's screen, then press its right knob");
 }
 
 bool returnToMenuSafely() {
@@ -232,26 +277,10 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
-    else if (path == "motion.forceLimit") {
-        const auto force = forceLimit::status();
-        document["value"] = force.percent;
-        document["available"] = force.available;
-        document["load"] = forceLimit::loadPercent();
-        document["ceilingAmps"] = force.ceilingAmps;
-        document["motorAmps"] = force.amps;
-        document["speedScale"] = force.speedScale;
-        document["yields"] = force.yields;
-        // Enforced by the servo's own output cap (services/forceLimit.h).
-        document["inMotor"] = force.inMotor;
-        document["capPercent"] = force.capPercent;
-        document["ownCapPercent"] = force.ownCapPercent;
-        document["floorPercent"] = force.floorPercent;
-        document["pressing"] = force.pressing;
-        document["lagMm"] = force.lagMm;
-        document["holds"] = force.holds;
-        document["capWrites"] = force.capWrites;
-        document["capFailures"] = force.capFailures;
-    }
+    else if (hat_features::image.stiffness && path == "motion.stiffness")
+        hat_answers::stiffness(document, stiffness::status());
+    else if (path == "motion.forceLimit")
+        hat_answers::forceLimit(document, forceLimit::status(), forceLimit::loadPercent());
     else if (path == "motion.pattern")
         document["value"] = static_cast<int>(settings.pattern);
     else if (path == "motion.speedBle") {
@@ -508,6 +537,14 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             document["value"] = value;
             document["source"] = "rs485";
         }
+        else if (path == "motor.health")
+            hat_answers::motorHealth(document, driveGuard::status());
+        else if (hat_features::image.pressureHold && path == "motion.pressureHold")
+            hat_answers::pressureHold(document, pressure_hold::status());
+        else if (hat_features::image.teachByHand && path == "motion.teach")
+            hat_answers::teachByHand(document, teach::status());
+        else if (hat_features::image.findDepth && path == "motion.findDepth")
+            hat_answers::findDepth(document, find_depth::status());
         else if (path == "motor.hat") {
             document["value"] = motor::hasHat();
             document["detected"] = motor::hasHat();
@@ -743,6 +780,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             }
             else if (path == "motion.buffer") command = "set:buffer:" + String(value);
             else if (path == "motion.forceLimit") command = "set:force:" + String(value);
+            else if (hat_features::image.stiffness && path == "motion.stiffness")
+                command = "set:stiffness:" + String(value);
             else return radble::Result::failure("unknown_path", "Unknown setting path");
         }
         noteBleMotionCommand(radBleServer.currentRequestConnection(),
@@ -771,8 +810,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = stateMachine->process_event(Done{});
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
-        else if (operation == "event.emit" && path == "event.home")
+        else if (operation == "event.emit" && path == "event.home") {
+            if (remote_request::waitsForOwnButton(currentStateName().c_str()))
+                return ownButtonFirst();
             handled = stateMachine->process_event(Home{});
+        }
         else if (operation == "event.emit" && path == "event.emergencyStop")
             handled = stateMachine->process_event(EmergencyStop{});
         else if (operation == "event.emit" && path == "event.updateUnavailable")
@@ -791,6 +833,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool handled = false;
         bool deferred = false;
         const std::string stateName = state.c_str();
+        // The same rule as for the legacy go: commands (modeRequest).
+        if (remote_request::waitsForOwnButton(stateName) &&
+            (path == "target.simplePenetration" || path == "target.strokeEngine" ||
+             path == "target.streaming" || path == "target.warmUp" || path == "target.home"))
+            return ownButtonFirst();
         if (path == "target.menu") {
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
@@ -839,7 +886,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         } else if (path == "target.pairing") {
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
-                    "invalid_state", "Not available while homing or on the error page");
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
             // Success as well when the page has a code already.
             if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
                 return radble::Result::failure("busy", "Not while the OSSM plays or updates");
@@ -849,7 +897,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
-                    "invalid_state", "Not available while homing or on the error page");
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
             handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
@@ -863,6 +912,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         } else if (path == "target.guardReset") {
             if (!(args["reviewed"] | false))
                 return radble::Result::failure("review_required", "Review the latched fault before resetting");
+            HomeDropLog dropLog("motor guard reset over Bluetooth");
             if (!resetMotorSafetyAfterReview())
                 return radble::Result::failure("not_ready", "Fresh stopped motor feedback is required");
             calibration.isHomed = false;
@@ -870,6 +920,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = true;
         } else if (path == "target.emergencyStop") {
             // Always apply the stop, including when already in a menu.
+            HomeDropLog dropLog("emergency stop over Bluetooth");
             ossmEmergencyStop();
             disarmMotorSafety();
             calibration.isHomed = false;
@@ -1071,6 +1122,9 @@ String snapshot(radble::Surface surface, void*) {
     return output;
 }
 
+// buildStateJson() keeps the state text short enough for one message.
+static_assert(kStateMessageBytes == radble::MAX_MESSAGE_BYTES);
+
 // Staging and development builds route every log call through a wrapped
 // log_printf (HIL observer, screen capture). Wi-Fi Setup and menu
 // transitions over RAD BLE peaked at 12320 bytes on the rad-ble-v1 task on a
@@ -1172,8 +1226,8 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_SENSOR_STREAM,
         .channels = radble::CHANNEL_SENSOR_STREAM |
                     radble::CHANNEL_APPLICATION_OTA,
-        .resources = RESOURCES,
-        .resourceCount = sizeof(RESOURCES) / sizeof(RESOURCES[0]),
+        .resources = RESOURCES.data(),
+        .resourceCount = RESOURCES.size(),
         .callbacks = {
             .commandHandler = handleCommand,
             .snapshotHandler = snapshot,

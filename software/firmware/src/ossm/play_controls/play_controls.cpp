@@ -16,7 +16,9 @@
 #include "ossm/state/session.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
+#include "ossm/pages/health.h"
 #include "services/display.h"
+#include "services/driveGuard.h"
 #include "services/displayStats.h"
 #include "services/screenPacer.h"
 #include "guard_logic.h"
@@ -106,6 +108,7 @@ struct ShownPlay {
     int force = -1, control = -1, strokeCount = -1;
     bool showForce = false;
     const char *header = nullptr;
+    uint32_t headerHash = 0;  // the drive guard's header changes in place
     uint32_t seconds = UINT32_MAX;
 
     bool operator==(const ShownPlay &other) const {
@@ -113,7 +116,7 @@ struct ShownPlay {
                sensation == other.sensation && buffer == other.buffer &&
                force == other.force && control == other.control &&
                strokeCount == other.strokeCount && showForce == other.showForce &&
-               header == other.header && seconds == other.seconds;
+               header == other.header && headerHash == other.headerHash && seconds == other.seconds;
     }
 };
 
@@ -149,6 +152,8 @@ static void drawPlayControlsTask(void *pvParameters) {
     // it; only missing HAT readings (with a ceiling set) hold the speed at 0.
     float requestedSpeed = settings.speed;
     char forceHeader[24];
+    char guardHeader[24] = {};
+    uint32_t guardAskedAt = 0;
 
     bool isStrokeEngine = stateMachine->is("strokeEngine"_s) ||
                           stateMachine->is("strokeEngine.idle"_s);
@@ -185,9 +190,11 @@ static void drawPlayControlsTask(void *pvParameters) {
 #else
         next.speedKnob = pollSpeedKnobPercent();
 #endif
-        // Turning the knob down takes the speed back from Bluetooth.
+        // Turning the knob down takes the speed back from Bluetooth, if it
+        // asks for less than Bluetooth does.
         if (knobTurn.turned(next.speedKnob, millis()) &&
-            next.speedKnob < requestedSpeed) {
+            next.speedKnob < requestedSpeed &&
+            next.speedKnob < settings.speedBLE.value_or(100)) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
@@ -253,6 +260,13 @@ static void drawPlayControlsTask(void *pvParameters) {
                 setWindow(edit, loopControl, *windowValue);
         }
 
+        // The drive guard (services/driveGuard.h) ends play on a servo alarm
+        // or a motor too hot to go on.
+        if (pages::endPlayForDriveGuard()) {
+            pacer.wait();
+            continue;
+        }
+
         const uint32_t now = millis();
         const bool showForce = isStrokeEngine && forceLimit::available() &&
             (session.warmUp || loopControl == PlayControls::FORCE ||
@@ -271,6 +285,18 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
+        // While the drive guard has something to say (hot, slowed, soft
+        // braking, low supply), it takes the header, except on the Force
+        // page, whose header is the setting. Ten times a second is enough.
+        if (now - guardAskedAt >= 100) {
+            guardAskedAt = now;
+            driveGuard::headerText(guardHeader, sizeof(guardHeader));
+        }
+        uint32_t headerHash = 0;
+        if (guardHeader[0] != '\0' && headerText != forceHeader) {
+            headerText = guardHeader;
+            for (const char *c = guardHeader; *c; ++c) headerHash = headerHash * 31 + static_cast<uint8_t>(*c);
+        }
 
         ShownPlay wanted;
         wanted.speed = barKey(next.speed);
@@ -284,6 +310,7 @@ static void drawPlayControlsTask(void *pvParameters) {
         wanted.strokeCount = session.strokeCount;
         wanted.showForce = showForce;
         wanted.header = headerText;
+        wanted.headerHash = headerHash;
         wanted.seconds = isStreaming ? 0 : (now - session.startTime) / 1000;
 
         // The distance travelled changes all the time in Simple Penetration:

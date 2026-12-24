@@ -126,9 +126,13 @@ int32_t StepperQueue::getCurrentPosition() const {
 
 // What motorMotion.cpp needs from the rest of the firmware: the safety service
 // with its lock, and a Stop that can come from another task at any moment.
+#include "auto_depth_logic.h"
 #include "homing_session.h"
 #include "motorMotion.h"
+#include "pressure_hold_logic.h"
+#include "services/driveGuard.h"
 #include "services/motorSafety.h"
+#include "teach_logic.h"
 
 uint32_t millis() { return static_cast<uint32_t>(ticksNow / (TICKS_PER_S / 1000)); }
 void waitMs(double ms);
@@ -141,6 +145,13 @@ std::function<void()> stopAtOwnerCheck;
 #include "services/motorMotion.cpp"
 
 CalibrationState calibration;
+void logHomeDropped(const char *) {}
+namespace driveGuard {  // sets no limits here
+uint32_t speedCeilingHz() { return 0; }
+float accelShare() { return 1; }
+bool braking() { return false; }
+uint32_t limitsGeneration() { return 0; }
+}  // namespace driveGuard
 bool motorSafetyCanEnableOutputs() { return true; }
 bool motorSafetyEventCurrent(uint64_t asked) {
     const bool current = asked == revision;
@@ -274,6 +285,10 @@ void speed(int percent) {       // as Simple Penetration sets it
     motor->setAcceleration(200 * percent * percent);
     motor->setSpeedInHz(200 * percent);
 }
+void speed(float mmS, float mmS2) {  // as the modes for an OSSM HAT set them
+    motor->setSpeedInHz(static_cast<uint32_t>(mmS * mm));
+    motor->setAcceleration(static_cast<int32_t>(mmS2 * mm));
+}
 int8_t order(int32_t target) { return motor->moveToForOwner(target, revision, motorSafetyEventCurrent); }
 int8_t patternEntry(int32_t target) {  // the first step of a drawn pattern
     using drawn_pattern::Frame;
@@ -361,6 +376,46 @@ const Case cases[] = {
          waitMs(100);
          motor->stopMove();
          motor->setSpeedInHz(5000);
+     }, 0},
+    {"Pressure Hold, a contact: on to the press", [] {
+         const pressure_hold::Config hold;
+         speed(hold.approachMmS, hold.approachMmS2);
+         require(order(-160 * mm) == 0, "order");
+         waitMs(200);
+         motor->stopMove();
+         speed(hold.pressMmS, hold.pressMmS2);
+     }, -50 * mm},
+    {"Pressure Hold, a release: back from the press", [] {
+         const pressure_hold::Config hold;
+         speed(hold.pressMmS, hold.pressMmS2);
+         require(order(-50 * mm) == 0, "order");
+         waitMs(200);
+         motor->stopMove();
+         speed(hold.retractMmS, hold.retractMmS2);
+     }, 0},
+    {"Find Depth, a contact: back from it", [] {
+         const auto_depth::Config find;
+         speed(find.approachMmS, find.approachMmS2);
+         require(order(-160 * mm) == 0, "order");
+         waitMs(200);
+         motor->stopMove();
+         while (motor->isRunning()) waitMs(0.25);
+         speed(find.retractMmS, find.retractMmS2);
+     }, 20 * mm},
+    {"Teach by Hand, following a hand at 100 mm/s", [] {
+         const teach::Config follow;
+         speed(follow.followMmS, follow.followMmS2);
+         for (int reading = 1; reading <= 20; ++reading) {  // 11 ms apart
+             require(order(-22 * reading) == 0, "order");
+             waitMs(11);
+         }
+     }, -22 * 21},
+    // belt_tension.cpp: pushMmS, accelMmS2
+    {"belt test, the carriage gives way: back from the stop", [] {
+         speed(10, 200);
+         require(order(20 * mm) == 0, "order");
+         waitMs(200);
+         motor->stopMove();
      }, 0},
 };
 

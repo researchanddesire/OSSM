@@ -4,8 +4,10 @@
 #include <atomic>
 
 #include "drawn_waveform.h"
+#include "fast_code.h"
 #include "planned_acceleration.h"
 #include "ossm/state/calibration.h"
+#include "services/driveGuard.h"
 #include "services/motorSafety.h"
 
 namespace {
@@ -25,21 +27,100 @@ public:
     // GPIO writes only: the safety service may call these under its lock.
     bool enableOutputs() override { return pulse_->enableOutputs(); }
     bool disableOutputs() override { return pulse_->disableOutputs(); }
-    int8_t setSpeedInHz(uint32_t value) override { return pulse_->setSpeedInHz(value); }
-    int8_t setAcceleration(int32_t value) override {
-        const int8_t result = pulse_->setAcceleration(value);
-        if (result == 0) planned_.set(value);
+    // While a play mode runs, the drive guard (services/driveGuard.h) holds
+    // every move under its speed ceiling and scales its acceleration; the
+    // values asked for are kept, so the next move puts them back the moment
+    // the guard lets go.
+    int8_t setSpeedInHz(uint32_t value) override {
+        wantedSpeedHz_ = value;
+        const uint32_t guarded = drive_guard::clampSpeedHz(value, driveGuard::speedCeilingHz());
+        guardedSpeedHz_ = guarded;
+        // Warm Up Mode's lead limit (services/leadLimit.h) may hold the pulses
+        // slower than this while the carriage is behind.
+        const uint32_t lead = leadLimitHz_.load();
+        const bool held = lead != 0 && lead < guarded;
+        const auto result = pulse_->setSpeedInHz(held ? lead : guarded);
+        if (result == 0) appliedLeadHz_ = held ? lead : 0;
         return result;
     }
-    uint32_t getAcceleration() override { return pulse_->getAcceleration(); }
+    int8_t setAcceleration(int32_t value) override {
+        wantedAcceleration_ = value;
+        // A running move keeps at least the brake it was planned with; the
+        // softer one is then owed to the next move from rest.
+        const float share = driveGuard::accelShare();
+        const int32_t given = drive_guard::accelerationForMove(
+            value, share, pulse_->isRampGeneratorActive(), pulse_->getAcceleration());
+        softerOwed_ = given > drive_guard::scaleAcceleration(value, share);
+        return give(given);
+    }
+    // The Force Limit's brake against a body is never softened.
+    int8_t setBrakeAcceleration(int32_t value) override {
+        wantedAcceleration_ = value;
+        return give(value);
+    }
+    // A move about to start: if the guard's limits changed since the speed
+    // and acceleration were put, or a running move kept them off, put them
+    // again under the limits of now.
+    void applyGuardLimits() {
+        const uint32_t generation = driveGuard::limitsGeneration();
+        const bool owed = softerOwed_ && !pulse_->isRampGeneratorActive();
+        if (generation == guardGeneration_ && !owed) return;
+        guardGeneration_ = generation;
+        if (wantedSpeedHz_ != 0) setSpeedInHz(wantedSpeedHz_);
+        if (wantedAcceleration_ > 0) setAcceleration(wantedAcceleration_);
+    }
+    uint32_t getAcceleration() override {
+        // What the mode asked for, before the drive guard scaled it, so a
+        // caller that puts it back later does not scale it twice.
+        const int32_t wanted = wantedAcceleration_.load();
+        return wanted > 0 ? static_cast<uint32_t>(wanted) : pulse_->getAcceleration();
+    }
     uint32_t getSpeedInMilliHz() override { return pulse_->getSpeedInMilliHz(); }
+    // The brake that the running move has at least (planned_acceleration.h),
+    // as it was given to the pulse library, and how fast it goes.
     uint32_t runningAcceleration() override { return planned_.value(); }
     uint32_t runningSpeedInMilliHz() override { return std::abs(pulse_->getCurrentSpeedInMilliHz()); }
     void applySpeedAcceleration() override {
         pulse_->applySpeedAcceleration();
         planned_.moved(pulse_->getAcceleration());
     }
+    // Warm Up Mode's lead limit (services/leadLimit.h): hold the running
+    // pulse move at most at `hz` (0 = the mode's own speed back). The speed
+    // the mode asked for is kept and returns when the limit lets go, at the
+    // move's own acceleration. Never during a brake. From the esp_timer task:
+    // only the pulse engine's speed is written.
+    void setLeadLimitHz(uint32_t hz) {
+        leadLimitHz_ = hz;
+        if (pulse_ == nullptr) return;
+        const uint32_t guarded = guardedSpeedHz_.load();
+        if (guarded == 0) return;
+        const uint32_t target = hz != 0 && hz < guarded ? hz : 0;
+        const uint32_t applied = appliedLeadHz_.load();
+        if (target == applied) return;
+        // Small changes are not worth a new ramp; letting go always is.
+        if (target != 0 && applied != 0) {
+            const uint32_t diff = target > applied ? target - applied : applied - target;
+            if (diff * 50 < applied && diff < 20) return;
+        }
+        const bool running = pulse_->isRampGeneratorActive() && !pulse_->isStopping() && !driveGuard::braking();
+        if (target == 0) {
+            // Always put the mode's speed back, running or not: a mode that
+            // starts its next move without setting a speed must not get the
+            // creep speed.
+            if (pulse_->setSpeedInHz(guarded) != 0) return;
+            if (running) pulse_->applySpeedAcceleration();
+            appliedLeadHz_ = 0;
+            return;
+        }
+        if (!running) return;
+        if (pulse_->setSpeedInHz(target) != 0) return;
+        pulse_->applySpeedAcceleration();
+        appliedLeadHz_ = target;
+    }
+    bool leadLimited() const { return leadLimitHz_.load() != 0 || appliedLeadHz_.load() != 0; }
+    uint32_t guardedSpeedHz() const { return guardedSpeedHz_.load(); }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
+        applyGuardLimits();
         const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
         const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
         if (result == 0) planned_.moved(pulse_->getAcceleration());
@@ -142,12 +223,22 @@ public:
         primingPulse_ = false;
     }
 private:
+    // Every acceleration for the pulse library goes through here, so that
+    // planned_ is never below the one that a running move has.
+    int8_t give(int32_t value) {
+        const int8_t result = pulse_->setAcceleration(value);
+        if (result == 0) planned_.set(value);
+        return result;
+    }
     void stopPulsesNow() {
         // The ESP32 RMT counter can omit the currently executing command.
         // An emergency abort must flush right now; re-home before using its
         // estimate for another pattern. Normal stops drain to an exact count.
         const bool unstarted = pulseQueue_.filling();
-        if (!unstarted && pulse_->isRunning()) calibration.isHomed = false;
+        if (!unstarted && pulse_->isRunning() && calibration.isHomed) {
+            calibration.isHomed = false;
+            logHomeDropped("pulses aborted mid-move (counter may have missed a step)");
+        }
         pulse_->forceStopAndNewPosition(unstarted ? pulseQueue_.initialPosition() :
                                                     pulse_->getCurrentPosition());
         needsPulseRamp_ = true;
@@ -158,6 +249,16 @@ private:
     drawn_pattern::PulseQueue pulseQueue_;
     drawn_pattern::PulsePrimeWait primeWait_;
     std::atomic_bool primingPulse_{false}, needsPulseRamp_{true};
+    // What the mode asked for, before the drive guard's limits.
+    std::atomic<uint32_t> wantedSpeedHz_{0};
+    std::atomic<int32_t> wantedAcceleration_{0};
+    // The mode's speed under the drive guard, the lead limit asked for, and
+    // the limit the pulse engine was last given (0 = none).
+    std::atomic<uint32_t> guardedSpeedHz_{0};
+    std::atomic<uint32_t> leadLimitHz_{0};
+    std::atomic<uint32_t> appliedLeadHz_{0};
+    uint32_t guardGeneration_ = 0;
+    std::atomic_bool softerOwed_{false};
     PlannedAcceleration planned_;
 };
 OssmMotionAxis axis;
@@ -170,6 +271,10 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper) {
 }
 
 FastAccelStepper *getMotorPulseStepper() { return pulseEngine; }
+void setMotorLeadLimitHz(uint32_t hz) { axis.setLeadLimitHz(hz); }
+// The Force Limit's timer asks for these two every 5 ms.
+OSSM_FAST_CODE_WHOLE bool motorLeadLimited() { return axis.leadLimited(); }
+OSSM_FAST_CODE_WHOLE uint32_t motorGuardedSpeedHz() { return axis.guardedSpeedHz(); }
 
 bool motorPulsesPlanned() { return pulseEngine != nullptr && pulseEngine->isRampGeneratorActive(); }
 

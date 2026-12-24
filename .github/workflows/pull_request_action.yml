@@ -83,6 +83,10 @@ jobs:
               --output "software/firmware/.pio/build/$environment/web-installer.bin"
           done
 
+      - name: Test the headers' names
+        # After a build, which installs the packages whose names it reads.
+        run: python software/scripts/test_header_names.py
+
       - name: Test immutable publisher
         run: |
           python .github/scripts/test_download_verified_release.py
@@ -90,6 +94,9 @@ jobs:
           python .github/scripts/test_publish_immutable_firmware.py
           python .github/scripts/test_release_workflow.py
           python .github/scripts/test_sdkconfig_security.py
+
+      - name: Test the setup page's form check
+        run: python software/scripts/test_webserver_boundary.py
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

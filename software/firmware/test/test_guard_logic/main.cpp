@@ -49,6 +49,21 @@ void test_the_knob_takes_the_speed_back_once_a_bluetooth_controller_has_gone(voi
     TEST_ASSERT_FALSE(guard_logic::knobTakesSpeedBack(false, false, 0.0f, 0.0f, 1.0f));
 }
 
+void test_the_knob_takes_over_only_if_it_asks_for_less(void) {
+    // Turned below the mode's speed and the controller's.
+    TEST_ASSERT_TRUE(guard_logic::knobTakesOver(true, 15.0f, 60.0f, true, 60.0f));
+    TEST_ASSERT_TRUE(guard_logic::knobTakesOver(true, 15.0f, 60.0f, true, 15.1f));
+    // At rest, or above the mode's speed.
+    TEST_ASSERT_FALSE(guard_logic::knobTakesOver(false, 15.0f, 60.0f, true, 60.0f));
+    TEST_ASSERT_FALSE(guard_logic::knobTakesOver(true, 80.0f, 60.0f, true, 60.0f));
+    // What the controller asks for counts while it is the lower of the two.
+    TEST_ASSERT_FALSE(guard_logic::knobTakesOver(true, 15.0f, 60.0f, true, 0.0f));
+    TEST_ASSERT_FALSE(guard_logic::knobTakesOver(true, 0.0f, 60.0f, true, 0.0f));
+    TEST_ASSERT_FALSE(guard_logic::knobTakesOver(true, 15.0f, 60.0f, true, 15.0f));
+    // No Bluetooth speed was ever set.
+    TEST_ASSERT_TRUE(guard_logic::knobTakesOver(true, 15.0f, 60.0f, false, 0.0f));
+}
+
 // ─── isNotHomedLogic ───
 
 void test_isNotHomed_when_homed(void) {
@@ -69,6 +84,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_isPreflightSafe_knob_at_deadzone);
     RUN_TEST(test_a_bluetooth_start_with_the_knob_out_of_the_speed_path_does_not_wait_for_the_knob);
     RUN_TEST(test_the_knob_takes_the_speed_back_once_a_bluetooth_controller_has_gone);
+    RUN_TEST(test_the_knob_takes_over_only_if_it_asks_for_less);
 
     RUN_TEST(test_isNotHomed_when_homed);
     RUN_TEST(test_isNotHomed_when_not_homed);

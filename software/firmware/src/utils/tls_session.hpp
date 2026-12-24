@@ -8,6 +8,7 @@
 
 #include "services/communication/mqtt.h"
 #include "tls_budget_logic.h"
+#include "utils/alloc_watch.h"
 
 // Largest contiguous internal-RAM block a TLS handshake needs on this board.
 // Measured 2026-09-08 with MQTT paused: free 83,772 B, largest 29,696 B, and
@@ -177,6 +178,11 @@ class TlsSession {
 
     bool ok() const { return ok_; }
     const String& error() const { return error_; }
+    // The code for a failure of this job: "low-memory" when an allocation
+    // failed since it began, otherwise the job's own.
+    const char* failure(const char* otherwise) const {
+        return tls_budget::failureCode(failedBefore_, failedAllocations(), otherwise);
+    }
     size_t freeBefore() const { return freeBefore_; }
     size_t largestBefore() const { return largestBefore_; }
 
@@ -186,6 +192,7 @@ class TlsSession {
     bool ok_ = false;
     size_t freeBefore_ = 0;
     size_t largestBefore_ = 0;
+    const uint32_t failedBefore_ = failedAllocations();
     String error_;
 };
 
