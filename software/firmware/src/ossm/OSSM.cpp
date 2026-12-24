@@ -20,6 +20,7 @@
 #include "hat_features.h"
 #include "services/board.h"
 #include "services/forceLimit.h"
+#include "services/knobLimit.h"
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/communication/mqtt.h"
@@ -135,7 +136,7 @@ static void requestModeFromBle(Menu option, const String &stateName) {
     // reset both run inside it. A mode that has to home first is entered
     // after this call has returned, so it still waits for the knob.
     bleState.startingUnderBluetoothSpeed =
-        guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
+        guard_logic::startsUnderBluetoothSpeed(true, knobLimit::limits());
     pressMenuEntryForRemote(option);
     bleState.startingUnderBluetoothSpeed = false;
 }

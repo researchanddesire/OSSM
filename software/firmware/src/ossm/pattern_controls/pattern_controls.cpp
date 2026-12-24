@@ -12,6 +12,7 @@
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
+#include "services/knobLimit.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -59,8 +60,11 @@ static void drawPatternControlsTask(void *pvParameters) {
         displayStats::loop();
         float speedKnob = pollSpeedKnobPercent();
         settings.speedKnob = speedKnob;
+        const auto heldSpeed = knobLimit::heldSpeed(speedKnob);
         if (USE_SPEED_KNOB_AS_LIMIT || !settings.speedBLE.has_value()) {
             speed = speedKnob * (settings.speedBLE.value_or(100)) / 100;
+        } else if (heldSpeed) {
+            speed = *heldSpeed;
         } else {
             speedKnob = settings.speedBLE.value_or(100);
             speed = settings.speedBLE.value_or(100);

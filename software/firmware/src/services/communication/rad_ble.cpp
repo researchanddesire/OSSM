@@ -34,6 +34,7 @@
 #include "position_telemetry_logic.h"
 #include "services/encoder.h"
 #include "services/board.h"
+#include "services/knobLimit.h"
 #include "services/communication/remote_request.h"
 #include "services/communication/remote_surface.h"
 #include "services/communication/nimble.h"
@@ -229,7 +230,7 @@ bool selectMenuTarget(Menu target) {
     const bool playMode = target == Menu::StrokeEngine || target == Menu::WarmUp ||
                           target == Menu::SimplePenetration || target == Menu::Streaming;
     bleState.startingUnderBluetoothSpeed =
-        playMode && guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
+        playMode && guard_logic::startsUnderBluetoothSpeed(true, knobLimit::limits());
     const bool entered = pressMenuEntryForRemote(target);
     bleState.startingUnderBluetoothSpeed = false;
     return entered;
@@ -280,7 +281,7 @@ radble::Result settingValue(const String& path) {
         document["available"] = settings.speedBLE.has_value();
         if (settings.speedBLE.has_value()) document["value"] = *settings.speedBLE;
     } else if (path == "setting.speedKnobAsLimit")
-        document["value"] = USE_SPEED_KNOB_AS_LIMIT;
+        document["value"] = knobLimit::limits();
     else if (path == "setting.latencyCompensation")
         document["value"] = USE_LATENCY_COMPENSATION;
     else if (path == "setting.displayMetric")
@@ -689,7 +690,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!args["value"].is<bool>())
                 return radble::Result::failure("invalid_value",
                                                "A boolean value is required");
-            USE_SPEED_KNOB_AS_LIMIT = args["value"] | false;
+            if (!setSpeedKnobLimit(radBleServer.currentRequestConnection(), args["value"] | false))
+                return radble::Result::failure("disconnected", "The controller has disconnected");
             return settingValue(path);
         }
         if (path == "setting.latencyCompensation") {

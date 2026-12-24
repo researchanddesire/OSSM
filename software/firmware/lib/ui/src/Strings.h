@@ -58,6 +58,8 @@ namespace ui {
         static const char powerGoodTitle[] PROGMEM = "Power Good";
         static const char powerGoodBody[] PROGMEM = "Homing continues.";
         static const char streaming[] PROGMEM = "Streaming (beta)";
+        // The person turned the knob down while a controller plays.
+        static const char knobLimitsSpeed[] PROGMEM = "Knob limits speed";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
         static const char pairing[] PROGMEM = "Pairing";
