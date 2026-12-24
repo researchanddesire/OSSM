@@ -7,6 +7,7 @@
 #include "ossm/state/settings.h"
 #include "services/communication/queue.h"
 #include "services/motorMotion.h"
+#include "services/bench_parts.h"
 #include "services/motorSafety.h"
 #include "services/stepper.h"
 #include "streaming_logic.h"
@@ -83,6 +84,7 @@ void submitPrepared(drawn_pattern::PulseBatch &batch, drawn_pattern::PreparedPul
     const uint32_t start = micros();
     uint32_t gateUs = 0;
     const bool authorized = runMotorPatternCommand(revision, [&] {
+        benchMark(BenchPart::Write);
         gateUs = micros() - start;
         const auto stillRequested = [&] {
             return mayContinue() && !motorHomingSessionActive() &&
@@ -106,6 +108,7 @@ void submitPrepared(drawn_pattern::PulseBatch &batch, drawn_pattern::PreparedPul
         } else {
             batch.controlsChanged = true;
         }
+        benchMark(BenchPart::Gate);
         return true;
     });
     if (!authorized) {

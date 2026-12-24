@@ -19,6 +19,7 @@
 #include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "services/bench_parts.h"
 #include "services/tasks.h"
 
 namespace sml = boost::sml;
@@ -72,8 +73,10 @@ static void startStreamingTask(void *pvParameters) {
     bool drawing = false; // a drawn pattern had the last turn
     const char *exitReason = "mode_exit";
     for (;;) {
+        benchMark(BenchPart::Checks);
         const uint32_t wakeUs = patternServiceMicros();
         if (!isInCorrectState()) break;
+        benchMark(BenchPart::Guard);
         if (!calibration.isHomed) {
             exitReason = "reference_lost";
             stateMachine->process_event(PatternReferenceLost{safetyRevision});
@@ -85,17 +88,21 @@ static void startStreamingTask(void *pvParameters) {
             // drawing's clock runs on while the carriage waits there, and it
             // joins in again when the drawing comes back. This comes before
             // the next row goes out, which then already knows it.
+            benchMark(BenchPart::Limit);
             drawn_hold::Load load;
             load.limited = benchForceLimited(forceLimit::active());
             load.yield = benchForceYield(forceLimit::takeYield());
             load.waits = load.yield && forceLimit::yieldWaits();
             load.carriage = forceLimit::heldCarriage();
+            benchMark(BenchPart::Hold);
             loadDrawnPattern(load);
         }
         bool refillNow;
         uint32_t overUs;
+        benchMark(BenchPart::Enter);
         drawing = serviceDrawnPattern(safetyRevision, wakeUs, &refillNow, &overUs);
         if (drawing) {
+            benchMark(BenchPart::Rest);
             extensionHold.clear();
             haveTarget = false;
             lastPositionTime = {};
@@ -103,7 +110,8 @@ static void startStreamingTask(void *pvParameters) {
             // A depleted raw queue gets another separately guarded turn.
             // All other paths, including driver retries, yield a full tick,
             // or up to three while the driver has no room for the next row.
-            if (!refillNow) vTaskDelay(pdMS_TO_TICKS(drawn_pattern::feederSleepMs(overUs)));
+            benchMark(BenchPart::Asleep);
+            if (!refillNow) vTaskDelay(pdMS_TO_TICKS(benchPace == 4 ? drawn_pattern::feederSleepMs(overUs) : benchWaitMs()));
             continue;
         }
         // Past the force ceiling, or held at the motor's own cap: stop the

@@ -55,14 +55,14 @@ IRAM_ATTR bool idleTurn() {
     }
     if (gap >= 1000 * kOverMs[0])
         for (size_t i = 0; i < kOvers; ++i) core.over[i] += gap >= 1000 * kOverMs[i];
-    if (!core.counting) {
+    if (!core.counting && &core == &cores[0]) {
         core.counting = true;
         writePerf(kPerfControl0, (6u << 8) | (0x100u << 16));
         writePerf(kPerfValue0, 0);
         writePerf(kPerfEnable, 1);
         core.counter = 0;
     }
-    const uint32_t counter = readPerf(kPerfValue0);
+    const uint32_t counter = core.counting ? readPerf(kPerfValue0) : 0;
     core.asleep += counter - core.counter;
     core.counter = counter;
     portEXIT_CRITICAL(&core.lock);

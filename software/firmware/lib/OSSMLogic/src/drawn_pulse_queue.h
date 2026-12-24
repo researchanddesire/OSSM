@@ -69,6 +69,7 @@ public:
 };
 
 constexpr unsigned pulseQueueFrames = 10;
+inline uint32_t benchRoomUs = 0; // bench only
 constexpr uint32_t pulseStopDrainMs = 25;
 constexpr unsigned queuedDurationMs = 16;
 constexpr unsigned maxGroupMs = 2*pulseFrameMs;
@@ -249,6 +250,7 @@ public:
         const bool running = stage_.load() == Stage::Running;
         if (running && !driver.isQueueRunning()) return {Frame::Rejected, "pulse_underrun"};
         const auto count = driver.queueEntries();
+        benchRoomUs = 0;
         if (count >= pulseQueueFrames) return {Frame::Retry, "pulse_full"};
         const auto from = driver.getPositionAfterCommandsCompleted();
         const auto prior = first ? from : pendingTarget_;
@@ -279,6 +281,7 @@ public:
         if (duration>2*frameTicks+255 || duration/steps>65535)
             return {Frame::Rejected, "pulse_range"};
         if (count >= 2 && queued + duration > queuedLimit) {
+            benchRoomUs = (queued + duration - queuedLimit) * (1000 * pulseFrameMs) / frameTicks;
             if (!running) {
                 const auto started=startQueue(driver);
                 if (started.state==Frame::Rejected) return started;

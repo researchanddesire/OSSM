@@ -10,6 +10,7 @@
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
 #include "services/bench_idle.h"
+#include "services/bench_parts.h"
 #include "services/bench_force.h"
 #include "services/bench_page.h"
 #include "services/bench_port.h"
@@ -377,6 +378,7 @@ void console(void*) {
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
             else if (benchIdleCommand(command)) {}
+            else if (benchPartsCommand(command)) {}
             else if (benchForceCommand(command)) {}
             else if (benchPageCommand(command)) {}
             else if (benchPortCommand(command)) {}
@@ -446,6 +448,7 @@ void console(void*) {
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         telemetryStream::poll();
+        benchPartsPoll();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
         heapDiagPoll();
