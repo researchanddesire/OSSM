@@ -2,8 +2,6 @@
 
 // The little of Arduino that the update code uses, for a computer.
 
-#include <strings.h>
-
 #include <cstdint>
 #include <string>
 

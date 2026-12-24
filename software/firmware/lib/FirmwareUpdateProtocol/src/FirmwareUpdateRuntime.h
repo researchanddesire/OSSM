@@ -197,11 +197,11 @@ class ArtifactConnection {
     static esp_err_t onEvent(esp_http_client_event_t *event) {
         if (event->event_id != HTTP_EVENT_ON_HEADER) return ESP_OK;
         auto &self = *static_cast<ArtifactConnection *>(event->user_data);
-        if (strcasecmp(event->header_key, "Content-Range") == 0) {
+        if (parts::sameText(event->header_key, "Content-Range")) {
             snprintf(self.contentRange_, sizeof(self.contentRange_), "%s",
                      event->header_value);
-        } else if (strcasecmp(event->header_key, "Connection") == 0) {
-            self.lastAnswer_ = strcasecmp(event->header_value, "close") == 0;
+        } else if (parts::sameText(event->header_key, "Connection")) {
+            self.lastAnswer_ = parts::sameText(event->header_value, "close");
         }
         return ESP_OK;
     }
