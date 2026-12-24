@@ -54,6 +54,7 @@ struct CommandValue {
     Commands command;
     int value;
     int time;  // Used for streaming commands (time in ms)
+    bool now = false;  // A streamed target instead of the running move
 };
 
 struct WiFiCredentials {
@@ -115,11 +116,14 @@ inline bool isDecimal(const String& text, unsigned maxDigits) {
 }
 
 inline CommandValue streamCommandValue(const String& str) {
-    // Format: stream:pos:time
+    // Format: stream:pos:time[:now]
     // pos = 0-100 (position percentage)
     // time = milliseconds to reach position
+    // now = instead of the running move and all targets that wait
+    const bool now = str.endsWith(":now");
+    const int end = str.length() - (now ? 4 : 0);
     int firstColon = str.indexOf(':');
-    int lastColon = str.lastIndexOf(':');
+    int lastColon = str.lastIndexOf(':', end - 1);
     if (firstColon == -1 || lastColon == -1 || firstColon == lastColon) {
         ESP_LOGI("COMMANDS", "Stream command not well formed: %s", str.c_str());
         return {Commands::ignore, 0, 0};
@@ -137,14 +141,14 @@ inline CommandValue streamCommandValue(const String& str) {
     // bits, so a longer time used to wrap (70000 ms became 4464 ms); the
     // bound matches RAD BLE motion.position. Digits only, so an overflowing
     // number cannot turn into an arbitrary value either.
-    String timeStr = str.substring(lastColon + 1);
+    String timeStr = str.substring(lastColon + 1, end);
     int time = timeStr.toInt();
     if (!isDecimal(timeStr, 5) || time < 0 || time > kMaxStreamTimeMs) {
         ESP_LOGI("COMMANDS", "Invalid stream time: %s", str.c_str());
         return {Commands::ignore, 0, 0};
     }
 
-    return {Commands::streamPosition, pos, time};
+    return {Commands::streamPosition, pos, time, now};
 }
 
 static const char test_str[] PROGMEM = "test";

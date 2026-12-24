@@ -245,10 +245,7 @@ void OSSM::ble_click(String commandString) {
             break;
         case Commands::streamPosition:
             // Position (0-100)
-            targetQueue.push({static_cast<uint8_t>(command.value),
-                              static_cast<uint16_t>(command.time),
-                              std::chrono::steady_clock::now()},
-                             true);
+            queueTarget(command.value, command.time, command.now);
             break;
         case Commands::setWifi:
         case Commands::ignore:
