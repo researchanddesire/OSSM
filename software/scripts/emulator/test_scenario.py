@@ -244,6 +244,9 @@ class Validation(unittest.TestCase):
             self.base(steps=[{"after": "menu", "do": [{"at": 0, "knob_ramp": {"to": 40}}]}]),
             self.base(steps=[{"after": "menu", "do": [{"at": 0, "retry_until": "menu"}]}]),
             self.base(limits={"firmware_ms": 0}),
+            self.base(machine={"stop_percent": 0}),
+            self.base(machine={"stop_percent": "weak"}),
+            self.base(machine={"stops": 4}),
         ]
         for sc in bad:
             with self.subTest(sc=sc):
