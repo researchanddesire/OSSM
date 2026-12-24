@@ -98,7 +98,7 @@ The messages come from the published xToys drivers (SHA-256 `07836bee…` for th
 | xToys: a new move further the same way | One move, without a stop in between |
 | Both apps: a new move back | Waited for the running move to end |
 | A new move back while the carriage drives at 30 to 37 mm/s, newer firmware | Turned after 0.13 s and 3 to 4 mm with `now`. Without it after 1.7 and 2.5 s, 59 and 81 mm further on |
-| `now` with T 0 during a move, newer firmware | Stood still after 0.3 s and 3 mm |
+| `now` with T 0 during a move, newer firmware | Stood still after 0.13 s and 3 mm |
 | xToys: disconnected by hand during a move | Stood still after 0.09 s and 2.6 mm |
 | Intiface: Stop during a position move | Stood still after 0.15 s and 5.6 mm |
 | Intiface: Stop during strokes | Slowed down and stood still after 0.8 s and 31 mm |
