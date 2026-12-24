@@ -1,3 +1,4 @@
+#include "services/bench_force.h"
 #include "streaming.h"
 #include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
@@ -83,8 +84,8 @@ static void startStreamingTask(void *pvParameters) {
             // drawing's clock runs on while the carriage waits there, and it
             // joins in again when the drawing comes back.
             drawn_hold::Load load;
-            load.limited = forceLimit::active();
-            load.yield = forceLimit::takeYield();
+            load.limited = benchForceLimited(forceLimit::active());
+            load.yield = benchForceYield(forceLimit::takeYield());
             load.waits = load.yield && forceLimit::yieldWaits();
             load.carriage = forceLimit::heldCarriage();
             loadDrawnPattern(load);
