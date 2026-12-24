@@ -11,15 +11,12 @@
 
 // Their parts for the ESP32 are not under test here.
 #include "FirmwareProvenance.h"
-#include "TlsGroups.h"
 #define ARDUINO_ARCH_ESP32 1
+#define FIRMWARE_USE_IDF_CRT_BUNDLE 1
 #include "esp_http_client.h"
 namespace firmware::provenance {
 inline std::string tokenId(const std::string &) { return {}; }
 }  // namespace firmware::provenance
-namespace firmware::tls {
-inline esp_err_t attachBundleFastGroups(void *) { return ESP_OK; }
-}  // namespace firmware::tls
 #include "FirmwareUpdateRuntime.h"
 
 #include "../test_artifact_parts/storage.h"
