@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include <array>
+#include <initializer_list>
 #include <vector>
 
 #include "../../src/services/ossmHatProtocol.hpp"
@@ -9,6 +10,7 @@ void setUp() {}
 void tearDown() {}
 
 using ossm_hat::Decoder;
+using step_dir_interlock::State;
 
 namespace {
 
@@ -45,6 +47,16 @@ std::vector<uint8_t> reply(uint16_t start = 0x0E, uint16_t count = 12,
     }
     appendCrc(result);
     return result;
+}
+
+// The full read of a servo in this control mode (register 0).
+std::vector<uint8_t> fullReplyInMode(uint16_t mode) {
+    auto frame = reply(0, 26);
+    frame[3] = mode >> 8;
+    frame[4] = mode & 0xFF;
+    frame.resize(frame.size() - 2);
+    appendCrc(frame);
+    return frame;
 }
 
 uint8_t feed(Decoder &decoder, const std::vector<uint8_t> &bytes,
@@ -151,8 +163,11 @@ void test_drive_config_requires_a_complete_correlated_crc_valid_register_dump() 
     TEST_ASSERT_EQUAL_UINT32(0, config.continuity);
     feed(decoder, request(0, 26), 180);
     feed(decoder, frame, 190);
-    decoder.restartContinuity();
-    TEST_ASSERT_EQUAL_UINT32(0, config.continuity);
+    TEST_ASSERT_EQUAL_UINT32(decoder.sample().continuity, config.continuity);
+    // After a gap in the telemetry it belongs to an earlier run of it.
+    feed(decoder, request(), 600);
+    feed(decoder, reply(), 610);
+    TEST_ASSERT_NOT_EQUAL(decoder.sample().continuity, config.continuity);
 }
 
 void test_unsolicited_response_cannot_detect_hat() {
@@ -395,34 +410,137 @@ void test_partial_or_corrupted_control_response_cannot_refresh_snapshot() {
     TEST_ASSERT_EQUAL_UINT32(initial.updatedAtMs, decoder.controls().updatedAtMs);
 }
 
-void test_priority_readback_replaces_old_mode_snapshot_immediately() {
+void test_a_full_read_replaces_the_old_control_mode_at_once() {
     Decoder decoder;
     feed(decoder, request(0, 26), 100);
     feed(decoder, reply(0, 26), 101);
     TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().modbusEnable);
-    decoder.invalidateControls();
-    TEST_ASSERT_FALSE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 102));
-    decoder.acceptControlReadback(1, 0, 103);
+    // The servo was switched to RS-485 control in between.
+    feed(decoder, request(0, 26), 200);
+    TEST_ASSERT_TRUE(feed(decoder, fullReplyInMode(1), 201) & Decoder::Controls);
     TEST_ASSERT_EQUAL_UINT16(1, decoder.controls().modbusEnable);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().outputEnable);
-    TEST_ASSERT_EQUAL_UINT32(103, decoder.controls().updatedAtMs);
-    TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 104));
-    // Reviewed external control changes only mode; output0 remains valid.
-    decoder.acceptControlReadback(0, 0, 105);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().modbusEnable);
-    TEST_ASSERT_EQUAL_UINT16(0, decoder.controls().outputEnable);
+    TEST_ASSERT_EQUAL_UINT32(201, decoder.controls().updatedAtMs);
+    TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 202));
 }
 
-void test_priority_readback_cannot_reuse_a_previous_encoder_epoch() {
+void test_a_control_mode_read_before_a_gap_counts_for_nothing() {
     Decoder decoder;
     feed(decoder, request(0, 26), 100);
     feed(decoder, reply(0, 26), 101);
-    decoder.acceptControlReadback(0, 0, 102);
+    // 400 ms without a reading: the servo may have been switched off and on.
     feed(decoder, request(), 500);
     feed(decoder, reply(), 501);
-    TEST_ASSERT_FALSE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 501));
-    decoder.acceptControlReadback(0, 0, 502);
-    TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 503));
+    TEST_ASSERT_TRUE(ossm_hat::fresh(decoder.sample(), 502));
+    TEST_ASSERT_FALSE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 502));
+    feed(decoder, request(0, 26), 560);
+    feed(decoder, reply(0, 26), 561);
+    TEST_ASSERT_TRUE(ossm_hat::controlsFresh(decoder.controls(), decoder.sample(), 562));
+}
+
+void test_the_full_read_comes_first_and_then_once_a_second() {
+    TEST_ASSERT_TRUE(ossm_hat::fullControlPoll(false, 10, 0));
+    TEST_ASSERT_FALSE(ossm_hat::fullControlPoll(true, 20, 0));
+    TEST_ASSERT_FALSE(ossm_hat::fullControlPoll(true, 999, 0));
+    TEST_ASSERT_TRUE(ossm_hat::fullControlPoll(true, 1000, 0));
+    // Over the wrap of the millisecond clock.
+    TEST_ASSERT_FALSE(ossm_hat::fullControlPoll(true, 499, UINT32_MAX - 499));
+    TEST_ASSERT_TRUE(ossm_hat::fullControlPoll(true, 500, UINT32_MAX - 499));
+    uint8_t read[8];
+    AimFrame::buildRead(read, 1, 0, 26);
+    const uint8_t expected[] = {1, 3, 0, 0, 0, 26, 0xC4, 0x01};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, read, 8);
+}
+
+void test_a_full_read_with_no_reply_is_asked_again_on_the_next_poll() {
+    // Full reads a second apart, the snapshot trusted for 2000 ms: the read
+    // at 1000 gets no reply. Left to the schedule the next one goes out at
+    // 2000 and its reply lands after the snapshot has run out.
+    bool polled = true;
+    const uint32_t lastPoll = 1000;
+    TEST_ASSERT_FALSE(ossm_hat::fullControlPoll(polled, 1048, lastPoll));
+    polled = ossm_hat::controlsPolledAfterLostReply(polled, true);
+    TEST_ASSERT_TRUE(ossm_hat::fullControlPoll(polled, 1048, lastPoll));
+    // A lost telemetry-only reply changes nothing about the full read.
+    TEST_ASSERT_TRUE(ossm_hat::controlsPolledAfterLostReply(true, false));
+    TEST_ASSERT_FALSE(ossm_hat::controlsPolledAfterLostReply(false, false));
+}
+
+void test_a_register_is_read_out_of_the_full_read() {
+    OssmHatDriveConfig config;
+    Decoder decoder(&config);
+    feed(decoder, request(0, 26), 100);
+    feed(decoder, reply(0, 26), 101);
+    TEST_ASSERT_EQUAL_UINT16(0, config.value(0));
+    TEST_ASSERT_EQUAL_UINT16(7, config.value(1));
+    TEST_ASSERT_EQUAL_UINT16(7848, config.value(0x11));
+    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(-16384), config.value(0x13));
+    TEST_ASSERT_EQUAL_UINT16(0, config.value(0x19));
+}
+
+void test_only_settings_can_be_written() {
+    // The internal ramp, the loop gains and the output cap.
+    for (const uint16_t reg : {0x03, 0x05, 0x06, 0x07, 0x08, 0x18})
+        TEST_ASSERT_TRUE_MESSAGE(ossm_hat::settingRegister(reg), "a setting is refused");
+    // Control mode, output enable, target speed, the gear and direction of
+    // the pulses, target position, save to flash, address, encoder count.
+    for (const uint16_t reg : {0x00, 0x01, 0x02, 0x04, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
+                               0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x19, 0x1A, 0xFFFF})
+        TEST_ASSERT_FALSE_MESSAGE(ossm_hat::settingRegister(reg), "a register that moves or loses the servo is accepted");
+}
+
+void test_the_interlock_sees_a_servo_in_step_dir_control() {
+    Decoder decoder;
+    feed(decoder, request(0, 26), 100);
+    feed(decoder, reply(0, 26), 101);
+    for (const bool passive : {false, true}) {
+        OssmHatStatus status;
+        status.detected = true;
+        status.passive = passive;
+        const auto seen = ossm_hat::interlockObservation(status, decoder.sample(), decoder.controls(), 102);
+        TEST_ASSERT_TRUE(seen.hatDetected);
+        TEST_ASSERT_EQUAL(passive, seen.receiveOnly);
+        TEST_ASSERT_TRUE(seen.telemetryFresh);
+        TEST_ASSERT_TRUE(seen.controlsFresh);
+        TEST_ASSERT_EQUAL_UINT16(0, seen.modbusEnable);
+        TEST_ASSERT_EQUAL(int(State::Ready), int(step_dir_interlock::evaluate(seen)));
+    }
+}
+
+void test_the_interlock_sees_a_servo_that_was_taken_over() {
+    Decoder decoder;
+    feed(decoder, request(0, 26), 100);
+    feed(decoder, fullReplyInMode(1), 101);
+    OssmHatStatus status;
+    status.detected = true;
+    TEST_ASSERT_EQUAL(int(State::DriveNotStepDir),
+                      int(step_dir_interlock::evaluate(ossm_hat::interlockObservation(
+                          status, decoder.sample(), decoder.controls(), 102))));
+}
+
+void test_the_interlock_sees_readings_run_out() {
+    Decoder decoder;
+    feed(decoder, request(0, 26), 100);
+    feed(decoder, reply(0, 26), 101);
+    OssmHatStatus status;
+    status.detected = true;
+    auto state = [&](uint32_t now) {
+        return int(step_dir_interlock::evaluate(
+            ossm_hat::interlockObservation(status, decoder.sample(), decoder.controls(), now)));
+    };
+    TEST_ASSERT_EQUAL(int(State::Ready), state(101 + ossmHatFreshnessMs));
+    TEST_ASSERT_EQUAL(int(State::MonitorSilent), state(101 + ossmHatFreshnessMs + 1));
+    // Telemetry goes on, the control mode is not read again.
+    for (uint32_t time = 200; time <= 2100; time += 100) {
+        feed(decoder, request(), time);
+        feed(decoder, reply(), time + 1);
+    }
+    TEST_ASSERT_EQUAL(int(State::Ready), state(2101));
+    TEST_ASSERT_EQUAL(int(State::MonitorSilent), state(2102));
+}
+
+void test_the_interlock_sees_a_board_without_a_hat() {
+    TEST_ASSERT_EQUAL(int(State::NoHat), int(step_dir_interlock::evaluate(
+        ossm_hat::interlockObservation({}, {}, {}, 5000))));
 }
 
 int main(int, char **) {
@@ -455,7 +573,15 @@ int main(int, char **) {
     RUN_TEST(test_controls_require_fresh_telemetry_and_same_continuity);
     RUN_TEST(test_controls_expire_even_when_regular_telemetry_remains_fresh);
     RUN_TEST(test_partial_or_corrupted_control_response_cannot_refresh_snapshot);
-    RUN_TEST(test_priority_readback_replaces_old_mode_snapshot_immediately);
-    RUN_TEST(test_priority_readback_cannot_reuse_a_previous_encoder_epoch);
+    RUN_TEST(test_a_full_read_replaces_the_old_control_mode_at_once);
+    RUN_TEST(test_a_control_mode_read_before_a_gap_counts_for_nothing);
+    RUN_TEST(test_the_full_read_comes_first_and_then_once_a_second);
+    RUN_TEST(test_a_full_read_with_no_reply_is_asked_again_on_the_next_poll);
+    RUN_TEST(test_a_register_is_read_out_of_the_full_read);
+    RUN_TEST(test_only_settings_can_be_written);
+    RUN_TEST(test_the_interlock_sees_a_servo_in_step_dir_control);
+    RUN_TEST(test_the_interlock_sees_a_servo_that_was_taken_over);
+    RUN_TEST(test_the_interlock_sees_readings_run_out);
+    RUN_TEST(test_the_interlock_sees_a_board_without_a_hat);
     return UNITY_END();
 }
