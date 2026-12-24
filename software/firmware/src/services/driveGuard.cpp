@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "bench_cpu.h"
 #include "constants/Config.h"
 #include "forceLimit.h"
 #include "motor.h"
@@ -108,6 +109,7 @@ void publishLimits(bool limiting, float ceilingMmS, float accel) {
 }
 
 void tick(void *) {
+    BenchSpan span(BenchPart::Guard);
     if (!motor::hasHat()) {
         publishLimits(false, maxMmS, 1.0f);
         return;
