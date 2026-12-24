@@ -19,6 +19,7 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
+#include "ossm/state_json.hpp"
 #include "guard_logic.h"
 #include "hat_answers_json.h"
 #include "hat_features.h"
@@ -1088,6 +1089,9 @@ String snapshot(radble::Surface surface, void*) {
     serializeJson(document, output);
     return output;
 }
+
+// buildStateJson() keeps the state text short enough for one message.
+static_assert(kStateMessageBytes == radble::MAX_MESSAGE_BYTES);
 
 // Staging and development builds route every log call through a wrapped
 // log_printf (HIL observer, screen capture). Wi-Fi Setup and menu
