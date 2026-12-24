@@ -24,10 +24,12 @@
 
 namespace firmware::parts {
 
-// The size of a part, and what a short memory or broken answers bring it down
-// to.
+// The size of a part, and what a short memory brings it down to.
 constexpr std::uint32_t LARGEST = 4096;
 constexpr std::uint32_t SMALLEST = 1024;
+
+// So many parts in a row have to arrive before the next may be larger again.
+constexpr std::uint32_t GOOD_PARTS = 8;
 
 // In the same block as a part: the answer's headers (1,077 to 1,086 B from our
 // storage, 2026-12-24) and what mbedTLS needs around a piece.
@@ -47,6 +49,39 @@ constexpr std::uint32_t sizeFor(std::size_t room, std::uint32_t limit) {
     }
     return 0;
 }
+
+// The largest part that is asked for next, whatever the memory allows.
+//
+// An answer that the memory could not hold halves it. One that the network
+// dropped doesn't: every byte that arrived is kept, so smaller parts would only
+// take longer. The two are told apart by the memory left right after the break.
+// Two breaks close together count as short memory all the same.
+class PartLimit {
+  public:
+    std::uint32_t size() const { return size_; }
+
+    void arrived() {
+        ++inARow_;
+        if (size_ == LARGEST || inARow_ < toGrow_) return;
+        size_ *= 2;
+        inARow_ = 0;
+    }
+
+    // `held`: the memory could have held the answer.
+    void brokeOff(bool held) {
+        if (size_ > SMALLEST && (!held || inARow_ < GOOD_PARTS)) {
+            size_ /= 2;
+            // A size that breaks again and again is tried less and less often.
+            toGrow_ = std::max(GOOD_PARTS, 2 * toGrow_);
+        }
+        inARow_ = 0;
+    }
+
+  private:
+    std::uint32_t size_ = LARGEST;
+    std::uint32_t inARow_ = GOOD_PARTS;  // no break so far
+    std::uint32_t toGrow_ = 0;
+};
 
 // Bytes `first` to `last` of the image, both included.
 struct Range {
@@ -121,13 +156,15 @@ inline Verdict judge(const Answer &answer, const Range &range,
 
 // A download that broke goes on where it broke, over a new connection: TRIES
 // in a row without a new byte, 1, 2, 4, 8 and 16 s apart, and LONGEST_MS in
-// all.
+// all. Too little memory to open a connection or to hold a part counts as a
+// try, but nothing is sent then.
 constexpr int TRIES = 6;
 constexpr std::uint32_t FIRST_PAUSE_MS = 1000;
 constexpr std::uint32_t LONGEST_MS = 15 * 60 * 1000;
 
 constexpr const char *INCOMPLETE = "artifact download was incomplete";
-constexpr const char *LOW_MEMORY = "low-memory: no block for a part";
+constexpr const char *LOW_MEMORY = "low-memory: too little for the download";
+constexpr const char *TOO_LONG = "artifact download took too long";
 
 // How a download went. `error` is nullptr when the whole image was written.
 struct Result {
@@ -148,7 +185,7 @@ enum class Step {
 // One request and its answer.
 template <typename Connection, typename Write>
 Step loadPart(Connection &connection, Write &write, const Range &range,
-              std::uint32_t total, Result &result) {
+              std::uint32_t total, std::uint32_t started, Result &result) {
     const Answer answer = connection.ask(range);
     ++result.requests;
     result.status = answer.status;
@@ -167,6 +204,10 @@ Step loadPart(Connection &connection, Write &write, const Range &range,
     unsigned char buffer[1024];
     std::uint32_t left = verdict == Verdict::Whole ? total : range.length();
     while (left > 0) {
+        if (connection.now() - started >= LONGEST_MS) {
+            result.error = TOO_LONG;
+            return Step::Stop;
+        }
         const int read = connection.read(
             buffer, std::min<std::size_t>(left, sizeof(buffer)));
         if (read <= 0) {
@@ -188,44 +229,52 @@ Step loadPart(Connection &connection, Write &write, const Range &range,
 //
 // Connection:
 //   bool isOpen()
+//   bool mayOpen()              enough memory is free to open one
 //   std::size_t room()          the memory that one answer may take
 //   Answer ask(const Range &)   sends the request, over the open connection or
 //                               a new one, and reads the answer's headers
 //   int read(unsigned char *, std::size_t)  the answer's next bytes; 0 or less
 //                               when it broke off
-//   void close()
+//   void close()                also when it isn't open
 //   std::uint32_t now()         in milliseconds
 //   void pause(std::uint32_t ms, const Result &)  before the next try
 template <typename Connection, typename Write>
 Result load(Connection &connection, std::uint32_t total, Write &&write) {
     Result result;
     const std::uint32_t started = connection.now();
-    std::uint32_t limit = LARGEST;
+    PartLimit limit;
     int failedInARow = 0;
     while (result.bytes < total) {
         if (connection.now() - started >= LONGEST_MS) {
-            result.error = "artifact download took too long";
+            result.error = TOO_LONG;
             return result;
         }
-        // How much memory a connection leaves shows once it is open, so its
-        // first part is the smallest.
-        const std::uint32_t size =
-            connection.isOpen() ? sizeFor(connection.room(), limit) : SMALLEST;
+        std::uint32_t size;
+        if (connection.isOpen()) {
+            size = sizeFor(connection.room(), limit.size());
+        } else {
+            // What the last connection held has to be free again before the
+            // memory for the next one is looked at. How much that one leaves
+            // shows once it is open, so its first part is the smallest.
+            connection.close();
+            size = connection.mayOpen() ? SMALLEST : 0;
+        }
         const std::uint32_t before = result.bytes;
         if (size == 0) {
             result.error = LOW_MEMORY;
         } else {
             const Step step =
-                loadPart(connection, write,
-                         nextRange(result.bytes, size, total), total, result);
+                loadPart(connection, write, nextRange(result.bytes, size, total),
+                         total, started, result);
             if (step == Step::Stop) return result;
             if (step == Step::Done) {
                 failedInARow = 0;
+                limit.arrived();
                 continue;
             }
-            // An answer that breaks off may be one that the memory could not
-            // hold after all.
-            if (step == Step::BrokeOff) limit = std::max(SMALLEST, limit / 2);
+            // Before the connection gives its memory back.
+            if (step == Step::BrokeOff)
+                limit.brokeOff(connection.room() >= blockFor(size));
             connection.close();
         }
         ++result.failures;
