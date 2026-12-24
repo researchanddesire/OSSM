@@ -789,6 +789,13 @@ class Controller {
         bool holdYield = false;       // stop feeding steps now and wait
         bool brakeYield = false;      // a timed stream: brake now
         float lagMm = 0;
+        // The carriage's own speed along the extension axis, between the
+        // last two readings, and how fast that speed is rising; NAN when
+        // there are not enough readings to compare. `sequence` is the
+        // reading they and `lagMm` were taken from.
+        float measuredMmS = NAN;
+        float gainMmS2 = NAN;
+        uint32_t sequence = 0;
     };
 
     static constexpr uint32_t yieldRearmMs = 150;
@@ -892,6 +899,7 @@ class Controller {
                                     press_.pressing(), measuredMmS, gain, tuning_);
                     haveMeasuredSpeed_ = true;
                     measuredMmS_ = measuredMmS;
+                    measuredGain_ = gain;
                 } else {
                     haveMeasuredSpeed_ = false;
                 }
@@ -934,6 +942,9 @@ class Controller {
         out.pressing = pressing;
         out.retracting = retracting;
         out.lagMm = press_.lagMm();
+        out.measuredMmS = haveMeasuredSpeed_ ? measuredMmS_ : NAN;
+        out.gainMmS2 = haveMeasuredSpeed_ ? measuredGain_ : NAN;
+        out.sequence = lastSequence_;
         // With the limit switched off the servo gets its own cap back, but not
         // while the carriage is held: the stored move would go in at full
         // force. The cap then stays until the command has come back to it.
@@ -987,6 +998,7 @@ class Controller {
     uint32_t measuredAtMs_ = 0;
     bool haveMeasuredSpeed_ = false;
     float measuredMmS_ = 0;
+    float measuredGain_ = NAN;
     bool holdYielded_ = false;
     bool brakeYielded_ = false;
     uint32_t holdYieldAtMs_ = 0;
