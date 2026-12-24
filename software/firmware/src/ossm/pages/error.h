@@ -9,6 +9,10 @@ namespace pages {
  */
 void drawError();
 
+// After a restart that nobody asked for (services/restartRest.h): the rod
+// rests until the OSSM's own button is pressed (machine.h, menu.restarted).
+void drawRestarted();
+
 }  // namespace pages
 
 #endif  // OSSM_PAGES_ERROR_H

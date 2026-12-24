@@ -1,0 +1,127 @@
+#include "restartRest.h"
+
+#include <Arduino.h>
+#include <esp_log.h>
+#include <esp_system.h>
+#include <nvs.h>
+
+#include <atomic>
+#include <mutex>
+
+#include "ossm/state/state.h"
+#include "restart_rest_logic.h"
+#include "services/stepper.h"
+
+static_assert(static_cast<int>(ESP_RST_UNKNOWN) == restart_rest::Unknown &&
+                  static_cast<int>(ESP_RST_POWERON) == restart_rest::PowerOn &&
+                  static_cast<int>(ESP_RST_EXT) == restart_rest::External &&
+                  static_cast<int>(ESP_RST_SW) == restart_rest::Software &&
+                  static_cast<int>(ESP_RST_PANIC) == restart_rest::Panic &&
+                  static_cast<int>(ESP_RST_INT_WDT) == restart_rest::InterruptWatchdog &&
+                  static_cast<int>(ESP_RST_TASK_WDT) == restart_rest::TaskWatchdog &&
+                  static_cast<int>(ESP_RST_WDT) == restart_rest::OtherWatchdog &&
+                  static_cast<int>(ESP_RST_DEEPSLEEP) == restart_rest::DeepSleep &&
+                  static_cast<int>(ESP_RST_BROWNOUT) == restart_rest::Brownout &&
+                  static_cast<int>(ESP_RST_SDIO) == restart_rest::Sdio,
+              "restart_rest::Reason has to match esp_reset_reason_t");
+
+namespace restartRest {
+namespace {
+constexpr char tag[] = "RESTART";
+constexpr char storageNamespace[] = "restartRest";
+constexpr char storageKey[] = "modeOpen";
+constexpr uint32_t lookEveryMs = 500;
+
+std::atomic<bool> resting{false};
+// What flash holds.
+std::atomic<bool> noted{false};
+// One writer at a time: a mode that starts while the last one is being
+// forgotten is noted again.
+std::mutex noteMutex;
+
+bool readNote() {
+    nvs_handle_t handle;
+    if (nvs_open(storageNamespace, NVS_READONLY, &handle) != ESP_OK) return false;
+    uint8_t value = 0;
+    const bool open = nvs_get_u8(handle, storageKey, &value) == ESP_OK && value != 0;
+    nvs_close(handle);
+    return open;
+}
+
+// The caller holds noteMutex, and the rod rests.
+void note(bool open) {
+    if (noted.load() == open) return;
+    nvs_handle_t handle;
+    bool written = nvs_open(storageNamespace, NVS_READWRITE, &handle) == ESP_OK;
+    if (written) {
+        written = nvs_set_u8(handle, storageKey, open ? 1 : 0) == ESP_OK &&
+                  nvs_commit(handle) == ESP_OK;
+        nvs_close(handle);
+    }
+    if (written) noted = open;
+    else ESP_LOGW(tag, "Could not note that a mode %s", open ? "started" : "ended");
+}
+
+const char *stateName() {
+    const char *name = "idle";
+    if (stateMachine != nullptr)
+        stateMachine->visit_current_states([&name](auto state) { name = state.c_str(); });
+    return name;
+}
+}  // namespace
+
+bool begin(bool imageKnown) {
+    std::lock_guard<std::mutex> lock(noteMutex);
+    noted = readNote();
+    restart_rest::Start start;
+    start.reason = static_cast<int>(esp_reset_reason());
+    start.modeWasOpen = noted.load();
+    start.newImage = !imageKnown;
+#ifdef AJ_DEVELOPMENT_HARDWARE
+    // A board without a motor doesn't home at start-up.
+    const bool rests = false;
+#else
+    const bool rests = restart_rest::rests(start);
+#endif
+    resting = rests;
+    ESP_LOGW(tag, "%s: reset reason %d, mode open %d, new image %d",
+             rests ? "Resting until the button is pressed" : "Homing at once", start.reason,
+             start.modeWasOpen, start.newImage);
+    // Nothing moves yet. A start that homes has nothing left to remember.
+    if (!rests) note(false);
+    return rests;
+}
+
+bool waitsForPress() { return resting.load(); }
+
+void homed() { resting = false; }
+
+void modeStarts() {
+    std::lock_guard<std::mutex> lock(noteMutex);
+    note(true);
+}
+
+void tick() {
+    static uint32_t lookedAt = 0;
+    static uint32_t pageSince = 0;
+    static bool onPage = false;
+    if (!noted.load()) return;
+    const uint32_t now = millis();
+    if (now - lookedAt < lookEveryMs) return;
+    lookedAt = now;
+
+    // The state is read under the lock: a mode that starts now waits for it
+    // and is noted afterwards.
+    std::lock_guard<std::mutex> lock(noteMutex);
+    const char *state = stateName();
+    const bool page = restart_rest::startsWith(state, "menu.restarted");
+    if (page && !onPage) pageSince = now;
+    onPage = page;
+    if (page ? now - pageSince < restart_rest::pageForgetsAfterMs
+             : !restart_rest::modeIsOver(state))
+        return;
+    if (stepper != nullptr && stepper->isRunning()) return;
+    note(false);
+}
+
+}  // namespace restartRest

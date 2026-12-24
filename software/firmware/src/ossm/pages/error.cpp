@@ -20,4 +20,12 @@ void drawError() {
     }
 }
 
+void drawRestarted() {
+    showHeaderIcons = true;
+    if (beginPage()) {
+        ui::drawTextPage(display.getU8g2(), ui::pages::restartedPage);
+        endPage();
+    }
+}
+
 }  // namespace pages

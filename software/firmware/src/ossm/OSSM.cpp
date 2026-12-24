@@ -75,6 +75,12 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     if (isRestart && remote_request::restartStopsHoming(stateName.c_str())) {
         stateMachine->process_event(EmergencyStop{});
     }
+    // The page after a restart answers only the OSSM's own button. A restart
+    // that somebody asks for homes afterwards.
+    if (isRestart && stateMachine->is("menu.restarted"_s)) {
+        ossmRestart();
+        return true;
+    }
     // A second go:update while an update is offered is the install confirmation.
     if (option == Menu::UpdateOSSM && stateMachine->is("update.available"_s)) {
         stateMachine->process_event(ButtonPress{});

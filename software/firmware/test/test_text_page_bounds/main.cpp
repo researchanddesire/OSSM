@@ -215,6 +215,28 @@ void test_text_page_with_a_short_subtitle_is_unchanged() {
     TEST_ASSERT_FALSE(blank());
 }
 
+// The footer's own pixels and no others from its first row down, and nothing
+// under the header's icons.
+void test_the_page_after_a_restart_fits() {
+    const ui::TextPage &page = ui::pages::restartedPage;
+    ui::TextPage footerOnly;
+    footerOnly.bottomText = page.bottomText;
+    drawPage(footerOnly);
+    uint8_t footer[BUFFER_BYTES];
+    std::memcpy(footer, drawn, BUFFER_BYTES);
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(ui::SCREEN_WIDTH, u8g2_GetUTF8Width(&display, page.bottomText));
+    // drawTextPage puts the footer's baseline on row 62.
+    const int firstRow = 62 - u8g2_GetAscent(&display) - 1;
+
+    drawPage(page);
+    for (int y = firstRow; y < ui::SCREEN_HEIGHT; ++y)
+        for (int x = 0; x < ui::SCREEN_WIDTH; ++x)
+            TEST_ASSERT_EQUAL((footer[(y / 8) * 128 + x] >> (y % 8)) & 1, lit(x, y));
+    for (int x = ui::ICON_AREA_X; x < ui::SCREEN_WIDTH; ++x)
+        for (int y = 0; y < ui::HEADER_HEIGHT; ++y) TEST_ASSERT_FALSE(lit(x, y));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -229,5 +251,6 @@ int main(int, char **) {
     RUN_TEST(test_pairing_page_without_room_for_the_qr_still_shows_the_code);
     RUN_TEST(test_text_page_with_a_100_character_subtitle_is_cut_short);
     RUN_TEST(test_text_page_with_a_short_subtitle_is_unchanged);
+    RUN_TEST(test_the_page_after_a_restart_fits);
     return UNITY_END();
 }

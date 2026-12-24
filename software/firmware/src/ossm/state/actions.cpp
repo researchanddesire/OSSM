@@ -26,6 +26,7 @@
 #include "ossm/state/error.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "services/restartRest.h"
 #include "services/wm.h"
 #include "utils/random.h"
 
@@ -41,6 +42,10 @@ void ossmDrawMenu() {
     forceLimit::rest();
     menu::drawMenu();
 }
+
+bool ossmRestsAfterRestart() { return restartRest::waitsForPress(); }
+
+void ossmDrawRestarted() { pages::drawRestarted(); }
 
 void ossmStartHoming() {
     homing::startHoming();
@@ -65,6 +70,7 @@ void ossmDrawPlayControls() {
 }
 
 void ossmStartStreaming() {
+    restartRest::modeStarts();
     streaming::startStreaming();
 }
 
@@ -198,10 +204,12 @@ void ossmIncrementControlStreaming() {
 };
 
 void ossmStartSimplePenetration() {
+    restartRest::modeStarts();
     simple_penetration::startSimplePenetration();
 }
 
 void ossmStartStrokeEngine() {
+    restartRest::modeStarts();
     stroke_engine::startStrokeEngine();
 }
 
@@ -269,6 +277,7 @@ void ossmSetNetworkError(const char *code) {
 
 void ossmSetHomed(const HomingPassDone &event) {
     completeMotorHomingSession(event.ticket);
+    if (calibration.isHomed) restartRest::homed();
 }
 
 void ossmSetNotHomed() {

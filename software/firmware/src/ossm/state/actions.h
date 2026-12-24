@@ -38,6 +38,8 @@ void ossmDrawUpdateAvailable();
 void ossmDrawError();
 void ossmSetHomed(const HomingPassDone &event);
 void ossmSetNotHomed();
+bool ossmRestsAfterRestart();
+void ossmDrawRestarted();
 void ossmCheckPairing();
 void ossmDrawPairingSuccess();
 void ossmDrawPairingFailed();
@@ -54,6 +56,9 @@ namespace actions {
     constexpr auto drawHoming = []() { ossmDrawHoming(); };
 
     constexpr auto drawMenu = []() { ossmDrawMenu(); };
+    // Nobody asked for the last restart, and no home has been done since.
+    constexpr auto restsAfterRestart = []() { return ossmRestsAfterRestart(); };
+    constexpr auto drawRestarted = []() { ossmDrawRestarted(); };
 
     constexpr auto startHoming = []() { ossmStartHoming(); };
     constexpr auto homingStartupFailed = [] { return ossmHomingStartupFailed(); };

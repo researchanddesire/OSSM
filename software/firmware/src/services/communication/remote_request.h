@@ -39,6 +39,14 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "streaming");
 }
 
+/// The page after a restart that nobody asked for stands in for the menu
+/// until a home is done. Only the OSSM's own button or a restart leaves it: a
+/// RADR asks for its mode by itself each time it connects, and an OSSM can't
+/// tell that from a person.
+inline bool isHomeFirstPage(const std::string &state) {
+    return startsWith(state, "menu.restarted");
+}
+
 enum class MenuRequest {
     Leave,        // leave the current page or mode for the menu
     AfterHoming,  // homing is running: it ends in the menu, do not cancel it
@@ -68,7 +76,7 @@ enum class ModeRequest {
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart"))
+        startsWith(state, "restart") || isHomeFirstPage(state))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }
@@ -111,7 +119,7 @@ class RemotePick {
 
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return true;
-    return !isHoming(state) && !startsWith(state, "error");
+    return !isHoming(state) && !startsWith(state, "error") && !isHomeFirstPage(state);
 }
 
 }  // namespace remote_request

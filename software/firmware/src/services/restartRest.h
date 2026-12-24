@@ -1,0 +1,30 @@
+#ifndef OSSM_SERVICES_RESTART_REST_H
+#define OSSM_SERVICES_RESTART_REST_H
+
+// After a restart that nobody asked for, the rod stays where it is until
+// somebody presses the OSSM's own button (rules in restart_rest_logic.h,
+// docs/after-a-restart.md).
+//
+// The chip names a crash, a watchdog and a dip in the supply. A power cut
+// looks like switching on, so an open mode is noted in flash: once when the
+// mode starts, before the rod moves, and once after it has ended and the rod
+// rests. A flash write holds up both cores and must never fall into a stroke.
+namespace restartRest {
+
+// Once at start-up, before the state machine starts. `imageKnown` is false on
+// the first start of a new image. True when the OSSM rests.
+bool begin(bool imageKnown);
+
+// The page stands in for the menu until a home is done.
+bool waitsForPress();
+void homed();
+
+// A mode is about to start; the rod is still at rest.
+void modeStarts();
+
+// Every pass of the button task: forgets the mode once it is over.
+void tick();
+
+}  // namespace restartRest
+
+#endif  // OSSM_SERVICES_RESTART_REST_H

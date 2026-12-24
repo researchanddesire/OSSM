@@ -122,6 +122,15 @@ void test_a_press_for_a_remote_selects_the_remotes_entry() {
     TEST_ASSERT_EQUAL(simplePenetration, pick.pressed(simplePenetration));
 }
 
+// After a restart that nobody asked for the released RADR connects again and
+// asks for its mode by itself. The rod stays where it is.
+void test_nothing_from_outside_ends_the_page_after_a_restart() {
+    TEST_ASSERT_TRUE(modeRequest("menu.restarted") == ModeRequest::Ignore);
+    TEST_ASSERT_FALSE(menuActionAllowed("menu.restarted", false));
+    TEST_ASSERT_TRUE(menuActionAllowed("menu.restarted", true));
+    TEST_ASSERT_FALSE(remote_request::isHoming("menu.restarted"));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_menu_request_never_cancels_homing);
@@ -134,6 +143,7 @@ int main(int, char **) {
     RUN_TEST(test_mode_request_ignored_while_restarting);
     RUN_TEST(test_menu_pages_refused_while_homing_or_on_the_error_page);
     RUN_TEST(test_restart_is_always_allowed);
+    RUN_TEST(test_nothing_from_outside_ends_the_page_after_a_restart);
     RUN_TEST(test_restart_stops_a_homing_pass_first);
     RUN_TEST(test_a_press_for_a_remote_selects_the_remotes_entry);
     return UNITY_END();
