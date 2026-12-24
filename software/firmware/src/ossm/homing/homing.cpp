@@ -55,6 +55,10 @@ constexpr uint32_t slowReturnHz = 100_mm;
 // there, this far past the first.
 constexpr int32_t backOffSteps = 3_mm;
 constexpr int32_t slowTouchPastSteps = 6_mm;
+// The second look at a weak push (homing_contact::WeakPush) starts this far
+// before it. A servo that winds up slowly shows a stop some millimetres late,
+// and the carriage has to stand free first.
+constexpr int32_t weakBackOffSteps = 10_mm;
 // The whole pass, from the first step of its seek.
 constexpr uint32_t passLimitMs = 40000;
 // A pass used at most 1,260 of 7,680 B with and without an OSSM HAT (Test Rig,
@@ -64,6 +68,10 @@ constexpr uint32_t taskStackBytes = 4096;
 
 // Set when a pass stopped on a skipping belt; read when homing ends.
 std::atomic_bool beltSlipped{false};
+
+// Set when a stop was found by its weak push. Until the next restart a seek
+// then ends at such a push, instead of pressing on for the rest of its way.
+std::atomic_bool weakStops{false};
 
 struct HomingTaskContext {
     MotorHomingTicket ticket;
@@ -77,6 +85,7 @@ struct Pass : HomingTaskContext {
     explicit Pass(const HomingTaskContext &context) : HomingTaskContext(context) {}
     homing_contact::ReadingWatch readings;  // the servo's, through the HAT
     homing_contact::LevelAtRest boardAtRest;  // see boardPercent()
+    homing_contact::WeakPush weakPush;        // of this pass's seeks, without a HAT
     uint32_t seekingSinceMs = 0;
     int32_t startedAt = 0;  // where its way back ends: the carriage is free here
 };
@@ -85,12 +94,16 @@ struct Pass : HomingTaskContext {
 // again. If a new home finds one, the last home was stopped in between.
 constexpr int32_t noApproach = INT32_MIN;
 std::atomic<int32_t> openApproach{noApproach};
+// Where a push below the limit began on it (homing_contact::WeakPush). The
+// command may have gone on a long way behind the stop since.
+std::atomic<int32_t> openPush{noApproach};
 
 bool mqttPausedForHoming = false;
 SemaphoreHandle_t mqttMutex = nullptr;
 std::atomic_bool taskCreationFailed{false};
 
 float inMm(int32_t steps) { return static_cast<float>(steps) / Config::Driver::stepsPerMM; }
+int32_t inSteps(float mm) { return lroundf(mm * Config::Driver::stepsPerMM); }
 
 // `motorSilent`: the servo stopped answering, so the Error page may offer to
 // go on without its readings (pages::withoutHatOffered).
@@ -422,7 +435,7 @@ bool prepareHoming(Pass &pass) {
 // Moves off a stop, or back from where one should have been.
 bool leaveStop(Pass &pass, int32_t target) {
     if (!moveAndWait(pass, target)) return false;
-    openApproach = noApproach;
+    openApproach = openPush = noApproach;
     return true;
 }
 
@@ -432,10 +445,10 @@ struct Load {
     float board = NAN;
     // The servo's own reading: NAN without one, or while none is fresh.
     float amps = NAN;
+    // What the board's sensor has to show for a stop.
+    float boardLimit = Config::Driver::sensorlessCurrentLimit;
 
-    bool onBoard() const {
-        return homing_logic::isCurrentOverLimit(board, 0, Config::Driver::sensorlessCurrentLimit);
-    }
+    bool onBoard() const { return homing_logic::isCurrentOverLimit(board, 0, boardLimit); }
     bool onServo() const {
         return homing_logic::isCurrentOverLimit(amps, 0, Config::Hat::homingCurrentAmps);
     }
@@ -468,6 +481,7 @@ bool lookAtLoad(Pass &pass, homing_contact::PushOnBoard &onBoard, Load &load) {
 enum class SeekEnd : uint8_t {
     Stop,     // the carriage pushes on it
     Slip,     // the belt skips on it before the load gets that far
+    Weak,     // a push below the limit went on (only once weakStops is set)
     Nothing,  // the whole way and no stop
     TooLong,  // no stop in the time that a pass has
     Over,     // the pass has failed (reported) or is no longer wanted
@@ -515,7 +529,8 @@ bool stopOnContact(const Pass &pass, int32_t &stoppedAt) {
 // Runs the carriage towards `target` until it meets a stop, and stops there,
 // still pushing: the pulses already sent press on until they are taken back.
 // So nothing is printed here; the caller moves away first.
-Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
+Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz,
+                      float boardLimit = Config::Driver::sensorlessCurrentLimit) {
     Approach seen;
     if (!runMotorHomingCommand(pass.ticket, [speedHz] {
         stepper->setSpeedInHz(speedHz);
@@ -534,8 +549,13 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
     homing_contact::PushOnBoard onBoard;
     while (motorHomingTicketCurrent(pass.ticket)) {
         Load load;
+        load.boardLimit = boardLimit;
         if (!lookAtLoad(pass, onBoard, load)) return seen;
         const int32_t at = stepper->getCurrentPosition();
+        if (!pass.useHat) {
+            pass.weakPush.update(inMm(at), load.board);
+            openPush = pass.weakPush.pushing() ? inSteps(pass.weakPush.fromMm()) : noApproach;
+        }
         freeBoard.update(inMm(at), load.board);
         freeAmps.update(inMm(at), load.amps);
         using homing_logic::SeekResult;
@@ -544,7 +564,8 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
             stepper->isRunning(), load.onBoard() || load.onServo());
         const bool slipped = result == SeekResult::Seeking &&
                              slip.update(inMm(at), servo ? load.amps : load.board);
-        if (result == SeekResult::Seeking && !slipped) {
+        const bool weak = result == SeekResult::Seeking && weakStops && pass.weakPush.seen();
+        if (result == SeekResult::Seeking && !slipped && !weak) {
             vTaskDelay(1);
             continue;
         }
@@ -563,7 +584,7 @@ Approach approachStop(Pass &pass, int32_t target, uint32_t speedHz) {
             seen.slipFromMm = slip.contactMm();
             seen.slipPeak = slip.peak();
         }
-        seen.end = slipped ? SeekEnd::Slip : SeekEnd::Stop;
+        seen.end = slipped ? SeekEnd::Slip : weak ? SeekEnd::Weak : SeekEnd::Stop;
         return seen;
     }
     return seen;
@@ -587,15 +608,17 @@ struct StopFound {
 bool leaveLastStop(Pass &pass) {
     const int32_t cameFrom = openApproach;
     if (cameFrom == noApproach) return true;
-    constexpr int32_t farthest = Config::Driver::homingOffsetMn;
     const int32_t here = stepper->getCurrentPosition();
+    int32_t farthest = Config::Driver::homingOffsetMn;
+    if (openPush != noApproach) farthest += std::abs(here - openPush);
     pass.seekingSinceMs = millis();
     const Approach back =
         approachStop(pass, here + std::clamp(cameFrom - here, -farthest, farthest), seekHz);
     if (back.end == SeekEnd::Over) return false;
     // There is a stop on this side: somebody has moved the rod since.
-    if (back.end != SeekEnd::Nothing && !moveAndWait(pass, here)) return false;
-    openApproach = noApproach;
+    const bool met = back.end != SeekEnd::Nothing || pass.weakPush.seen();
+    if (met && !moveAndWait(pass, here)) return false;
+    openApproach = openPush = noApproach;
     const float before = pass.boardAtRest.level();
     pass.boardAtRest = homing_contact::LevelAtRest(boardPercentOverOneSecond());
     ESP_LOGW("Homing", "The last home was stopped on its way to a stop, so this one went back %.2f mm "
@@ -644,16 +667,68 @@ void failWithoutStop(Pass &pass, const Approach &last) {
                              : motor_safety_text::forHoming(motor_safety_text::Homing::NoStopFound));
 }
 
+// A seek has met no stop, but it felt a weak push. Goes back to where that
+// began and looks for a stop there, slowly and with a lower limit. On true the
+// carriage pushes on it. False when the pass is over.
+//
+// The seek went the whole way first, so a machine whose stops show by the
+// normal limit never gets here (until weakStops is set, on one that has none).
+// The stop is only looked for around the push and only by a carriage that stood
+// free before: found later, with the command far behind the stop, it would make
+// the stroke longer than the rail.
+bool lookAtWeakPush(Pass &pass, int16_t sign, StopFound &found) {
+    const Approach whole = found.last;
+    const homing_contact::WeakPush push = pass.weakPush;
+    const int32_t from = inSteps(push.fromMm());
+    if (!runMotorHomingCommand(pass.ticket, [] {
+        stepper->setSpeedInHz(slowReturnHz);
+        return true;
+    })) return false;
+    // Not past the pass's start: nothing has shown the way there to be free.
+    const int32_t before = from - sign * weakBackOffSteps;
+    if (!leaveStop(pass, sign < 0 ? std::min(before, pass.startedAt)
+                                  : std::max(before, pass.startedAt))) return false;
+    vTaskDelay(pdMS_TO_TICKS(150));
+    const float rest = boardPercentOverOneSecond();
+    if (!motorHomingTicketCurrent(pass.ticket)) return false;
+    ESP_LOGW("Homing", "Pass %u: a weak push from %.2f mm on, up to %.2f %% above rest (a stop has %.2f). "
+             "Looking there again, for %.2f. Board at rest: %.2f %%, before that %.2f %%.",
+             pass.pass, push.fromMm(), push.highest(), Config::Driver::sensorlessCurrentLimit,
+             homing_contact::weakStopPercent, rest, pass.boardAtRest.level());
+    if (homing_contact::WeakPush::freeAgain(rest - pass.boardAtRest.level())) {
+        pass.boardAtRest = homing_contact::LevelAtRest(rest);
+        pass.weakPush = {};
+        found = StopFound{};
+        found.last = approachStop(pass, from + sign * slowTouchPastSteps, slowTouchHz,
+                                  homing_contact::weakStopPercent);
+        if (found.last.end == SeekEnd::Over) return false;
+        if (found.last.end == SeekEnd::Stop) {
+            weakStops = true;
+            found.at = found.last.stoppedAt;
+            found.touches = {2, "weak"};
+            found.touch = 2;
+            found.shiftMm = sign * inMm(found.at - from);
+            return true;
+        }
+    }
+    failWithoutStop(pass, whole);
+    return false;
+}
+
 // Finds the pass's stop. On true the carriage still pushes on it. False when
 // the pass is over.
 bool findStop(Pass &pass, int16_t sign, StopFound &found) {
     pass.startedAt = stepper->getCurrentPosition();
+    pass.weakPush = {};
     const int32_t target = round(sign * Config::Driver::maxStrokeSteps);
     pass.seekingSinceMs = millis();
     for (;;) {
         found = StopFound{};
         found.last = approachStop(pass, target, seekHz);
         if (found.last.end == SeekEnd::Over) return false;
+        if (found.last.end == SeekEnd::Weak ||
+            (found.last.end == SeekEnd::Nothing && pass.weakPush.seen()))
+            return lookAtWeakPush(pass, sign, found);
         if (found.last.end == SeekEnd::Nothing || found.last.end == SeekEnd::TooLong) {
             failWithoutStop(pass, found.last);
             return false;

@@ -60,6 +60,66 @@ class PushOnBoard {
     float beforeLast_ = 0;
 };
 
+// A stop counts from a rise of this many percent when the pass looks at a place
+// for the second time, because a weaker push than a stop needs went on there
+// (WeakPush). A carriage that runs free draws up to 1.5 (Test Rig, 2026-12-23).
+constexpr float weakStopPercent = 3.0f;
+
+// Where a seek first felt a push that stayed under the limit of a stop. Some
+// machines push so weakly that an end stop raises the board's reading by less:
+// 4.07 percent on one of them, where a stop counts from 6 (rad-app#3716).
+//
+// Only the first such push counts. The carriage never gets past a stop, but the
+// command runs on, and the servo may let go and press again later: a place that
+// is noted then lies behind the stop.
+class WeakPush {
+  public:
+    // Takes every reading of a pass's seeks, in percent above the level at rest.
+    void update(float mm, float percent) {
+        if (seen_ || !std::isfinite(percent)) return;
+        if (percent < weakStopPercent) {
+            if (std::fabs(mm - lastMm_) > gapMm) pushing_ = false;
+            return;
+        }
+        if (!pushing_) {
+            pushing_ = true;
+            fromMm_ = mm;
+            highest_ = 0;
+        }
+        lastMm_ = mm;
+        highest_ = std::fmax(highest_, percent);
+        seen_ = std::fabs(mm - fromMm_) >= lengthMm && highest_ >= clearlyPercent;
+    }
+
+    // One that went on for long enough.
+    bool seen() const { return seen_; }
+    // One that goes on now, or has been seen.
+    bool pushing() const { return pushing_; }
+    // Where the command stood when it began.
+    float fromMm() const { return fromMm_; }
+    float highest() const { return highest_; }
+
+    // Back in front of it, at rest: has the carriage come free? One that still
+    // presses shows at least half of the push (a 57AIM30 gives up half of its
+    // current after some seconds).
+    static bool freeAgain(float percent) { return percent < clearlyPercent * 0.4f; }
+
+  private:
+    // A stiff spot on the rail is shorter. At 25 mm/s this takes 0.4 s, and a
+    // 57AIM30 presses for some seconds before it lets go.
+    static constexpr float lengthMm = 10.0f;
+    // A reading that falls for less than this belongs to the same push.
+    static constexpr float gapMm = 1.0f;
+    // A push that only just gets over the limit may have begun long before it
+    // shows, with the command far behind the stop by then.
+    static constexpr float clearlyPercent = 3.5f;
+    bool seen_ = false;
+    bool pushing_ = false;
+    float fromMm_ = 0;
+    float lastMm_ = 0;
+    float highest_ = 0;
+};
+
 // ------------------------------------------------- the servo's readings
 
 // The servo's newest reading, as the homing task finds it.
