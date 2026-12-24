@@ -31,6 +31,7 @@ struct Machine {
     uint32_t now = 1000;
     uint32_t answers = 1;
     bool missing = false;
+    int misses = 0;      // transfers the plugged-in remote's screen will miss
 
     explicit Machine(float knob = 0) : pot(knob) { fill(); }
 
@@ -48,8 +49,9 @@ struct Machine {
         now += 8;
         // The header bar's row, four times a second.
         if (now % 256 < 8) {
-            missing = !remotePlugged;
-            if (remotePlugged) ++answers;
+            missing = !remotePlugged || misses > 0;
+            if (misses > 0) --misses;
+            if (!missing) ++answers;
         }
         for (int sample = 0; sample < 4; ++sample) push();
         const float knob = average.percent();
@@ -185,6 +187,41 @@ void test_a_pulled_out_remote_changes_nothing(void) {
             // Plugged in again with the knob at zero: still nobody's turn.
             machine.remotePlugged = true;
             machine.pot = 0;
+            machine.run(2000);
+            TEST_ASSERT_FALSE(machine.hand.holds());
+        }
+    }
+}
+
+// A transfer that the screen missed says nothing about the knob.
+void test_missed_transfers_do_not_lose_a_turn(void) {
+    for (const uint32_t turnMs : {80u, 400u, 1000u, 3000u, 10000u}) {
+        for (const int misses : {1, 2, 3}) {
+            for (uint32_t before = 0; before < turnMs + 500; before += 88) {
+                Machine machine = playing(60, 40);
+                for (uint32_t passed = 0; passed < turnMs + 4000; passed += 8) {
+                    if (passed == before) machine.misses = misses;
+                    machine.pot = 60.0f - 60.0f * std::fmin(1.0f, static_cast<float>(passed) / turnMs);
+                    machine.step();
+                }
+                TEST_ASSERT_TRUE(machine.hand.holds());
+                TEST_ASSERT_EQUAL_FLOAT(0, machine.speed);
+            }
+        }
+    }
+}
+
+// The plug of a remote that nobody turns loses its contact for a moment.
+void test_a_loose_plug_is_no_turn(void) {
+    for (uint32_t phase = 0; phase < 256; phase += 8) {
+        for (const uint32_t goneMs : {300u, 600u, 900u, 1500u}) {
+            Machine machine = playing(60, 40);
+            machine.run(phase);
+            machine.remotePlugged = false;
+            machine.pot = 0;
+            machine.run(goneMs);
+            machine.remotePlugged = true;
+            machine.pot = 60;
             machine.run(2000);
             TEST_ASSERT_FALSE(machine.hand.holds());
         }
@@ -696,6 +733,8 @@ int main(int, char **) {
     RUN_TEST(test_a_knob_that_rests_anywhere_changes_nothing_in_an_hour);
     RUN_TEST(test_a_knob_turned_up_is_no_turn_against_the_controller);
     RUN_TEST(test_a_pulled_out_remote_changes_nothing);
+    RUN_TEST(test_missed_transfers_do_not_lose_a_turn);
+    RUN_TEST(test_a_loose_plug_is_no_turn);
     RUN_TEST(test_a_remote_that_was_never_there_changes_nothing);
     RUN_TEST(test_the_text_commands_of_other_apps_keep_their_speed);
     RUN_TEST(test_a_story_that_leaves_the_limit_on_follows_the_knob);

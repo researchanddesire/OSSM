@@ -72,7 +72,8 @@ class HandOnKnob {
     // One look: the lowest and the highest reading of this long.
     static constexpr uint32_t lookMs = 100;
     static constexpr int leastReadings = 3;
-    // No play page read the knob for this long: the next look starts afresh.
+    // No play page read the knob, or the remote's screen did not answer, for
+    // this long: the next look starts afresh.
     static constexpr uint32_t gapMs = 1000;
 
     struct Reading {
@@ -88,10 +89,19 @@ class HandOnKnob {
         seen_ = true;
         readAtMs_ = nowMs;
         if (holds_) level_ = std::min(level_, reading.percent);
-        if (reading.screenMissing || (!holds_ && !reading.controllerAlone)) {
-            startAfresh();
+        const bool watched = holds_ || reading.controllerAlone;
+        if (!watched) startAfresh();
+        if (reading.screenMissing) {
+            // A transfer that the screen missed costs the look in progress.
+            // Without an answer for longer the remote has gone, and where its
+            // knob rested counts no more.
+            readings_ = 0;
+            turned_ = false;
+            if (nowMs - answeredAtMs_ > gapMs) hasRest_ = false;
             return;
         }
+        answeredAtMs_ = nowMs;
+        if (!watched) return;
         if (readings_ == 0) {
             lookFromMs_ = nowMs;
             answersBefore_ = reading.screenAnswers;
@@ -174,6 +184,7 @@ class HandOnKnob {
     float high_ = 0;
     bool seen_ = false;
     uint32_t readAtMs_ = 0;
+    uint32_t answeredAtMs_ = 0;
 };
 
 struct SpeedSources {
