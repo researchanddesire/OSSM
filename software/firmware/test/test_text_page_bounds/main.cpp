@@ -445,6 +445,25 @@ void test_update_pages_keep_their_text_out_of_the_header_icons() {
     assertFooterStandsAlone(ui::pages::noUpdatePage, "no update");
 }
 
+// An update that finds too little memory says what helps, as pages/update.cpp
+// draws it: every line fits, and the advice ends above the footer.
+void test_update_failed_for_memory_says_what_to_do() {
+    ui::TextPage page = ui::pages::updateFailedPage;
+    page.subtitle = ui::strings::reasonLowMemory;
+    drawPage(page);
+    uint8_t reasonOnly[BUFFER_BYTES];
+    std::memcpy(reasonOnly, drawn, BUFFER_BYTES);
+
+    page.body = ui::strings::updateLowMemoryBody;
+    assertFooterStandsAlone(page, page.body);
+    TEST_ASSERT_TRUE(std::memcmp(reasonOnly, drawn, BUFFER_BYTES) != 0);
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, "Restart the OSSM"));
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, "and try again."));
+}
+
 // With no Wi-Fi, Pairing and Update show the setup page under their own title
 // and say why: the same QR code and footer as Wi-Fi Setup, and every pixel of
 // the body beside the QR code and above the footer.
@@ -584,6 +603,7 @@ int main(int, char **) {
     RUN_TEST(test_notice_pages_keep_their_text_clear_of_the_footer);
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
+    RUN_TEST(test_update_failed_for_memory_says_what_to_do);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
     RUN_TEST(test_the_connected_wifi_page_names_its_click_and_its_hold);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
