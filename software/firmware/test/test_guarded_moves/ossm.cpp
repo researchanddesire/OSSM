@@ -169,7 +169,8 @@ public:
     void runIfDue() {
         if (!started() || ended_ || static_cast<int32_t>(nowMs() - wakeAt_) < 0) return;
         if (waits_ && !notified_) return;
-        waits_ = notified_ = false;
+        // A notice from before the wait is kept for it, as FreeRTOS does.
+        if (waits_) waits_ = notified_ = false;
         giveTurn();
     }
     void end() {
