@@ -4,6 +4,7 @@
 #include <Arduino.h>
 
 #include <cassert>
+#include <cstring>
 
 #include "boost/sml.hpp"
 #include "constants/LogTags.h"
@@ -22,33 +23,19 @@ using namespace sml;
  * adding one of the following build flags:
  */
 struct StateLogger {
-    // Its messages are for level 4. In the other images nobody can see them,
-    // and a function per guard and event filled 6 KB.
+    // Its messages are for level 4. In the other images nobody can see them.
     static constexpr bool prints = CORE_DEBUG_LEVEL >= 4;
 
     template <class SM, class TEvent>
     void log_process_event(const TEvent&) {
-        if constexpr (!prints) return;
-        ESP_LOGV(STATE_MACHINE_TAG, "%s", sml::aux::get_type_name<SM>());
-        String eventName = String(sml::aux::get_type_name<TEvent>());
-        // if the event name starts with " boost::ext::sml" then only TRACE it
-        // to reduce verbosity
-        if (eventName.startsWith("boost::ext::sml")) {
-            ESP_LOGV(STATE_MACHINE_TAG, "%s", eventName.c_str());
-        } else {
-            ESP_LOGD(STATE_MACHINE_TAG, "%s", eventName.c_str());
-        }
+        if constexpr (prints) printEvent(sml::aux::get_type_name<SM>(), sml::aux::get_type_name<TEvent>());
     }
 
     template <class SM, class TGuard, class TEvent>
     void log_guard(const TGuard&, const TEvent&, bool result) {
-        if constexpr (!prints) return;
-        String resultString = result ? "[PASS]" : "[DO NOT PASS]";
-        ESP_LOGV(STATE_MACHINE_TAG, "%s: %s", resultString,
-                 sml::aux::get_type_name<SM>());
-        ESP_LOGD(STATE_MACHINE_TAG, "%s: %s, %s", resultString,
-                 sml::aux::get_type_name<TGuard>(),
-                 sml::aux::get_type_name<TEvent>());
+        if constexpr (prints)
+            printGuard(sml::aux::get_type_name<SM>(), sml::aux::get_type_name<TGuard>(),
+                       sml::aux::get_type_name<TEvent>(), result);
     }
 
     template <class SM, class TAction, class TEvent>
@@ -59,8 +46,33 @@ struct StateLogger {
     template <class SM, class TSrcState, class TDstState>
     void log_state_change(const TSrcState& src, const TDstState& dst) {
         radHilStateChanged(dst.c_str());
-        ESP_LOGV(STATE_MACHINE_TAG, "%s", sml::aux::get_type_name<SM>());
-        ESP_LOGD(STATE_MACHINE_TAG, "%s -> %s", src.c_str(), dst.c_str());
+        if constexpr (prints) printStep(sml::aux::get_type_name<SM>(), src.c_str(), dst.c_str());
+    }
+
+private:
+    // One copy of each for all states, events and guards. As part of the
+    // functions above, each of them would have its own.
+    [[gnu::noinline]] static void printEvent(const char* machine, const char* event) {
+        ESP_LOGV(STATE_MACHINE_TAG, "%s", machine);
+        // if the event name starts with "boost::ext::sml" then only TRACE it
+        // to reduce verbosity
+        if (strncmp(event, "boost::ext::sml", strlen("boost::ext::sml")) == 0) {
+            ESP_LOGV(STATE_MACHINE_TAG, "%s", event);
+        } else {
+            ESP_LOGD(STATE_MACHINE_TAG, "%s", event);
+        }
+    }
+
+    [[gnu::noinline]] static void printGuard(const char* machine, const char* guard, const char* event,
+                                             bool result) {
+        const char* answer = result ? "[PASS]" : "[DO NOT PASS]";
+        ESP_LOGV(STATE_MACHINE_TAG, "%s: %s", answer, machine);
+        ESP_LOGD(STATE_MACHINE_TAG, "%s: %s, %s", answer, guard, event);
+    }
+
+    [[gnu::noinline]] static void printStep(const char* machine, const char* from, const char* to) {
+        ESP_LOGV(STATE_MACHINE_TAG, "%s", machine);
+        ESP_LOGD(STATE_MACHINE_TAG, "%s -> %s", from, to);
     }
 };
 #endif  // OSSM_SOFTWARE_STATELOGGER_H
