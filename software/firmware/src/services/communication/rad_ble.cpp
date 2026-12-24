@@ -822,6 +822,12 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool handled = false;
         bool deferred = false;
         const std::string stateName = state.c_str();
+        // The same rule as for the legacy go: commands (modeRequest).
+        if (remote_request::waitsForOwnButton(stateName) &&
+            (path == "target.simplePenetration" || path == "target.strokeEngine" ||
+             path == "target.streaming" || path == "target.warmUp"))
+            return radble::Result::failure(
+                "invalid_state", "The OSSM waits for a press on its own button");
         if (path == "target.menu") {
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
@@ -873,7 +879,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
-                    "invalid_state", "Not available while homing or on the error page");
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
             handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
                                        : path == "target.wifi"   ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM

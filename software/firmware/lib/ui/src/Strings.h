@@ -46,6 +46,10 @@ namespace ui {
         static const char beltSlipPress[] PROGMEM = "Click to test it";
         static const char beltRehomeTitle[] PROGMEM = "Belt Slipped";
         static const char beltRehomeBody[] PROGMEM = "Re-homing: the belt skipped during the tension test.";
+        // Before that homing: the page waits for a click.
+        static const char beltSlippedBody[] PROGMEM =
+            "Take your hands away. The rod moves when you click.";
+        static const char beltSlippedBottom[] PROGMEM = "Click: home  Hold: exit";
         // While homing, with the voltage the board reads. The Error page has
         // its own text (motor_safety_text::noPower).
         static const char lowSupplyTitle[] PROGMEM = "Low Power";

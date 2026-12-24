@@ -31,6 +31,7 @@ void ossmBeltTensionPress();
 void ossmSetBeltTensionAfterHoming(bool resume);
 bool ossmBeltTensionAfterHoming();
 bool ossmBeltTensionSlipped();
+void ossmDrawBeltSlipped();
 void ossmNoteRehomeAfterSlip();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
@@ -127,8 +128,10 @@ namespace actions {
     constexpr auto markBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(true); };
     constexpr auto clearBeltTensionAfterHoming = []() { ossmSetBeltTensionAfterHoming(false); };
     constexpr auto beltTensionAfterHoming = [](const HomingPassDone &) { return ossmBeltTensionAfterHoming(); };
-    // Leaving a tension session: re-home only when the belt slipped in it.
+    // Leaving a tension session in which the belt slipped: a page that waits
+    // for a press before the OSSM homes again.
     constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
+    constexpr auto drawBeltSlipped = []() { ossmDrawBeltSlipped(); };
     constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
