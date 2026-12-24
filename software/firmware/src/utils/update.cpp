@@ -10,6 +10,7 @@
 #include <esp_system.h>
 
 #include "FirmwareUpdateRuntime.h"
+#include "RefusedUpdate.h"
 #include "constants/LogTags.h"
 #include "constants/Version.h"
 #include "ossm/Events.h"
@@ -112,6 +113,35 @@ void failUpdate(const char *code, const String &detail) {
 // Decision the last check offered; consumed by the install task.
 firmware::Decision offeredDecision;
 bool offeredDecisionValid = false;
+// The image hash the release's signature vouches for. Set only by a check
+// that accepted the offer; the installer takes no other image.
+std::string offeredApplicationSha256;
+
+// The board the dashboard picks releases for (hardwareVariantFor).
+std::string boardVariant(const firmware::DeviceReport &report) {
+#if defined(OSSM_ALT)
+    return "alt";
+#else
+    return firmware::hardwareVariantFor(report.flashSizeBytes);
+#endif
+}
+
+// An offer that is not a signed release of ours for this OSSM. Nothing was
+// downloaded or written. The dashboard gets the reason with the next
+// /firmware report, which follows when TlsSession lets MQTT connect again.
+void refuseUpdate(const firmware::UpdateRefusal refusal,
+                  const firmware::Decision &decision) {
+    firmware::refusedUpdate().keep(refusal, decision);
+    failUpdate("update-refused", firmware::describeUpdateRefusal(refusal));
+}
+
+// A function of its own, so that the empty decision (about 1 KB) is on the
+// task's stack only while nothing else is.
+__attribute__((noinline)) void dropOffer() {
+    offeredDecisionValid = false;
+    offeredDecision = firmware::Decision{};
+    offeredApplicationSha256.clear();
+}
 
 // HTTPS check only. TlsSession pauses MQTT for the duration (its TLS session
 // would otherwise compete with the update client for heap) and refuses to
@@ -123,7 +153,7 @@ void runCheck() {
     TlsSession tls("update-check");
     networkStatus.clearError();
     networkStatus.clearUpdate();
-    offeredDecisionValid = false;
+    dropOffer();
     ESP_LOGW(UPDATE_TAG, "Update check started: %s %s (%s)", VERSION,
              FIRMWARE_BUILD_SHA, FIRMWARE_TRACK);
 
@@ -137,17 +167,26 @@ void runCheck() {
         return;
     }
 
-    firmware::Decision decision;
+    // Kept where the install task finds it, so the answer is in memory once.
+    // It is not offered to anybody before offeredDecisionValid is set.
+    firmware::Decision &decision = offeredDecision;
     String error;
     const firmware::DeviceReport report = makeDeviceReport();
     if (!firmware::postCheck(RAD_SERVER, report, decision, error)) {
-        failUpdate(tls.failure("check-failed"), error);
+        if (error == firmware::FOREIGN_ARTIFACT_ADDRESS) {
+            refuseUpdate(firmware::UpdateRefusal::FOREIGN_ADDRESS, decision);
+        } else {
+            failUpdate(tls.failure("check-failed"), error);
+        }
         return;
     }
     letIdleRun();
     firmware::provenance::observeCurrent(report, decision);
     letIdleRun();
-    firmware::provenance::stageUpdate(report, decision);
+    // Before anything is downloaded: only a release signed by Research +
+    // Desire for exactly this offer and this board goes on.
+    const firmware::UpdateRefusal refusal = firmware::provenance::stageUpdate(
+        report, decision, boardVariant(report), offeredApplicationSha256);
 
     ESP_LOGW(UPDATE_TAG,
              "Resolver assigned track=%s shouldUpdate=%s target=%s next=%s reason=%s",
@@ -155,12 +194,21 @@ void runCheck() {
              decision.shouldUpdate ? "true" : "false",
              decision.targetVersion.c_str(), decision.nextHopVersion.c_str(),
              decision.reason.c_str());
+    if (refusal != firmware::UpdateRefusal::NONE) {
+        refuseUpdate(refusal, decision);
+        dropOffer();
+        return;
+    }
+    firmware::refusedUpdate().forget();
+    // Both tokens are checked and stored by now. The install needs the
+    // memory more (about 0.8 KB each).
+    std::string().swap(decision.provenance);
+    std::string().swap(decision.currentProvenance);
     if (!decision.shouldUpdate) {
         stateMachine->process_event(UpdateUnavailable{});
         return;
     }
 
-    offeredDecision = decision;
     offeredDecisionValid = true;
     networkStatus.targetVersion = decision.nextHopVersion.empty()
                                       ? decision.targetVersion.c_str()
@@ -190,7 +238,8 @@ void runInstall() {
     }
 
     String error;
-    if (!firmware::installApplicationAndFilesystem(offeredDecision, error)) {
+    if (!firmware::installSignedApplication(offeredDecision,
+                                            offeredApplicationSha256, error)) {
         failUpdate(tls.failure("install-failed"), error);
         return;
     }
