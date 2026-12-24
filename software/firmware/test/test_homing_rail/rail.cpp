@@ -127,10 +127,10 @@ double rise() {
     const double pressing = push() * stop.boardPercent * (stop.shows ? stop.shows(pressingMs) : 1);
     const bool rough = ossm.roughEveryMm > 0 && std::fabs(speedMmS) > 20 &&
                        std::fabs(std::remainder(ossm.carriageMm, ossm.roughEveryMm)) < 0.2;
-    const bool stiff = std::fabs(speedMmS) > 1 && ossm.carriageMm > ossm.stiff.fromMm &&
-                       ossm.carriageMm < ossm.stiff.toMm;
+    const bool stiff = ossm.carriageMm > ossm.stiff.fromMm && ossm.carriageMm < ossm.stiff.toMm;
+    const double friction = std::fabs(speedMmS) > 1 ? ossm.stiff.boardPercent : ossm.stiff.atRestPercent;
     return std::max({pressing, axis.isRunning() ? 0.6 : 0.0, rough ? 12.0 : 0.0,
-                     stiff ? ossm.stiff.boardPercent : 0.0});
+                     stiff ? friction : 0.0});
 }
 
 void tick() {

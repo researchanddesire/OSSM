@@ -584,10 +584,23 @@ gone on for 10 mm, and goes straight on to steps 2 and 3.
 A stiff stretch of 10 mm or more can be taken for a stop on such a machine. That
 makes the stroke shorter, never longer.
 
+**A stop that shows about 6 %** gets over the limit by chance, or only once the
+motor has pressed for a while. The command is far behind it by then, and the
+second touch confirmed the wrong place, because the carriage was still pressing.
+On the simulated rail the stroke came out as much as 260 mm longer than the rail.
+
+So a pass without a HAT reads the level at rest once more, 3 mm in front of every
+stop that it found (`stillPushes`). The carriage is free there on nearly every
+machine, and the pass goes on as before. If it still shows 1.4 % or more,
+`touchAgainForSure` comes from 10 mm in front of that place, at 12.5 mm/s and with
+a limit of 7.5 %. A stop behind a stiff stretch, where the servo goes on holding
+the carriage, shows that much within 2 mm of the same place. One that showed late
+does not, and the pass goes on with steps 2 and 3.
+
 A home that somebody stops in this time leaves the servo's target as much as
 300 mm behind the stop. The next one goes back to 10 mm in front of the push
-first. All of this has run on the simulated rail only, not on a machine with
-such stops.
+first, and if that one is stopped on its way, the one after it does. All of this
+has run on the simulated rail only, not on a machine with such stops.
 
 ### A servo that lost its reference
 

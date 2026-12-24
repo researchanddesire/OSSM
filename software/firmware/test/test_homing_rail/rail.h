@@ -33,6 +33,8 @@ struct Stop {
 struct Stiff {
     double fromMm = 0, toMm = 0;
     double boardPercent = 0;
+    // What the servo still draws there once it stands, held by the friction.
+    double atRestPercent = 0;
 };
 
 struct Ossm {

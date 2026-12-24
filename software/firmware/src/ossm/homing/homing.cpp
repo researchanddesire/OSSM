@@ -59,6 +59,8 @@ constexpr int32_t slowTouchPastSteps = 6_mm;
 // before it. A servo that winds up slowly shows a stop some millimetres late,
 // and the carriage has to stand free first.
 constexpr int32_t weakBackOffSteps = 10_mm;
+// Two touches that lie further apart did not meet the same stop.
+constexpr float sameStopMm = 2.0f;
 // The whole pass, from the first step of its seek.
 constexpr uint32_t passLimitMs = 40000;
 // A pass used at most 1,260 of 7,680 B with and without an OSSM HAT (Test Rig,
@@ -608,12 +610,16 @@ struct StopFound {
 bool leaveLastStop(Pass &pass) {
     const int32_t cameFrom = openApproach;
     if (cameFrom == noApproach) return true;
+    const int32_t pushedFrom = openPush;
     const int32_t here = stepper->getCurrentPosition();
     int32_t farthest = Config::Driver::homingOffsetMn;
-    if (openPush != noApproach) farthest += std::abs(here - openPush);
+    if (pushedFrom != noApproach) farthest += std::abs(here - pushedFrom);
     pass.seekingSinceMs = millis();
     const Approach back =
         approachStop(pass, here + std::clamp(cameFrom - here, -farthest, farthest), seekHz);
+    // Its readings start from a motor that presses, so they don't show that
+    // push. A home that is stopped on this way leaves the next one the rest.
+    openPush = pushedFrom;
     if (back.end == SeekEnd::Over) return false;
     // There is a stop on this side: somebody has moved the rod since.
     const bool met = back.end != SeekEnd::Nothing || pass.weakPush.seen();
@@ -715,8 +721,49 @@ bool lookAtWeakPush(Pass &pass, int16_t sign, StopFound &found) {
     return false;
 }
 
-// Finds the pass's stop. On true the carriage still pushes on it. False when
-// the pass is over.
+// Whether the carriage, at rest 3 mm in front of the stop that it found, still
+// pushes. Without a HAT there is only the board's sensor to tell.
+bool stillPushes(const Pass &pass, const StopFound &found) {
+    if (pass.useHat || !std::isfinite(found.last.load.board)) return false;
+    // A servo that lets go time and again looks like a belt that skips.
+    const float percent = found.skipped ? boardPercentOverOneSecond() : boardPercentAtRest();
+    return !homing_contact::WeakPush::freeAgain(percent - pass.boardAtRest.level());
+}
+
+// The carriage still pushes in front of the stop that it found. Either the servo
+// holds it in a stiff place, or that stop raises the board's reading by hardly
+// more than the limit. Then it counted late, with the command far behind it, and
+// a home from there would make the stroke longer than the rail.
+//
+// So the second touch comes from where the home would be, at half the speed of
+// the first and with a higher limit. A stop is where it was. A reading that comes
+// late comes somewhere else, or not at all, and the stop is where the push began.
+bool touchAgainForSure(Pass &pass, int16_t sign, StopFound &found) {
+    ESP_LOGW("Homing", "Pass %u: a stop at %.2f mm, but the carriage still pushes in front of it. "
+             "The push began at %.2f mm.", pass.pass, inMm(found.at), pass.weakPush.fromMm());
+    const int32_t home = found.at - sign * Config::Driver::homingOffsetMn;
+    if (!moveAndWait(pass, sign < 0 ? std::min(home, pass.startedAt)
+                                    : std::max(home, pass.startedAt))) return false;
+    const Approach again = approachStop(pass, found.at + sign * slowTouchPastSteps, seekHz / 2,
+                                        homing_contact::clearStopPercent);
+    if (again.end == SeekEnd::Over) return false;
+    if (again.end == SeekEnd::TooLong) {
+        failWithoutStop(pass, again);
+        return false;
+    }
+    const float shiftMm = sign * inMm(again.stoppedAt - found.at);
+    if (again.end != SeekEnd::Stop || std::fabs(shiftMm) > sameStopMm)
+        return lookAtWeakPush(pass, sign, found);
+    found.at = again.stoppedAt;
+    found.last = again;
+    found.touch = 2;
+    found.shiftMm = shiftMm;
+    found.skipped = belt_scan::retouchShowsSkip(shiftMm);
+    return true;
+}
+
+// Finds the pass's stop. On true the carriage still pushes on it or has just
+// come off it. False when the pass is over.
 bool findStop(Pass &pass, int16_t sign, StopFound &found) {
     pass.startedAt = stepper->getCurrentPosition();
     pass.weakPush = {};
@@ -738,15 +785,16 @@ bool findStop(Pass &pass, int16_t sign, StopFound &found) {
         // A belt that skips homes on the furthest the command went (Alex,
         // 2026-12-13). Touching again would tell nothing more.
         found.skipped = found.last.end == SeekEnd::Slip;
-        if (found.skipped || found.touches.perStop < 2) return true;
+        if (found.skipped || found.touches.perStop < 2) break;
 
         // The first touch runs up to a millimetre into the stop, harder than
         // a loose belt holds, and trips its limit even where the belt skips.
         // Touch again slowly: a tooth that skipped has moved the stop.
         const Approach first = found.last;
-        if (!leaveStop(pass, found.at - sign * backOffSteps)) return false;
+        if (!moveAndWait(pass, found.at - sign * backOffSteps)) return false;
         logApproach(pass, 1, found.touches, first);
         vTaskDelay(pdMS_TO_TICKS(150));
+        if (stillPushes(pass, found)) return touchAgainForSure(pass, sign, found);
         found.last = approachStop(pass, found.at + sign * slowTouchPastSteps, slowTouchHz);
         found.touch = 2;
         if (found.last.end == SeekEnd::Over) return false;
@@ -763,9 +811,15 @@ bool findStop(Pass &pass, int16_t sign, StopFound &found) {
         }
         found.shiftMm = sign * inMm(found.last.stoppedAt - found.at);
         found.skipped = found.last.end == SeekEnd::Slip || belt_scan::retouchShowsSkip(found.shiftMm);
-        if (found.skipped) found.at = found.last.stoppedAt;
-        return true;
+        if (!found.skipped) return true;
+        found.at = found.last.stoppedAt;
+        break;
     }
+    // Nothing has looked at that place from in front yet.
+    if (pass.useHat) return true;
+    if (!moveAndWait(pass, found.at - sign * backOffSteps)) return false;
+    vTaskDelay(pdMS_TO_TICKS(150));
+    return !stillPushes(pass, found) || touchAgainForSure(pass, sign, found);
 }
 
 void runHomingPass(const HomingTaskContext &context) {

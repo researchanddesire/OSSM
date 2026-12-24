@@ -3,6 +3,7 @@
 
 #include "board.h"
 
+#include <random>
 #include <unity.h>
 
 #include "Strings.h"
@@ -53,6 +54,17 @@ void expectHomed(double strokeMm = 161.8) {
     TEST_ASSERT_DOUBLE_WITHIN(1.0, strokeMm, mm(calibration.measuredStrokeSteps));
     TEST_ASSERT_DOUBLE_WITHIN(1.0, ossm.home.atMm - 9.5, ossm.carriageMm);
     TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(27, ossm.fastestArrivalMmS);  // the seek's 25 mm/s
+}
+
+// Both ends of the stroke lie on this side of their stops, with room to spare.
+// With a reading that gets over the limit by chance, the second touch may still
+// take a stop for a belt that skips.
+void expectStrokeOnRail() {
+    TEST_ASSERT_TRUE_MESSAGE(rail::state != "error", errorState.message.c_str());
+    const double homeMm = ossm.targetMm - mm(stepper->getCurrentPosition());
+    TEST_ASSERT_GREATER_THAN_DOUBLE(5, ossm.home.atMm - homeMm);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(5, homeMm - mm(calibration.measuredStrokeSteps) - ossm.far.atMm);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(155, mm(calibration.measuredStrokeSteps));
 }
 
 // Somebody stops the home. Nothing moves after that.
@@ -419,6 +431,71 @@ void test_a_stop_that_shows_late_is_not_taken() {
     }
 }
 
+// These stops raise the reading to about the limit of 6 percent, so it gets
+// over that by chance, or only once the motor has pressed for a while. The
+// command is far behind the stop by then. A home from there would make the
+// stroke longer than the rail, and later strokes would run into the stop.
+void test_a_stop_that_counts_late_is_where_the_push_began() {
+    std::mt19937 noise(1);
+    for (const double percent : {5.3, 5.5}) {
+        for (int home = 0; home < 8; ++home) {
+            rail::forgetWeakStops();
+            ossm.far.boardPercent = ossm.home.boardPercent = percent;
+            ossm.far.shows = ossm.home.shows = [&noise, percent](double) {
+                return 1 + std::normal_distribution<double>(0, 0.6 / percent)(noise);
+            };
+            goHome();
+            expectStrokeOnRail();
+        }
+    }
+    for (const double percent : {6.5, 8.0}) {
+        for (const double after : {300, 1000, 2000, 4000}) {
+            rail::forgetWeakStops();
+            ossm.far.boardPercent = ossm.home.boardPercent = percent;
+            ossm.far.shows = ossm.home.shows = [percent, after](double pressingMs) {
+                return pressingMs < after ? 5.5 / percent : 1.0;
+            };
+            goHome();
+            expectHomed(162.6);
+        }
+    }
+}
+
+// The same with a servo that lets go for a moment after some seconds, again and
+// again: that looks like a belt that skips.
+void test_a_weak_stop_is_told_from_a_belt_that_skips() {
+    ossm.far.boardPercent = ossm.home.boardPercent = 5.5;
+    for (const double every : {240, 260, 270, 280, 300, 350}) {
+        rail::forgetWeakStops();
+        ossm.far.shows = ossm.home.shows = [every](double pressingMs) {
+            return pressingMs < 2000 || std::fmod(pressingMs, every) > 60 ? 1.0 : 0.05;
+        };
+        goHome();
+        expectHomed(162.6);
+    }
+}
+
+// Here the push itself showed only after a second. Nothing tells then how far
+// the command is behind the stop.
+void test_a_stop_that_shows_nothing_at_first_is_not_taken() {
+    ossm.far.shows = [](double pressingMs) { return pressingMs < 1000 ? 0.05 : 0.2; };
+    goHome();
+    expectNoStopFound();
+    expectFreeAt(0);
+}
+
+// The rail runs stiffly in front of a normal stop, and the servo goes on holding
+// the carriage there. That is no reason to look for the stop anywhere else.
+void test_a_stop_behind_a_stiff_stretch_is_found_where_it_is() {
+    for (const double fromMm : {ossm.far.atMm, -30.0}) {
+        ossm.stiff = {fromMm, fromMm + 38.4, 5.0, 4.0};
+        const double began = rail::nowMs();
+        goHome();
+        expectHomed();
+        TEST_ASSERT_LESS_THAN_DOUBLE(20000, rail::nowMs() - began);
+    }
+}
+
 // The carriage touches the stop when the home begins, so it can't go back
 // further than that.
 void test_a_home_that_starts_on_a_weak_stop() {
@@ -461,6 +538,45 @@ void test_a_home_after_one_that_was_stopped_on_a_weak_stop() {
             goHome();
             expectHomed(162.8);
         }
+    }
+}
+
+// The next home goes back first, and somebody stops that one as well. The third
+// one still knows how far to go.
+void test_a_home_after_two_that_were_stopped_on_a_weak_stop() {
+    ossm.far.boardPercent = ossm.home.boardPercent = weak;
+    // The motor presses since 8 s; the way back begins after 1 s and takes up to 7.
+    for (const uint32_t after : {500, 1500, 3000, 6000, 8500}) {
+        rail::forgetWeakStops();
+        ossm.carriageMm = ossm.targetMm = 0;
+        startHome();
+        waitMs(16000);
+        stopHome();
+        waitMs(500);
+        startHome();
+        waitMs(after);
+        TEST_ASSERT_EQUAL_STRING("homing", rail::state.c_str());
+        stopHome();
+        waitMs(500);
+        goHome();
+        expectHomed(weakStrokeMm);
+    }
+}
+
+// Somebody stops the home while it looks at a stop that counted late.
+void test_a_home_after_one_that_was_stopped_on_a_late_stop() {
+    for (const uint32_t after : {9900, 10100, 10300, 10600, 11000, 11500, 12500}) {
+        rail::forgetWeakStops();
+        ossm.carriageMm = ossm.targetMm = 0;
+        ossm.far.boardPercent = 6.5;
+        ossm.far.shows = [](double pressingMs) { return pressingMs < 2000 ? 0.85 : 1.0; };
+        startHome();
+        waitMs(after);
+        TEST_ASSERT_EQUAL_STRING("homing", rail::state.c_str());
+        stopHome();
+        waitMs(500);
+        goHome();
+        expectHomed(162.2);
     }
 }
 
@@ -530,8 +646,14 @@ int main(int argc, char **argv) {
         RUN_TEST(test_a_weak_stop_that_first_shows_with_a_knock);
         RUN_TEST(test_a_weak_stop_of_a_servo_that_lets_go);
         RUN_TEST(test_a_stop_that_shows_late_is_not_taken);
+        RUN_TEST(test_a_stop_that_counts_late_is_where_the_push_began);
+        RUN_TEST(test_a_weak_stop_is_told_from_a_belt_that_skips);
+        RUN_TEST(test_a_stop_that_shows_nothing_at_first_is_not_taken);
+        RUN_TEST(test_a_stop_behind_a_stiff_stretch_is_found_where_it_is);
         RUN_TEST(test_a_home_that_starts_on_a_weak_stop);
         RUN_TEST(test_a_home_after_one_that_was_stopped_on_a_weak_stop);
+        RUN_TEST(test_a_home_after_two_that_were_stopped_on_a_weak_stop);
+        RUN_TEST(test_a_home_after_one_that_was_stopped_on_a_late_stop);
         RUN_TEST(test_a_stop_ends_the_way_back);
         RUN_TEST(test_an_alarm_ends_the_way_back);
         RUN_TEST(test_a_silent_servo_ends_the_way_back);

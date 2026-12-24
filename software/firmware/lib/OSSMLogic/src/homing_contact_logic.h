@@ -65,6 +65,10 @@ class PushOnBoard {
 // (WeakPush). A carriage that runs free draws up to 1.5 (Test Rig, 2026-12-23).
 constexpr float weakStopPercent = 3.0f;
 
+// And from this many where the carriage still pushed in front of a stop that had
+// counted from 6. A stop that only just reaches those 6 never shows this much.
+constexpr float clearStopPercent = 7.5f;
+
 // Where a seek first felt a push that stayed under the limit of a stop. Some
 // machines push so weakly that an end stop raises the board's reading by less:
 // 4.07 percent on one of them, where a stop counts from 6 (rad-app#3716).
