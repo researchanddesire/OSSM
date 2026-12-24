@@ -1,189 +1,186 @@
 name: PlatformIO CI
 
+# Bench branch only, never part of a pull request: every check and every build
+# of the fix for main, the same builds of main next to them, and the image of
+# one bench session. Each comes from the exact commit it is named after.
 on:
-  pull_request:
-    branches:
-      - main
-      - staging
+  workflow_dispatch:
 
-# Static checks, the full native unit tests, the publisher tests and the
-# release images (V2 production, V1 production-4mb with its slot, Bluetooth
-# and web installer checks) that pr-firmware.yml does not run. Not a required
-# check.
 permissions:
   contents: read
 
 jobs:
-  check_changes:
-    runs-on: ubuntu-latest
-    outputs:
-      changes_detected: ${{ steps.check_changes.outputs.changes_detected }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check for firmware or release workflow changes
-        id: check_changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git diff --name-only "$BASE_SHA" "$GITHUB_SHA" | grep -Eq "^(software/firmware/|\.github/scripts/|\.github/workflows/)"; then
-            echo "Firmware-affecting changes detected"
-            echo "changes_detected=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No firmware-affecting changes detected, skipping build"
-            echo "changes_detected=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  build:
-    needs: check_changes
-    if: needs.check_changes.outputs.changes_detected == 'true'
+  tests:
+    name: Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: 5398f868c47393ca8a4bc7badbfcca19de8fd992
           fetch-depth: 0
           persist-credentials: false
-
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.platformio/.cache
-          key: ${{ runner.os }}-pio
-
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-
-      - name: Install PlatformIO Core
-        # The same release as pr-firmware.yml.
-        run: pip install platformio==6.2.0
-
+      - run: python -m pip install platformio==6.2.0 -r software/scripts/hil/requirements.txt
       - name: Test the SDK fix
-        run: python -m unittest discover -s software/scripts -p 'test_patch_sdk.py'
-
-      - name: Build PlatformIO Project
+        run: python -m unittest discover -v -s software/scripts -p 'test_patch_sdk.py'
+      - name: Every other test of the pull request checks
+        if: ${{ !cancelled() }}
         run: |
-          cd software/firmware
-          pio run -e staging
-          pio run -e production
-
-      - name: Build merged web installers
-        run: |
-          for environment in staging production; do
-            python .github/scripts/build_web_installer.py \
-              --build-dir "software/firmware/.pio/build/$environment" \
-              --output "software/firmware/.pio/build/$environment/web-installer.bin"
+          python -m unittest discover -s software/scripts -p 'test_capture_screen.py'
+          python -m unittest discover -s software/scripts -p 'test_serial_identity.py'
+          python -m unittest discover -s software/scripts/hil -p 'test_*.py'
+          for t in firmware_queue hil_evidence download_verified_release build_web_installer publish_immutable_firmware release_workflow sdkconfig_security; do
+            python .github/scripts/test_$t.py
           done
-
-      - name: Test immutable publisher
-        run: |
-          python .github/scripts/test_download_verified_release.py
-          python .github/scripts/test_build_web_installer.py
-          python .github/scripts/test_publish_immutable_firmware.py
-          python .github/scripts/test_release_workflow.py
-          python .github/scripts/test_sdkconfig_security.py
-
-      - name: Upload firmware artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: firmware-bin
-          path: |
-            software/firmware/.pio/build/production/firmware.bin
-            software/firmware/.pio/build/production/partitions.bin
-            software/firmware/.pio/build/production/bootloader.bin
-            software/firmware/.pio/build/production/web-installer.bin
-          retention-days: 14
-
-      - name: Build V1 (4 MB) firmware
-        # Mirrors the V1 release build: the current source's production-4mb
-        # profile, which must fit the 4 MB OTA slot and keep Bluetooth.
+      - name: Native tests
+        if: ${{ !cancelled() }}
         working-directory: software/firmware
-        run: |
-          VERSION="$(python ../scripts/release_version.py read --header src/constants/Version.h)"
-          RELEASE_BUILD_SHA=$(git rev-parse HEAD) pio run -e production-4mb
-          build=.pio/build/production-4mb
-          grep -aFq "$(git rev-parse HEAD)" "$build/firmware.bin"
-          grep -aFq "$VERSION" "$build/firmware.bin"
-          test "$(stat --format=%s "$build/firmware.bin")" -le $((0x1E0000 - 0x4000))
-          grep -qx 'CONFIG_BT_ENABLED=y' .pio/sdkconfig.production-4mb
-          grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' .pio/sdkconfig.production-4mb
-          ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm \
-            "$build/firmware.elf" | grep -E 'NimBLEServer' > /dev/null
-          python ../../.github/scripts/build_web_installer.py --flash-size 4MB \
-            --build-dir "$build" --output "$build/web-installer.bin"
-
-      - name: Upload V1 (4 MB) firmware artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: firmware-v1
-          path: |
-            software/firmware/.pio/build/production-4mb/firmware.bin
-            software/firmware/.pio/build/production-4mb/partitions.bin
-            software/firmware/.pio/build/production-4mb/bootloader.bin
-            software/firmware/.pio/build/production-4mb/web-installer.bin
-          if-no-files-found: error
-          retention-days: 1
+        run: pio test -e test
 
   check:
-    needs: check_changes
-    if: needs.check_changes.outputs.changes_detected == 'true'
+    name: Static check
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: 5398f868c47393ca8a4bc7badbfcca19de8fd992
           fetch-depth: 0
           persist-credentials: false
-
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.platformio/.cache
-          key: ${{ runner.os }}-pio
-
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.9"
+      - run: python -m pip install platformio==6.2.0
+      - working-directory: software/firmware
+        run: pio check --skip-packages --fail-on-defect high -e production -f src
 
-      - name: Install PlatformIO Core
-        # The same release as pr-firmware.yml.
-        run: pip install platformio==6.2.0
-
-      - name: Check PlatformIO Project
-        run: |
-          cd software/firmware
-          pio check --skip-packages --fail-on-defect high -e production -f src
-
-  test:
-    needs: check_changes
-    if: needs.check_changes.outputs.changes_detected == 'true'
+  flags:
+    name: Without the linker flags, ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before the last commit, sha: ad53765cc46fdf99866b38187c074d6bfd85ac26, wanted: builds }
+          - { name: with the last commit, sha: 5398f868c47393ca8a4bc7badbfcca19de8fd992, wanted: fails }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ matrix.sha }}
           fetch-depth: 0
           persist-credentials: false
-
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.platformio/.cache
-          key: ${{ runner.os }}-pio
-
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.9"
-
-      - name: Install PlatformIO Core
-        # The same release as pr-firmware.yml.
-        run: pip install platformio==6.2.0
-
-      - name: Unit Test PlatformIO Project
+          python-version: "3.12"
+      - run: python -m pip install platformio==6.2.0
+      - name: Take the flags out and build
+        working-directory: software/firmware
+        env:
+          RELEASE_BUILD_SHA: ${{ matrix.sha }}
+          WANTED: ${{ matrix.wanted }}
         run: |
-          cd software/firmware
-          pio test -e test
+          sed -i '/^env.Append(LINKFLAGS=.*--wrap=panicHandler/s/^/# /' firmware_build_metadata.py
+          git diff --stat; grep -n -- '--wrap' firmware_build_metadata.py
+          if pio run -e production -t buildprog -j 4 > build.log 2>&1; then did=builds; else did=fails; fi
+          echo "RESULT: the build $did"
+          grep -aE 'undefined reference|SUCCESS|FAILED' build.log | sed 's/.*undefined/undefined/' | sort | uniq -c || true
+          if [ -f .pio/build/production/firmware.elf ]; then
+            echo "RESULT: new functions in the image: $("$HOME"/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm .pio/build/production/firmware.elf | grep -c __wrap_)"
+          fi
+          test "$did" = "$WANTED"
+          [ "$WANTED" = builds ] || for name in panicHandler xt_unhandled_exception esp_restart_noos; do grep -aq "undefined reference to .__real_$name" build.log; done
+
+  image:
+    name: ${{ matrix.name }} ${{ matrix.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [fix]
+        sha: [5398f868c47393ca8a4bc7badbfcca19de8fd992]
+        environment: [staging, staging-4mb, staging-16mb, production, production-4mb, production-16mb, development, development-4mb, development-16mb, ossm-alt, hat-validation-16mb]
+        include:
+          - { name: bench, sha: 8214878a99e1ef4d8da0a0a45412df33aa34ee70, environment: staging-16mb }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: bench-tools
+          sparse-checkout: .github/bench
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install platformio==6.2.0
+      - name: Build firmware
+        working-directory: software/firmware
+        env:
+          RELEASE_BUILD_SHA: ${{ matrix.sha }}
+          PIO_ENV: ${{ matrix.environment }}
+          # The motor's bus on the bench has one master, and it is not the OSSM.
+          RAD_HIL_HAT_LISTEN_ONLY: ${{ matrix.name == 'bench' && '1' || '' }}
+        run: |
+          set -o pipefail
+          [ -n "$RAD_HIL_HAT_LISTEN_ONLY" ] || unset RAD_HIL_HAT_LISTEN_ONLY
+          pio run -e "$PIO_ENV" -t buildprog -j 4 2>&1 | tee build.log
+          grep -aFq "$RELEASE_BUILD_SHA" ".pio/build/$PIO_ENV/firmware.bin"
+      - name: Take the finished image apart
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+          NAME: ${{ matrix.name }}
+        run: |
+          chip=esp32; [ "$PIO_ENV" = ossm-alt ] && chip=esp32s3
+          grep -E "^(RAM|Flash):|SDK fix" software/firmware/build.log || true
+          python bench-tools/.github/bench/look_image.py "software/firmware/.pio/build/$PIO_ENV/firmware.elf" \
+            "$HOME/.platformio/packages/toolchain-xtensa-$chip/bin/xtensa-$chip-elf-" "$([ "$NAME" = main ] && echo without || echo with)"
+      - name: The checks of the release builds
+        if: matrix.name == 'fix' && !startsWith(matrix.environment, 'development') && matrix.environment != 'ossm-alt'
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+        run: |
+          build="software/firmware/.pio/build/$PIO_ENV"
+          python software/scripts/check_screen_build.py --build-dir "$build" --expect disabled
+          case "$PIO_ENV" in
+            *-4mb)
+              test "$(stat --format=%s "$build/firmware.bin")" -le $((0x1E0000 - 0x4000))
+              grep -qx 'CONFIG_BT_ENABLED=y' "software/firmware/.pio/sdkconfig.$PIO_ENV"
+              grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "software/firmware/.pio/sdkconfig.$PIO_ENV"
+              python .github/scripts/build_web_installer.py --flash-size 4MB --build-dir "$build" --output "$build/web-installer.bin" ;;
+            *) python .github/scripts/build_web_installer.py --build-dir "$build" --output "$build/web-installer.bin" ;;
+          esac
+          ls -l "$build"/*.bin
+      - name: The development screen
+        if: matrix.name == 'fix' && startsWith(matrix.environment, 'development-')
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect enabled
+      - name: Package the bench image and its checksums
+        if: matrix.name == 'bench'
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          build="software/firmware/.pio/build/$PIO_ENV"
+          mkdir -p image
+          test "$(git rev-parse HEAD)" = "$SHA"
+          cp "$build/firmware.bin" "$build/bootloader.bin" "$build/partitions.bin" image/
+          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin image/
+          grep -E "^(RAM|Flash):|SDK fix" software/firmware/build.log > image/size.txt || true
+          echo "$SHA $PIO_ENV pin=14" > image/commit.txt
+          (cd image && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS . && cat SHA256SUMS size.txt && ls -l)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.name == 'bench'
+        with:
+          name: crash-hotfix
+          path: image/
+          if-no-files-found: error
+          retention-days: 3
