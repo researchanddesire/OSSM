@@ -17,9 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final, sha: "3027b409d62dab1cd77bd1fb0f010022ceed608a", environment: staging-16mb }
-          - { name: thailand, sha: "3027b409d62dab1cd77bd1fb0f010022ceed608a", environment: production-16mb }
-          - { name: small, sha: "3027b409d62dab1cd77bd1fb0f010022ceed608a", environment: production-4mb }
+          - { name: cpu-staging, sha: "cbdb6bb1aa694e3178ef9b66fe86d1cc7ecd5b81", environment: staging-16mb }
+          - { name: cpu-before, sha: "e984a571efedab67e0e3dc42e37b7fe15ec735d6", environment: staging-16mb }
+          - { name: cpu-cure, sha: "ea2b08186d91c2b873460346371ae2c02fcc6ed0", environment: staging-16mb }
+          - { name: cpu-more, sha: "a5b8ed4d04fb79abcf68f5abb6d8d253441b6a64", environment: staging-16mb }
+          - { name: cure-final, sha: "80cc6795972a5c50c4e08659185c411426e67b40", environment: staging-16mb }
+          - { name: cure-small, sha: "80cc6795972a5c50c4e08659185c411426e67b40", environment: production-4mb }
+          - { name: cure-thailand, sha: "80cc6795972a5c50c4e08659185c411426e67b40", environment: production-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
