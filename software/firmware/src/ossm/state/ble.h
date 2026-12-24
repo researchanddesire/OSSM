@@ -31,8 +31,10 @@ extern app_speed::Limit appSpeedLimit;
 
 // The speed a mode starts with: 0, under the limit of a connected app when
 // the knob is in charge, and without any value from Bluetooth when it is not.
+// `atControllerZero`: a hand on the knob still holds a controller back
+// (knobLimit::opensAtControllerZero), so the mode waits for that controller.
 // Call it through resetSpeedForModeStart() (nimble.h), which holds the lock.
-void startModeSpeed(bool knobInCharge);
+void startModeSpeed(bool knobInCharge, bool atControllerZero);
 
 // Helper functions for BLE state management
 inline bool wasLastSpeedCommandFromBLE(bool andReset = false) {

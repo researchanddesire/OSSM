@@ -1,22 +1,13 @@
 #pragma once
 
 // The speed an app sends over Bluetooth, and what is left of it when a mode
-// opens. No hardware dependencies: tested natively (test/test_app_speed).
+// opens. What the knob makes of it is in knob_limit.h. No hardware
+// dependencies: tested natively (test/test_app_speed).
 
 #include <cstdint>
 #include <optional>
 
 namespace app_speed {
-
-/// The speed the knob and an app ask for together, in percent.
-/// `knobInCharge` is the speed_limit setting: the person holds the knob and
-/// the app's value is the most it may ask for. Without it the app's value is
-/// the speed itself, until the knob takes the speed back.
-inline float asked(float knob, std::optional<float> app, bool knobInCharge, bool appSpokeLast) {
-    if (!app.has_value()) return knob;
-    if (knobInCharge) return knob * *app / 100;
-    return appSpokeLast ? *app : knob;
-}
 
 /// The limit an app set while the knob is in charge. It outlives the start of
 /// a mode, for as long as that app stays connected (rad-app#3770).

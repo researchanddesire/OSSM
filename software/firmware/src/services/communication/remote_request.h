@@ -43,6 +43,23 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "rampTest");
 }
 
+/// The machine is in use: it homes, it is in a mode or in the belt test, it
+/// holds the carriage for a setting, or it is writing an update. A restart or
+/// a new name would break into that.
+inline bool isInUse(const std::string &state) {
+    return isHoming(state) || isPlayMode(state) || startsWith(state, "beltTension") ||
+           startsWith(state, "stiffness") || startsWith(state, "driveLab") ||
+           state == "update.installing";
+}
+
+/// A RAD BLE request that restarts or renames the machine.
+inline bool isRestartOrRename(const std::string &operation, const std::string &path) {
+    return operation == "system.restart" ||
+           (operation == "target.set" && path == "target.restart") ||
+           ((operation == "setting.write" || operation == "setting.reset") &&
+            path == "device.name");
+}
+
 /// Pages that somebody at the OSSM has to end, with its own button: the belt
 /// tension test (a mode would start under the hands that tighten the belt),
 /// the belt slip alert (it follows a home that a remote's mode request has
@@ -81,11 +98,11 @@ enum class ModeRequest {
 /// does nothing and the remote asks again once the menu is up. On the error
 /// page a press opens help and the next one restarts the processor; in a
 /// play mode it switches the knob to the next control. Neither is what the
-/// remote asked for.
+/// remote asked for. Nothing starts to move while an update is written.
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || waitsForOwnButton(state))
+        startsWith(state, "restart") || state == "update.installing" || waitsForOwnButton(state))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }
@@ -94,14 +111,14 @@ inline ModeRequest modeRequest(const std::string &state) {
 /// `state`. Getting there means leaving the current page first: that would
 /// cancel homing, on the error page the presses that leave it restart the
 /// processor, and the page after a belt slip answers only the OSSM's own
-/// button. Restart itself is a recovery action and stays available
-/// everywhere.
-/// True when a requested restart has to stop a homing run first: the state
-/// machine has no menu transition out of homing, so the presses that reach
-/// the Restart entry would go nowhere and the remote, already told the
-/// restart is coming, would wait for nothing.
-inline bool restartStopsHoming(const std::string &state) {
-    return startsWith(state, "homing.");
+/// button. Restart itself is a recovery action: it stays available on every
+/// page where the machine stands still, the error page included, but never
+/// breaks into a machine in use. Homing ends by itself, in the menu or on the
+/// error page, so a machine that can't home is restarted from there.
+inline bool menuActionAllowed(const std::string &state, bool isRestart) {
+    if (isRestart) return !isInUse(state);
+    return !isHoming(state) && !startsWith(state, "error") &&
+           state != "update.installing" && !startsWith(state, "menu.beltSlipped");
 }
 
 // A remote's choice of a menu entry, held for the one button press that
@@ -125,13 +142,6 @@ class RemotePick {
     static constexpr int none = -1;
     std::atomic<int> pick_{none};
 };
-
-
-inline bool menuActionAllowed(const std::string &state, bool isRestart) {
-    if (isRestart) return true;
-    return !isHoming(state) && !startsWith(state, "error") &&
-           !startsWith(state, "menu.beltSlipped");
-}
 
 }  // namespace remote_request
 

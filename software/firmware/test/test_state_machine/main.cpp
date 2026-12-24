@@ -6,6 +6,7 @@
 // action may wait while the machine can move.
 
 #include "ossm/streaming/drawn_pattern.h"  // before Arduino's min()
+#include "knob_limit.h"
 #include "streaming_logic.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "support/firmware_actions.h"
@@ -73,6 +74,12 @@ namespace forceLimit {
 float speedScale() { return 1; }
 int takePeakPercent() { return 0; }
 }  // namespace forceLimit
+
+namespace knobLimit {
+float speed(float knobPercent);
+bool holdsControllerBack() { return false; }
+void startedAtMachine() {}
+}  // namespace knobLimit
 
 namespace menu {
 struct WiredPatternChoice {};
@@ -152,8 +159,19 @@ void ossmDrawBluetoothPairing() {}
 void ossmDrawForgetBluetooth() {}
 void ossmForgetBluetooth() {}
 
+// services/knobLimit.cpp, with a cap that no controller switches off.
+float knobLimit::speed(float knobPercent) {
+    return knob_limit::machineSpeed({
+        .knob = knobPercent,
+        .asked = settings.speedBLE,
+        .capped = USE_SPEED_KNOB_AS_LIMIT,
+        .heldLevel = std::nullopt,
+        .controllerSpokeLast = wasLastSpeedCommandFromBLE(),
+    });
+}
+
 // nimble.cpp, without the radio's lock and its lost-link ramp.
-void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
+void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT, false); }
 void noteMenuOpened() { appSpeedLimit.menuOpened(); }
 
 namespace {
@@ -199,7 +217,7 @@ void send(const char *command) {  // nimble.cpp and OSSM::ble_click
 }
 // What is left of a knob turned all the way up.
 float speedOfFullKnob() {
-    return app_speed::asked(100, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT, wasLastSpeedCommandFromBLE());
+    return knobLimit::speed(100);
 }
 
 void inTheMenu() {

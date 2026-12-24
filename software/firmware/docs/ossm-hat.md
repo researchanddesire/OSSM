@@ -233,8 +233,10 @@ again only if the servo answers and follows STEP/DIR at that moment. Earlier
 releases kept a fault across restarts, but only for a servo in RS-485 control.
 Their stored entries are ignored.
 
-A fault can also be cleared without a restart, by the reviewed reset over RAD
-BLE: `target.guardReset` with `reviewed: true`. It stops the motor again and then
+On the test bench a fault can also be cleared without a restart, by the reviewed
+reset over RAD BLE: `target.guardReset` with `reviewed: true`. Only development
+and staging builds offer it (`remote_surface::kBenchImage`); a release image and
+the OSSM ALT answer it like an unknown path. It stops the motor again and then
 wants proof from the HAT that it stands still: 100 ms without movement, less
 than 0.5 A, a supply between 18 and 36 V, no fatal alarm, ENA HIGH and the servo
 in STEP/DIR control. A monitor that never started (G4) cannot be reset this way.
@@ -795,7 +797,7 @@ RAD BLE has these read-only items about the motor:
 | `motor.currentAmps`, `motor.voltageVolts` | The servo's supply current and voltage; `unavailable` without a fresh reading |
 
 None of them moves, arms or resets anything. The reviewed reset is
-`target.guardReset` ([What the user sees](#what-the-user-sees)).
+`target.guardReset`, in bench builds only ([What the user sees](#what-the-user-sees)).
 
 The Analog surface also includes explicitly named amp/volt fields, and Motion
 reports `positionSource`. Existing `analog.motorCurrent` and
