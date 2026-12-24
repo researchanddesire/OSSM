@@ -59,6 +59,9 @@ static bool clearQueuedSpeeds() {
 }
 
 static void noteCommandLocked(uint16_t connection, const std::string &command) {
+    if (command == "go:menu") appSpeedLimit.menuRequested(connection);
+    if (command.rfind("set:speed:", 0) == 0)
+        appSpeedLimit.set(connection, commandFromString(command.c_str()).value, USE_SPEED_KNOB_AS_LIMIT);
     // A legacy setting edit brakes a moving drawn pattern like a Stop. A
     // mode or stream command still takes the motor at once.
     const bool setting = command.rfind("set:", 0) == 0;
@@ -127,11 +130,25 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
     return result;
 }
 
+void noteBleMenuRequest(uint16_t connection) {
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    appSpeedLimit.menuRequested(connection);
+}
+
+void resetSpeedForModeStart() {
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    // The ramp of a lost remote would take the limit of an app that is still
+    // connected down to 0.
+    disconnectSpeed.cancel();
+    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+}
+
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     if (!pServer || connection == motion_link::kNoConnection ||
         ble_gap_conn_find(connection, nullptr) != 0) return false;
     if (!streaming::applyLeasedBleSpeed(motionOwner, connection, value, selectBleSource)) return false;
+    appSpeedLimit.set(connection, value, USE_SPEED_KNOB_AS_LIMIT);
     clearQueuedSpeeds();
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
@@ -248,6 +265,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
             std::lock_guard<std::mutex> guard(motionOwnerLock);
             stopMotion = motionOwner.onDisconnect(connInfo.getConnHandle(),
                                                   remaining);
+            appSpeedLimit.left(connInfo.getConnHandle());
             if (stopMotion) {
                 const bool pendingZero = clearQueuedSpeeds();
                 if (pendingZero) writeBleSpeed(0, true);

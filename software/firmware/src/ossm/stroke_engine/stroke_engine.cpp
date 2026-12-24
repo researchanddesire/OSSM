@@ -85,18 +85,23 @@ static void startStrokeEngineTask(void *pvParameters) {
                stateMachine->is("strokeEngine.pattern"_s);
     };
 
+    mode_start::PatternStart patternStart;
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
         // Pairing or the MQTT connection may arrive during play.
         startStatePublisherWhenUseful();
-        if (isChangeSignificant(lastSetting.speed, settings.speed) ||
-            wasLastSpeedCommandFromBLE()) {
+        if (patternStart.due(isChangeSignificant(lastSetting.speed, settings.speed) ||
+                             wasLastSpeedCommandFromBLE())) {
+            bool hasTask = true;
             // Speed is float, so give a little wiggle room here to assume 0
             if (settings.speed < 0.1f) {
                 Stroker.stopMotionForOwner(safetyRevision);
             } else if (Stroker.getState() == READY) {
-                Stroker.startPatternForOwner(safetyRevision);
+                // Its task is there from boot, unless memory was short then.
+                hasTask = Stroker.prepare();
+                if (hasTask) Stroker.startPatternForOwner(safetyRevision);
             }
+            Tasks::modeStart = patternStart.tried(hasTask);
 
             Stroker.setSpeed(settings.speed, true);
             lastSetting.speed = settings.speed;

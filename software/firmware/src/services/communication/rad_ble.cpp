@@ -838,6 +838,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
              path == "target.streaming" || path == "target.warmUp" || path == "target.home"))
             return ownButtonFirst();
         if (path == "target.menu") {
+            noteBleMenuRequest(radBleServer.currentRequestConnection());
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
             if (remote_request::menuRequest(stateName) ==

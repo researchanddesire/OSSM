@@ -43,6 +43,17 @@ namespace ui {
             .body = updatingBody,
         };
 
+        // In place of the play page while there is no memory for it.
+        static const TextPage modeWaitingPage = {
+            .title = modeWaiting,
+            .body = modeWaitingBody,
+        };
+
+        static const TextPage modeGaveUpPage = {
+            .title = reasonLowMemory,
+            .body = modeGaveUp,
+        };
+
         // Subtitle is the mode that asked for the homing (menuStrings). The
         // menu draws this page with that mode highlighted, so the click is the
         // menu's own press.
