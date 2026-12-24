@@ -32,6 +32,7 @@ constexpr std::uint32_t RELEASE = 2191296;  // firmware 1.0.81 for V2
 Storage *storage = nullptr;
 int clients = 0;      // made so far
 int clientsLeft = 0;  // and not cleaned up
+std::size_t largestIdle = 14848;  // the largest free block without one
 
 // The core that the install task shares with the idle task, in microseconds.
 struct Core {
@@ -59,6 +60,7 @@ bool install(Storage &from, const std::string &sha256, String &error) {
     Update = {};
     clients = clientsLeft = 0;
     core = {};
+    largestIdle = 14848;
     Artifact artifact;
     artifact.role = "application";
     artifact.url = "https://example.com/firmware.bin";
@@ -87,11 +89,13 @@ std::uint32_t millis() { return storage->now(); }
 void delay(std::uint32_t ms) {
     storage->pause(ms, {"waits", 0, 0, 0, 0});
 }
+// A client keeps its memory until it is cleaned up.
 std::size_t heap_caps_get_free_size(std::uint32_t) {
-    return storage->memory + 20000;
+    return clientsLeft > 0 ? storage->memory + 20000
+                           : storage->idle - Update.held;
 }
 std::size_t heap_caps_get_largest_free_block(std::uint32_t) {
-    return storage->memory;
+    return clientsLeft > 0 ? storage->memory : largestIdle;
 }
 
 struct esp_timer {
@@ -148,11 +152,17 @@ struct esp_http_client {
     std::string url;
     std::map<std::string, std::string> headers;
     firmware::parts::Answer answer;
+    std::int64_t unread = 0;
 
     void event(const char *key, const char *value) {
         std::string k = key, v = value;
-        esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, config.user_data,
-                                      &k[0], &v[0]};
+        esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, this,
+                                      config.user_data, &k[0], &v[0]};
+        config.event_handler(&event);
+    }
+    void data() {
+        esp_http_client_event_t event{HTTP_EVENT_ON_DATA, this,
+                                      config.user_data, nullptr, nullptr};
         config.event_handler(&event);
     }
 };
@@ -194,6 +204,7 @@ esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) {
 
 int esp_http_client_fetch_headers(esp_http_client_handle_t client) {
     if (client->answer.status == firmware::parts::NO_ANSWER) return -1;
+    client->unread = client->answer.length;
     client->event("content-type", "application/octet-stream");
     if (client->answer.contentRange[0] != '\0')
         client->event("content-range", client->answer.contentRange);
@@ -205,8 +216,31 @@ int esp_http_client_get_status_code(esp_http_client_handle_t client) {
     return client->answer.status;
 }
 
-int esp_http_client_read(esp_http_client_handle_t, char *bytes, int size) {
-    return storage->read(reinterpret_cast<unsigned char *>(bytes), size);
+esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t client,
+                                         int ms) {
+    client->config.timeout_ms = ms;
+    return ESP_OK;
+}
+
+// As the library has it: it waits until it has all the bytes it was asked for,
+// or until none came for as long as the timeout.
+int esp_http_client_read(esp_http_client_handle_t client, char *bytes,
+                         int size) {
+    int count = 0;
+    while (count < size && client->unread > 0) {
+        const std::uint32_t timeout = client->config.timeout_ms;
+        if (storage->trickleMs > timeout) {
+            storage->wait(timeout);
+            return count;
+        }
+        const int read = storage->read(
+            reinterpret_cast<unsigned char *>(bytes) + count, size - count);
+        if (read <= 0) return count > 0 ? count : read;
+        count += read;
+        client->unread -= read;
+        client->data();
+    }
+    return count;
 }
 
 int esp_http_client_write(esp_http_client_handle_t, const char *, int) {
@@ -326,6 +360,74 @@ void test_too_little_memory_says_so() {
     TEST_ASSERT_TRUE(error.startsWith("low-memory"));
 }
 
+void test_a_new_connection_needs_as_much_memory_as_the_first() {
+    for (bool enough : {false, true}) {
+        Storage from(100000);
+        // What Update's buffer leaves of it.
+        from.idle = 4096 + 28 * 1024 - (enough ? 0 : 1);
+        from.fault = [](std::size_t request, Storage::Fault &f) {
+            if (request == 5) f.breaks = 100;
+        };
+        String error;
+        TEST_ASSERT_EQUAL(enough, install(from, error));
+        TEST_ASSERT_EQUAL(enough, !error.startsWith("low-memory"));
+        TEST_ASSERT_EQUAL_INT(enough ? 2 : 1, clients);
+        TEST_ASSERT_EQUAL_INT(clients, from.connections);
+        // It waits for the memory as long as for a network.
+        TEST_ASSERT_EQUAL_UINT32(enough ? 1 : 5, from.pauses.size());
+    }
+}
+
+void test_a_connection_that_the_server_closed_gives_its_memory_back_first() {
+    Storage from(100000);
+    from.fault = [](std::size_t request, Storage::Fault &f) {
+        f.last = request == 5;
+    };
+    String error;
+    TEST_ASSERT_TRUE(install(from, error));
+    TEST_ASSERT_EQUAL_INT(2, clients);
+    TEST_ASSERT_EQUAL_UINT32(0, from.pauses.size());
+}
+
+void test_a_memory_in_small_pieces_opens_no_connection() {
+    Storage from(100000);
+    from.fault = [](std::size_t request, Storage::Fault &f) {
+        if (request != 5) return;
+        largestIdle = 4095;
+        f.breaks = 100;
+    };
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_TRUE(error.startsWith("low-memory"));
+    TEST_ASSERT_EQUAL_INT(1, clients);
+}
+
+void test_a_flash_buffer_without_memory_says_so() {
+    Storage from(100000);
+    from.fault = [](std::size_t, Storage::Fault &) { Update.noBlock = true; };
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_TRUE(error.startsWith("low-memory"));
+    TEST_ASSERT_EQUAL_UINT32(1, from.asked.size());
+    TEST_ASSERT_EQUAL_UINT32(0, Update.bytes.size());
+}
+
+// Each byte comes before the client gives up on it.
+void test_single_bytes_do_not_hold_an_install_longer_than_15_minutes() {
+    for (int status : {206, 200}) {
+        Storage from(100000);
+        from.memory = 20 * 1024;
+        from.trickleMs = 14000;
+        from.fault = [&](std::size_t, Storage::Fault &f) { f.status = status; };
+        const std::uint32_t started = from.now();
+        String error;
+        TEST_ASSERT_FALSE(install(from, error));
+        TEST_ASSERT_TRUE(error.startsWith("artifact download took too long"));
+        TEST_ASSERT_TRUE(from.now() - started < 15 * 60 * 1000 + 15000);
+        TEST_ASSERT_EQUAL_INT(1, clients);
+    }
+}
+
 void test_a_slot_that_rejects_the_image_ends_the_download_at_once() {
     Storage from(100000);
     from.fault = [](std::size_t, Storage::Fault &) { Update.accepts = false; };
@@ -357,6 +459,12 @@ int main(int, char **) {
     RUN_TEST(test_a_download_that_stays_incomplete_installs_nothing);
     RUN_TEST(test_a_refused_download_does_not_touch_the_flash);
     RUN_TEST(test_too_little_memory_says_so);
+    RUN_TEST(test_a_new_connection_needs_as_much_memory_as_the_first);
+    RUN_TEST(
+        test_a_connection_that_the_server_closed_gives_its_memory_back_first);
+    RUN_TEST(test_a_memory_in_small_pieces_opens_no_connection);
+    RUN_TEST(test_a_flash_buffer_without_memory_says_so);
+    RUN_TEST(test_single_bytes_do_not_hold_an_install_longer_than_15_minutes);
     RUN_TEST(test_a_slot_that_rejects_the_image_ends_the_download_at_once);
     RUN_TEST(test_a_failed_write_installs_nothing);
     return UNITY_END();

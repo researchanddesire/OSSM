@@ -161,6 +161,11 @@ void runCheck() {
     stateMachine->process_event(UpdateAvailable{});
 }
 
+static_assert(
+    OSSM_TLS_MIN_FREE_INSTALL == firmware::ArtifactConnection::FREE_TO_OPEN &&
+        OSSM_TLS_MIN_LARGEST_INSTALL == firmware::ArtifactConnection::BLOCK_TO_OPEN,
+    "the first connection of a download and the ones after a break need the same memory");
+
 // Download + install of the offered decision, after confirmation. Same TLS
 // rules as the check. Reboots on success.
 void runInstall() {

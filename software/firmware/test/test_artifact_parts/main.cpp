@@ -85,6 +85,46 @@ void test_the_last_range_ends_with_the_image() {
                 nextRange(UINT32_MAX - 10, 4096, UINT32_MAX));
 }
 
+void test_a_break_with_enough_memory_changes_nothing() {
+    PartLimit limit;
+    for (int breaks = 0; breaks < 20; ++breaks) {
+        limit.brokeOff(true);
+        TEST_ASSERT_EQUAL_UINT32(LARGEST, limit.size());
+        for (std::uint32_t part = 0; part < GOOD_PARTS; ++part) limit.arrived();
+    }
+}
+
+void test_short_memory_halves_the_limit_and_good_parts_raise_it_again() {
+    PartLimit limit;
+    limit.brokeOff(false);
+    TEST_ASSERT_EQUAL_UINT32(2048, limit.size());
+    limit.brokeOff(false);
+    limit.brokeOff(false);
+    TEST_ASSERT_EQUAL_UINT32(SMALLEST, limit.size());
+    // One step at a time.
+    for (std::uint32_t size : {1024, 2048}) {
+        for (std::uint32_t part = 0; part < 2 * GOOD_PARTS; ++part) {
+            TEST_ASSERT_EQUAL_UINT32(size, limit.size());
+            limit.arrived();
+        }
+        TEST_ASSERT_EQUAL_UINT32(2 * size, limit.size());
+    }
+    for (int part = 0; part < 100; ++part) limit.arrived();
+    TEST_ASSERT_EQUAL_UINT32(LARGEST, limit.size());
+}
+
+void test_two_breaks_close_together_halve_the_limit_once() {
+    PartLimit limit;
+    limit.brokeOff(true);
+    for (std::uint32_t part = 0; part < GOOD_PARTS - 1; ++part) limit.arrived();
+    limit.brokeOff(true);
+    TEST_ASSERT_EQUAL_UINT32(2048, limit.size());
+    for (std::uint32_t part = 0; part < GOOD_PARTS - 1; ++part) limit.arrived();
+    TEST_ASSERT_EQUAL_UINT32(2048, limit.size());
+    limit.arrived();
+    TEST_ASSERT_EQUAL_UINT32(LARGEST, limit.size());
+}
+
 // --- Answers -----------------------------------------------------------------
 
 void test_a_part_counts_only_with_the_range_and_the_size_asked_for() {
@@ -234,7 +274,115 @@ void test_memory_that_stays_too_small_ends_the_download() {
     assertWrote(storage, flash, result);
 }
 
+// Bluetooth takes memory between the look at it and the answer.
+void test_an_answer_that_the_memory_could_not_hold_makes_parts_smaller() {
+    Storage storage(200000);
+    storage.fault = [&](std::size_t request, Storage::Fault &) {
+        if (request == 12) storage.memory = 4500;
+    };
+    storage.onPause = [&] { storage.memory = 6000; };
+    Flash flash;
+    const Result result = load(storage, 200000, flash);
+    assertComplete(storage, flash, result);
+    TEST_ASSERT_EQUAL_UINT32(1, result.failures);
+    TEST_ASSERT_EQUAL_UINT32(4096, storage.asked[11].length());
+    // The new connection's first part, 7 of 2 KB, and 4 KB again.
+    TEST_ASSERT_EQUAL_UINT32(1024, storage.asked[12].length());
+    for (int part = 13; part < 20; ++part)
+        TEST_ASSERT_EQUAL_UINT32(2048, storage.asked[part].length());
+    TEST_ASSERT_EQUAL_UINT32(4096, storage.asked[20].length());
+}
+
+// The memory looks fine before each answer and after it, but never holds more
+// than 2 KB of the image.
+void test_a_size_that_never_arrives_does_not_hold_up_the_download() {
+    Storage storage(RELEASE);
+    storage.answerMs = 226;
+    storage.openMs = 12000;
+    storage.fault = [&](std::size_t request, Storage::Fault &f) {
+        if (storage.asked[request - 1].length() > 2048) f.breaks = 0;
+    };
+    const std::uint32_t started = storage.now();
+    Flash flash;
+    const Result result = load(storage, RELEASE, flash);
+    assertComplete(storage, flash, result);
+    TEST_ASSERT_TRUE(result.failures < 12);
+    TEST_ASSERT_TRUE(storage.now() - started < 7 * 60 * 1000);
+}
+
+void test_a_connection_is_opened_only_with_enough_memory() {
+    Storage storage(100000);
+    storage.idle = 28 * 1024 - 1;
+    storage.onPause = [&] {
+        if (storage.pauses.size() == 2) storage.idle = 28 * 1024;
+    };
+    storage.fault = [&](std::size_t request, Storage::Fault &f) {
+        TEST_ASSERT_EQUAL_UINT32(28 * 1024, storage.idle);
+        if (request == 5) f.breaks = 100;
+    };
+    Flash flash;
+    const Result result = load(storage, 100000, flash);
+    assertComplete(storage, flash, result);
+    TEST_ASSERT_EQUAL_INT(2, storage.connections);
+    TEST_ASSERT_EQUAL_UINT32(3, result.failures);
+}
+
+void test_after_a_break_nothing_is_tried_without_the_memory_for_it() {
+    for (bool closed : {false, true}) {
+        Storage storage(100000);
+        storage.fault = [&](std::size_t request, Storage::Fault &f) {
+            if (request != 5) return;
+            storage.idle = 28 * 1024 - 1;
+            if (closed) f.last = true;
+            else f.breaks = 100;
+        };
+        Flash flash;
+        const Result result = load(storage, 100000, flash);
+        TEST_ASSERT_EQUAL_STRING(LOW_MEMORY, result.error);
+        TEST_ASSERT_EQUAL_INT(1, storage.connections);
+        TEST_ASSERT_EQUAL_UINT32(5, result.requests);
+        assertWrote(storage, flash, result);
+    }
+}
+
 // --- Broken downloads --------------------------------------------------------
+
+struct Load {
+    double seconds;
+    Result result;
+};
+
+// A release over a network that breaks off `gaps` times, with the times of the
+// Test Rig (2026-12-24): 226 ms for an answer and 12 s to open a connection.
+Load loadWithGaps(int gaps, std::uint32_t noticedAfterMs) {
+    Storage storage(RELEASE);
+    storage.answerMs = 226;
+    storage.openMs = 12000;
+    storage.breakMs = noticedAfterMs;
+    storage.fault = [&](std::size_t request, Storage::Fault &f) {
+        if (request % 90 == 60 && request / 90 < static_cast<std::size_t>(gaps))
+            f.breaks = 2000;
+    };
+    const std::uint32_t started = storage.now();
+    Flash flash;
+    const Result result = load(storage, RELEASE, flash);
+    assertComplete(storage, flash, result);
+    TEST_ASSERT_EQUAL_UINT32(gaps, result.failures);
+    TEST_ASSERT_EQUAL_INT(1 + gaps, storage.connections);
+    return {(storage.now() - started) / 1000.0, result};
+}
+
+// A released remote waits 180 s for an OSSM that updates.
+void test_a_gap_costs_its_own_time_and_no_more() {
+    TEST_ASSERT_DOUBLE_WITHIN(1, 133.1, loadWithGaps(0, 0).seconds);
+    TEST_ASSERT_DOUBLE_WITHIN(1, 146.6, loadWithGaps(1, 0).seconds);
+    TEST_ASSERT_DOUBLE_WITHIN(1, 160.0, loadWithGaps(2, 0).seconds);
+    TEST_ASSERT_DOUBLE_WITHIN(1, 200.4, loadWithGaps(5, 0).seconds);
+    // The network falls silent, and nothing says that the connection is gone.
+    TEST_ASSERT_DOUBLE_WITHIN(1, 161.6, loadWithGaps(1, 15000).seconds);
+    // The first part of a connection is smaller: 1 or 2 requests more a gap.
+    TEST_ASSERT_TRUE(loadWithGaps(5, 0).result.requests <= 536 + 2 * 5);
+}
 
 void test_a_broken_part_goes_on_after_its_last_byte() {
     Storage storage(100000);
@@ -248,9 +396,9 @@ void test_a_broken_part_goes_on_after_its_last_byte() {
     TEST_ASSERT_EQUAL_UINT32(1, result.failures);
     // 1 KB and two parts of 4 KB arrived, and 1,500 B of the next.
     assertRange(9216, 13311, storage.asked[3]);
+    // The new connection starts small, and then goes on as before.
     assertRange(10716, 11739, storage.asked[4]);
-    // The new connection starts small, and stays below the size that broke.
-    TEST_ASSERT_EQUAL_UINT32(2048, storage.asked[5].length());
+    assertRange(11740, 15835, storage.asked[5]);
     TEST_ASSERT_EQUAL_UINT32(1, storage.pauses.size());
     TEST_ASSERT_EQUAL_UINT32(1000, storage.pauses[0]);
 }
@@ -316,9 +464,25 @@ void test_a_download_that_crawls_ends_after_15_minutes() {
     storage.answerMs = 10000;
     Flash flash;
     const Result result = load(storage, RELEASE, flash);
-    TEST_ASSERT_EQUAL_STRING("artifact download took too long", result.error);
+    TEST_ASSERT_EQUAL_STRING(TOO_LONG, result.error);
     TEST_ASSERT_EQUAL_UINT32(90, result.requests);
     assertWrote(storage, flash, result);
+}
+
+void test_an_answer_that_crawls_ends_after_15_minutes_too() {
+    for (int status : {206, 200}) {
+        Storage storage(RELEASE);
+        storage.memory = 20 * 1024;
+        storage.trickleMs = 14000;
+        storage.fault = [&](std::size_t, Storage::Fault &f) { f.status = status; };
+        const std::uint32_t started = storage.now();
+        Flash flash;
+        const Result result = load(storage, RELEASE, flash);
+        TEST_ASSERT_EQUAL_STRING(TOO_LONG, result.error);
+        TEST_ASSERT_EQUAL_UINT32(1, result.requests);
+        TEST_ASSERT_TRUE(storage.now() - started < LONGEST_MS + 15000);
+        assertWrote(storage, flash, result);
+    }
 }
 
 // --- Wrong answers -----------------------------------------------------------
@@ -395,6 +559,9 @@ int main(int, char **) {
     RUN_TEST(test_the_part_is_no_larger_than_its_limit);
     RUN_TEST(test_ranges_follow_each_other);
     RUN_TEST(test_the_last_range_ends_with_the_image);
+    RUN_TEST(test_a_break_with_enough_memory_changes_nothing);
+    RUN_TEST(test_short_memory_halves_the_limit_and_good_parts_raise_it_again);
+    RUN_TEST(test_two_breaks_close_together_halve_the_limit_once);
     RUN_TEST(test_a_part_counts_only_with_the_range_and_the_size_asked_for);
     RUN_TEST(test_the_whole_image_counts_only_in_place_of_the_first_part);
     RUN_TEST(test_names_of_headers_come_in_any_case);
@@ -406,12 +573,18 @@ int main(int, char **) {
     RUN_TEST(test_parts_get_smaller_with_the_memory_and_larger_again);
     RUN_TEST(test_too_little_memory_is_waited_for);
     RUN_TEST(test_memory_that_stays_too_small_ends_the_download);
+    RUN_TEST(test_an_answer_that_the_memory_could_not_hold_makes_parts_smaller);
+    RUN_TEST(test_a_size_that_never_arrives_does_not_hold_up_the_download);
+    RUN_TEST(test_a_connection_is_opened_only_with_enough_memory);
+    RUN_TEST(test_after_a_break_nothing_is_tried_without_the_memory_for_it);
+    RUN_TEST(test_a_gap_costs_its_own_time_and_no_more);
     RUN_TEST(test_a_broken_part_goes_on_after_its_last_byte);
     RUN_TEST(test_breaks_that_let_bytes_through_do_not_add_up);
     RUN_TEST(test_a_connection_that_the_server_closes_is_opened_again);
     RUN_TEST(test_a_server_that_stays_away_ends_the_download);
     RUN_TEST(test_a_short_outage_does_not_end_the_download);
     RUN_TEST(test_a_download_that_crawls_ends_after_15_minutes);
+    RUN_TEST(test_an_answer_that_crawls_ends_after_15_minutes_too);
     RUN_TEST(test_an_answer_for_an_image_of_another_size_is_not_used);
     RUN_TEST(test_an_answer_with_other_bytes_is_not_used);
     RUN_TEST(test_an_answer_of_another_length_is_not_used);
