@@ -6,10 +6,10 @@
 // A server encrypts its answer in pieces (TLS records), and a piece has to be
 // held in one block of free memory before its first byte can be read. Asked
 // for a whole image, our storage sends pieces of 1.4 KB, then of 4.3 KB and,
-// from about 220 KB on, of 16 KB. While an OSSM updates it rarely has 16 KB
-// free in one block, so its update broke off there. A piece is never larger
-// than the answer it belongs to: asked for 4 KB at a time, 5.6 KB in one block
-// are enough for the whole image.
+// from about 220 KB on, of 16 KB. A device in the middle of an update rarely
+// has 16 KB free in one block, so updates broke off there. A piece is never
+// larger than the answer it belongs to: asked for 4 KB at a time, 5.6 KB in
+// one block are enough for the whole image.
 //
 // No Arduino code in here: test/test_artifact_parts loads whole images through
 // it, from a server that cuts its pieces the way our storage does. The
