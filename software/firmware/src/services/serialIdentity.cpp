@@ -1,4 +1,5 @@
 #include "serialIdentity.h"
+#include "bench_belt.h"
 #if defined(ARDUINO) && !defined(PIO_UNIT_TESTING)
 #include <Arduino.h>
 #include <atomic>
@@ -407,6 +408,7 @@ void console(void*) {
             // The force reading (docs/force-reading.md): `force`, `force stream <hz>`,
             // and on development builds the source and constants.
             else if (forceLimit::consoleCommand(command)) {}
+            else if (benchBeltCommand(command)) {}
             // Warm Up Mode's lead limit (docs/warm-up-lead-limit.md): `lead`,
             // `lead stream <hz>`, `lead reset`; development builds `lead
             // on|off`, `lead mm|band|trail|creep <value>`, `lead sim ...`.
