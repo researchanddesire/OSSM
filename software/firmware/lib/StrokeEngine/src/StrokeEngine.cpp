@@ -8,6 +8,8 @@
 #include "force_limit_logic.h"
 #include "pattern.h"
 
+volatile bool benchOldDepth = false;    // bench only: goes to a new depth as 1.0.82 does
+
 #ifdef DEBUG_TALKATIVE
 namespace {
 void printStrokeEngineState(ServoState state) {
@@ -704,7 +706,7 @@ void StrokeEngine::_applyMotionProfile(motionParameter *motion, motion_owner::Ti
         // Without a stroke a pattern gives no speed. The way to its depth then
         // takes the speed that is set. It starts and stops like a stroke over
         // half the travel, or within 0.2 s where that would take longer.
-        if (motion->speed == 0) {
+        if (motion->speed == 0 && !benchOldDepth) {
             const float way = 0.01f * _speedPercent * _maxStepPerSecond;
             if (way < 1.0f) return;  // Speed 0: the carriage stays
             const float gentle = std::max(4.0f * way * way / std::max(_maxStep, 1), 5.0f * way);

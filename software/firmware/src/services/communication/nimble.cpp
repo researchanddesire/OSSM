@@ -1,3 +1,4 @@
+#include "services/bench_stop.h"
 #include "nimble.h"
 
 #include <ArduinoJson.h>
@@ -78,6 +79,7 @@ void noteBleMotionCommand(uint16_t connection, const std::string &command) {
 }
 
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
+    if (command == "go:menu") bench_stop::commandCame();
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     // A rejected overflow does not take ownership or alter queued speed.
     if (command != "go:menu" && messageQueue.size() >= MessageQueue::capacity) return false;

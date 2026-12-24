@@ -1,5 +1,6 @@
 #include "motorSafety.h"
 
+#include "services/bench_stop.h"
 #include "services/motorMotion.h"
 #include "services/ossmHat.h"
 #include "saved_pattern_library.h"
@@ -8,6 +9,7 @@ namespace {
 // Stops the pulses and stays until they are off for certain. The caller holds
 // the lock for commands, so no new target can come in between.
 void stopPulsesForCertain(void (*stop)()) {
+    if (bench_stop::today) { stop(); return; }
     if (!drawn_pattern::stopUntilIdle(stop, motorPulsesPlanned,
                                       [] { vTaskDelay(pdMS_TO_TICKS(1)); }))
         ESP_LOGE("Motor", "Pulses were still planned 10 ms after a stop");
@@ -1274,12 +1276,15 @@ static void cancelAndFlushHoming(bool disarm) {
     // A submission already in progress completes with ENA HIGH, then is
     // flushed before this Stop acknowledges completion.
     if (homingCommandMutex != nullptr) xSemaphoreTake(homingCommandMutex, portMAX_DELAY);
+    bench_stop::stopBegins();
     stopPulsesForCertain(disableNow);
     portENTER_CRITICAL(&guardMux);
     homingSession.finishCancel();
     GPIO.out_w1ts = 1UL << Pins::Driver::motorEnablePin;
     portEXIT_CRITICAL(&guardMux);
+    bench_stop::stopHolds();
     if (homingCommandMutex != nullptr) xSemaphoreGive(homingCommandMutex);
+    bench_stop::stopReturned();
 }
 
 void cancelMotorHomingSession() { cancelAndFlushHoming(false); }

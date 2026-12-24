@@ -1,3 +1,4 @@
+#include "services/bench_stop.h"
 #include "simple_penetration.h"
 #include <new>
 
@@ -149,6 +150,9 @@ static void startSimplePenetrationTask(void *pvParameters) {
         targetPosition = simple_pen_logic::calculateTarget(
             calibration.isForward, settings.stroke,
             calibration.measuredStrokeSteps);
+        // Bench only: further out, and never past the end of the stroke.
+        targetPosition = max<int32_t>(targetPosition - bench_stop::offsetSteps,
+                                      -static_cast<int32_t>(calibration.measuredStrokeSteps));
 
         ESP_LOGV("SimplePenetration", "target: %f,\tspeed: %f,\tacc: %f",
                  targetPosition, speed, acceleration);
