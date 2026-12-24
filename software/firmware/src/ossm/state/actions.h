@@ -57,7 +57,8 @@ void ossmSetHomed(const HomingPassDone &event);
 void ossmSetNotHomed();
 void ossmCheckPairing();
 void ossmDrawPairingSuccess();
-void ossmDrawPairingFailed();
+void ossmFailPairing();
+void ossmFailPairingOffline();
 void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
@@ -195,7 +196,10 @@ namespace actions {
 
     constexpr auto drawPairingSuccess = []() { ossmDrawPairingSuccess(); };
 
-    constexpr auto drawPairingFailed = []() { ossmDrawPairingFailed(); };
+    // Why the pairing window ended without an owner: on the screen and over
+    // Bluetooth. Offline is the same page when there was no Wi-Fi to try with.
+    constexpr auto failPairing = []() { ossmFailPairing(); };
+    constexpr auto failPairingOffline = []() { ossmFailPairingOffline(); };
 
     // A BLE-triggered menu action is finished once we are back in the menu.
     constexpr auto clearRemoteMenuAction = []() { ossmClearRemoteMenuAction(); };

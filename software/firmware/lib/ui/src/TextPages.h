@@ -97,9 +97,17 @@ namespace ui {
             .bottomText = updateAvailableBottom,
         };
 
+        // Subtitle and body are filled at draw time with the reason and what
+        // to do about it (NetworkErrorText.h).
         static const TextPage pairingFailedPage = {
             .title = pairingFailedTitle,
-            .bottomText = skip,
+            .bottomText = pairingRetry,
+        };
+
+        static const TextPage pairingExpiredPage = {
+            .title = pairingExpiredTitle,
+            .body = pairingExpiredBody,
+            .bottomText = pairingRetry,
         };
 
         static const TextPage wifiDisconnectedPage = {
@@ -136,6 +144,8 @@ namespace ui {
             .bottomText = wifiBottom,
         };
 
+        // The code is the subtitle, and the footer counts down its time
+        // (pairingTimeLeft). A click leaves the page.
         static const TextPage pairingPage = {
             .title = pairingTitle,
             .body = pairingBody,
@@ -146,12 +156,18 @@ namespace ui {
             .title = pairing,
             .body = pairingConnecting,
             .bottomText = skip,
-
         };
 
         static const TextPage pairingSuccessPage = {
             .title = pairedTitle,
             .body = pairedBody,
+            .bottomText = skip,
+        };
+
+        // Body is filled at draw time with the ID (alreadyPairedBody).
+        static const TextPage alreadyPairedPage = {
+            .title = alreadyPairedTitle,
+            .body = alreadyPairedNoId,
             .bottomText = skip,
         };
 

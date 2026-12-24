@@ -381,8 +381,16 @@ void ossmDrawPairingSuccess() {
     pages::drawPairingSuccess();
 }
 
-void ossmDrawPairingFailed() {
-    pages::drawPairingFailed();
+void ossmFailPairing() {
+    pages::failPairing();
+}
+
+void ossmFailPairingOffline() {
+    pages::failPairingOffline();
+}
+
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) {
+    return event.paired == paired && pages::isCurrentPairingWindow(event.window);
 }
 
 void ossmClearRemoteMenuAction() {

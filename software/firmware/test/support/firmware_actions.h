@@ -58,6 +58,7 @@ void drawErrorHelp() {}
 void drawWiFi() {}
 void drawPairingWiFi() {}
 void drawUpdateWiFi() {}
+void drawWiFiClosed() {}
 void drawUpdate() {}
 void drawNoUpdate() {}
 void drawUpdating() {}
@@ -66,8 +67,9 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
-void drawWiFiClosed() {}
-void drawPairingFailed() {}
+void failPairing() {}
+void failPairingOffline() {}
+bool isCurrentPairingWindow(uint32_t) { return true; }
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}

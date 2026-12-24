@@ -795,7 +795,7 @@ it writes the stall that was open at that moment, then again when that stall
 ends. Only the first refusal of a boot is kept. The read-only `feedback` command
 prints the latest stall and the refusal. Each line also gives the longest gap since
 boot for every stage, with the time it ended (`longest`). The `last` object gives
-the last time homing finished, MQTT started and connected, a pairing-status round started,
+the last time homing finished, MQTT started and connected, a sign-in with the dashboard started,
 and a BLE central connected. The pull-request harness drops these lines from its
 redacted log, so read them from a raw serial capture.
 

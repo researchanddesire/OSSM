@@ -48,6 +48,8 @@ portMUX_TYPE sessionMux = portMUX_INITIALIZER_UNLOCKED;
 Session *playing = nullptr;       // sessionMux
 uint64_t countedRevision = 0;     // sessionMux: the last play that was begun
 Session *ended[kMostEnded] = {};  // sessionMux: the oldest first
+// sessionMux: pages::timesWithoutOwner() when the plays above were counted.
+uint32_t countedFor = 0;
 std::atomic<bool> taskRunning{false};
 esp_timer_handle_t timer = nullptr;
 std::atomic<uint32_t> askedSeconds{0};
@@ -72,6 +74,22 @@ Session *takeLocked(size_t place) {
     for (size_t n = place; n + 1 < kMostEnded; n++) ended[n] = ended[n + 1];
     ended[kMostEnded - 1] = nullptr;
     return taken;
+}
+
+// Before anything is counted or sent: once the dashboard has said that nobody
+// owns this OSSM, the plays so far are not for the next owner.
+void dropPlaysOfLastOwner() {
+    const uint32_t times = pages::timesWithoutOwner();
+    Session *dropped[1 + kMostEnded] = {};
+    portENTER_CRITICAL(&sessionMux);
+    if (countedFor != times) {
+        countedFor = times;
+        dropped[0] = playing;
+        playing = nullptr;
+        for (size_t n = 0; n < kMostEnded; n++) dropped[1 + n] = takeLocked(0);
+    }
+    portEXIT_CRITICAL(&sessionMux);
+    for (Session *one : dropped) delete one;
 }
 
 // The play that is being counted is over. Returns one that is not reported any
@@ -104,6 +122,7 @@ const Session *dueLocked(uint32_t now) {
 
 // What to send now. `goesOn`: a play is being counted, so more comes soon.
 bool nextReport(Report &report, uint32_t now, bool &goesOn) {
+    dropPlaysOfLastOwner();
     portENTER_CRITICAL(&sessionMux);
     const Session *from = dueLocked(now);
     if (from != nullptr) from->take(now, report);
@@ -165,7 +184,7 @@ int publish(const Report &report) {
 void reportTask(void *) {
     // A lost session with the broker ends the task: the timer starts it again
     // when there is a new one.
-    while (mqttSessionUp() && pages::isOssmPaired()) {
+    while (mqttSessionUp() && pages::mayHaveOwner()) {
         Report report;
         bool goesOn = false;
         const uint32_t now = millis();
@@ -208,18 +227,13 @@ void look(void *) {
     // Asked after the position was read: the next mode may count it in another
     // frame, and the way from one to the other is no path.
     const bool over = !motorSafetyEventCurrent(revision);
-    // Whoever pairs this OSSM next must not get the sessions of the last owner.
-    const bool paired = pages::isOssmPaired();
+    dropPlaysOfLastOwner();
 
-    Session *dropped[1 + kMostEnded] = {};
+    Session *dropped = nullptr;
     bool counting, waiting, wanted;
     portENTER_CRITICAL(&sessionMux);
-    if (!paired) {
-        dropped[0] = playing;
-        playing = nullptr;
-        for (size_t n = 0; n < kMostEnded; n++) dropped[1 + n] = takeLocked(0);
-    } else if (playing != nullptr && countedRevision == revision) {
-        if (over) dropped[0] = endLocked();
+    if (playing != nullptr && countedRevision == revision) {
+        if (over) dropped = endLocked();
         else if (readable) playing->look(now);
     }
     counting = playing != nullptr;
@@ -227,7 +241,7 @@ void look(void *) {
     wanted = counting || dueLocked(now.atMs) != nullptr;
     portEXIT_CRITICAL(&sessionMux);
 
-    for (Session *one : dropped) delete one;
+    delete dropped;
     if (wanted && mqttSessionUp() && !taskRunning.exchange(true) && !startTask(now.atMs)) taskRunning = false;
     if (counting) lookAgainIn(kLookMs);
     else if (waiting) lookAgainIn(kWaitMs);
@@ -240,11 +254,12 @@ void setSeconds(uint32_t seconds) { askedSeconds = seconds; }
 void count(uint64_t revision) {
     // A mode that has been stopped may ask once more on its way out, and the
     // session id may be the next one's by then.
-    if (!pages::isOssmPaired() || !motorSafetyEventCurrent(revision)) return;
+    if (!pages::mayHaveOwner() || !motorSafetyEventCurrent(revision)) return;
     portENTER_CRITICAL(&sessionMux);
     const bool counted = countedRevision == revision;
     portEXIT_CRITICAL(&sessionMux);
     if (counted) return;
+    dropPlaysOfLastOwner();
 
     if (timer == nullptr) {
         esp_timer_create_args_t arguments = {};

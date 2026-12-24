@@ -133,7 +133,9 @@ void ossmDrawUpdateAvailable() {}
 void ossmDrawError() {}
 void ossmCheckPairing() {}
 void ossmDrawPairingSuccess() {}
-void ossmDrawPairingFailed() {}
+void ossmFailPairing() {}
+void ossmFailPairingOffline() {}
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) { return event.paired == paired; }
 void ossmClearRemoteMenuAction() {}
 void ossmSetNetworkError(const char *) {}
 void ossmResetWiFi() {}
