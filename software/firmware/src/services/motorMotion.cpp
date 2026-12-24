@@ -80,6 +80,11 @@ public:
     // as it was given to the pulse library, and how fast it goes.
     uint32_t runningAcceleration() override { return planned_.value(); }
     uint32_t runningSpeedInMilliHz() override { return std::abs(pulse_->getCurrentSpeedInMilliHz()); }
+    Brake runningBrake() override {
+        const auto steps = static_cast<int32_t>(pulse_->stepsToStop());
+        const bool down = pulse_->getCurrentSpeedInMilliHz(false) < 0;
+        return {pulse_->getPositionAfterCommandsCompleted(), down ? -steps : steps};
+    }
     void applySpeedAcceleration() override {
         pulse_->applySpeedAcceleration();
         planned_.moved(pulse_->getAcceleration());

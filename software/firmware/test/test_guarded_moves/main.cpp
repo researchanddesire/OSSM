@@ -245,6 +245,217 @@ void test_stroke_after_a_stop_starts_as_gently_as_the_ones_before() {
     TEST_ASSERT_DOUBLE_WITHIN(10, msOfRamp(250), msForFiveMm());
 }
 
+// ------------------------------------------------------------- a smaller Depth
+
+namespace {
+// Plays on, with a remote that has the stroke applied again ten times a second
+// or by knob, and gives how far out the carriage gets.
+double mostWithin(double ms, ossm::Strokes &strokes, double speed, bool remote) {
+    double most = ossm::carriageMm();
+    for (int t = 0; t < ms; ++t) {
+        if (remote && t % 100 == 99) strokes.remoteSpeed(speed);
+        ossm::runMs(1);
+        most = std::max(most, ossm::carriageMm());
+    }
+    return most;
+}
+
+// To this place on the way out.
+void playTo(double mm) {
+    while (ossm::carriageMm() < mm) ossm::runMs(1);
+}
+}  // namespace
+
+// The running stroke goes no further than the new depth, or than a stop at the
+// same moment would have let it. The next ones keep to the depth.
+void test_smaller_depth_ends_the_stroke_on_its_way() {
+    std::mt19937 random(20261224);
+    const auto pick = [&](double from, double to) { return std::uniform_real_distribution<double>(from, to)(random); };
+    for (int run = 0; run < 210; ++run) {
+        const int pattern = run % ossm::patterns;
+        const bool remote = pick(0, 1) < 0.5;
+        const double speed = pick(0, 1) < 0.7 ? pick(10, 40) : pick(40, 100), depth = pick(5, 150);
+        // The time of a stroke of 160 mm, and any moment of the first ones. Some
+        // start at a smaller Depth, which is turned up before it is turned down.
+        const double strokeMs = 1500 * 160 / (10 * speed), at = std::floor(pick(0.05, 2.5) * strokeMs);
+        const double before = pick(0, 1) < 0.3 ? pick(60, 160) : 160;
+        const auto share = static_cast<float>(pick(0, 1) < 0.3 ? pick(0.4, 1) : 1);
+        double stands = 0;
+        for (int stops = 1; stops >= 0; --stops) {
+            ossm::begin();
+            ossm::protect(share);
+            ossm::Strokes strokes(160, speed, pattern);
+            strokes.depth(before);
+            mostWithin(at * 0.8, strokes, speed, remote);
+            strokes.depth(160);
+            mostWithin(at * 0.2, strokes, speed, remote);
+            if (stops) {
+                strokes.stop();
+                stands = ossm::carriageMm();
+                continue;
+            }
+            strokes.depth(depth);
+            char what[96];
+            std::snprintf(what, sizeof what, "%s, Speed %.1f%s, share %.1f, %.1f mm after %.0f ms",
+                          ossm::patternName(pattern), speed, remote ? " by remote" : "", share, depth, at);
+            // The engine sees it up to 2 ms later, the pulses up to 4 more.
+            const double limit = std::max({depth, stands + 0.06 * speed + 0.2, ossm::carriageMm() + oneStep});
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(limit, mostWithin(strokeMs + 500, strokes, speed, remote), what);
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(std::max(depth, ossm::carriageMm()) + oneStep,
+                                                     mostWithin(strokeMs * 2, strokes, speed, remote), what);
+        }
+    }
+}
+
+// With room for it, the running stroke ends at the new depth and not before.
+void test_stroke_ends_at_a_smaller_depth_when_it_can() {
+    for (double speed : {5.0, 20.0, 60.0}) {
+        // What a stop within 0.2 s needs, and a little for the few ms until then.
+        const double need = 10 * speed * 0.13 + 1;
+        for (double depth : {130.0, 90.0, 60.0}) {
+            for (double room = need; room < depth - 5; room += 15) {
+                ossm::begin();
+                ossm::Strokes strokes(160, speed);
+                playTo(depth - room);
+                strokes.depth(depth);
+                char what[64];
+                std::snprintf(what, sizeof what, "Speed %.0f, %.0f mm before %.0f mm", speed, room, depth);
+                TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, depth, mostWithin(500 + room / speed * 200, strokes, speed, false), what);
+            }
+        }
+    }
+}
+
+// Near the over-voltage alarm the drive guard softens every brake: one that
+// would just end at the depth is too soft then, and the hardest one ends it.
+void test_smaller_depth_takes_the_drive_guards_share() {
+    ossm::begin();
+    ossm::protect(0.4f);
+    ossm::Strokes strokes(160, 5);
+    playTo(60);
+    strokes.depth(70);
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(71, mostWithin(3000, strokes, 5, false));
+}
+
+// Depth goes down bit by bit: every stroke still goes to the depth of its
+// moment, and all the way back.
+void test_depth_that_goes_down_slowly_leaves_the_strokes_whole() {
+    for (double speed : {10.0, 40.0, 80.0}) {
+        ossm::begin();
+        ossm::Strokes strokes(160, speed);
+        double depth = 160, last = 0;
+        int strokesOut = 0;
+        bool out = true;
+        for (int t = 0; t < 12000; ++t) {
+            if (t % 100 == 0 && depth > 60) strokes.depth(depth -= 1);
+            ossm::runMs(1);
+            const double mm = ossm::carriageMm();
+            if (out ? mm < last : mm > last) {
+                if (out) {
+                    ++strokesOut;
+                    TEST_ASSERT_GREATER_OR_EQUAL_DOUBLE(depth - oneStep, last);
+                    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(depth + 3, last);
+                } else {
+                    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(oneStep, last);
+                }
+                out = !out;
+            }
+            last = mm;
+        }
+        TEST_ASSERT_GREATER_OR_EQUAL_INT(2, strokesOut);
+    }
+}
+
+// The stroke that follows begins where the carriage stands, as gently as ever.
+void test_stroke_after_a_shortened_one_is_the_patterns_own() {
+    for (bool remote : {false, true}) {
+        ossm::begin();
+        ossm::Strokes strokes(160, 10);
+        playTo(100);
+        strokes.depth(60);
+        double most = 0;
+        for (int t = 1; ossm::carriageMm() >= most; ++t) {
+            most = ossm::carriageMm();
+            if (remote && t % 1000 == 0) strokes.remoteSpeed(10);
+            ossm::runMs(0.1);
+        }
+        TEST_ASSERT_DOUBLE_WITHIN(2, 111, most);
+        // Speed 10 is 100 mm/s: over 160 mm in thirds of 0.8 s.
+        TEST_ASSERT_DOUBLE_WITHIN(15, msOfRamp(125), msForFiveMm());
+        // ...and it goes all the way back.
+        while (ossm::carriageMm() > 40) ossm::runMs(1);
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(40 + oneStep, mostWithin(300, strokes, 10, remote));
+        // What a remote changes on the way counts at once again.
+        if (!remote) continue;
+        while (ossm::carriageMm() > 5) ossm::runMs(1);
+        playTo(20);
+        strokes.depth(120);
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 120, mostWithin(2000, strokes, 10, true));
+    }
+}
+
+// Half'n'Half already turns round, softly, for another Stroke.
+void test_smaller_depth_counts_for_a_stroke_that_turns_round() {
+    ossm::begin();
+    ossm::Strokes strokes(160, 5, 3);
+    strokes.stroke(100);
+    playTo(100);
+    strokes.stroke(160);
+    ossm::runMs(20);
+    const double at = ossm::carriageMm();
+    strokes.depth(95);
+    // It goes 25 mm/s.
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(at + 3.2, mostWithin(3000, strokes, 5, false));
+}
+
+// A larger Depth counts from the next stroke, or at once with a remote.
+void test_larger_depth_counts_as_before() {
+    for (bool remote : {false, true}) {
+        ossm::begin();
+        ossm::Strokes strokes(160, 20);
+        strokes.depth(80);
+        ossm::runMs(3000);
+        while (ossm::carriageMm() > 5) ossm::runMs(1);
+        playTo(20);
+        strokes.depth(120);
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, remote ? 120 : 80, mostWithin(900, strokes, 20, remote));
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 120, mostWithin(3000, strokes, 20, remote));
+    }
+}
+
+// Held at the motor's cap past the new depth, the carriage turns round at
+// once, and what gives way later does not let it go past the new depth.
+void test_smaller_depth_counts_for_a_held_stroke() {
+    // The depth counts before the stroke meets anything...
+    ossm::begin();
+    ossm::Strokes shortened(160, 10);
+    playTo(50);
+    shortened.depth(110);
+    shortened.body(90);
+    playTo(91);
+    ossm::runMs(100);
+    shortened.body(1e9);
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(110 + oneStep, mostWithin(6000, shortened, 10, false));
+    // ...or while it is held.
+    for (double depth : {60.0, 120.0}) {
+        ossm::begin();
+        ossm::Strokes strokes(160, 10);
+        strokes.body(90);
+        playTo(91);
+        ossm::runMs(200);
+        const double pressing = ossm::carriageMm();
+        TEST_ASSERT_GREATER_THAN_DOUBLE(90, pressing);
+        strokes.depth(depth);
+        if (depth < 90) {
+            mostWithin(600, strokes, 10, false);
+            TEST_ASSERT_LESS_THAN_DOUBLE(89, ossm::carriageMm());
+        } else {
+            strokes.body(1e9);
+        }
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(std::max(depth, pressing) + oneStep, mostWithin(6000, strokes, 10, false));
+    }
+}
+
 // ---------------------------------------- Warm Up's lead limit, and its end
 
 namespace {
@@ -336,6 +547,14 @@ int main() {
     RUN_TEST(test_stop_is_short_at_every_speed);
     RUN_TEST(test_stop_takes_the_drive_guards_share);
     RUN_TEST(test_stroke_after_a_stop_starts_as_gently_as_the_ones_before);
+    RUN_TEST(test_smaller_depth_ends_the_stroke_on_its_way);
+    RUN_TEST(test_stroke_ends_at_a_smaller_depth_when_it_can);
+    RUN_TEST(test_smaller_depth_takes_the_drive_guards_share);
+    RUN_TEST(test_depth_that_goes_down_slowly_leaves_the_strokes_whole);
+    RUN_TEST(test_stroke_after_a_shortened_one_is_the_patterns_own);
+    RUN_TEST(test_smaller_depth_counts_for_a_stroke_that_turns_round);
+    RUN_TEST(test_larger_depth_counts_as_before);
+    RUN_TEST(test_smaller_depth_counts_for_a_held_stroke);
     RUN_TEST(test_lead_limit_has_no_work_outside_warm_up);
     RUN_TEST(test_lead_limit_slows_the_pulses_in_warm_up_and_ends_with_it);
     RUN_TEST(test_lead_record_stays_until_reset_and_a_new_session_learns_afresh);
