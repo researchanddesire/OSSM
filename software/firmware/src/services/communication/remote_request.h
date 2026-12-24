@@ -43,6 +43,23 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "rampTest");
 }
 
+/// The machine is in use: it homes, it is in a mode or in the belt test, it
+/// holds the carriage for a setting, or it is writing an update. A restart or
+/// a new name would break into that.
+inline bool isInUse(const std::string &state) {
+    return isHoming(state) || isPlayMode(state) || startsWith(state, "beltTension") ||
+           startsWith(state, "stiffness") || startsWith(state, "driveLab") ||
+           state == "update.installing";
+}
+
+/// A RAD BLE request that restarts or renames the machine.
+inline bool isRestartOrRename(const std::string &operation, const std::string &path) {
+    return operation == "system.restart" ||
+           (operation == "target.set" && path == "target.restart") ||
+           ((operation == "setting.write" || operation == "setting.reset") &&
+            path == "device.name");
+}
+
 enum class MenuRequest {
     Leave,        // leave the current page or mode for the menu
     AfterHoming,  // homing is running: it ends in the menu, do not cancel it
@@ -85,14 +102,13 @@ inline ModeRequest modeRequest(const std::string &state) {
 /// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
 /// `state`. Getting there means leaving the current page first: that would
 /// cancel homing, and on the error page the presses that leave it restart
-/// the processor. Restart itself is a recovery action and stays available
-/// everywhere.
-/// True when a requested restart has to stop a homing run first: the state
-/// machine has no menu transition out of homing, so the presses that reach
-/// the Restart entry would go nowhere and the remote, already told the
-/// restart is coming, would wait for nothing.
-inline bool restartStopsHoming(const std::string &state) {
-    return startsWith(state, "homing.");
+/// the processor. Restart itself is a recovery action: it stays available on
+/// every page where the machine stands still, the error page included, but
+/// never breaks into a machine in use. Homing ends by itself, in the menu or
+/// on the error page, so a machine that can't home is restarted from there.
+inline bool menuActionAllowed(const std::string &state, bool isRestart) {
+    if (isRestart) return !isInUse(state);
+    return !isHoming(state) && !startsWith(state, "error");
 }
 
 // A remote's choice of a menu entry, held for the one button press that
@@ -116,12 +132,6 @@ class RemotePick {
     static constexpr int none = -1;
     std::atomic<int> pick_{none};
 };
-
-
-inline bool menuActionAllowed(const std::string &state, bool isRestart) {
-    if (isRestart) return true;
-    return !isHoming(state) && !startsWith(state, "error");
-}
 
 }  // namespace remote_request
 

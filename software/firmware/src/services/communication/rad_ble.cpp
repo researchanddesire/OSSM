@@ -876,8 +876,9 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
-            // Restart is a recovery action and must remain available when
-            // homing cannot complete because motor power is absent.
+            // Refused while the OSSM is in use (authorizeRadBle, and again
+            // when the restart is made). It works on the error page, where a
+            // home without motor power ends.
             handled = xTaskCreate(requestRestartTask, "rad-restart", 4096,
                                   nullptr, 1, nullptr) == pdPASS;
         } else if (path == "target.home") {
@@ -1166,6 +1167,16 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     return radble::Result::success();
 }
 
+// Asked before every operation that needs the control lease, the library's own
+// restart and device name included.
+radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
+    if (remote_request::isRestartOrRename(request.operation, request.path) &&
+        remote_request::isInUse(currentStateName().c_str()))
+        return radble::Result::failure(
+            "invalid_state", "Stop the OSSM first: it is moving, homing or updating");
+    return radble::Result::success();
+}
+
 void releaseDiagnosticOutputs(void*) {
     streaming::cancelRemoteDrawnPattern();
     discardModifierUpload();
@@ -1206,7 +1217,7 @@ bool initRadBle(NimBLEServer* server) {
                                        : ossm->getCurrentState();
             },
             .otaVerifyHandler = nullptr,
-            .authorizeHandler = nullptr,
+            .authorizeHandler = authorizeRadBle,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,
