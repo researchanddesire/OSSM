@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "bench_cpu.h"
 #include "constants/Config.h"
 #include "fast_code.h"
 #include "forceLimit.h"
@@ -121,6 +122,7 @@ __attribute__((noinline)) void stopForAlarm(uint16_t code) {
 
 // Every 20 ms, in every mode and at rest.
 OSSM_FAST_CODE_WHOLE void tick(void *) {
+    BenchSpan span(BenchPart::Guard);
     if (!motor::hasHat()) {
         publishLimits(false, maxMmS, 1.0f);
         return;
