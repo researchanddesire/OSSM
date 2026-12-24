@@ -16,6 +16,8 @@
 #include <ArduinoFake.h>
 #include <unity.h>
 
+#include <vector>
+
 using namespace fakeit;
 
 #include "force_limit_logic.h"
@@ -669,6 +671,120 @@ void test_stopngo_stroke_series_increments() {
     TEST_ASSERT_TRUE(m6.skip);
 }
 
+// Plays Stop'n'Go the way Stroke Engine does (StrokeEngine.cpp, _stroking): a
+// move takes a second, every setting that arrives on the way asks for the
+// running move once more, and a pause leaves the index where it is. Counts the
+// strokes of each series.
+static std::vector<int> strokesPerSeries(int settingsPerMove) {
+    static unsigned long nowMs;
+    nowMs = 60000;
+    When(Method(ArduinoFake(), millis)).AlwaysDo([]() -> unsigned long { return nowMs; });
+    StopNGo p("SNG");
+    setupPattern(p, 1000, 5000, 2.0, 0);  // pauses of 5 s
+    std::vector<int> series;
+    int strokes = 0;
+    for (unsigned int index = 0; series.size() < 17;) {
+        const motionParameter move = p.nextTarget(index);
+        if (move.skip) {
+            if (strokes > 0) series.push_back(strokes);
+            strokes = 0;
+            nowMs += 100;
+            continue;
+        }
+        if (index % 2 == 0) ++strokes;
+        for (int setting = 0; setting < settingsPerMove; ++setting) {
+            nowMs += 1000 / (settingsPerMove + 1);
+            p.setTimeOfStroke(2.0);
+            const motionParameter same = p.nextTarget(index);
+            TEST_ASSERT_FALSE(same.skip);
+            TEST_ASSERT_EQUAL_INT(move.stroke, same.stroke);
+            TEST_ASSERT_EQUAL_INT(move.speed, same.speed);
+        }
+        nowMs += 1000 / (settingsPerMove + 1);
+        ++index;
+    }
+    return series;
+}
+
+// A remote that repeats its speed, or a setting changed on the way, is no new
+// stroke (rad-app#3875).
+void test_stopngo_counts_a_stroke_once_when_it_is_asked_for_again() {
+    const std::vector<int> expected = {1, 2, 3, 4, 5, 4, 3, 2, 1, 2, 3, 4, 5, 4, 3, 2, 1};
+    for (int settingsPerMove : {0, 1, 2, 9}) {
+        const std::vector<int> series = strokesPerSeries(settingsPerMove);
+        TEST_ASSERT_EQUAL_INT_ARRAY(expected.data(), series.data(), expected.size());
+    }
+}
+
+// The way out before a pause takes a slower speed at once, like every other
+// move. The pause still follows it, and nothing moves in it.
+void test_stopngo_takes_a_setting_on_the_way_out_before_a_pause() {
+    StopNGo p("SNG");
+    setupPattern(p, 1000, 5000, 2.0, 0);
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(60000);
+    p.nextTarget(0);
+    TEST_ASSERT_EQUAL_INT(1500, p.nextTarget(1).speed);
+
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(60500);
+    p.setTimeOfStroke(4.0);
+    const motionParameter slower = p.nextTarget(1);
+    TEST_ASSERT_FALSE(slower.skip);
+    TEST_ASSERT_EQUAL_INT(750, slower.speed);
+    TEST_ASSERT_EQUAL_INT(4000, slower.stroke);
+
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(61500);
+    TEST_ASSERT_TRUE(p.nextTarget(2).skip);
+    // A setting in the pause: Stroke Engine is still at the way out.
+    p.setStroke(500);
+    TEST_ASSERT_TRUE(p.nextTarget(1).skip);
+    TEST_ASSERT_TRUE(p.nextTarget(1).skip);
+    TEST_ASSERT_TRUE(p.nextTarget(2).skip);
+
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(65051);
+    TEST_ASSERT_FALSE(p.nextTarget(2).skip);
+}
+
+// A longer pause set in the middle of a series is for the next pause. It must
+// not hold the OSSM where it is, which can be all the way in.
+void test_stopngo_does_not_stop_in_a_series_when_the_pause_gets_longer() {
+    StopNGo p("SNG");
+    setupPattern(p, 1000, 5000, 2.0, -100);  // pauses of 100 ms
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(60000);
+    p.nextTarget(0);
+    p.nextTarget(1);  // the pause begins
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(61000);
+    TEST_ASSERT_FALSE(p.nextTarget(2).skip);  // first stroke of two
+
+    p.setSensation(100);  // pauses of 10 s
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(62000);
+    TEST_ASSERT_FALSE(p.nextTarget(3).skip);
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(63000);
+    TEST_ASSERT_FALSE(p.nextTarget(4).skip);
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(64000);
+    TEST_ASSERT_FALSE(p.nextTarget(5).skip);  // the next pause begins
+
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(74000);
+    TEST_ASSERT_TRUE(p.nextTarget(6).skip);
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(74001);
+    TEST_ASSERT_FALSE(p.nextTarget(6).skip);
+}
+
+// A pause that has begun follows the setting at once, as before.
+void test_stopngo_pause_follows_its_setting() {
+    StopNGo p("SNG");
+    setupPattern(p, 1000, 5000, 2.0, 0);  // pauses of 5.05 s
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(60000);
+    p.nextTarget(0);
+    p.nextTarget(1);
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(62000);
+    TEST_ASSERT_TRUE(p.nextTarget(2).skip);
+    p.setSensation(100);  // 10 s
+    When(Method(ArduinoFake(), millis)).AlwaysReturn(66000);
+    TEST_ASSERT_TRUE(p.nextTarget(2).skip);
+    p.setSensation(-100);  // 100 ms
+    TEST_ASSERT_FALSE(p.nextTarget(2).skip);
+}
+
 void test_stopngo_name() {
     StopNGo p("Stop'n'Go");
     TEST_ASSERT_EQUAL_STRING("Stop'n'Go", p.getName());
@@ -1008,6 +1124,10 @@ int main() {
     RUN_TEST(test_stopngo_negative_sensation_short_delay);
     RUN_TEST(test_stopngo_positive_sensation_long_delay);
     RUN_TEST(test_stopngo_stroke_series_increments);
+    RUN_TEST(test_stopngo_counts_a_stroke_once_when_it_is_asked_for_again);
+    RUN_TEST(test_stopngo_takes_a_setting_on_the_way_out_before_a_pause);
+    RUN_TEST(test_stopngo_does_not_stop_in_a_series_when_the_pause_gets_longer);
+    RUN_TEST(test_stopngo_pause_follows_its_setting);
     RUN_TEST(test_stopngo_name);
     RUN_TEST(test_stopngo_skip_is_false_initially);
 

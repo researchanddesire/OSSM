@@ -106,7 +106,9 @@ class Pattern {
     //! Calculate the position of the next stroke based on the various
     //! parameters
     /*!
-      @param index index of a stroke. Increments with every new stroke.
+      @param index index of a stroke. Increments with every new stroke. A
+      setting that arrives on the way asks for the same index once more: that
+      is still the same stroke.
       @return Set of motion parameteres like speed, acceleration & position
     */
     virtual motionParameter nextTarget(unsigned int index) {
@@ -525,8 +527,17 @@ class StopNGo : public Pattern {
         // acceleration to meet the profile
         _nextMove.acceleration = int(3.0 * _nextMove.speed / _timeOfStroke);
 
-        // adds a delay between each stroke
-        if (_isStillDelayed() == false) {
+        // A setting that arrives on the way asks for the running move once
+        // more. The move takes the setting, but it is no new stroke.
+        if (int(index) == _index && _nextMove.skip == false) {
+            _nextMove.stroke = index % 2 ? _depth - _stroke : _depth;
+            return _nextMove;
+        }
+
+        // adds a delay after each series of strokes. A longer delay set in
+        // the middle of a series is for the next pause and stops nothing now.
+        if (_isPausing) _isPausing = _isStillDelayed();
+        if (_isPausing == false) {
             // odd stroke is moving out
             if (index % 2) {
                 _nextMove.stroke = _depth - _stroke;
@@ -556,6 +567,7 @@ class StopNGo : public Pattern {
 
                     // start delay after having moved out
                     _startDelay();
+                    _isPausing = true;
                 }
 
                 // even stroke is moving in
@@ -579,6 +591,7 @@ class StopNGo : public Pattern {
     int _strokeSeriesIndex = 1;
     int _strokeIndex = 0;
     bool _countStrokesUp = true;
+    bool _isPausing = false;
 };
 
 /**************************************************************************/
