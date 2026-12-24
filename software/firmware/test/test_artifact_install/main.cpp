@@ -36,6 +36,18 @@ Storage *storage = nullptr;
 int clients = 0;      // made so far
 int clientsLeft = 0;  // and not cleaned up
 
+// The core that the install task shares with the idle task, in microseconds.
+struct Core {
+    std::uint64_t now = 0;
+    std::uint64_t withoutIdle = 0;  // the longest time the idle task had no turn
+    UBaseType_t priority = 1;       // of the install task
+    int timers = 0;
+    esp_timer *due = nullptr;
+
+    // The install task computes without a wait.
+    void compute(std::uint64_t us);
+} core;
+
 std::string sha256Of(const std::vector<unsigned char> &bytes) {
     mbedtls_sha256_context sha;
     unsigned char digest[32];
@@ -49,6 +61,7 @@ bool install(Storage &from, const std::string &sha256, String &error) {
     storage = &from;
     Update = {};
     clients = clientsLeft = 0;
+    core = {};
     Artifact artifact;
     artifact.role = "application";
     artifact.url = "https://example.com/firmware.bin";
@@ -56,6 +69,8 @@ bool install(Storage &from, const std::string &sha256, String &error) {
     artifact.sizeBytes = from.image.size();
     const bool installed = installStreamedArtifact(artifact, U_FLASH, error);
     TEST_ASSERT_EQUAL_INT(0, clientsLeft);
+    TEST_ASSERT_EQUAL_INT(0, core.timers);
+    TEST_ASSERT_EQUAL_UINT(1, core.priority);
     TEST_ASSERT_EQUAL(installed, error.isEmpty());
     TEST_ASSERT_EQUAL_INT(installed ? 1 : 0, Update.finished);
     return installed;
@@ -80,6 +95,55 @@ std::size_t heap_caps_get_free_size(std::uint32_t) {
 }
 std::size_t heap_caps_get_largest_free_block(std::uint32_t) {
     return storage->memory;
+}
+
+struct esp_timer {
+    esp_timer_create_args_t args;
+    std::uint64_t at;
+};
+
+esp_err_t esp_timer_create(const esp_timer_create_args_t *args,
+                           esp_timer_handle_t *timer) {
+    ++core.timers;
+    *timer = new esp_timer{*args, 0};
+    return ESP_OK;
+}
+esp_err_t esp_timer_start_once(esp_timer_handle_t timer, std::uint64_t us) {
+    TEST_ASSERT_NULL(core.due);
+    timer->at = core.now + us;
+    core.due = timer;
+    return ESP_OK;
+}
+esp_err_t esp_timer_stop(esp_timer_handle_t timer) {
+    TEST_ASSERT_TRUE(core.due == timer);
+    core.due = nullptr;
+    return ESP_OK;
+}
+esp_err_t esp_timer_delete(esp_timer_handle_t timer) {
+    TEST_ASSERT_NULL(core.due);
+    --core.timers;
+    delete timer;
+    return ESP_OK;
+}
+
+TaskHandle_t xTaskGetCurrentTaskHandle() { return &core; }
+UBaseType_t uxTaskPriorityGet(TaskHandle_t) { return core.priority; }
+void vTaskPrioritySet(TaskHandle_t task, UBaseType_t priority) {
+    TEST_ASSERT_TRUE(task == &core);
+    core.priority = priority;
+}
+
+void Core::compute(std::uint64_t us) {
+    std::uint64_t lastIdle = now;
+    for (const std::uint64_t end = now + us; now < end; now += 1000) {
+        if (due != nullptr && now >= due->at) {
+            const esp_timer *timer = due;
+            due = nullptr;
+            timer->args.callback(timer->args.arg);
+        }
+        if (priority == tskIDLE_PRIORITY) lastIdle = now;
+        withoutIdle = std::max(withoutIdle, now - lastIdle);
+    }
 }
 
 struct esp_http_client {
@@ -122,8 +186,11 @@ esp_err_t esp_http_client_open(esp_http_client_handle_t client, int) {
     TEST_ASSERT_EQUAL_INT(
         2, sscanf(client->headers["Range"].c_str(), "bytes=%lu-%lu%c", &first,
                   &last, &end));
+    const int connections = storage->connections;
     client->answer = storage->ask({static_cast<std::uint32_t>(first),
                                    static_cast<std::uint32_t>(last)});
+    // The certificate of a new connection.
+    if (storage->connections != connections) core.compute(4200 * 1000);
     return client->answer.status == firmware::parts::NOT_CONNECTED ? ESP_FAIL
                                                                    : ESP_OK;
 }
@@ -208,6 +275,32 @@ void test_a_broken_connection_is_replaced_by_a_new_one() {
     TEST_ASSERT_EQUAL_UINT32(1, from.pauses.size());
 }
 
+void test_the_idle_task_has_a_turn_every_second_while_a_connection_opens() {
+    Storage from(100000);
+    from.fault = [](std::size_t request, Storage::Fault &f) {
+        if (request == 5) f.status = firmware::parts::NOT_CONNECTED;
+    };
+    String error;
+    TEST_ASSERT_TRUE(install(from, error));
+    TEST_ASSERT_EQUAL_INT(2, from.connections);
+    TEST_ASSERT_EQUAL_UINT64(2 * 4200 * 1000, core.now);
+    TEST_ASSERT_EQUAL_UINT64(1000 * 1000, core.withoutIdle);
+}
+
+void test_a_storage_that_falls_silent_ends_the_install_within_3_minutes() {
+    // As long as a remote waits for the OSSM.
+    Storage from(100000);
+    from.fault = [&](std::size_t request, Storage::Fault &f) {
+        if (request < 5) return;
+        f.status = firmware::parts::NO_ANSWER;
+        from.answerMs = 4200 + 15000;
+    };
+    const std::uint32_t started = from.now();
+    String error;
+    TEST_ASSERT_FALSE(install(from, error));
+    TEST_ASSERT_TRUE(from.now() - started < 3 * 60 * 1000);
+}
+
 void test_a_download_that_stays_incomplete_installs_nothing() {
     Storage from(100000);
     from.fault = [](std::size_t request, Storage::Fault &f) {
@@ -261,6 +354,9 @@ int main(int, char **) {
     RUN_TEST(test_a_release_is_installed_with_6_kb_in_one_block);
     RUN_TEST(test_a_wrong_checksum_installs_nothing);
     RUN_TEST(test_a_broken_connection_is_replaced_by_a_new_one);
+    RUN_TEST(
+        test_the_idle_task_has_a_turn_every_second_while_a_connection_opens);
+    RUN_TEST(test_a_storage_that_falls_silent_ends_the_install_within_3_minutes);
     RUN_TEST(test_a_download_that_stays_incomplete_installs_nothing);
     RUN_TEST(test_a_refused_download_does_not_touch_the_flash);
     RUN_TEST(test_too_little_memory_says_so);

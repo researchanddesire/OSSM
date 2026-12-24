@@ -14,6 +14,10 @@
 #include <esp_log.h>
 #include <mbedtls/sha256.h>
 
+#include <optional>
+
+#include "IdleBreaks.h"
+
 #if defined(FIRMWARE_USE_IDF_CRT_BUNDLE)
 #define FIRMWARE_CRT_BUNDLE_ATTACH esp_crt_bundle_attach
 #else
@@ -140,8 +144,10 @@ class ArtifactConnection {
 
     parts::Answer ask(const parts::Range &range) {
         parts::Answer answer;
+        std::optional<IdleBreaks> breaks;
         if (!isOpen()) {
             close();
+            breaks.emplace();
             client_ = esp_http_client_init(&config_);
             if (client_ == nullptr) return answer;
             esp_http_client_set_header(client_, "Accept-Encoding", "identity");
@@ -156,6 +162,7 @@ class ArtifactConnection {
             esp_http_client_open(client_, 0) != ESP_OK) {
             return answer;
         }
+        breaks.reset();
         const std::int64_t length = esp_http_client_fetch_headers(client_);
         if (length < 0) {
             answer.status = parts::NO_ANSWER;
