@@ -2,7 +2,7 @@
   "schema": "rad-scenario/1",
   "id": "weak-stops",
   "name": "Homing on stops that barely show",
-  "description": "An OSSM whose end stops raise the current by 4.07 %, under the 6 % that homing looks for. Power on, home: the first pass runs its whole way and then looks again where it felt the push, the second one only a little past the stop. Then Simple Penetration at full stroke, knob to 50 % and back to zero.",
+  "description": "An OSSM whose end stops raise the current by 4.07 %, under the 6 % that homing looks for. Power on, home: the first pass runs its whole way and then looks again where it felt the push, the second one only a little past the stop. Then Simple Penetration at full stroke, knob to 30 % at once (a stroke keeps the speed it began with) and back to zero.",
   "boot": {"primed": true, "hat": "none"},
   "machine": {"stop_percent": 4.07},
   "limits": {"firmware_ms": 120000, "wall_s": 5400},
@@ -15,9 +15,9 @@
     ]},
     {"after": "simple penetration", "do": [
       {"at": 1000, "encoder_ramp": {"steps": 50, "each": 4, "every_ms": 30}, "label": "encoder: stroke up to 100 %"},
-      {"at": 3500, "knob_ramp": {"to": 50, "ms": 2000}, "label": "speed knob turned up", "chapter": "Stroking"},
-      {"at": 13000, "knob_ramp": {"to": 0, "ms": 1500}, "label": "speed knob back to zero", "chapter": "Stop"},
-      {"at": 16000, "end": true}
+      {"at": 3500, "knob": 30, "label": "speed knob turned up", "chapter": "Stroking"},
+      {"at": 10500, "knob": 0, "label": "speed knob back to zero", "chapter": "Stop"},
+      {"at": 12500, "end": true}
     ]}
   ]
 }
