@@ -7,6 +7,11 @@ Original STEP exports from the actuator's [Onshape source](https://cad.onshape.c
 - [57AIM motor adapter](57aim-ring.step)
 - [Dogbone bolts](dogbone-bolts.step) and [dogbone nuts](dogbone-nuts.step)
 
+The motor adapter is changed since that export: its four M5 nut pockets are
+8.2 mm across flats (8.0 mm in Onshape), so that the nuts go in by hand.
+It differs from the kit's [57AIM ring](../57aim-ring-v1.1.step) only in the
+motor screw holes: 5.2 mm here, 5.4 mm in the kit's ring since April 2025.
+
 These parts are used in the editable actuator assembly. They are a distinct
 variant from the earlier Mini/BOM files one directory above: the new upper's
 hinge bore is 6 mm rather than 5.2 mm. The retained PCB-enclosure hinge and
