@@ -117,6 +117,7 @@ SimplePenetration::~SimplePenetration() {
 }
 
 void SimplePenetration::speed(double percent) { settings.speed = static_cast<float>(percent); }
+void SimplePenetration::stroke(double percent) { settings.stroke = static_cast<float>(percent); }
 int SimplePenetration::strokes() const { return session.strokeCount; }
 void SimplePenetration::press() { forceLimit::pressed = true; }
 void SimplePenetration::stopInNextPass() { simulatedStates.stops = true; }

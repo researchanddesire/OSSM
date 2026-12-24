@@ -89,8 +89,6 @@ static void startSimplePenetrationTask(void *pvParameters) {
         // zero, even when speedKnobAsLimit is disabled.
         bool isSpeedZero = simple_pen_logic::isInDeadZone(
             speedPercent, Config::Advanced::commandDeadZonePercentage);
-        const int32_t stepsLeft = targetPosition - stepper->getCurrentPosition();
-        bool isAtTarget = stepsLeft == 0;
 
         // If the speed is zero, then stop the stepper and wait for the next
         if (isSpeedZero) {
@@ -105,11 +103,23 @@ static void startSimplePenetrationTask(void *pvParameters) {
             continue;
         }
 
-        // Go on after a stop.
+        // A smaller Stroke counts at once, a larger one from the next stroke.
+        const int32_t lastTarget = targetPosition;
+        if (!holding) {
+            targetPosition = simple_pen_logic::targetOnTheWay(
+                targetPosition, calibration.isForward, settings.stroke,
+                calibration.measuredStrokeSteps);
+        }
+
         if (stopped) {
+            // Go on after a stop.
             sendStroke(speed, acceleration);
             stopped = false;
+        } else if (targetPosition != lastTarget) {
+            sendStroke(strokeSpeed, strokeAcceleration);
         }
+        const int32_t stepsLeft = targetPosition - stepper->getCurrentPosition();
+        const bool isAtTarget = simple_pen_logic::isStrokeOver(stepsLeft, calibration.isForward);
 
         // Past the force ceiling on the way out: this stroke ends here.
         // Brake, then let the loop turn around as if the stroke had reached

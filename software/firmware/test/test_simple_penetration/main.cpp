@@ -185,6 +185,130 @@ void test_session_begins_at_the_retracted_end() {
     }
 }
 
+// ------------------------------------- a smaller Stroke counts at once too
+
+// How far a stroke of this speed goes on when it ends early: 5 mm of brake, a
+// little more under the motor protection, and what the pulse library planned.
+double brakeMm(double percent) { return 5.5 + 10 * percent * 0.021; }
+
+void test_smaller_stroke_ends_the_stroke_on_its_way() {
+    for (double percent : {2.0, 10.0, 40.0, 100.0}) {
+        for (double at : {10.0, 40.0, 60.0, 100.0}) {
+            char where[80];
+            std::snprintf(where, sizeof where, "%.0f %%, 80 of 160 mm at %.0f mm", percent, at);
+            Mode mode;
+            mode.speed(percent);
+            mode.msUntil(at, true);
+            mode.stroke(50);
+            mode.most = 0;
+            mode.msUntil(0, false);
+            const double most = at + brakeMm(percent) < 80 ? 80 : at + brakeMm(percent);
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(most + oneStep, mode.most, where);
+            // From here on every stroke ends exactly there.
+            mode.most = 0;
+            mode.msUntil(80, true);
+            mode.msUntil(0, false);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 80, mode.most, where);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 0, mode.least, where);
+        }
+    }
+}
+
+// Past the new end the carriage turns around, and does not halt at it.
+void test_stroke_past_the_smaller_one_turns_around() {
+    Mode mode;
+    mode.speed(20);
+    mode.msUntil(100, true);
+    mode.stroke(30);
+    mode.msUntil(60, false);
+    TEST_ASSERT_DOUBLE_WITHIN(5, -200, mode.speedMmS());
+    TEST_ASSERT_DOUBLE_WITHIN(5, -200, mode.speedMmS());
+}
+
+void test_smaller_stroke_counts_after_a_pause() {
+    for (double percent : {2.0, 10.0, 40.0, 100.0}) {
+        for (double stroke : {0.0, 10.0, 50.0}) {
+            char where[80];
+            std::snprintf(where, sizeof where, "%.0f %%, a pause, then %.0f %% of 160 mm", percent, stroke);
+            Mode mode;
+            mode.speed(percent);
+            mode.msUntil(40, true);
+            mode.speed(0);
+            mode.run(1000);
+            const double stoodAt = ossm::outMm();
+            mode.stroke(stroke);
+            mode.run(500);
+            TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(stoodAt, ossm::outMm(), where);
+            mode.speed(percent);
+            mode.most = 0;
+            mode.run(1000);
+            mode.msUntil(0, false);
+            mode.run(3 * strokeMm / percent * 100);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, std::max(stoodAt, strokeMm * stroke / 100), mode.most, where);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, 0, mode.least, where);
+        }
+    }
+}
+
+void test_larger_stroke_counts_from_the_next_one() {
+    Mode mode;
+    mode.stroke(25);
+    mode.speed(10);
+    mode.msUntil(20, true);
+    mode.stroke(100);
+    mode.msUntil(40, true);
+    mode.msUntil(0, false);
+    TEST_ASSERT_DOUBLE_WITHIN(oneStep, 40, mode.most);
+    mode.msUntil(strokeMm, true);
+    TEST_ASSERT_DOUBLE_WITHIN(oneStep, strokeMm, ossm::outMm());
+}
+
+// The way back stays as it is, and so does the brake of a stroke that began
+// faster than the speed set now.
+void test_smaller_stroke_keeps_the_brake_of_the_stroke() {
+    Mode mode;
+    mode.speed(60);
+    mode.msUntil(50, true);
+    mode.speed(3);
+    mode.run(2);
+    mode.stroke(40);
+    mode.msUntil(0, false);
+    TEST_ASSERT_LESS_THAN_DOUBLE(50 + 1.2 * 2 + brakeMm(60), mode.most);
+    TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
+}
+
+// Stroke, the speed, a speed of 0 and what the motor protection allows, at any
+// moment: never further out than what is set, or than the brake lets it.
+void test_strokes_stay_within_what_is_set_whatever_changes() {
+    std::mt19937 random(20261225);
+    const auto pick = [&](double from, double to) { return std::uniform_real_distribution<double>(from, to)(random); };
+    for (int session = 0; session < 40; ++session) {
+        Mode mode;
+        double stroke = 100, speed = pick(1, 100), fastest = speed, farthest = strokeMm;
+        mode.speed(speed);
+        for (int t = 0; t < 8000; ++t) {
+            if (pick(0, 1) < 0.004) {
+                speed = pick(0, 1) < 0.2 ? 0 : pick(0, 1) < 0.4 ? pick(1, 5) : pick(5, 100);
+                fastest = std::max(fastest, speed);
+                mode.speed(speed);
+            }
+            if (pick(0, 1) < 0.004) {
+                stroke = pick(0, 1) < 0.1 ? 0 : std::floor(pick(1, 101));
+                mode.stroke(stroke);
+                farthest = std::max(strokeMm * stroke / 100, std::min(farthest, ossm::outMm() + brakeMm(fastest)));
+            }
+            if (pick(0, 1) < 0.002)
+                ossm::protect(static_cast<float>(pick(0.4, 1)), pick(0, 1) < 0.5 ? pick(200, 900) : 0);
+            const double before = ossm::outMm();
+            mode.run(1);
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(farthest + oneStep, ossm::outMm());
+            // On its way back within what is set: from here on it stays there.
+            if (ossm::outMm() < before && ossm::outMm() <= strokeMm * stroke / 100) farthest = strokeMm * stroke / 100;
+        }
+        TEST_ASSERT_DOUBLE_WITHIN(oneStep, 0, mode.least);
+    }
+}
+
 // ------------------------------------------------------ what still stops it
 
 void test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed() {
@@ -212,6 +336,7 @@ void test_nothing_moves_while_the_carriage_waits_after_the_force_limit() {
     TEST_ASSERT_DOUBLE_WITHIN(5, strokeMm / 2, at);
     for (double percent : {50.0, 2.0, 100.0, 20.0}) {
         mode.speed(percent);
+        mode.stroke(percent);
         mode.run(100);
         TEST_ASSERT_EQUAL_DOUBLE(at, ossm::outMm());
     }
@@ -247,6 +372,12 @@ int main() {
     RUN_TEST(test_hard_brake_is_not_planned_anew_at_the_very_end);
     RUN_TEST(test_strokes_stay_in_place_whatever_the_speed_does);
     RUN_TEST(test_session_begins_at_the_retracted_end);
+    RUN_TEST(test_smaller_stroke_ends_the_stroke_on_its_way);
+    RUN_TEST(test_stroke_past_the_smaller_one_turns_around);
+    RUN_TEST(test_smaller_stroke_counts_after_a_pause);
+    RUN_TEST(test_larger_stroke_counts_from_the_next_one);
+    RUN_TEST(test_smaller_stroke_keeps_the_brake_of_the_stroke);
+    RUN_TEST(test_strokes_stay_within_what_is_set_whatever_changes);
     RUN_TEST(test_speed_0_stops_and_the_stroke_goes_on_with_the_new_speed);
     RUN_TEST(test_nothing_moves_while_the_carriage_waits_after_the_force_limit);
     RUN_TEST(test_stop_inside_a_pass_wins_over_the_new_speed);
