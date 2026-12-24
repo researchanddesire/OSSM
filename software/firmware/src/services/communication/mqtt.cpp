@@ -11,6 +11,7 @@
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
 #include "TlsGroups.h"
+#include "services/bench_roots.h"
 #include "broker_identity.h"
 #include "utils/firmware_md5.h"
 #include "constants/Version.h"
@@ -70,6 +71,7 @@ String mqttTopic() {
 
 void event_connected_handler(void* handler_args, esp_event_base_t base,
                              int32_t event_id, void* event_data) {
+    benchBrokerUp();
     ESP_LOGD("MQTT", "Connected to MQTT broker");
     mqttConnected = true;
     sessionUp = true;
@@ -112,6 +114,7 @@ void event_connected_handler(void* handler_args, esp_event_base_t base,
 void event_error_handler(void* handler_args, esp_event_base_t base, int32_t event_id,
                          void* event_data) {
     const auto event = static_cast<esp_mqtt_event_handle_t>(event_data);
+    benchBrokerFailed(event);
     if (event == nullptr || event->error_handle == nullptr ||
         event->error_handle->error_type != MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
         return;
@@ -274,6 +277,7 @@ static esp_mqtt_client_config_t clientConfig(const char *identity, const char *u
         // Only how often a waiting client looks up (half of this), so that
         // a stop does not wait 5 s for it.
         .reconnect_timeout_ms = 1000};
+    benchTrust(mqtt_cfg);
     return mqtt_cfg;
 }
 
@@ -290,7 +294,7 @@ struct IdentityStep {
 static void configureForLogin(const BrokerLogin *login, void *context) {
     auto *step = static_cast<IdentityStep *>(context);
     const bool own = broker_identity::useOwnLogin(login != nullptr, ownRefusals.load());
-    if (!step->initialize && !(own && step->newLogin) && own == activeOwn.load()) {
+    if (!benchConfigureAgain() && !step->initialize && !(own && step->newLogin) && own == activeOwn.load()) {
         std::lock_guard<std::mutex> lock(topicLock);
         if (!own || strcmp(activeIdentity, login->username) == 0) return;  // as configured
     }
@@ -469,6 +473,7 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
     const uint32_t now = millis();
     attemptBeganMs = now == 0 ? 1 : now;
     attemptHeld = false;
+    benchBrokerBegins();
 }
 
 bool initMQTT() {
