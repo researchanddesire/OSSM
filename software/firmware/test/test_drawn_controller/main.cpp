@@ -1324,6 +1324,30 @@ void test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownershi
     TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
 }
 
+// A speed of zero from a client that doesn't hold the lease is a stop: the loop
+// brakes along its path and ends, and the motion stays with the client that
+// drives. That one can play again.
+void test_a_zero_speed_from_another_client_stops_and_leaves_the_owner() {
+    using motion_link::SpeedWrite;
+    motion_link::Owner link;
+    link.onMotionCommand(7);
+    settings.speedBLE = 60;
+    motor.speed = 16000;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    tick(50);
+    TEST_ASSERT_TRUE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_INT(int(SpeedWrite::Applied), int(writeSpeed(link, 8, "motion.speed", 0)));
+    TEST_ASSERT_EQUAL_FLOAT(0, settings.speedBLE.value());
+    TEST_ASSERT_EQUAL_UINT16(7, link.owner());
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
+    TEST_ASSERT_EQUAL_INT(int(SpeedWrite::Applied), int(writeSpeed(link, 7, "motion.speed", 40)));
+    TEST_ASSERT_TRUE(drawnPatternActive()); // still the owner's own loop
+    cancelDrawnPattern();
+}
+
 void test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits() {
     motion_link::Owner link;
     link.onMotionCommand(8);
@@ -3099,6 +3123,7 @@ int main() {
     RUN_TEST(test_marked_plateau_streams_six_hz_and_hard_stops);
     RUN_TEST(test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_time);
     RUN_TEST(test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownership);
+    RUN_TEST(test_a_zero_speed_from_another_client_stops_and_leaves_the_owner);
     RUN_TEST(test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits);
     RUN_TEST(test_no_phase_catchup_after_backpressure_or_a_scheduling_gap);
     RUN_TEST(test_verified_prime_tail_freezes_phase_and_preserves_raw_starvation_deadline);
