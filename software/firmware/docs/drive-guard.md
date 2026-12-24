@@ -61,12 +61,15 @@ on a machine yet**: see the bench checklist.
   outside 12-60 V never caps. Never below 300 mm/s.
 - **Softer braking.** The motor brakes into the supply at every turn-round
   (19 V pumped to 25 V measured). The guard keeps the turn-round peaks
-  (falling 1 V/s) and, from 30 V (`soften`) to 34 V (`softfull`), scales every
+  (falling 1 V/s) and, from 33 V (`soften`) to 36 V (`softfull`), scales every
   acceleration (which is also the deceleration) from 100 % down to 40 %
   (`minaccel`). It comes back at 10 % a second once the peaks are lower. The
-  over-voltage alarm's level is not in the manual (it gives 24-36 V as the
-  supply range); the serial guard calls more than 36 V unhealthy
-  (`motor_supply.h`). On a 19 V supply nothing softens.
+  over-voltage alarm's level is not in the manual. It gives 24-36 V as the
+  supply range (`motor_supply.h`), so the alarm comes somewhere above 36 V.
+- **A 24 V supply should stay below that with a bare rod.** On the Test Rig one
+  of 23.3 V rose to 29.3 V at Speed 80 (measured, strokes of 45 mm). At Speed
+  100 that makes about 33 V (calculated, not measured). A heavy load or a
+  higher supply gets above it.
 - **Only from the next move on.** The pulse driver has one value for speeding
   up and for braking, and it planned where to brake when the move got its
   target. A softer value on the way would carry the carriage past that point:
@@ -223,10 +226,10 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    Then `guard set soften <peak - 2>` and `guard set softfull <peak + 2>`
    (peak = the `maxPeakVolts` just measured) and repeat both.
    Log: `DRIVE_GUARD,`, `FORCE,` (its `accel` column), `guard`.
-   Pass: first runs: `maxPeakVolts` recorded (expected 24-26 V on 19 V),
-   `accelShare` 1. Second runs: `accelShare` falls to 0.4-0.7 within a
-   stroke of the first peak, the turn-round deceleration (`accel` column)
-   scales with it, and `maxPeakVolts` is lower than in the first runs.
+   Pass: first runs: `maxPeakVolts` recorded (expected 24-26 V on 19 V, about
+   33 V on 24 V), `accelShare` 1. Second runs: `accelShare` falls to 0.4-0.7
+   within a stroke of the first peak, the turn-round deceleration (`accel`
+   column) scales with it, and `maxPeakVolts` is lower than in the first runs.
    No move ends past its target. No `RAD_DRIVE_ALARM`. Restart to put the
    thresholds back.
 
