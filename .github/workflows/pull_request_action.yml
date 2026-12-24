@@ -17,19 +17,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: staging-4mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: staging-4mb }
-          - { name: staging-16mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: staging-16mb }
-          - { name: production-4mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: production-4mb }
-          - { name: production-16mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: production-16mb }
-          - { name: ossm-alt, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: ossm-alt }
-          - { name: development-4mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: development-4mb }
-          - { name: development-16mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: development-16mb }
-          - { name: tuning-tests-4mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: tuning-tests-4mb }
-          - { name: tuning-tests-16mb, sha: "d7bc35cf5ca211c92211e5124d262632b3f1ab00", environment: tuning-tests-16mb }
-          - { name: base-production-4mb, sha: "85ab1152c1388ee29953d7ddfbccc6a7462f859d", environment: production-4mb }
-          - { name: base-staging-16mb, sha: "85ab1152c1388ee29953d7ddfbccc6a7462f859d", environment: staging-16mb }
-          - { name: now-production-4mb, sha: "62c549d6bb8993a0a7fadcd4c51d6f204871f76a", environment: production-4mb }
-          - { name: now-staging-16mb, sha: "62c549d6bb8993a0a7fadcd4c51d6f204871f76a", environment: staging-16mb }
+          - { name: hot-staging-4mb, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: staging-4mb }
+          - { name: hot-staging-16mb, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: staging-16mb }
+          - { name: hot-production-4mb, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: production-4mb }
+          - { name: hot-production-16mb, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: production-16mb }
+          - { name: hot-ossm-alt, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: ossm-alt }
+          - { name: hot-development-4mb, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: development-4mb }
+          - { name: hot-development-16mb, sha: "cc8293d026e3a7d9f51fa8f5df3de79071db5782", environment: development-16mb }
+          - { name: main-production-4mb, sha: "a4a0400e58e8fc7a05fa41a77992231f6aeaea55", environment: production-4mb }
+          - { name: main-staging-16mb, sha: "a4a0400e58e8fc7a05fa41a77992231f6aeaea55", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
