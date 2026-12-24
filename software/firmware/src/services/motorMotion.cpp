@@ -4,6 +4,7 @@
 #include <atomic>
 
 #include "drawn_waveform.h"
+#include "fast_code.h"
 #include "ossm/state/calibration.h"
 #include "services/driveGuard.h"
 #include "services/motorSafety.h"
@@ -110,6 +111,7 @@ public:
         pulse_->applySpeedAcceleration();
         appliedLeadHz_ = target;
     }
+    bool leadLimited() const { return leadLimitHz_.load() != 0 || appliedLeadHz_.load() != 0; }
     uint32_t guardedSpeedHz() const { return guardedSpeedHz_.load(); }
     int8_t moveTo(int32_t logical, bool blocking = false) override {
         applyGuardLimits();
@@ -255,7 +257,9 @@ MotionAxis *initializeMotorMotion(FastAccelStepper *pulseStepper) {
 
 FastAccelStepper *getMotorPulseStepper() { return pulseEngine; }
 void setMotorLeadLimitHz(uint32_t hz) { axis.setLeadLimitHz(hz); }
-uint32_t motorGuardedSpeedHz() { return axis.guardedSpeedHz(); }
+// The Force Limit's timer asks for these two every 5 ms.
+OSSM_FAST_CODE_WHOLE bool motorLeadLimited() { return axis.leadLimited(); }
+OSSM_FAST_CODE_WHOLE uint32_t motorGuardedSpeedHz() { return axis.guardedSpeedHz(); }
 
 bool motorPulsesPlanned() { return pulseEngine != nullptr && pulseEngine->isRampGeneratorActive(); }
 

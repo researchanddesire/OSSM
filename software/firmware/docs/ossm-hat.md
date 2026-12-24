@@ -633,7 +633,7 @@ through their test list at a machine. Staging and development images have them.
 | Pressure Hold | no menu entry | `pressure-hold.md` |
 | Teach by Hand | no menu entry | `teach-by-hand.md` |
 | Find Depth | no menu entry | `auto-depth.md` |
-| Warm Up Mode's lead limit | the lead is measured, and nothing is slowed down | `warm-up-lead-limit.md` |
+| Warm Up Mode's lead limit | nothing is slowed down, and the lead is measured only for `lead stream` | `warm-up-lead-limit.md` |
 | The motor-side force reading decides | where the motor can't hold the Force Limit itself, the supply current still decides; the gauge shows the motor-side reading | `force-reading.md` |
 
 A feature that is left out looks as if it didn't exist: it is not in the menu, not

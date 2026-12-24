@@ -378,9 +378,10 @@ OSSM_FAST_CODE void watch(void *) {
         lagNow = out.lagMm;
         // Warm Up Mode's lead limit eases the pulses while the carriage is
         // behind them (services/leadLimit.h), from this same reading.
-        leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
-                        in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
-                        counter && frame == StepperFrame::StrokeEngine);
+        if (leadLimit::due())
+            leadLimit::tick(now, in.sampleValid, in.sequence, out.lagMm, in.measuredMm,
+                            in.sampledAtMs - in.sampleAgeMs, lagScaleNow.load(),
+                            counter && frame == StepperFrame::StrokeEngine);
         const uint16_t simCap = leadLimit::simulatedCap(now, in.sampleValid, in.measuredMm);
         holdCount = capController.holds();
         const bool armed = capArmed.load() && original != 0;
