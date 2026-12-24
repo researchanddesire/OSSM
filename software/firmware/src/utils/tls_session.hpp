@@ -52,6 +52,19 @@
 #ifndef OSSM_TLS_MIN_FREE_PAIRING_PAGE
 #define OSSM_TLS_MIN_FREE_PAIRING_PAGE (37 * 1024)
 #endif
+// Free internal RAM the download of an update must see, with MQTT paused and
+// its own task running, before it opens its connection. Opening it took 22 to
+// 25 KB at its peak, and 30 KB once, when a Bluetooth client connected in the
+// same moment (Test Rig, 2026-12-24, 160 MHz). 28 KB covers the usual case; an
+// opening that finds too little is tried again.
+#ifndef OSSM_TLS_MIN_FREE_INSTALL
+#define OSSM_TLS_MIN_FREE_INSTALL (28 * 1024)
+#endif
+// The largest block it must see: the connection's buffer for the answers takes
+// 4,096 bytes, more than anything else while it opens.
+#ifndef OSSM_TLS_MIN_LARGEST_INSTALL
+#define OSSM_TLS_MIN_LARGEST_INSTALL (4 * 1024)
+#endif
 
 /**
  * Scoped budget for one HTTPS job. Every TLS call on the OSSM goes through
@@ -114,7 +127,8 @@ class TlsSession {
     // background polls that should skip a round rather than churn MQTT.
     // minFreeForeground: for a foreground job, free RAM below which it is
     // refused instead of attempted (0: the block alone decides).
-    explicit TlsSession(const char* what, bool pauseMqtt = true, size_t minFreeForeground = 0)
+    explicit TlsSession(const char* what, bool pauseMqtt = true, size_t minFreeForeground = 0,
+                        size_t minLargest = OSSM_TLS_MIN_LARGEST_BLOCK)
         : what_(what) {
         if (pauseMqtt) {
             // The pause its creator took for it, or one of its own.
@@ -124,13 +138,12 @@ class TlsSession {
         freeBefore_ = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         largestBefore_ =
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        const auto verdict = tls_budget::check(freeBefore_, largestBefore_, pauseMqtt,
-                                               OSSM_TLS_MIN_LARGEST_BLOCK,
+        const auto verdict = tls_budget::check(freeBefore_, largestBefore_, pauseMqtt, minLargest,
                                                OSSM_TLS_MIN_FREE_IN_WORKER, minFreeForeground);
         ok_ = verdict == tls_budget::Verdict::Ok;
         ESP_LOGW("TLS", "%s: internal free=%u largest=%u (need largest %u%s%s) -> %s", what_,
                  (unsigned)freeBefore_, (unsigned)largestBefore_,
-                 (unsigned)OSSM_TLS_MIN_LARGEST_BLOCK,
+                 (unsigned)minLargest,
                  pauseMqtt ? "" : ", free ",
                  pauseMqtt ? "" : String((unsigned)OSSM_TLS_MIN_FREE_IN_WORKER).c_str(),
                  ok_ ? "ok" : (pauseMqtt ? "REFUSED" : "skipped"));
@@ -140,7 +153,7 @@ class TlsSession {
                                                  : (size_t)OSSM_TLS_MIN_FREE_IN_WORKER));
         } else if (!ok_) {
             error_ = "low-memory: largest free block " + String(largestBefore_) +
-                     " B, need " + String((unsigned)OSSM_TLS_MIN_LARGEST_BLOCK);
+                     " B, need " + String((unsigned)minLargest);
             if (pauseMqtt) {
                 // A refused foreground job is worth the per-region picture.
                 heap_caps_print_heap_info(MALLOC_CAP_INTERNAL);
