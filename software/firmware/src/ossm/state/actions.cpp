@@ -22,6 +22,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
+#include "services/communication/nimble.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
@@ -78,12 +79,6 @@ void ossmDrawPreflight() {
     pages::drawPreflight();
 }
 
-// A mode entered over Bluetooth with the knob out of the speed path starts
-// stopped and under Bluetooth speed, not at whatever the knob is turned to.
-static void startAtBluetoothSpeedZero() {
-    if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
-}
-
 // A mode that opens starts its own session: the play page's timer, stroke
 // count and distance, and the values Bluetooth reports, start from zero.
 static void startSessionCounters() {
@@ -95,9 +90,7 @@ static void startSessionCounters() {
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 10;
     settings.sensation = 50;
@@ -128,9 +121,7 @@ bool ossmHasForceLimit() { return forceLimit::available(); }
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
 
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     settings.stroke = 0;
     settings.depth = 50;
     settings.sensation = 50;
@@ -149,9 +140,7 @@ void ossmResetSettingsSimplePen() {
 void ossmResetSettingsStreaming() {
     sessionId = uuid();
 
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 50;
     settings.sensation = 50;
@@ -282,6 +271,7 @@ void ossmDrawPairingFailed() {
 }
 
 void ossmClearRemoteMenuAction() {
+    noteMenuOpened();
     bleState.remoteMenuAction = false;
     session.warmUp = false;
     // Back in the menu: the last network job's result is no longer current,
