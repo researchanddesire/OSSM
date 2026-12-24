@@ -70,15 +70,17 @@ static void startStreamingTask(void *pvParameters) {
     streaming_logic::ExtensionHold extensionHold;
     // A streamed move was started, and nothing has ended it early since.
     bool underWay = false;
-    // Brakes within Sensation, but never softer than the move's own ramp: it
-    // always stops before the target it had.
+    // Brakes from the speed the carriage has, within Sensation (at least 1 %, for
+    // a brake of less than a second), but never softer than the move's own ramp:
+    // it always stops before the target it had.
     auto endRunningMove = [&] {
         if (!underWay) return;
         underWay = false;
         const uint32_t ramp = stepper->getAcceleration();
-        const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
+        const uint32_t accelLimit = maxAccel * (max(settings.sensation, 1.0f) / 100.0);
+        const uint32_t speed = max(stepper->getSpeedInMilliHz(), stepper->runningSpeedInMilliHz()) / 1000;
         stepper->setAcceleration(force_limit::brakeAcceleration(
-            stepper->getSpeedInMilliHz() / 1000, ramp, force_limit::brakeMs, max(accelLimit, ramp)));
+            speed, ramp, force_limit::brakeMs, max(accelLimit, ramp)));
         stepper->applySpeedAcceleration();
         stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
     };

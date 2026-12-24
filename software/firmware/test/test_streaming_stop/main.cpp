@@ -72,6 +72,39 @@ void test_speed_zero_ends_a_move_back_too() {
     mode.expectItStands("on its way back");
 }
 
+// From the speed the carriage has, whatever the last target asked for.
+void test_speed_zero_brakes_from_the_speed_it_has() {
+    for (const int later : {3, 20, 60}) {
+        char message[24];
+        std::snprintf(message, sizeof(message), "%d ms later", later);
+        Mode mode;
+        mode.send(100, 100);
+        mode.run(5);
+        mode.send(10, 300);
+        mode.run(150);
+        mode.send(0, 5000);
+        mode.run(later);
+        mode.speed(0);
+        mode.run(stopMs);
+        mode.expectItStands(message);
+    }
+}
+
+void test_speed_zero_is_quick_at_any_sensation() {
+    for (const double sensation : {0.0, 1.0, 10.0}) {
+        char message[24];
+        std::snprintf(message, sizeof(message), "sensation %.0f", sensation);
+        Mode mode;
+        mode.send(0, 10000);
+        mode.run(5000);
+        mode.sensation(sensation);
+        mode.run(1);
+        mode.speed(0);
+        mode.run(200);
+        mode.expectItStands(message);
+    }
+}
+
 // A knob at its stop doesn't always read 0.
 void test_a_speed_under_one_percent_is_zero() {
     Mode mode;
@@ -148,6 +181,8 @@ int main() {
     RUN_TEST(test_moves_end_where_and_when_the_app_says);
     RUN_TEST(test_speed_zero_ends_the_move_on_its_way);
     RUN_TEST(test_speed_zero_ends_a_move_back_too);
+    RUN_TEST(test_speed_zero_brakes_from_the_speed_it_has);
+    RUN_TEST(test_speed_zero_is_quick_at_any_sensation);
     RUN_TEST(test_a_speed_under_one_percent_is_zero);
     RUN_TEST(test_it_goes_on_with_the_next_target);
     RUN_TEST(test_speed_zero_never_goes_past_the_target);
