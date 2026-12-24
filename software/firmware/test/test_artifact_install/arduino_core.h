@@ -1,14 +1,18 @@
 #pragma once
 
-// The little of Arduino that the update code uses, for a computer.
+// The little of the ESP32's Arduino core that the update code uses. The String
+// of ArduinoFake has no clear() or isEmpty(), and its clock would need a mock,
+// so the code under test gets these instead.
+
+#include <Arduino.h>
 
 #include <cstdint>
 #include <string>
 
-class String {
+class CoreString {
   public:
-    String(const char *text = "") : text_(text) {}
-    explicit String(int number) : text_(std::to_string(number)) {}
+    CoreString(const char *text = "") : text_(text) {}
+    explicit CoreString(int number) : text_(std::to_string(number)) {}
 
     const char *c_str() const { return text_.c_str(); }
     unsigned int length() const { return text_.size(); }
@@ -19,19 +23,19 @@ class String {
         text_.append(text, size);
         return true;
     }
-    bool startsWith(const String &start) const {
+    bool startsWith(const CoreString &start) const {
         return text_.compare(0, start.text_.size(), start.text_) == 0;
     }
-    bool endsWith(const String &end) const {
+    bool endsWith(const CoreString &end) const {
         return text_.size() >= end.text_.size() &&
                text_.compare(text_.size() - end.text_.size(),
                              std::string::npos, end.text_) == 0;
     }
-    String &operator+=(const String &more) {
+    CoreString &operator+=(const CoreString &more) {
         text_ += more.text_;
         return *this;
     }
-    friend String operator+(String left, const String &right) {
+    friend CoreString operator+(CoreString left, const CoreString &right) {
         return left += right;
     }
 
@@ -39,5 +43,9 @@ class String {
     std::string text_;
 };
 
-std::uint32_t millis();
-void delay(std::uint32_t ms);
+std::uint32_t coreMillis();
+void coreDelay(std::uint32_t ms);
+
+#define String CoreString
+#define millis coreMillis
+#define delay coreDelay
