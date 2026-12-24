@@ -45,6 +45,7 @@ bool resumeAfterHoming();
 // drops the home and shows a page whose click homes again; leaving one without
 // a slip keeps the home (Alex, 2026-12-14).
 bool beltSlippedThisSession();
+void pretendSlip();  // bench only
 void forgetSlip();  // a homing is done
 
 // The homing that this click starts shows "belt slipped, re-homing" instead
