@@ -243,8 +243,8 @@ Screen resultScreen(const char *title, const char *tension, int quarters) {
 }
 
 // Set when a test session saw the belt slip: leaving it then drops the home.
-// Set at once, not with the result: the test can end (a long press, a remote's
-// link dropping) while the carriage still backs off.
+// A push counts as slipped until it has been judged, because the test can end
+// (a long press, a remote's link dropping) in the middle of one.
 std::atomic<bool> slippedThisSession{false};
 
 // ---------------------------------------------------------------- the run
@@ -340,9 +340,9 @@ class Run {
             const int levelCap = belt_tension::forceCapPercent(level, own_, tuning);
             if (!setCap(levelCap)) return fail(result, "Force write failed");
             phase("Pressing");
+            const bool slippedBefore = slippedThisSession.exchange(true);
             float depth = NAN, peakAmps = 0, volts = 0;
             const bool runaway = !press(contactMm, depth, peakAmps, volts);
-            if (runaway) slippedThisSession.store(true);
             if (!current()) return fail(result, "Stopped");
             if (lastError_ != nullptr && !runaway) return fail(result, lastError_);
             // Back off, drop to the contact cap, and touch the stop again.
@@ -360,7 +360,6 @@ class Run {
                           attempt_, level, levelCap, depth, shift, peakAmps, volts,
                           belt_tension::slipName(slip));
             if (slip != Slip::None) {
-                slippedThisSession.store(true);
                 result.slipped = true;
                 result.slip = slip;
                 result.slipPercent = level;
@@ -369,6 +368,7 @@ class Run {
                 // The stop, in step counts, is where it was touched last.
                 return result;
             }
+            slippedThisSession.store(slippedBefore);
             contactMm = again;
             contactMm_ = again;
             previousDepth = depth;
@@ -983,6 +983,7 @@ class Scan {
             lastError_ = "Out of memory";
             return fail(summary);
         }
+        const bool slippedBefore = slippedThisSession.exchange(true);
         int recorded = 0;
         belt_scan::Detector detector;
         const uint32_t startedAt = millis();
@@ -1023,10 +1024,8 @@ class Scan {
         }
         summary.outcome = detector.outcome();
         if (detector.touching()) summary.contactMm = detector.contactMm();
-        if (summary.outcome == belt_scan::Outcome::Slip) {
-            slippedThisSession.store(true);
-            summary.slipAtMm = detector.slipAtMm();
-        }
+        if (summary.outcome == belt_scan::Outcome::Held) slippedThisSession.store(slippedBefore);
+        if (summary.outcome == belt_scan::Outcome::Slip) summary.slipAtMm = detector.slipAtMm();
         if (detector.touching()) {
             // Report the force the belt held: the detector's peak.
             summary.peakRise = detector.peak();

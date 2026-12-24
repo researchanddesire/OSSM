@@ -90,6 +90,9 @@ so "Belt" was dropped.
   screen. The page takes the menu's place until that homing is done: after a
   homing that somebody stopped it is there again, and holding the button does
   nothing.
+- A push counts as slipped until the test has judged that the belt held. So a
+  test that ends in the middle of a push, and Tension Test Simple without a
+  decision or without a stop, ask for the click that homes too.
 - Nothing that comes over Bluetooth starts that homing, not even a home
   command, and only a restart leaves the page. The released RADR asks for
   Stroke Engine up to four times each time it connects, and an OSSM that rests
