@@ -271,6 +271,7 @@ void ossmDrawPairingFailed() {
 }
 
 void ossmClearRemoteMenuAction() {
+    noteMenuOpened();
     bleState.remoteMenuAction = false;
     session.warmUp = false;
     // Back in the menu: the last network job's result is no longer current,

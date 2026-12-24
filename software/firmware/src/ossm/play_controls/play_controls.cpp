@@ -24,6 +24,7 @@
 #include "services/encoder.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
+#include "services/pageTask.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -118,7 +119,7 @@ struct ShownPlay {
 };
 
 static void drawPlayControlsTask(void *pvParameters) {
-    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
+    const uint32_t screen = static_cast<PageTask *>(pvParameters)->screen();
     const TaskHandle_t screenTask = xTaskGetCurrentTaskHandle();
     auto isInCorrectState = [screenTask]() {
         if (screenTask != Tasks::drawPlayControlsTaskH) return false;
@@ -265,10 +266,6 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
-        // Why it does not move. Over any other header.
-        const auto modeStart = Tasks::modeStart.load();
-        if (modeStart == mode_start::State::Waiting) headerText = ui::strings::modeWaiting;
-        if (modeStart == mode_start::State::GaveUp) headerText = ui::strings::modeGaveUp;
 
         ShownPlay wanted;
         wanted.speed = barKey(next.speed);
@@ -283,6 +280,13 @@ static void drawPlayControlsTask(void *pvParameters) {
         wanted.showForce = showForce;
         wanted.header = headerText;
         wanted.seconds = isStreaming ? 0 : (now - session.startTime) / 1000;
+
+        // Why it does not move yet, over any other header.
+        const auto modeStart = Tasks::modeStart.load();
+        if (modeStart != mode_start::State::Ready)
+            wanted.header = headerText = modeStart == mode_start::State::Waiting
+                                             ? ui::strings::modeWaiting
+                                             : ui::strings::modeGaveUp;
 
         // The distance travelled changes all the time in Simple Penetration:
         // format it ten times a second and redraw when the text changes.
@@ -361,36 +365,15 @@ static void drawPlayControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
-// The mode has opened and there is no memory for its play page yet.
-static void sayWhyThereIsNoPage(mode_start::State state) {
-    if (state == mode_start::State::Ready) return;  // the page draws itself
-    showHeaderIcons = false;
-    if (!beginPage()) return;
-    ui::drawTextPage(display.getU8g2(), state == mode_start::State::Waiting
-                                            ? ui::pages::modeWaitingPage
-                                            : ui::pages::modeGaveUpPage);
-    endPage();
-}
+// 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
+// Core 1: the radio and the 5 ms safety checks fill core 0 in play, and a task
+// without a core stays wherever it first uses the FPU. Everything that moves
+// the motor runs at a higher priority.
+static PageTask page(drawPlayControlsTask, "drawPlayControlsTask", 4 * configMINIMAL_STACK_SIZE,
+                     &Tasks::drawPlayControlsTaskH, 1);
 
-void drawPlayControls() {
-    // 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
-    int stackSize = 4 * configMINIMAL_STACK_SIZE;
-    mode_start::start(
-        Tasks::startAttempts,
-        [&] {
-            // Claimed here, in the state machine's own thread, so a page drawn
-            // after this one always holds a later claim than this task.
-            const uintptr_t screen = claimScreen();
-            // Core 1: the radio and the 5 ms safety checks fill core 0 in play,
-            // and a task without a core stays wherever it first uses the FPU.
-            // Everything that moves the motor runs at a higher priority.
-            return xTaskCreatePinnedToCore(
-                       drawPlayControlsTask, "drawPlayControlsTask", stackSize,
-                       reinterpret_cast<void *>(screen), 1,
-                       &Tasks::drawPlayControlsTaskH, 1) == pdPASS;
-        },
-        [] { vTaskDelay(pdMS_TO_TICKS(Tasks::startPauseMs)); },
-        sayWhyThereIsNoPage);
-}
+void drawPlayControls() { page.open(); }
+
+void askForPageAgain() { page.askAgain(); }
 
 }  // namespace play_controls

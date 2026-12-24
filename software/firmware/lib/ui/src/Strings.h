@@ -58,11 +58,13 @@ namespace ui {
         static const char accel[] PROGMEM = "Accel";
         static const char max[] PROGMEM = "Max";
         // While internal RAM has no room for one of a mode's tasks, in the play
-        // page's header or, without a play page yet, on a page of its own. It
-        // starts by itself once there is room, or, after five seconds without,
-        // only when the mode is opened again.
+        // page's header. It starts by itself once there is room, or, after five
+        // seconds without, only when the mode is opened again.
         static const char modeWaiting[] PROGMEM = "Waiting for memory";
-        static const char modeWaitingBody[] PROGMEM = "It starts by itself.";
+        // No room for the page itself, whose task also reads the speed knob.
+        // The machine may be moving then.
+        static const char pageWaitingBody[] PROGMEM =
+            "The knob does nothing until the page is back. Hold the button to stop.";
         static const char modeGaveUp[] PROGMEM = "Open the mode again";
 
         // ============================================================

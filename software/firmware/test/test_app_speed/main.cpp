@@ -4,9 +4,8 @@
 // firmware: ossm/state/actions.cpp is compiled below, with the pages, the
 // motor and the radio it also reaches left out.
 
-#include "services/motorSafety.h"  // before Arduino's abs()
+#include "support/firmware_actions.h"
 
-#include <Arduino.h>
 #include <ArduinoFake.h>
 #include <unity.h>
 
@@ -16,119 +15,23 @@
 #include "app_speed.h"
 #include "guard_logic.h"
 
-// ---------------------------------------------------------------------------
-// What actions.cpp includes and these tests do without.
-// ---------------------------------------------------------------------------
-#define OSSM_STATE_ACTIONS_H
-#define OSSM_HOMING_HOMING_H
-#define OSSM_MENU_MENU_H
-#define OSSM_PAGES_ERROR_H
-#define OSSM_PAGES_PAIRING_H
-#define OSSM_PAGES_HELLO_H
-#define OSSM_PAGES_HELP_H
-#define OSSM_PAGES_PREFLIGHT_H
-#define OSSM_PAGES_UPDATE_H
-#define OSSM_PAGES_WIFI_H
-#define OSSM_STATE_BLUETOOTH_H
-#define OSSM_STATE_GUARDS_H
 #define OSSM_PATTERN_CONTROLS_PATTERN_CONTROLS_H
 #define OSSM_PLAY_CONTROLS_PLAY_CONTROLS_H
-#define OSSM_SIMPLE_PENETRATION_H
-#define OSSM_STREAMING_H
-#define OSSM_STROKE_ENGINE_STROKE_ENGINE_H
-#define LOCKBOX_MQTT_H
-#define OSSM_NIMBLE_H
-#define OSSM_SOFTWARE_ENCODER_H
-#define SOFTWARE_STEPPER_H
-#define OSSM_WM_H
-#define RANDOM_H
-#define STROKE_ENGINE_HELPER_H
-
-enum PlayControls { STROKE, DEPTH, SENSATION, BUFFER, FORCE };
-
-struct HomingPassDone {
-    homing_session::Ticket ticket;
-};
-struct HomingFailed {
-    homing_session::Ticket ticket;
-    const char *message;
-};
-
-namespace pages {
-void drawHello() {}
-void drawHoming() {}
-void drawPreflight() {}
-void drawHelp() {}
-void drawErrorHelp() {}
-void drawWiFi() {}
-void drawPairingWiFi() {}
-void drawUpdateWiFi() {}
-void drawUpdate() {}
-void drawNoUpdate() {}
-void drawUpdating() {}
-void drawUpdateFailed() {}
-void drawUpdateAvailable() {}
-void drawError() {}
-void checkPairing() {}
-void drawPairingSuccess() {}
-void drawPairingFailed() {}
-}  // namespace pages
-namespace homing {
-void startHoming() {}
-void startSecondHoming(homing_session::Ticket) {}
-bool hasTaskCreationFailed() { return false; }
-}  // namespace homing
 namespace menu {
 void drawMenu() {}
-void noteModeHoming(int, bool) {}
-}  // namespace menu
+}
 namespace play_controls {
 void drawPlayControls() {}
 }
 namespace pattern_controls {
 void drawPatternControls() {}
 }
-namespace simple_penetration {
-void startSimplePenetration() {}
-}
-namespace streaming {
-void startStreaming() {}
-}
-namespace stroke_engine {
-void startStrokeEngine() {}
-}
-namespace forceLimit {
-bool available() { return false; }
-void restart() {}
-void rest() {}
-}  // namespace forceLimit
-
-int ossmGetMenuOption() { return 0; }
-bool ossmPressedOnDevice() { return false; }
-bool motorHomingTicketCurrent(MotorHomingTicket) { return true; }
-bool completeMotorHomingSession(MotorHomingTicket) { return true; }
-void cancelMotorHomingSession() {}
-
-struct {
-    void setBoundaries(long, long, bool) {}
-    void setAcceleration(unsigned long) {}
-    void setEncoderValue(long) {}
-} encoder;
-struct {
-    void resetSettings() {}
-} wm;
-struct {
-    void restart() {}
-} fakeEsp;
-#define ESP fakeEsp
-String sessionId;
-String uuid() { return ""; }
+Menu ossmGetMenuOption() { return Menu::StrokeEngine; }
 
 // The speed_limit setting (services/board.cpp).
 bool USE_SPEED_KNOB_AS_LIMIT = true;
-void resetSpeedForModeStart();
-
 #include "../../src/ossm/state/ble.cpp"
+#include "services/communication/app_speed_command.h"
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/state/actions.cpp"
 
@@ -139,6 +42,7 @@ SessionState session;
 
 // nimble.cpp, without the radio's lock and its lost-link ramp.
 void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
+void noteMenuOpened() { appSpeedLimit.menuOpened(); }
 
 namespace {
 constexpr uint16_t app = 1;
@@ -151,7 +55,7 @@ void send(uint16_t connection, float percent) {
 }
 void stop(uint16_t connection) {
     send(connection, 0);
-    appSpeedLimit.menuRequested(connection);
+    appSpeedLimit.stopRequested(connection);
 }
 
 // What the play page and the pattern page make of the knob.
@@ -258,7 +162,8 @@ void test_a_limit_of_zero_set_in_the_menu_holds_too() {
 }
 
 // An app's Stop is speed 0 and then the menu. The next mode started on the
-// OSSM must not find a dead knob, and still has the limit.
+// OSSM must not find a dead knob, and still has the limit. For the other ways
+// out of a mode see test_state_machine.
 void test_a_stop_is_not_a_limit_of_zero() {
     inEveryMode(true, [](const Mode &mode) {
         send(app, 40);
@@ -278,14 +183,31 @@ void test_a_stop_is_not_a_limit_of_zero() {
     });
 }
 
+// The machine ignores a value the parser refuses, and it reads as 0 there.
+void test_a_refused_value_is_no_limit() {
+    inEveryMode(true, [](const Mode &mode) {
+        noteAppCommand(app, "set:speed:40", true);
+        for (const char *refused : {"set:speed:101", "set:speed:-1", "set:speed:", "set:speed:4x", "set:speed:040"})
+            noteAppCommand(app, refused, true);
+        mode.open();
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
+        noteAppCommand(app, "set:speed:0", true);
+        mode.open();
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, speedAt(100), mode.name);
+        noteAppCommand(app, "go:menu", true);
+        mode.open();
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
+    });
+}
+
 void test_another_apps_stop_leaves_the_limit_alone() {
     app_speed::Limit limit;
     limit.set(app, 40, true);
     limit.set(remote, 0, true);
     TEST_ASSERT_EQUAL_FLOAT(0, *limit.atModeStart(true));
-    limit.menuRequested(app);  // not the one that sent the 0
+    limit.stopRequested(app);  // not the one that sent the 0
     TEST_ASSERT_EQUAL_FLOAT(0, *limit.atModeStart(true));
-    limit.menuRequested(remote);
+    limit.stopRequested(remote);
     TEST_ASSERT_EQUAL_FLOAT(40, *limit.atModeStart(true));
     limit.set(remote, 0, true);
     limit.left(remote);
@@ -386,6 +308,7 @@ int main() {
     RUN_TEST(test_the_limit_ends_with_the_connection_of_its_app);
     RUN_TEST(test_a_limit_of_zero_set_in_the_menu_holds_too);
     RUN_TEST(test_a_stop_is_not_a_limit_of_zero);
+    RUN_TEST(test_a_refused_value_is_no_limit);
     RUN_TEST(test_another_apps_stop_leaves_the_limit_alone);
     RUN_TEST(test_the_firmwares_own_zero_is_not_taken_for_a_limit);
     RUN_TEST(test_a_speed_never_survives_the_start);
