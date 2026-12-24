@@ -65,8 +65,10 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
   and publishes immutable `validating` releases: V2 (16 MB) and V1 (4 MB), both
   from the current source: V2 from the `production` profile and V1 from
   `production-4mb`, which must fit the 4 MB OTA slot and keep Bluetooth.
-  `finalize_release.yml` tags a production release only after its persisted
-  gates pass.
+  Started again after it broke off ("Re-run failed jobs"), `publish` completes
+  both releases with the files that are already stored; a release the dashboard
+  has marked as failed needs a new version. `finalize_release.yml` tags a
+  production release only after its persisted gates pass.
 - Releases reach Supabase only through the dashboard firmware API. Do not add
   GitHub Pages, S3, release-asset, or storage-alias publishing, and do not
   publish or attach release artifacts by hand.
