@@ -1,6 +1,7 @@
 #include "streaming.h"
 #include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
+#include "drawn_pulse_queue.h"
 
 #include <queue>
 #include <chrono>
@@ -78,7 +79,8 @@ static void startStreamingTask(void *pvParameters) {
         }
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
         bool refillNow;
-        if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
+        uint32_t overUs;
+        if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow, &overUs)) {
             // Past the force ceiling, or held at the motor's own cap: the
             // drawing's clock runs on while the carriage waits there, and it
             // joins in again when the drawing comes back.
@@ -93,8 +95,9 @@ static void startStreamingTask(void *pvParameters) {
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
             // A depleted raw queue gets another separately guarded turn.
-            // All other paths, including driver retries, yield a full tick.
-            if (!refillNow) vTaskDelay(1);
+            // All other paths, including driver retries, yield a full tick,
+            // or up to three while the driver has no room for the next row.
+            if (!refillNow) vTaskDelay(pdMS_TO_TICKS(drawn_pattern::feederSleepMs(overUs)));
             continue;
         }
         // Past the force ceiling, or held at the motor's own cap: stop the

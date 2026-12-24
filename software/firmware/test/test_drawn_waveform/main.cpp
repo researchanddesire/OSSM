@@ -791,10 +791,19 @@ void test_prepared_pulse_burst_preserves_real_moving_edges_and_partial_acceptanc
         } else if (mode == 4) {
             TEST_ASSERT_EQUAL_INT(int(Frame::Retry), int(last.state));
             TEST_ASSERT_EQUAL_STRING("pulse_full", last.reason);
+            // 15 ms are queued, and this row takes 36,820 ticks.
+            TEST_ASSERT_EQUAL_UINT16((15 * 16000 + 36820 - 16 * 16000) / 16, last.overUs);
+            TEST_ASSERT_EQUAL_UINT(2, feederSleepMs(last.overUs));
         } else {
             TEST_ASSERT_EQUAL_INT(int(Frame::Accepted), int(last.state));
         }
     }
+}
+
+void test_the_feeder_sleeps_until_the_refused_row_would_fit_but_never_long() {
+    using drawn_pattern::feederSleepMs;
+    for (const auto [overUs, ms] : {std::pair{0u, 1u}, {999u, 1u}, {1000u, 2u}, {1999u, 2u}, {2000u, 3u}, {4000u, 3u}, {65535u, 3u}})
+        TEST_ASSERT_EQUAL_UINT(ms, feederSleepMs(overUs));
 }
 
 void test_timed_edges_follow_subframe_crossings_in_both_directions_and_floor_ticks_do_not_accumulate() {
@@ -1534,6 +1543,7 @@ int main() {
     RUN_TEST(test_prefill_ends_on_start_and_each_gain_change_keeps_its_timestamp);
     RUN_TEST(test_motor_revocation_ends_a_retry_immediately_and_retains_an_accepted_prefix);
     RUN_TEST(test_prepared_pulse_burst_preserves_real_moving_edges_and_partial_acceptance);
+    RUN_TEST(test_the_feeder_sleeps_until_the_refused_row_would_fit_but_never_long);
     RUN_TEST(test_timed_edges_follow_subframe_crossings_in_both_directions_and_floor_ticks_do_not_accumulate);
     RUN_TEST(test_time_domain_derivatives_remain_bounded_during_repeated_live_retargets);
     RUN_TEST(test_periodic_quintic_preserves_acceleration_holds_and_bounds_the_three_derivatives);
