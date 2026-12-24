@@ -83,7 +83,7 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"startSimplePene", 2048},                           // "startSimplePenetrationTask", simple_penetration.cpp
     {"startStrokeEngi", 2048},                           // "startStrokeEngineTask", stroke_engine.cpp
     {"publishStateTas", 5 * configMINIMAL_STACK_SIZE},   // "publishStateTask", stroke_engine.cpp
-    {"Stroking", 2304},                                  // lib/StrokeEngine/src/StrokeEngine.cpp
+    {"Stroking", 2304},                                  // StrokeEngine::prepare(), running from boot
     {"startStreamingT", 5 * configMINIMAL_STACK_SIZE},   // "startStreamingTask", streaming/streaming.cpp
     {"drawnPlan", 4096},        // RawFramePlanner::stackBytes, streaming/drawn_frame_planner.h
     {"serialStopProbe", 6144},  // motorSafety.cpp
