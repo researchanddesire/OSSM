@@ -40,9 +40,10 @@ void setResumeAfterHoming(bool resume);
 bool resumeAfterHoming();
 
 // True from a slip in a test session until a homing is done or the next test
-// starts. A slip moves the carriage against the motor, so leaving such a
-// session drops the home and shows a page whose click homes again; leaving
-// one without a slip keeps the home (Alex, 2026-12-14).
+// starts, and from the start of a push until the test has judged that the belt
+// held. A slip moves the carriage against the motor, so leaving such a session
+// drops the home and shows a page whose click homes again; leaving one without
+// a slip keeps the home (Alex, 2026-12-14).
 bool beltSlippedThisSession();
 void forgetSlip();  // a homing is done
 

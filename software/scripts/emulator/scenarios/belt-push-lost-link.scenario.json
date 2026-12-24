@@ -1,0 +1,31 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "belt-push-lost-link",
+  "name": "Connection lost in the middle of a push",
+  "description": "Bench build only: it starts Tension Test Simple and loses the Bluetooth link while the carriage presses against the stop, before the test has judged the push. The released remote 1.0.81 comes back, then the OSSM's own button is pressed. A second push runs to its result, and the link is lost after that.",
+  "boot": {"primed": true, "hat": "none"},
+  "limits": {"firmware_ms": 150000, "wall_s": 7200},
+  "milestones": [
+    {"symbol": "belt_tension_test::start", "label": "belt test"},
+    {"symbol": "benchBeltTouching", "label": "pressing"},
+    {"symbol": "benchBeltLinkLost", "label": "connection lost"},
+    {"symbol": "pages::drawBeltSlipped", "label": "belt slipped page"},
+    {"symbol": "benchBeltOver", "label": "second push judged"}
+  ],
+  "steps": [
+    {"after": "homing pass 1", "chapter": "Homing"},
+    {"after": "homing pass 2"},
+    {"after": "menu", "chapter": "Menu"},
+    {"after": "belt test", "timeout_ms": 30000, "chapter": "Belt test"},
+    {"after": "pressing", "timeout_ms": 40000, "chapter": "Push"},
+    {"after": "connection lost", "timeout_ms": 5000, "chapter": "Connection lost"},
+    {"after": "belt slipped page", "timeout_ms": 10000},
+    {"after": "homing pass 1", "timeout_ms": 40000, "chapter": "Homing again"},
+    {"after": "homing pass 2", "timeout_ms": 30000},
+    {"after": "menu", "timeout_ms": 30000},
+    {"after": "belt test", "timeout_ms": 30000, "chapter": "Second push"},
+    {"after": "second push judged", "timeout_ms": 60000, "do": [
+      {"at": 500, "end": true}
+    ]}
+  ]
+}
