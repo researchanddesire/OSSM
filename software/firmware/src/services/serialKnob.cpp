@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "panelBus.h"
 #include "serial_knob_logic.h"
 
 namespace serial_knob {
@@ -63,6 +64,7 @@ bool consoleCommand(const char *command) {
     portEXIT_CRITICAL(&mux);
     toldNobody = false;
     Serial.printf("RAD_KNOB_TURN %d\n", static_cast<int>(percent));
+    Serial.printf("RAD_KNOB_SCREEN missing=%d answers=%u\n", panelBus::missing() ? 1 : 0, static_cast<unsigned>(panelBus::answers()));
     return true;
 }
 

@@ -64,6 +64,13 @@ class Requests {
 // A knob nobody touches changes nothing, wherever it rests. Neither does a
 // wired remote that is not there or is pulled out: its screen, on the same
 // cable, then no longer answers.
+//
+// A remote whose screen has failed still has a knob. Without the screen the
+// knob proves itself: it stands still, clearly above zero, and still where it
+// was at the screen's last answer. An input with no remote on it can't: the
+// board pulls it to zero (47 kOhm on revision 2.3), an open one without that
+// resistor wanders, and pulling the remote out makes it jump. From then on the
+// knob counts as it does with a screen.
 class HandOnKnob {
   public:
     // The averaged reading of a knob at rest moves by less than 1 %.
@@ -75,6 +82,9 @@ class HandOnKnob {
     // No play page read the knob, or the remote's screen did not answer, for
     // this long: the next look starts afresh.
     static constexpr uint32_t gapMs = 1000;
+    // Without the screen: a knob that moved no more than this for this long.
+    static constexpr float stillPercent = 2.0f;
+    static constexpr uint32_t stillMs = 2000;
 
     struct Reading {
         float percent;              // the averaged reading
@@ -85,22 +95,37 @@ class HandOnKnob {
     };
 
     void read(const Reading &reading, uint32_t nowMs) {
-        if (seen_ && nowMs - readAtMs_ > gapMs) startAfresh();
+        if (!seen_ || nowMs - readAtMs_ > gapMs) {
+            startAfresh();
+            // Since then the knob may have been turned with nobody looking.
+            // While it holds, only the knob that was there may give the speed
+            // back, so the page before still counts.
+            if (!holds_) {
+                knobAtAnswer_.reset();
+                answersSeen_ = reading.screenAnswers;
+            }
+        }
+        if (reading.screenAnswers != answersSeen_ && !reading.screenMissing) {
+            answersSeen_ = reading.screenAnswers;
+            knobAtAnswer_ = reading.percent;
+        }
         seen_ = true;
         readAtMs_ = nowMs;
         if (holds_) level_ = std::min(level_, reading.percent);
         const bool watched = holds_ || reading.controllerAlone;
         if (!watched) startAfresh();
-        if (reading.screenMissing) {
+        const bool screenGone = reading.screenMissing && nowMs - answeredAtMs_ > gapMs;
+        lookForKnobAlone(screenGone, reading.percent, nowMs);
+        if (reading.screenMissing && !knobAlone_) {
             // A transfer that the screen missed costs the look in progress.
             // Without an answer for longer the remote has gone, and where its
             // knob rested counts no more.
             readings_ = 0;
             turned_ = false;
-            if (nowMs - answeredAtMs_ > gapMs) hasRest_ = false;
+            if (screenGone) hasRest_ = false;
             return;
         }
-        answeredAtMs_ = nowMs;
+        if (!reading.screenMissing) answeredAtMs_ = nowMs;
         if (!watched) return;
         if (readings_ == 0) {
             lookFromMs_ = nowMs;
@@ -134,6 +159,30 @@ class HandOnKnob {
         turned_ = false;
     }
 
+    // The knob of a remote whose screen has failed. It stays one until the
+    // screen answers again, also while it is turned and on the next page.
+    void lookForKnobAlone(bool screenGone, float percent, uint32_t nowMs) {
+        if (!screenGone) {
+            knobAlone_ = still_ = false;
+            return;
+        }
+        if (knobAlone_) return;
+        stillLow_ = still_ ? std::min(stillLow_, percent) : percent;
+        stillHigh_ = still_ ? std::max(stillHigh_, percent) : percent;
+        const bool jumped = knobAtAnswer_ && (percent < *knobAtAnswer_ - turnPercent || percent > *knobAtAnswer_ + turnPercent);
+        if (!still_ || jumped || stillLow_ < turnPercent || stillHigh_ - stillLow_ > stillPercent) {
+            still_ = true;
+            stillFromMs_ = nowMs;
+            stillLow_ = stillHigh_ = percent;
+            return;
+        }
+        knobAlone_ = nowMs - stillFromMs_ >= stillMs;
+    }
+
+    bool answeredSince(uint32_t answers, const Reading &reading) const {
+        return knobAlone_ || reading.screenAnswers != answers;
+    }
+
     void lookForTurn(const Reading &reading) {
         if (!hasRest_) {
             hasRest_ = true;
@@ -152,7 +201,7 @@ class HandOnKnob {
             answersAtTurn_ = reading.screenAnswers;
             return;
         }
-        if (reading.screenAnswers == answersAtTurn_) return;
+        if (!answeredSince(answersAtTurn_, reading)) return;
         holds_ = true;
         level_ = reading.percent;
         lowest_ = low_;
@@ -160,7 +209,7 @@ class HandOnKnob {
     }
 
     void lookWhileHeld(const Reading &reading) {
-        if (reading.screenAnswers == answersBefore_) return;
+        if (!answeredSince(answersBefore_, reading)) return;
         level_ = reading.percent;
         const bool turnedUp = !reading.controllerConnected && low_ >= lowest_ + turnPercent;
         lowest_ = std::min(lowest_, low_);
@@ -176,6 +225,15 @@ class HandOnKnob {
     bool hasRest_ = false;
     bool turned_ = false;
     uint32_t answersAtTurn_ = 0;
+    // Where the knob was at the screen's last answer.
+    std::optional<float> knobAtAnswer_;
+    uint32_t answersSeen_ = 0;
+    // The screen has failed and the knob counts without it.
+    bool knobAlone_ = false;
+    bool still_ = false;
+    float stillLow_ = 0;
+    float stillHigh_ = 0;
+    uint32_t stillFromMs_ = 0;
     // The look in progress.
     int readings_ = 0;
     uint32_t lookFromMs_ = 0;
