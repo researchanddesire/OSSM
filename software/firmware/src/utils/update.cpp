@@ -163,7 +163,7 @@ void runCheck() {
 // rules as the check. Reboots on success.
 void runInstall() {
     // First, before any return: it owns the MQTT pause ossmStartInstall took.
-    TlsSession tls("update-install");
+    TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL);
     networkStatus.clearError();
     if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
@@ -181,7 +181,9 @@ void runInstall() {
 
     String error;
     if (!firmware::installApplicationAndFilesystem(offeredDecision, error)) {
-        failUpdate("install-failed", error);
+        failUpdate(error.startsWith("low-memory") ? "low-memory"
+                                                  : "install-failed",
+                   error);
         return;
     }
 
@@ -237,7 +239,7 @@ void ossmStartInstall() {
     disarmMotorSafety();
     pauseMqttForTls();
     if (xTaskCreatePinnedToCore(installTask, "installTask",
-                                20 * configMINIMAL_STACK_SIZE, nullptr, 1,
+                                16 * configMINIMAL_STACK_SIZE, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
         failUpdate("low-memory", "could not create install task");

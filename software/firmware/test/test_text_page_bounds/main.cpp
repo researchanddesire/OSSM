@@ -215,6 +215,50 @@ void test_text_page_with_a_short_subtitle_is_unchanged() {
     TEST_ASSERT_FALSE(blank());
 }
 
+constexpr int SCREEN_WIDTH = 128;
+constexpr int SCREEN_HEIGHT = 64;
+
+// The rows from just above the footer's text to the bottom of the screen hold
+// the footer and nothing else: the page's other text ends above them.
+void assertFooterStandsAlone(const ui::TextPage &page, const char *label) {
+    TEST_ASSERT_NOT_NULL_MESSAGE(page.bottomText, label);
+    ui::TextPage footerOnly;
+    footerOnly.bottomText = page.bottomText;
+    drawPage(footerOnly);
+    uint8_t footer[BUFFER_BYTES];
+    std::memcpy(footer, drawn, BUFFER_BYTES);
+
+    u8g2_SetFont(&display, ui::Font::base);
+    // drawTextPage puts the footer's baseline on row 62.
+    const int firstRow = 62 - u8g2_GetAscent(&display) - 1;
+    drawPage(page);
+    for (int y = firstRow; y < SCREEN_HEIGHT; ++y) {
+        for (int x = 0; x < SCREEN_WIDTH; ++x) {
+            const bool inFooter = (footer[(y / 8) * 128 + x] >> (y % 8)) & 1;
+            TEST_ASSERT_EQUAL_MESSAGE(inFooter, lit(x, y), label);
+        }
+    }
+}
+
+// An update that finds too little memory says what helps, as pages/update.cpp
+// draws it: every line fits, and the advice ends above the footer.
+void test_update_failed_for_memory_says_what_to_do() {
+    ui::TextPage page = ui::pages::updateFailedPage;
+    page.subtitle = ui::strings::reasonLowMemory;
+    drawPage(page);
+    uint8_t reasonOnly[BUFFER_BYTES];
+    std::memcpy(reasonOnly, drawn, BUFFER_BYTES);
+
+    page.body = ui::strings::updateLowMemoryBody;
+    assertFooterStandsAlone(page, page.body);
+    TEST_ASSERT_TRUE(std::memcmp(reasonOnly, drawn, BUFFER_BYTES) != 0);
+    u8g2_SetFont(&display, ui::Font::base);
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, "Restart the OSSM"));
+    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
+                              u8g2_GetUTF8Width(&display, "and try again."));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -229,5 +273,6 @@ int main(int, char **) {
     RUN_TEST(test_pairing_page_without_room_for_the_qr_still_shows_the_code);
     RUN_TEST(test_text_page_with_a_100_character_subtitle_is_cut_short);
     RUN_TEST(test_text_page_with_a_short_subtitle_is_unchanged);
+    RUN_TEST(test_update_failed_for_memory_says_what_to_do);
     return UNITY_END();
 }
