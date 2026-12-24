@@ -25,6 +25,7 @@
 #include "services/driveGuard.h"
 #include "services/communication/mqtt.h"
 #include "services/communication/queue.h"
+#include "services/communication/rad_ble.h"
 #include "services/communication/remote_request.h"
 #include "services/motor.h"
 #include "services/stepper.h"
@@ -68,8 +69,7 @@ bool pressMenuEntryForRemote(Menu option) {
 
 bool OSSM::triggerMenuActionFromBle(Menu option) {
     if (stateMachine == nullptr) return false;
-    String stateName;
-    writeStateName(stateName);
+    const String stateName = stateForLegacyCommands();
     const bool isRestart = option == Menu::Restart;
     // Leaving the current page would cancel a homing run, and on the error
     // page the presses that leave it restart the processor. A restart waits
@@ -147,8 +147,7 @@ void OSSM::ble_click(String commandString) {
     CommandValue command = commandFromString(commandString);
     ESP_LOGD("OSSM", "COMMAND: %d", command.command);
 
-    String currentState;
-    writeStateName(currentState);
+    const String currentState = stateForLegacyCommands();
 
     switch (command.command) {
         case Commands::goToStrokeEngine:

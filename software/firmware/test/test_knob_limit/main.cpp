@@ -31,6 +31,7 @@ struct Machine {
     uint32_t now = 1000;
     uint32_t answers = 1;
     bool missing = false;
+    int misses = 0;      // transfers the plugged-in remote's screen will miss
 
     explicit Machine(float knob = 0) : pot(knob) { fill(); }
 
@@ -48,8 +49,9 @@ struct Machine {
         now += 8;
         // The header bar's row, four times a second.
         if (now % 256 < 8) {
-            missing = !remotePlugged;
-            if (remotePlugged) ++answers;
+            missing = !remotePlugged || misses > 0;
+            if (misses > 0) --misses;
+            if (!missing) ++answers;
         }
         for (int sample = 0; sample < 4; ++sample) push();
         const float knob = average.percent();
@@ -102,7 +104,7 @@ struct Machine {
         if (!guard_logic::isPreflightSafeLogic(average.percent(), 1.0f, alone)) return false;
         asked.reset();
         lastFromBluetooth = false;
-        if (alone) setSpeed(0);
+        if (alone || knob_limit::opensAtControllerZero(knobIsLimit, hand.holds())) setSpeed(0);
         return true;
     }
     void startAtMachine() {
@@ -185,6 +187,41 @@ void test_a_pulled_out_remote_changes_nothing(void) {
             // Plugged in again with the knob at zero: still nobody's turn.
             machine.remotePlugged = true;
             machine.pot = 0;
+            machine.run(2000);
+            TEST_ASSERT_FALSE(machine.hand.holds());
+        }
+    }
+}
+
+// A transfer that the screen missed says nothing about the knob.
+void test_missed_transfers_do_not_lose_a_turn(void) {
+    for (const uint32_t turnMs : {80u, 400u, 1000u, 3000u, 10000u}) {
+        for (const int misses : {1, 2, 3}) {
+            for (uint32_t before = 0; before < turnMs + 500; before += 88) {
+                Machine machine = playing(60, 40);
+                for (uint32_t passed = 0; passed < turnMs + 4000; passed += 8) {
+                    if (passed == before) machine.misses = misses;
+                    machine.pot = 60.0f - 60.0f * std::fmin(1.0f, static_cast<float>(passed) / turnMs);
+                    machine.step();
+                }
+                TEST_ASSERT_TRUE(machine.hand.holds());
+                TEST_ASSERT_EQUAL_FLOAT(0, machine.speed);
+            }
+        }
+    }
+}
+
+// The plug of a remote that nobody turns loses its contact for a moment.
+void test_a_loose_plug_is_no_turn(void) {
+    for (uint32_t phase = 0; phase < 256; phase += 8) {
+        for (const uint32_t goneMs : {300u, 600u, 900u, 1500u}) {
+            Machine machine = playing(60, 40);
+            machine.run(phase);
+            machine.remotePlugged = false;
+            machine.pot = 0;
+            machine.run(goneMs);
+            machine.remotePlugged = true;
+            machine.pot = 60;
             machine.run(2000);
             TEST_ASSERT_FALSE(machine.hand.holds());
         }
@@ -352,6 +389,63 @@ void test_down_and_all_the_way_up_never_passes_what_was_asked(void) {
     }
 }
 
+// Nobody asked for speed: the controller has started the mode and said nothing
+// yet, or it has paused. Turning the wired knob moves nothing.
+void test_the_knob_moves_nothing_while_the_controller_asks_for_none(void) {
+    for (const bool paused : {false, true}) {
+        for (const bool limitOn : {false, true}) {
+            Machine machine(0);
+            machine.connect();
+            machine.switchLimitOff(remote);
+            TEST_ASSERT_TRUE(machine.startOverBluetooth());
+            if (paused) {
+                machine.setSpeed(60);
+                machine.run(1000);
+                machine.setSpeed(0);
+                machine.run(1000);
+            }
+            if (limitOn) machine.switchLimitOn();
+            machine.watch();
+            for (const uint32_t turnMs : {80u, 400u, 5000u}) {
+                for (const float knob : {100.0f, 30.0f, 60.0f, 0.0f, 100.0f, 0.0f}) {
+                    machine.turnKnob(knob, turnMs);
+                    machine.run(1000);
+                }
+            }
+            TEST_ASSERT_EQUAL_FLOAT(0, machine.highest);
+        }
+    }
+}
+
+// The controller goes and leaves the knob where it stands: the machine stands
+// still until the person has turned the knob to zero and up again.
+void test_a_knob_left_up_moves_nothing_when_the_controller_has_gone(void) {
+    for (const bool held : {false, true}) {
+        for (const float left : {50.0f, 90.0f}) {
+            Machine machine = playing(100, 60);
+            if (held) machine.turnKnob(left, 300);
+            else machine.pot = 100;
+            machine.run(1000);
+            TEST_ASSERT_EQUAL(held, machine.hand.holds());
+            machine.disconnect(remote);
+            machine.setSpeed(0);  // the end of the lost controller's speed
+            machine.run(8);
+            machine.watch();
+            machine.run(60000);
+            machine.turnKnob(100, 500);
+            machine.run(5000);
+            TEST_ASSERT_EQUAL_FLOAT(0, machine.highest);
+            // At zero, which is a reading under 1 %, the knob counts again.
+            machine.turnKnob(0, 500);
+            machine.run(1000);
+            TEST_ASSERT_LESS_THAN_FLOAT(1, machine.highest);
+            machine.turnKnob(30, 500);
+            machine.run(1000);
+            TEST_ASSERT_FLOAT_WITHIN(0.5f, 30, machine.speed);
+        }
+    }
+}
+
 // ─── A worn or dirty knob ───
 
 // Two samples in a row that read nothing move the average by 4 %.
@@ -426,6 +520,55 @@ void test_a_start_over_bluetooth_keeps_the_cap(void) {
     machine.watch();
     machine.run(3000);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0, machine.highest);
+}
+
+// The remote shows 0 after the start and says nothing. Whoever turns the knob
+// up now wants to give the remote its speed back, not to play with the knob.
+void test_the_knob_is_not_the_speed_after_a_start_over_bluetooth_that_it_held_back(void) {
+    for (const float up : {100.0f, 93.0f, 50.0f}) {
+        for (const uint32_t turnMs : {80u, 400u, 5000u}) {
+            for (const int starts : {1, 3}) {
+                Machine machine = playing(40, 60);
+                machine.turnKnob(0, 300);
+                machine.run(1000);
+                TEST_ASSERT_TRUE(machine.hand.holds());
+                machine.watch();
+                for (int start = 0; start < starts; ++start) {
+                    machine.now += 5000;  // the menu
+                    TEST_ASSERT_TRUE(machine.startOverBluetooth());
+                    machine.run(1000);
+                }
+                machine.turnKnob(up, turnMs);
+                machine.run(5000);
+                TEST_ASSERT_EQUAL_FLOAT(0, machine.highest);
+                // The remote's next word counts: whole with the knob all the
+                // way up, else as far as the knob is up.
+                TEST_ASSERT_EQUAL(up < HandOnKnob::fullPercent, machine.hand.holds());
+                machine.setSpeed(60);
+                machine.run(1000);
+                TEST_ASSERT_FLOAT_WITHIN(0.5f, machine.hand.holds() ? up * 0.6f : 60.0f, machine.speed);
+            }
+        }
+    }
+}
+
+// A controller that chose the limit itself has given the knob the speed until
+// its first word, in this start as in any other.
+void test_a_start_with_the_limit_on_leaves_the_knob_the_speed(void) {
+    for (const bool held : {false, true}) {
+        Machine machine = playing(40, 60);
+        if (held) machine.turnKnob(0, 300);
+        else machine.pot = 0, machine.fill();
+        machine.run(1000);
+        machine.switchLimitOn();
+        TEST_ASSERT_TRUE(machine.startOverBluetooth());
+        machine.turnKnob(30, 500);
+        machine.run(500);
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, 30, machine.speed);
+        machine.setSpeed(50);
+        machine.run(500);
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, 15, machine.speed);
+    }
 }
 
 void test_neither_asking_again_nor_a_new_connection_lifts_the_cap(void) {
@@ -590,6 +733,8 @@ int main(int, char **) {
     RUN_TEST(test_a_knob_that_rests_anywhere_changes_nothing_in_an_hour);
     RUN_TEST(test_a_knob_turned_up_is_no_turn_against_the_controller);
     RUN_TEST(test_a_pulled_out_remote_changes_nothing);
+    RUN_TEST(test_missed_transfers_do_not_lose_a_turn);
+    RUN_TEST(test_a_loose_plug_is_no_turn);
     RUN_TEST(test_a_remote_that_was_never_there_changes_nothing);
     RUN_TEST(test_the_text_commands_of_other_apps_keep_their_speed);
     RUN_TEST(test_a_story_that_leaves_the_limit_on_follows_the_knob);
@@ -601,10 +746,14 @@ int main(int, char **) {
     RUN_TEST(test_a_turn_too_slow_for_the_quick_rule_counts_as_well);
     RUN_TEST(test_a_small_movement_is_not_a_turn);
     RUN_TEST(test_down_and_all_the_way_up_never_passes_what_was_asked);
+    RUN_TEST(test_the_knob_moves_nothing_while_the_controller_asks_for_none);
+    RUN_TEST(test_a_knob_left_up_moves_nothing_when_the_controller_has_gone);
     RUN_TEST(test_two_bad_readings_in_a_row_are_not_a_turn);
     RUN_TEST(test_a_jump_counts_only_when_it_is_large_and_lasts);
     RUN_TEST(test_a_long_jump_of_a_knob_that_rests_all_the_way_up_ends_by_itself);
     RUN_TEST(test_a_start_over_bluetooth_keeps_the_cap);
+    RUN_TEST(test_the_knob_is_not_the_speed_after_a_start_over_bluetooth_that_it_held_back);
+    RUN_TEST(test_a_start_with_the_limit_on_leaves_the_knob_the_speed);
     RUN_TEST(test_neither_asking_again_nor_a_new_connection_lifts_the_cap);
     RUN_TEST(test_a_start_with_the_button_gives_the_controller_its_speed_back);
     RUN_TEST(test_turning_the_knob_all_the_way_up_gives_the_speed_back_without_a_jump);

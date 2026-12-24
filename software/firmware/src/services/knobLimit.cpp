@@ -55,6 +55,10 @@ float speed(float knobPercent) {
 
 bool holdsControllerBack() { return settings.speedBLE.value_or(0) > 0 && handHolds(); }
 
+bool opensAtControllerZero() {
+    return knob_limit::opensAtControllerZero(USE_SPEED_KNOB_AS_LIMIT, handHolds());
+}
+
 void startedAtMachine() {
     portENTER_CRITICAL(&mux);
     hand.startedAtMachine();

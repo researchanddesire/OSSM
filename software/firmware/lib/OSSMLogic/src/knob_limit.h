@@ -72,7 +72,8 @@ class HandOnKnob {
     // One look: the lowest and the highest reading of this long.
     static constexpr uint32_t lookMs = 100;
     static constexpr int leastReadings = 3;
-    // No play page read the knob for this long: the next look starts afresh.
+    // No play page read the knob, or the remote's screen did not answer, for
+    // this long: the next look starts afresh.
     static constexpr uint32_t gapMs = 1000;
 
     struct Reading {
@@ -88,10 +89,19 @@ class HandOnKnob {
         seen_ = true;
         readAtMs_ = nowMs;
         if (holds_) level_ = std::min(level_, reading.percent);
-        if (reading.screenMissing || (!holds_ && !reading.controllerAlone)) {
-            startAfresh();
+        const bool watched = holds_ || reading.controllerAlone;
+        if (!watched) startAfresh();
+        if (reading.screenMissing) {
+            // A transfer that the screen missed costs the look in progress.
+            // Without an answer for longer the remote has gone, and where its
+            // knob rested counts no more.
+            readings_ = 0;
+            turned_ = false;
+            if (nowMs - answeredAtMs_ > gapMs) hasRest_ = false;
             return;
         }
+        answeredAtMs_ = nowMs;
+        if (!watched) return;
         if (readings_ == 0) {
             lookFromMs_ = nowMs;
             answersBefore_ = reading.screenAnswers;
@@ -174,6 +184,7 @@ class HandOnKnob {
     float high_ = 0;
     bool seen_ = false;
     uint32_t readAtMs_ = 0;
+    uint32_t answeredAtMs_ = 0;
 };
 
 struct SpeedSources {
@@ -193,5 +204,12 @@ inline float machineSpeed(const SpeedSources &from) {
     if (from.heldLevel) return std::min(*from.heldLevel, from.knob) * *from.asked / 100;
     return from.controllerSpokeLast ? *from.asked : std::min(from.knob, *from.asked);
 }
+
+// A mode that opens forgets what a controller asked for, and without that the
+// knob is the speed. While only a hand on the knob holds the controller back,
+// the mode opens at the controller's zero instead: the person turns the knob
+// up to give the controller its speed back, not to set the speed with it. A
+// start with the button has ended the hold before the mode opens.
+inline bool opensAtControllerZero(bool capped, bool handHolds) { return handHolds && !capped; }
 
 }  // namespace knob_limit

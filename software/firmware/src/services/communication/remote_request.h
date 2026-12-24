@@ -98,11 +98,11 @@ enum class ModeRequest {
 /// does nothing and the remote asks again once the menu is up. On the error
 /// page a press opens help and the next one restarts the processor; in a
 /// play mode it switches the knob to the next control. Neither is what the
-/// remote asked for.
+/// remote asked for. Nothing starts to move while an update is written.
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || waitsForOwnButton(state))
+        startsWith(state, "restart") || state == "update.installing" || waitsForOwnButton(state))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }
@@ -118,7 +118,7 @@ inline ModeRequest modeRequest(const std::string &state) {
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return !isInUse(state);
     return !isHoming(state) && !startsWith(state, "error") &&
-           !startsWith(state, "menu.beltSlipped");
+           state != "update.installing" && !startsWith(state, "menu.beltSlipped");
 }
 
 // A remote's choice of a menu entry, held for the one button press that
