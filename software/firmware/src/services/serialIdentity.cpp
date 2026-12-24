@@ -18,6 +18,7 @@
 #endif
 #include "services/ossmHealth.h"
 #include "services/serialKnob.h"
+#include "services/benchMemory.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include <ArduinoJson.h>
@@ -342,6 +343,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (serial_knob::consoleCommand(command)) {}  // BENCH ONLY
+            else if (bench_memory::consoleCommand(command)) {}  // BENCH ONLY
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -366,6 +368,7 @@ void console(void*) {
         if (const auto poll = developmentPoll.load()) poll();
 #endif
         serial_knob::consolePoll();  // BENCH ONLY
+        bench_memory::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
