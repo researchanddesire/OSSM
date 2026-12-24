@@ -109,6 +109,15 @@ void test_only_the_belt_pages_wait_for_the_own_button() {
         TEST_ASSERT_FALSE_MESSAGE(waitsForOwnButton(state), state);
 }
 
+// Also while a client writes an update directly over Bluetooth: the firmware
+// then asks these rules about "update.installing", whatever page is on show.
+void test_an_update_that_is_being_written_is_left_alone() {
+    TEST_ASSERT_TRUE(modeRequest("update.installing") == ModeRequest::Ignore);
+    TEST_ASSERT_FALSE(menuActionAllowed("update.installing", false));
+    TEST_ASSERT_FALSE(menuActionAllowed("update.installing", true));
+    TEST_ASSERT_TRUE(remote_request::isInUse("update.installing"));
+}
+
 void test_mode_request_ignored_while_restarting() {
     TEST_ASSERT_TRUE(modeRequest("restart") == ModeRequest::Ignore);
 }
@@ -196,6 +205,7 @@ int main(int, char **) {
     RUN_TEST(test_only_the_belt_pages_wait_for_the_own_button);
     RUN_TEST(test_mode_request_is_not_a_press_in_a_play_mode);
     RUN_TEST(test_mode_request_leaves_info_pages_first);
+    RUN_TEST(test_an_update_that_is_being_written_is_left_alone);
     RUN_TEST(test_mode_request_ignored_while_restarting);
     RUN_TEST(test_menu_pages_refused_while_homing_or_on_the_error_page);
     RUN_TEST(test_restart_works_wherever_the_machine_stands_still);

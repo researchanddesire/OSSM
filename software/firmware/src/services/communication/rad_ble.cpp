@@ -8,6 +8,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <array>
+#include <atomic>
 #include <cmath>
 
 #include "FirmwareProvenance.h"
@@ -1168,7 +1169,12 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     return result;
 }
 
+// The library reports the start and every end of a direct update here, also
+// when its client doesn't come back.
+std::atomic<bool> directUpdate{false};
+
 radble::Result prepareOta(bool starting, const char*, void*) {
+    directUpdate = starting;
     if (!starting) return radble::Result::success();
     streaming::cancelDrawnPattern();
     disarmMotorSafety();
@@ -1204,6 +1210,12 @@ void releaseDiagnosticOutputs(void*) {
 }  // namespace
 
 radble::Server radBleServer;
+
+String stateForLegacyCommands() {
+    String name = "update.installing";
+    if (!directUpdate) OSSM::writeStateName(name);
+    return name;
+}
 
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {
