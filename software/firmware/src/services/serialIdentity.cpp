@@ -10,6 +10,7 @@
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
 #include "services/bench_idle.h"
+#include "services/bench_parts.h"
 #include "services/bench_port.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
@@ -375,6 +376,7 @@ void console(void*) {
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
             else if (benchIdleCommand(command)) {}
+            else if (benchPartsCommand(command)) {}
             else if (benchPortCommand(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
@@ -442,6 +444,7 @@ void console(void*) {
         registerScan::consolePoll();
         ossmHealthHeartbeat();
         telemetryStream::poll();
+        benchPartsPoll();
         announceHatPresenceChange(hatPresence);
 #ifdef OSSM_HEAP_DIAG_ACTIVE
         heapDiagPoll();
