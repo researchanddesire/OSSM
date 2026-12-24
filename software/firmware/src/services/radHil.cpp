@@ -19,6 +19,8 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <mbedtls/sha256.h>
+#include "radHilReport.h"
 #include "radPerf.h"
 #include "radPerfTasks.h"
 // MQTT and the staging HTTPS observer share limited internal RAM. CMake can
@@ -154,6 +156,25 @@ constexpr uint32_t internalRam = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 unsigned long long uptimeMs() {
     return static_cast<unsigned long long>(esp_timer_get_time() / 1000);
+}
+
+// The bench network is recognised by the SHA-256 of its name
+// (radHilReport.h), so the name is not in the source.
+bool onBenchNetwork() {
+    const String ssid = WiFi.SSID();
+    if (ssid.isEmpty()) return false;
+    uint8_t digest[32] = {};
+    if (mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(ssid.c_str()),
+                           ssid.length(), digest, 0) != 0)
+        return false;
+    return rad_hil::isBenchSsidDigest(digest);
+}
+
+// The rig needs to know that the station holds a usable address, not which.
+const char* reportedStationAddress() {
+    const IPAddress address = WiFi.localIP();
+    return rad_hil::reportedAddress(rad_hil::usableStationAddress(
+        address[0], address[1], address[2], address[3]));
 }
 
 #if !defined(RAD_HIL_BROKER_ONLY)
@@ -308,7 +329,7 @@ void observeTask(void*) {
             applicationReady ? "true" : "false",
             static_cast<unsigned long>(sampled-lastProgress),
             WiFi.status() == WL_CONNECTED ? "true" : "false",
-            WiFi.SSID() == "IoT_PHB" ? "true" : "false", WiFi.localIP().toString().c_str(),
+            onBenchNetwork() ? "true" : "false", reportedStationAddress(),
             internet ? "true" : "false", static_cast<unsigned long>(sampled-lastNetworkMs),
             deferred ? "true" : "false", static_cast<unsigned long>(disconnects.load(std::memory_order_relaxed)),
             mqttConnected ? "true" : "false", bleLinked.load(std::memory_order_relaxed) ? "true" : "false",

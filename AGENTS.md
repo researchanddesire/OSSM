@@ -157,6 +157,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 - Report target memory and measured memory separately; a label never authorizes flashing or motion.
 - The only serial setting is the HAT switch (`hat off` / `hat auto`, next boot). Keep it serial-only; no BLE or app setting.
 - Every build prints the `OSSM_HEALTH` record (boot, Wi-Fi, MQTT, heartbeat) that release hardware validation reads. Keep its fields stable and free of secrets; the staging-only `RAD_HEALTH` observer is separate.
+- `OSSM_HEALTH` and `RAD_HEALTH` say whether the station's address is usable (`192.0.2.1` or `0.0.0.0`), never which one it is, and `RAD_HEALTH` recognises the bench network by the SHA-256 of its name (`services/radHilReport.h`, as in the RADR firmware, `test_rad_hil_report`). Keep the bench network's name and the unit's address out of source and logs.
 
 ## Development Safety
 
