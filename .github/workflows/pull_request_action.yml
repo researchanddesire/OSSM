@@ -17,7 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: now, sha: "1ef088a85c7053aca136703c8f9c43557251dbaa", environment: staging-16mb }
+          - { name: limit-production-4mb, sha: "cc824456d3666fdc90a2f85bf7b4fa5c290cf6b8", environment: production-4mb }
+          - { name: both-production-4mb, sha: "f915a3e74e8fb6b3cea23cf3ba52155c29c581d4", environment: production-4mb }
+          - { name: limit-staging-4mb, sha: "cc824456d3666fdc90a2f85bf7b4fa5c290cf6b8", environment: staging-4mb }
+          - { name: both-staging-4mb, sha: "f915a3e74e8fb6b3cea23cf3ba52155c29c581d4", environment: staging-4mb }
+          - { name: limit-development-4mb, sha: "cc824456d3666fdc90a2f85bf7b4fa5c290cf6b8", environment: development-4mb }
+          - { name: both-development-4mb, sha: "f915a3e74e8fb6b3cea23cf3ba52155c29c581d4", environment: development-4mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
