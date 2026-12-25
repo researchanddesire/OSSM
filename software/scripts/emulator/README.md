@@ -121,6 +121,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 | `stored-drawing` | home, pick a stored drawing in Saved Patterns, Streaming, double press to play it, knob 30 %, long press back to the menu; no task may use more than 80 % of its stack | about 45 s |
+| `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 53 s |
 
 ### The summary
 
@@ -229,6 +230,8 @@ milliseconds after the milestone.
   ends the run as `incomplete` instead of passing on another path.
 - `"boot": {"primed": true, "stored_drawing": true}` starts from an OSSM with one drawing in its first
   slot (`storage.py`), because nothing in a run can store one. It costs a priming boot of its own.
+- `"machine": {"stop_percent": 4.07}` sets how much a stop raises the current sensor's reading (12.2
+  if left out; homing's limit is 6).
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,
   "stack_peak_pct_at_most": 90}` (any number of the summary with `_at_least` or `_at_most`).
 - Simple Penetration starts at stroke 0: turn the encoder before expecting motion.
@@ -436,7 +439,7 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | Missing in QEMU | Stand-in |
 | --- | --- |
 | MCPWM and PCNT (stepper pulses) | `world.py` consumes FastAccelStepper's step queue by time and moves a carriage on a 181 mm rail |
-| ADC | modelled current sensor (idle 3.9 %, +12 % while driven into a stop) and speed knob |
+| ADC | modelled current sensor (idle 3.9 %, +12 % or the scenario's `stop_percent` while the servo's target is behind a stop), speed knob and a motor supply of 24 V |
 | RMT (RGB LED) | returns at once |
 | Bluetooth controller | `fake_hci.py` answers HCI commands: the NimBLE host and the RAD BLE service start and advertise; no connections |
 | Wi-Fi radio | `esp_wifi_start` returns success; the station never connects, so there is no MQTT session, TLS handshake or pairing traffic |
