@@ -152,7 +152,7 @@ struct Drawing { const char *samples; size_t length; uint32_t periodMs; drawn_pa
 const Drawing drawn{"000023287530cb20ffffea60c350dac0ffffcb208ca05dc0753046501b5805dc", 64, 4000, drawn_pattern::SampleFormat::Q16, false};
 const Drawing marked{"00081b335a8ee4ffffc4a75d3c3c1603", 32, 2000, drawn_pattern::SampleFormat::Q8, true};
 
-enum class Change { None, Stop, Speed, Force };
+enum class Change { None, Stop, Zero, Speed, Force };
 struct Play {
     const Drawing &drawing = drawn;
     double percent = 10;
@@ -165,7 +165,7 @@ struct Play {
     unsigned ms = 20'000;
 };
 enum class Loop { Before, Now };                    // what the feeder did, and what it does
-struct Result { std::vector<Step> steps; double reserveMs, turnsPerSecond; const char *stopped; uint64_t changeTick; };
+struct Result { std::vector<Step> steps; double reserveMs, turnsPerSecond; const char *stopped; double waitMs = 0; };
 
 Result play(const Play &plan, Loop loop) {
     Driver d;
@@ -195,15 +195,20 @@ Result play(const Play &plan, Loop loop) {
     const uint64_t began = sim::us;
     uint64_t nextStall = began + 1'000'000;
     unsigned turns = 0, edits = 0;
-    uint64_t firstStep = 0, changeTick = 0;
-    bool yield = false;
-    const auto dueAt = [&] { return firstStep && !changeTick && plan.change != Change::None ? firstStep + plan.changeUs : UINT64_MAX; };
+    uint64_t firstStep = 0;
+    bool changed = false, yield = false;
+    double heldMs = 0, waitMs = 0;                  // what the driver holds at the change, and see waitMs below
+    unsigned accepted = 0;
+    const auto dueAt = [&] { return firstStep && !changed && plan.change != Change::None ? firstStep + plan.changeUs : UINT64_MAX; };
     // The change comes from another core, at its own time.
     const auto until = [&](uint64_t to) {
         if (const auto due = std::max(dueAt(), sim::us); due < to) {
             advance(static_cast<unsigned>(due - sim::us));
-            changeTick = d.clock;
+            changed = true;
+            heldMs = (d.ticksInQueue() + d.active) / 16000.;
+            accepted = acceptedFrames;
             if (plan.change == Change::Stop) requestDrawnPatternStop();
+            if (plan.change == Change::Zero) motor.speed = 0;
             if (plan.change == Change::Speed) motor.speed = 200 * (plan.percent > 50 ? 5 : 100);
             if (plan.change == Change::Force) yield = true;
         }
@@ -223,6 +228,11 @@ Result play(const Play &plan, Loop loop) {
         uint32_t overUs;
         if (!serviceDrawnPattern(revision, patternServiceMicros(), &refillNow, &overUs)) break;
         if (loop == Loop::Before) load();
+        // From the change until the first row that follows it: what the driver held, and the rows prepared before.
+        if (changed && rawPlanner && rawPlanner->positivePending()) {
+            waitMs = heldMs + (acceptedFrames + rawPlanner->retainedRows() - accepted) * drawn_pattern::pulseFrameMs;
+            break;
+        }
         until(sim::us + plan.turnUs / 2);
         ++turns;
         if (!firstStep && d.running) firstStep = sim::us;
@@ -233,8 +243,7 @@ Result play(const Play &plan, Loop loop) {
         if (plan.stallUs && wake >= nextStall) { wake += plan.stallUs; nextStall = wake + plan.stallEveryMs * 1000; }
         until(wake);
     }
-    if (plan.change != Change::None) advance(40'000);   // what the driver still holds
-    Result result{d.steps, least / 16000., turns * 1000. / plan.ms, nullptr, changeTick};
+    Result result{d.steps, least / 16000., turns * 1000. / plan.ms, nullptr, waitMs};
     if (stops || d.ranDry || !drawnPatternActive()) result.stopped = drawnPatternStatus().lastStop.reason ? drawnPatternStatus().lastStop.reason : "ran dry";
     cancelDrawnPattern();
     setDrawnPatternReady(revision, false);
@@ -280,33 +289,36 @@ void test_new_speeds_while_it_plays() {
     compare({drawn, 10, 700, 300, 6'000, 60, true}, "and no turn for 6 ms", false);
 }
 
-// How long until the motor does something else than without the change, in ms.
-double reaction(const Result &changed, const Result &same) {
-    const auto n = std::min(changed.steps.size(), same.steps.size());
-    const auto at = std::mismatch(changed.steps.begin(), changed.steps.begin() + n, same.steps.begin()).first - changed.steps.begin();
-    const uint64_t next = std::min(size_t(at) < changed.steps.size() ? changed.steps[at].tick : UINT64_MAX, same.steps[at].tick);
-    return (double(next) - double(changed.changeTick)) / 16000;
-}
-
-// While the feeder sleeps longer the driver has no room for a row, so a Stop or a new Speed starts with the same row as before.
+// Every turn looks for a change before it hands over a row, and nobody else hands rows over. So however long the feeder sleeps,
+// the motor plays nothing more before a Stop than what the driver holds and the rows that are kept in any case.
 void test_changes_reach_the_motor_no_later() {
-    const char *names[] = {"", "a Stop", "a new Speed", "the Force Limit"};
-    for (const auto change : {Change::Stop, Change::Speed, Change::Force}) for (const double percent : {10., 50., 100.}) {
-        constexpr unsigned moments = 24;
-        const auto reference = play({drawn, percent}, Loop::Before);
-        double before = 0, now = 0;
-        for (unsigned n = 0; n < moments; ++n) {
-            Play plan{drawn, percent};
+    const std::pair<Change, const char *> changes[] = {{Change::Stop, "a Stop"}, {Change::Zero, "Speed 0"},
+                                                       {Change::Speed, "a new Speed"}, {Change::Force, "the Force Limit"}};
+    constexpr double longest = drawn_pattern::queuedDurationMs + drawn_pattern::maxGroupMs +
+                               frame_plan::RawFramePlanner::retargetPrefix * drawn_pattern::pulseFrameMs;
+    for (const auto &[change, name] : changes) for (const unsigned turnUs : {350u, 700u, 1100u}) {
+        double before = 0, now = 0, beforeMost = 0, nowMost = 0;
+        unsigned moments = 0;
+        for (const double percent : {10., 50., 100.}) for (unsigned n = 0; n < 30; ++n) {
+            Play plan{drawn, percent, turnUs, 400};
             plan.change = change;
-            plan.changeUs = 900'000 + n * 93'370;
+            plan.changeUs = 900'000 + n * 51'370;
             plan.ms = plan.changeUs / 1000 + 300;
-            before += reaction(play(plan, Loop::Before), reference) / moments;
-            now += reaction(play(plan, Loop::Now), reference) / moments;
+            const double was = play(plan, Loop::Before).waitMs, is = play(plan, Loop::Now).waitMs;
+            if (!was || !is) continue;              // on the way in the Force Limit has nothing to do
+            ++moments;
+            before += was;
+            now += is;
+            beforeMost = std::max(beforeMost, was);
+            nowMost = std::max(nowMost, is);
         }
+        TEST_ASSERT_GREATER_THAN_UINT(60, moments);
         char what[80];
-        snprintf(what, sizeof what, "%s at Speed %.0f reaches the motor after", names[int(change)], percent);
-        printf("%-52s %5.1f and %5.1f ms on average\n", what, before, now);
-        TEST_ASSERT_TRUE_MESSAGE(change == Change::Force ? now < before : now < before + .5, what);
+        snprintf(what, sizeof what, "%s, a turn takes %u us", name, turnUs);
+        printf("%-34s the motor follows after %5.2f and %5.2f ms, at most %5.2f and %5.2f\n", what, before / moments, now / moments,
+               beforeMost, nowMost);
+        TEST_ASSERT_TRUE_MESSAGE(nowMost <= longest, what);
+        TEST_ASSERT_TRUE_MESSAGE(now / moments < before / moments + (change == Change::Force ? -.5 : .25), what);
     }
 }
 

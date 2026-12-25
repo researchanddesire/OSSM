@@ -85,9 +85,11 @@ constexpr uint16_t refillBelowUs = (queuedDurationMs - pulseFrameMs) * 1000;
 // How long the feeder sleeps between two looks at the driver: one tick of
 // 1 ms, or until the time has passed by which the refused row was too long.
 // A row lasts 4 ms at most, so the driver still holds 11 ms or more then.
-// Never more than 3 ms, because a new Speed, a Stop and the Force Limit wait
-// for the next look. With a look every tick a drawing left core 1 no time
-// while an app was connected (Test Rig, 2026-12-24).
+// A Stop, a new Speed and the Force Limit reach the motor no later by it:
+// every turn looks for them before it hands over a row. Never more than 3 ms,
+// so that the planner has time for the rows that follow them. With a look
+// every tick a drawing left core 1 no time while an app was connected (Test
+// Rig, 2026-12-24).
 constexpr unsigned feederSleepMs(uint32_t overUs) { return std::min<uint32_t>(1 + overUs / 1000, 3); }
 
 class PulseRefillSchedule {
