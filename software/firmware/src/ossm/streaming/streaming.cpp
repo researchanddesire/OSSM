@@ -6,6 +6,7 @@
 #include <queue>
 #include <chrono>
 #include <new>
+#include "force_limit_logic.h"
 #include "streaming_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
@@ -69,6 +70,22 @@ static void startStreamingTask(void *pvParameters) {
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
     bool drawing = false; // a drawn pattern had the last turn
+    // A streamed move was started, and nothing has ended it early since.
+    bool underWay = false;
+    // Brakes from the speed the carriage has, within Sensation (at least 1 %, for
+    // a brake of less than a second), but never softer than the move's own ramp:
+    // it always stops before the target it had.
+    auto endRunningMove = [&] {
+        if (!underWay) return;
+        underWay = false;
+        const uint32_t ramp = stepper->getAcceleration();
+        const uint32_t accelLimit = maxAccel * (max(settings.sensation, 1.0f) / 100.0);
+        const uint32_t speed = max(stepper->getSpeedInMilliHz(), stepper->runningSpeedInMilliHz()) / 1000;
+        stepper->setAcceleration(force_limit::brakeAcceleration(
+            speed, ramp, force_limit::brakeMs, max(accelLimit, ramp)));
+        stepper->applySpeedAcceleration();
+        stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
+    };
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -97,6 +114,7 @@ static void startStreamingTask(void *pvParameters) {
         if (drawing) {
             extensionHold.clear();
             haveTarget = false;
+            underWay = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
             // A depleted raw queue gets another separately guarded turn.
@@ -111,11 +129,17 @@ static void startStreamingTask(void *pvParameters) {
         // speed that is set.
         if (forceLimit::takeYield()) {
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
+            underWay = false;
             extensionHold.yielded();
         } else if (extensionHold.held() && !forceLimit::active()) {
             // The limit was switched off while the carriage waited.
             extensionHold.clear();
         }
+        // Speed 0 ends the move that is on its way, and lets the targets pass
+        // until there is a speed again. A knob at its stop can read a little
+        // more than 0.
+        const bool isSpeedZero = settings.speed < Config::Advanced::commandDeadZonePercentage;
+        if (isSpeedZero && stepper->isRunning()) endRunningMove();
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
@@ -161,7 +185,7 @@ static void startStreamingTask(void *pvParameters) {
             calibration.measuredStrokeSteps);
         int32_t depth = streaming_logic::calculateDepthOffset(
             calibration.measuredStrokeSteps, maxStroke, settings.depth);
-        const uint32_t speedLimit = maxSpeed * (settings.speed / 100.0);
+        const uint32_t speedLimit = isSpeedZero ? 0 : maxSpeed * (settings.speed / 100.0);
         const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
         // Never ask for a point outside the homed travel, whatever the
         // stream sent.
@@ -183,6 +207,7 @@ static void startStreamingTask(void *pvParameters) {
             stepper->setAcceleration(move.acceleration);
             stepper->setSpeedInHz(move.speed);
             stepper->moveToForOwner(move.targetPosition, safetyRevision, motorSafetyEventCurrent, false);
+            underWay = true;
 
             ESP_LOGI("Streaming", "P(%d): %ld -> %ld = %ld, T: %.3f, S: %lu, A: %lu, Q: %zu",
                      targetPositionTime.position, static_cast<long>(currentPosition),

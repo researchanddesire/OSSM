@@ -36,6 +36,7 @@ PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
                "gap_ms", "button", "end", "retry_until", "retry_ms", "retries"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
+MACHINE_KEYS = {"stop_percent"}
 
 
 class ScenarioError(ValueError):
@@ -85,10 +86,20 @@ def validate(sc):
                 raise ScenarioError(f"{here}: times and gap_ms go with press")
             if act.get("times", 1) not in (1, 2, 3):
                 raise ScenarioError(f"{here}: times is 1, 2 or 3")
+    boot = sc.get("boot", {})
+    if boot.get("stored_drawing") and not boot.get("primed", True):
+        raise ScenarioError("boot.stored_drawing needs a normal start (boot.primed)")
     limits = sc.get("limits", {})
     for key in ("firmware_ms", "wall_s"):
         if key in limits and (not isinstance(limits[key], (int, float)) or limits[key] <= 0):
             raise ScenarioError(f"limits.{key} must be a positive number")
+    machine = sc.get("machine", {})
+    unknown = set(machine) - MACHINE_KEYS
+    if unknown:
+        raise ScenarioError(f"machine: unknown keys {sorted(unknown)}")
+    percent = machine.get("stop_percent", 1)
+    if not isinstance(percent, (int, float)) or not 0 < percent <= 50:
+        raise ScenarioError("machine.stop_percent must be more than 0 and at most 50")
     return sc
 
 
@@ -119,6 +130,7 @@ class Player:
         self.fired_at = None                  # when the last step fired
         self.timeout_ms = None                # of the last step fired
         self.actions = []                     # [due_ms, fn, label, chapter, keep]
+        self.presses = 0                      # presses the GPIO hook is armed for
         self.knob = None                      # active ramp: (t0, t1, v0, v1)
         self.knob_nominal = 0.0               # where the last ramp was meant to end
         self.retry = None                     # {"until", "at", "left", "ms"}
@@ -135,15 +147,21 @@ class Player:
     def _add(self, due, fn, label=None, chapter=None, keep=False):
         self.actions.append([due, fn, label, chapter, keep])
 
+    def _listen(self, w, on):
+        """Arm the GPIO hook for a press, or let go of it. Presses close together share it: it stays
+        armed until the last one is over."""
+        self.presses = max(0, self.presses + (1 if on else -1))
+        w.arm_button(self.presses > 0)
+
     def press(self, w, at, held_ms, label=None, chapter=None, times=1, gap_ms=PRESS_GAP_MS):
         """Button down at `at` for held_ms, `times` in a row. The GPIO hook is armed around it."""
-        self._add(at - ARM_LEAD_MS, lambda: w.arm_button(True), keep=True)
+        self._add(at - ARM_LEAD_MS, lambda: self._listen(w, True), keep=True)
         for i in range(times):
             down = at + i * (held_ms + gap_ms)
             self._add(down, lambda: w.set_button(1), label if i == 0 else None, chapter if i == 0 else None)
             self._add(down + held_ms, lambda: w.set_button(0), "button released", keep=True)
         self._add(at + (times - 1) * (held_ms + gap_ms) + held_ms + DISARM_LAG_MS,
-                  lambda: w.arm_button(False), keep=True)
+                  lambda: self._listen(w, False), keep=True)
 
     def _schedule(self, w, now, act):
         at = now + act["at"]
@@ -172,10 +190,10 @@ class Player:
             fn = (lambda v: lambda: self._set_knob(w, v))(act["knob"])
         elif "button" in act:
             if act["button"] == "down":
-                self._add(at - ARM_LEAD_MS, lambda: w.arm_button(True), keep=True)
+                self._add(at - ARM_LEAD_MS, lambda: self._listen(w, True), keep=True)
                 fn = lambda: w.set_button(1)
             else:
-                self._add(at + DISARM_LAG_MS, lambda: w.arm_button(False), keep=True)
+                self._add(at + DISARM_LAG_MS, lambda: self._listen(w, False), keep=True)
                 fn = lambda: w.set_button(0)
         elif act.get("end"):
             fn = lambda: self._finish(w)
@@ -286,13 +304,12 @@ class Player:
             if "button" in msg:
                 b = msg["button"]
                 if b == "down":
-                    w.arm_button(True)
+                    self._listen(w, True)
                     w.set_button(1)
                 elif b == "up":
                     w.set_button(0)
-                    self._add(now + DISARM_LAG_MS, lambda: w.arm_button(False), keep=True)
+                    self._add(now + DISARM_LAG_MS, lambda: self._listen(w, False), keep=True)
                 elif b in ("press", "long"):
-                    w.arm_button(True)
                     self.press(w, now + 20, LONG_MS if b == "long" else int(msg.get("ms", PRESS_MS)))
                 else:
                     return "button is down, up, press or long"

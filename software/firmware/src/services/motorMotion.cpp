@@ -5,6 +5,7 @@
 
 #include "drawn_waveform.h"
 #include "fast_code.h"
+#include "planned_acceleration.h"
 #include "ossm/state/calibration.h"
 #include "services/driveGuard.h"
 #include "services/motorSafety.h"
@@ -50,17 +51,16 @@ public:
         const int32_t given = drive_guard::accelerationForMove(
             value, share, pulse_->isRampGeneratorActive(), pulse_->getAcceleration());
         softerOwed_ = given > drive_guard::scaleAcceleration(value, share);
-        return pulse_->setAcceleration(given);
+        return give(given);
     }
     // The Force Limit's brake against a body is never softened.
     int8_t setBrakeAcceleration(int32_t value) override {
         wantedAcceleration_ = value;
-        return pulse_->setAcceleration(value);
+        return give(value);
     }
     // A move about to start: if the guard's limits changed since the speed
-    // and acceleration were put (Simple Penetration puts them only when the
-    // knob moves), or a running move kept them off, put them again under the
-    // limits of now.
+    // and acceleration were put, or a running move kept them off, put them
+    // again under the limits of now.
     void applyGuardLimits() {
         const uint32_t generation = driveGuard::limitsGeneration();
         const bool owed = softerOwed_ && !pulse_->isRampGeneratorActive();
@@ -76,7 +76,19 @@ public:
         return wanted > 0 ? static_cast<uint32_t>(wanted) : pulse_->getAcceleration();
     }
     uint32_t getSpeedInMilliHz() override { return pulse_->getSpeedInMilliHz(); }
-    void applySpeedAcceleration() override { pulse_->applySpeedAcceleration(); }
+    // The brake that the running move has at least (planned_acceleration.h),
+    // as it was given to the pulse library, and how fast it goes.
+    uint32_t runningAcceleration() override { return planned_.value(); }
+    uint32_t runningSpeedInMilliHz() override { return std::abs(pulse_->getCurrentSpeedInMilliHz()); }
+    Brake runningBrake() override {
+        const auto steps = static_cast<int32_t>(pulse_->stepsToStop());
+        const bool down = pulse_->getCurrentSpeedInMilliHz(false) < 0;
+        return {pulse_->getPositionAfterCommandsCompleted(), down ? -steps : steps};
+    }
+    void applySpeedAcceleration() override {
+        pulse_->applySpeedAcceleration();
+        planned_.moved(pulse_->getAcceleration());
+    }
     // Warm Up Mode's lead limit (services/leadLimit.h): hold the running
     // pulse move at most at `hz` (0 = the mode's own speed back). The speed
     // the mode asked for is kept and returns when the limit lets go, at the
@@ -98,9 +110,8 @@ public:
         const bool running = pulse_->isRampGeneratorActive() && !pulse_->isStopping() && !driveGuard::braking();
         if (target == 0) {
             // Always put the mode's speed back, running or not: a mode that
-            // starts its next move without setting a speed (Simple
-            // Penetration sets it only when the knob moves) must not get
-            // the creep speed.
+            // starts its next move without setting a speed must not get the
+            // creep speed.
             if (pulse_->setSpeedInHz(guarded) != 0) return;
             if (running) pulse_->applySpeedAcceleration();
             appliedLeadHz_ = 0;
@@ -117,6 +128,7 @@ public:
         applyGuardLimits();
         const bool moves = pulse_->getPositionAfterCommandsCompleted() != logical;
         const auto result = static_cast<int8_t>(pulse_->moveTo(logical, blocking));
+        if (result == 0) planned_.moved(pulse_->getAcceleration());
         if (result == 0 && moves) needsPulseRamp_ = false;
         return result;
     }
@@ -216,6 +228,13 @@ public:
         primingPulse_ = false;
     }
 private:
+    // Every acceleration for the pulse library goes through here, so that
+    // planned_ is never below the one that a running move has.
+    int8_t give(int32_t value) {
+        const int8_t result = pulse_->setAcceleration(value);
+        if (result == 0) planned_.set(value);
+        return result;
+    }
     void stopPulsesNow() {
         // The ESP32 RMT counter can omit the currently executing command.
         // An emergency abort must flush right now; re-home before using its
@@ -245,6 +264,7 @@ private:
     std::atomic<uint32_t> appliedLeadHz_{0};
     uint32_t guardGeneration_ = 0;
     std::atomic_bool softerOwed_{false};
+    PlannedAcceleration planned_;
 };
 OssmMotionAxis axis;
 }  // namespace

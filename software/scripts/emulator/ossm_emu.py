@@ -72,6 +72,14 @@ def start_kind(args, scenario):
     return "first" if first else "normal"
 
 
+def boot_image(info, args, scenario):
+    """The flash image a run boots. A normal start comes from the primed image, or from the one with a
+    stored drawing when the scenario asks for it (boot.stored_drawing)."""
+    if start_kind(args, scenario) == "first":
+        return info["flash"]
+    return builder.prime(info["dir"], stored_drawing=(scenario or {}).get("boot", {}).get("stored_drawing", False))
+
+
 def emulator_info(tools, args, recorder, result, facts, scenario=None):
     info = emulator.tool_versions(tools)
     speeds = [s[2] for s in facts.get("speeds", [])]
@@ -192,7 +200,7 @@ def cmd_run(args):
     limits = scenario.get("limits", {})
     primed = start_kind(args, scenario) == "normal"
     try:
-        flash = builder.prime(info["dir"]) if primed else info["flash"]
+        flash = boot_image(info, args, scenario)
     except (builder.BuildError, emulator.EmulatorError) as e:
         raise SystemExit(str(e))
     stacks = not args.no_stacks
