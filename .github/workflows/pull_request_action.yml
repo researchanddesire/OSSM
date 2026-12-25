@@ -1,69 +1,200 @@
 name: PlatformIO CI
 
-# Bench branch only, never part of a pull request: builds the images of one
-# bench session, each from the exact commit it is named after.
 on:
+  pull_request:
+    branches:
+      - main
+      - staging
+  # By hand on a branch that has no pull request yet, so its tests can pass
+  # before a pull request takes a turn on the Test Rig.
   workflow_dispatch:
 
+# Static checks, the full native unit tests, the publisher tests and the
+# release images (V2 production, V1 production-4mb with its slot, Bluetooth
+# and web installer checks) that pr-firmware.yml does not run. Not a required
+# check.
 permissions:
   contents: read
 
 jobs:
-  image:
-    name: Image ${{ matrix.name }}
+  check_changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: limit-production-4mb, sha: "cc824456d3666fdc90a2f85bf7b4fa5c290cf6b8", environment: production-4mb }
-          - { name: both-production-4mb, sha: "f915a3e74e8fb6b3cea23cf3ba52155c29c581d4", environment: production-4mb }
-          - { name: limit-staging-4mb, sha: "cc824456d3666fdc90a2f85bf7b4fa5c290cf6b8", environment: staging-4mb }
-          - { name: both-staging-4mb, sha: "f915a3e74e8fb6b3cea23cf3ba52155c29c581d4", environment: staging-4mb }
-          - { name: limit-development-4mb, sha: "cc824456d3666fdc90a2f85bf7b4fa5c290cf6b8", environment: development-4mb }
-          - { name: both-development-4mb, sha: "f915a3e74e8fb6b3cea23cf3ba52155c29c581d4", environment: development-4mb }
+    outputs:
+      changes_detected: ${{ steps.check_changes.outputs.changes_detected }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ matrix.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - run: python -m pip install platformio==6.2.0
-      - name: Build firmware
-        working-directory: software/firmware
+
+      - name: Check for firmware or release workflow changes
+        id: check_changes
         env:
-          RELEASE_BUILD_SHA: ${{ matrix.sha }}
-          PIO_ENV: ${{ matrix.environment }}
-        run: pio run -e "$PIO_ENV" -j 2
-      - name: Verify development console inclusion
-        env:
-          PIO_ENV: ${{ matrix.environment }}
-        run: python software/scripts/check_screen_build.py --build-dir "software/firmware/.pio/build/$PIO_ENV" --expect "$(case "$PIO_ENV" in development*) echo enabled;; *) echo disabled;; esac)"
-      - name: Package the images and their checksums
-        env:
-          PIO_ENV: ${{ matrix.environment }}
-          SHA: ${{ matrix.sha }}
+          # Empty for a run started by hand, which always builds.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          build="software/firmware/.pio/build/$PIO_ENV"
-          mkdir -p image
-          test "$(git rev-parse HEAD)" = "$SHA"
-          grep -aFq "$SHA" "$build/firmware.bin"
-          cp "$build/firmware.bin" "$build/bootloader.bin" "$build/partitions.bin" image/
-          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin image/
-          if [ "$PIO_ENV" = staging-16mb ]; then
-            python software/scripts/hil/bundle.py --repository "$GITHUB_REPOSITORY" \
-              --build-sha "$SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
-              --variant 16mb --build-dir "$build" --output image/bundle
+          if [ -z "$BASE_SHA" ] || git diff --name-only "$BASE_SHA" "$GITHUB_SHA" | grep -Eq "^(software/firmware/|\.github/scripts/|\.github/workflows/)"; then
+            echo "Firmware-affecting changes detected"
+            echo "changes_detected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No firmware-affecting changes detected, skipping build"
+            echo "changes_detected=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "$SHA $PIO_ENV" > image/commit.txt
-          (cd image && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && cat SHA256SUMS && ls -l)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+
+  build:
+    needs: check_changes
+    if: needs.check_changes.outputs.changes_detected == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          name: image-${{ matrix.name }}
-          path: image/
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO Core
+        # The same release as pr-firmware.yml.
+        run: pip install platformio==6.2.0
+
+      - name: Test the SDK fix
+        run: python -m unittest discover -s software/scripts -p 'test_patch_sdk.py'
+
+      - name: Build PlatformIO Project
+        run: |
+          cd software/firmware
+          pio run -e staging
+          pio run -e production
+
+      - name: Build merged web installers
+        run: |
+          for environment in staging production; do
+            python .github/scripts/build_web_installer.py \
+              --build-dir "software/firmware/.pio/build/$environment" \
+              --output "software/firmware/.pio/build/$environment/web-installer.bin"
+          done
+
+      - name: Test the headers' names
+        # After a build, which installs the packages whose names it reads.
+        run: python software/scripts/test_header_names.py
+
+      - name: Test immutable publisher
+        run: |
+          python .github/scripts/test_download_verified_release.py
+          python .github/scripts/test_build_web_installer.py
+          python .github/scripts/test_publish_immutable_firmware.py
+          python .github/scripts/test_release_workflow.py
+          python .github/scripts/test_sdkconfig_security.py
+
+      - name: Test the setup page's form check
+        run: python software/scripts/test_webserver_boundary.py
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware-bin
+          path: |
+            software/firmware/.pio/build/production/firmware.bin
+            software/firmware/.pio/build/production/partitions.bin
+            software/firmware/.pio/build/production/bootloader.bin
+            software/firmware/.pio/build/production/web-installer.bin
+          retention-days: 14
+
+      - name: Build V1 (4 MB) firmware
+        # Mirrors the V1 release build: the current source's production-4mb
+        # profile, which must fit the 4 MB OTA slot and keep Bluetooth.
+        working-directory: software/firmware
+        run: |
+          VERSION="$(python ../scripts/release_version.py read --header src/constants/Version.h)"
+          RELEASE_BUILD_SHA=$(git rev-parse HEAD) pio run -e production-4mb
+          build=.pio/build/production-4mb
+          grep -aFq "$(git rev-parse HEAD)" "$build/firmware.bin"
+          grep -aFq "$VERSION" "$build/firmware.bin"
+          test "$(stat --format=%s "$build/firmware.bin")" -le $((0x1E0000 - 0x4000))
+          grep -qx 'CONFIG_BT_ENABLED=y' .pio/sdkconfig.production-4mb
+          grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' .pio/sdkconfig.production-4mb
+          ~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-nm \
+            "$build/firmware.elf" | grep -E 'NimBLEServer' > /dev/null
+          python ../../.github/scripts/build_web_installer.py --flash-size 4MB \
+            --build-dir "$build" --output "$build/web-installer.bin"
+
+      - name: Upload V1 (4 MB) firmware artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware-v1
+          path: |
+            software/firmware/.pio/build/production-4mb/firmware.bin
+            software/firmware/.pio/build/production-4mb/partitions.bin
+            software/firmware/.pio/build/production-4mb/bootloader.bin
+            software/firmware/.pio/build/production-4mb/web-installer.bin
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
+
+  check:
+    needs: check_changes
+    if: needs.check_changes.outputs.changes_detected == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.9"
+
+      - name: Install PlatformIO Core
+        # The same release as pr-firmware.yml.
+        run: pip install platformio==6.2.0
+
+      - name: Check PlatformIO Project
+        run: |
+          cd software/firmware
+          pio check --skip-packages --fail-on-defect high -e production -f src
+
+  test:
+    needs: check_changes
+    if: needs.check_changes.outputs.changes_detected == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.9"
+
+      - name: Install PlatformIO Core
+        # The same release as pr-firmware.yml.
+        run: pip install platformio==6.2.0
+
+      - name: Unit Test PlatformIO Project
+        run: |
+          cd software/firmware
+          pio test -e test

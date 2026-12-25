@@ -85,7 +85,7 @@ void endStroke(uint64_t, bool (*)(uint64_t)) {}
 namespace streaming {
 void setDrawnPatternReady(uint64_t, bool, const char *) {}
 uint32_t patternServiceMicros() { return 0; }
-bool serviceDrawnPattern(uint64_t, uint32_t, bool *) { return false; }
+bool serviceDrawnPattern(uint64_t, uint32_t, bool *, uint32_t *) { return false; }
 void loadDrawnPattern(const drawn_hold::Load &) {}
 }  // namespace streaming
 

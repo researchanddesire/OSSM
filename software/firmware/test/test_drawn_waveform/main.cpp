@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <string>
 #include "drawn_waveform.h"
+#include "drawn_pace_ceiling.h"
 #include "drawn_phase_rate.h"
 #include "drawn_pulse_queue.h"
 
@@ -791,10 +792,19 @@ void test_prepared_pulse_burst_preserves_real_moving_edges_and_partial_acceptanc
         } else if (mode == 4) {
             TEST_ASSERT_EQUAL_INT(int(Frame::Retry), int(last.state));
             TEST_ASSERT_EQUAL_STRING("pulse_full", last.reason);
+            // 15 ms are queued, and this row takes 36,820 ticks.
+            TEST_ASSERT_EQUAL_UINT16((15 * 16000 + 36820 - 16 * 16000) / 16, last.overUs);
+            TEST_ASSERT_EQUAL_UINT(2, feederSleepMs(last.overUs));
         } else {
             TEST_ASSERT_EQUAL_INT(int(Frame::Accepted), int(last.state));
         }
     }
+}
+
+void test_the_feeder_sleeps_until_the_refused_row_would_fit_but_never_long() {
+    using drawn_pattern::feederSleepMs;
+    for (const auto [overUs, ms] : {std::pair{0u, 1u}, {999u, 1u}, {1000u, 2u}, {1999u, 2u}, {2000u, 3u}, {4000u, 3u}, {65535u, 3u}})
+        TEST_ASSERT_EQUAL_UINT(ms, feederSleepMs(overUs));
 }
 
 void test_timed_edges_follow_subframe_crossings_in_both_directions_and_floor_ticks_do_not_accumulate() {
@@ -1504,8 +1514,73 @@ void test_the_time_until_a_place_of_the_drawing_is_close_to_its_own_clock() {
     TEST_ASSERT_DOUBLE_WITHIN(1e-12, .1, cyclesBetween(.4, .5));
 }
 
+// A ceiling (a hot motor, a weak supply) slows a drawing as if somebody had
+// turned Speed down: no place of it is faster than the ceiling, and a drawing
+// that fits under it plays as before.
+void test_a_ceiling_lowers_speed_only_as_far_as_the_drawing_needs() {
+    std::vector<Waveform> curves(3);
+    std::string sine;
+    for (unsigned i = 0; i < 16; ++i) {
+        char point[5];
+        std::snprintf(point, sizeof(point), "%04x", unsigned(std::lround(32767.5 * (1 - std::cos(2 * M_PI * i / 16)))));
+        sine += point;
+    }
+    TEST_ASSERT_TRUE(curves[0].decode(sine.c_str(), sine.size(), 2000, drawn_pattern::SampleFormat::Q16));
+    TEST_ASSERT_TRUE(curves[1].decode(encode(asymmetric).c_str(), 32, 2000));
+    TEST_ASSERT_TRUE(curves[2].decode("00000285097b1400212f302640004fda5ed06c0076847d7b800080008000800"
+                                      "0800080007fff8000800080007fff80008000800080008000", 112, 12000,
+                                      drawn_pattern::SampleFormat::Q16));
+    unsigned slowed = 0, free = 0;
+    for (const auto &curve : curves) {
+        double steepest = 0;
+        for (unsigned i = 0; i < 16384; ++i) steepest = std::max(steepest, std::abs(curve.phaseDerivative(i / 16384., 1)));
+        for (double span : {60., 1000., 3600.}) {
+            for (double ceiling : {6000., 10000., 17480., 19900.}) {
+                for (double asked : {.01, .4, .87, 1.}) {
+                    drawn_pattern::PaceCeiling rule;
+                    const double share = rule.limit(asked, ceiling, curve, span, 20000, 500000, 2);
+                    const auto wanted = curve.pace(span, 20000, 500000, asked, 2), plays = curve.pace(span, 20000, 500000, share, 2);
+                    TEST_ASSERT_TRUE(steepest * span * plays.rate <= ceiling * (1 + 1e-9));
+                    if (curve.maximumSlope(span) * wanted.rate <= ceiling) {
+                        TEST_ASSERT_EQUAL_DOUBLE(asked, share);
+                        ++free;
+                    } else {
+                        TEST_ASSERT_DOUBLE_WITHIN(1e-6 * ceiling, ceiling, curve.maximumSlope(span) * plays.rate);
+                        ++slowed;
+                    }
+                }
+            }
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_UINT(20, slowed);
+    TEST_ASSERT_GREATER_THAN_UINT(20, free);
+}
+
+// Every new pace makes the player plan its ready rows again.
+void test_a_lower_ceiling_counts_at_once_and_a_higher_one_in_steps() {
+    Waveform curve;
+    TEST_ASSERT_TRUE(curve.decode(encode(asymmetric).c_str(), 32, 2000));
+    drawn_pattern::PaceCeiling rule;
+    const auto limit = [&](double ceiling, double span = 3600) { return rule.limit(1, ceiling, curve, span, 20000, 500000, 2); };
+    TEST_ASSERT_EQUAL_DOUBLE(1, limit(0));
+    const double first = limit(10000);
+    TEST_ASSERT_TRUE(first < 1);
+    TEST_ASSERT_TRUE(limit(9990) < first);
+    TEST_ASSERT_EQUAL_DOUBLE(9990, rule.value());
+    const double held = limit(9990);
+    TEST_ASSERT_EQUAL_DOUBLE(held, limit(10200)); // 2.1 % more
+    TEST_ASSERT_TRUE(limit(10300) > held);        // 3.1 % more
+    TEST_ASSERT_EQUAL_DOUBLE(10300, rule.value());
+    TEST_ASSERT_EQUAL_DOUBLE(1, limit(10300, 60)); // a short window is slow enough by itself
+    TEST_ASSERT_TRUE(limit(10300) < 1);
+    TEST_ASSERT_EQUAL_DOUBLE(1, limit(0));
+    TEST_ASSERT_EQUAL_DOUBLE(.2, rule.limit(.2, 10300, curve, 3600, 20000, 500000, 2));
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_a_ceiling_lowers_speed_only_as_far_as_the_drawing_needs);
+    RUN_TEST(test_a_lower_ceiling_counts_at_once_and_a_higher_one_in_steps);
     RUN_TEST(test_the_way_out_and_the_way_back_match_a_walk_over_every_knot);
     RUN_TEST(test_the_time_until_a_place_of_the_drawing_is_close_to_its_own_clock);
     RUN_TEST(test_crossing_prediction_only_changes_how_the_original_grid_is_searched);
@@ -1534,6 +1609,7 @@ int main() {
     RUN_TEST(test_prefill_ends_on_start_and_each_gain_change_keeps_its_timestamp);
     RUN_TEST(test_motor_revocation_ends_a_retry_immediately_and_retains_an_accepted_prefix);
     RUN_TEST(test_prepared_pulse_burst_preserves_real_moving_edges_and_partial_acceptance);
+    RUN_TEST(test_the_feeder_sleeps_until_the_refused_row_would_fit_but_never_long);
     RUN_TEST(test_timed_edges_follow_subframe_crossings_in_both_directions_and_floor_ticks_do_not_accumulate);
     RUN_TEST(test_time_domain_derivatives_remain_bounded_during_repeated_live_retargets);
     RUN_TEST(test_periodic_quintic_preserves_acceleration_holds_and_bounds_the_three_derivatives);

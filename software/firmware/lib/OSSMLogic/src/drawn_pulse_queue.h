@@ -18,6 +18,7 @@ struct FrameResult {
     uint32_t commandGateUs = 0;
     uint16_t queuedUs = UINT16_MAX; // FAS time behind its current command, when sampled.
     uint8_t frames = 1; // Exact source intervals accepted by this hardware command.
+    uint16_t overUs = 0; // "pulse_full": how far this row would go over queuedDurationMs.
 };
 
 constexpr uint32_t frameStarvationMs = 200;
@@ -81,6 +82,16 @@ static_assert((pulseQueueFrames + 2) * pulseFrameMs < pulseStopDrainMs);
 // Refill toward 14 ms within the 16 ms hardware limit. A full-sized
 // command may not fit before that threshold; wait normally on such retries.
 constexpr uint16_t refillBelowUs = (queuedDurationMs - pulseFrameMs) * 1000;
+// How long the feeder sleeps between two looks at the driver: one tick of
+// 1 ms, or until the time has passed by which the refused row was too long.
+// A row lasts 4 ms at most, so the driver still holds 11 ms or more then.
+// A Stop, a new Speed and the Force Limit reach the motor no later by it:
+// every turn looks for them before it hands over a row. Never more than 3 ms,
+// so that the planner has time for the rows that follow them. With a look
+// every tick a drawing left core 1 no time while an app was connected (Test
+// Rig, 2026-12-24).
+constexpr unsigned feederSleepMs(uint32_t overUs) { return std::min<uint32_t>(1 + overUs / 1000, 3); }
+
 class PulseRefillSchedule {
     uint8_t consecutive_ = 0;
 public:
@@ -275,7 +286,9 @@ public:
                 if (started.state==Frame::Rejected) return started;
                 return {Frame::Retry, "pulse_full", 0, FrameTiming::Started};
             }
-            return {Frame::Retry, "pulse_full"};
+            FrameResult full{Frame::Retry, "pulse_full"};
+            full.overUs = static_cast<uint16_t>((queued + duration - queuedLimit) * (1000 * pulseFrameMs) / frameTicks);
+            return full;
         }
         if (first) {
             initialPosition_ = from;
