@@ -17,20 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: wifi-staging-4mb, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: staging-4mb }
-          - { name: calmer-staging-4mb, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: staging-4mb }
-          - { name: wifi-production-4mb, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: production-4mb }
-          - { name: calmer-production-4mb, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: production-4mb }
-          - { name: wifi-production-16mb, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: production-16mb }
-          - { name: calmer-production-16mb, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: production-16mb }
-          - { name: wifi-ossm-alt, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: ossm-alt }
-          - { name: calmer-ossm-alt, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: ossm-alt }
-          - { name: wifi-development-4mb, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: development-4mb }
-          - { name: calmer-development-4mb, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: development-4mb }
-          - { name: wifi-development-16mb, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: development-16mb }
-          - { name: calmer-development-16mb, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: development-16mb }
-          - { name: wifi-staging-16mb, sha: "acf832ab85e515ec04acc295437654bde0e322b3", environment: staging-16mb }
-          - { name: calmer-staging-16mb, sha: "7385d5686d4d77285f2537726386e5506eb16606", environment: staging-16mb }
+          - { name: now, sha: "fa256cbcb1a068569ec0bcebd50afd642e98fdc5", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

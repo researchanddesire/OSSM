@@ -53,7 +53,17 @@
       "source_original_filename": "OSSM - Extrusion mount - 57AIM V1.1.step",
       "source_sha256": "737be676eeca4c6b95444929e32c3ccb701db9a95372d3d11076613d89386094",
       "source_data_sha256": "be44c687f1843211a6e9847b7451e0efb822d7340998f9644c09906797ed5d8e",
-      "canonical_sha256": "737be676eeca4c6b95444929e32c3ccb701db9a95372d3d11076613d89386094",
+      "canonical_sha256": "d55f9ff340f2d5ce586f2716a5b961306a0234b14de71c4070764e254af245e0",
+      "local_change": {
+        "date": "2026-12-23",
+        "what": "Every wall of the four M5 nut pockets moved 0.1 mm out: 8.0 to 8.2 mm across flats, 7.6 to 7.8 mm at the pocket floor. Nothing else changed.",
+        "why": "The nuts were too tight to push in by hand.",
+        "removed_volume_mm3": 101.3,
+        "faces": 2052,
+        "valid_solid": true,
+        "source_status": "The Onshape ring still has the 8.0 mm pockets, so make the same change there before the next export.",
+        "physical_fit": "not tested"
+      },
       "previous_canonical_sha256": null,
       "source_geometry": {
         "volume_mm3": 52186.47594919889,
@@ -77,8 +87,8 @@
       "source_instance_matching": "Native authoring bounds plus volume, area and topology",
       "source_instance_best_native_bounds_delta_mm": 0.0,
       "retained_mini_reference_path": "hardware/cad/stand/57aim-ring-v1.1.step",
-      "retained_mini_reference_sha256": "75b68790420623422da383f298e706931c4639ab96b30d39c8a52b76c57b37f4",
-      "variant_note": "Current actuator-source clamp variant. The earlier Mini/BOM reference is retained separately because hinge bores differ."
+      "retained_mini_reference_sha256": "250bb18b9b1959261f947b92819993d2b626e11fd2330d4401c4afa4d22aaa4b",
+      "variant_note": "Current actuator-source clamp variant. The Mini/BOM reference is retained separately because its motor screw holes are wider: 5.4 mm since 2025-04-11, 5.2 mm here. The two rings are otherwise the same shape."
     },
     {
       "path": "hardware/cad/actuator/components/5x11x4-bearing-v1.step",
