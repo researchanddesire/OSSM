@@ -10,16 +10,14 @@ It never writes the drive. It reads, on a 20 ms esp_timer callback (no task,
 no bus time), and acts through what the firmware already controls:
 
 - **The moves.** While a play mode runs (Simple Penetration, Stroke Engine,
-  Streaming), every move the firmware sends is held under a speed ceiling and
-  its acceleration can be scaled down (`services/motorMotion.cpp`). A move that
-  is under way never gets a softer brake than it was planned with. The speed
-  the user set is not touched: `settings.speed`, the knob and the BLE speed
-  stay what they were, and the play screen shows them. A ceiling that lifts
-  rises by at most 100 mm/s per second, so the carriage never jumps to a
-  speed the user did not see coming. The Force Limit's brake against a body
-  is never softened. When the servo of an OSSM ALT goes silent during play, the
-  ceiling and the softer braking stay as they are until play ends: the motor
-  is as hot as it was.
+  Streaming), every move the firmware sends is held under a speed ceiling
+  (`services/motorMotion.cpp`). The speed the user set is not touched:
+  `settings.speed`, the knob and the BLE speed stay what they were, and the
+  play screen shows them. A ceiling that lifts rises by at most 100 mm/s per
+  second, so the carriage never jumps to a speed the user did not see coming.
+  When the servo of an OSSM ALT goes silent during play, the ceiling stays as
+  it is until play ends: the motor is as hot as it was. How fast a move speeds
+  up and brakes stays as it is too ("Softer braking is off", below).
 - **Drawn, saved and taught patterns** send their pulses themselves. They play
   slower, as if somebody had turned Speed down: the same shape over the same
   stroke, with its fastest place at the ceiling
@@ -28,8 +26,7 @@ no bus time), and acts through what the firmware already controls:
   higher one from 3 % more on, so that the small changes of a supply don't
   make the player plan its pulses again all the time. Speed on the screen and
   in `pattern.speed` stays; `plannedPeakMmS`, `periodMs` and `phaseRateHz`
-  there show the pace that is played. The braking of a drawing is not
-  softened.
+  there show the pace that is played.
 - **The output cap.** While the motor is hot the Force Limit's setting in
   force is lowered (`forceLimit::setGuardPercent`): the cap comes down by the
   Force Limit's own rules (in the motor: RAM only, units digit 0, never raised
@@ -71,17 +68,32 @@ on a machine yet**: see the bench checklist.
   21.8 V the cap is the machine's own 1000 mm/s and does nothing. A reading
   outside 12-60 V never caps. Never below 300 mm/s. While the cap slows
   something down, the header says "Supply 19V: slowed".
-- **Softer braking.** The motor brakes into the supply at every turn-round
-  (19 V pumped to 25 V measured). The guard keeps the turn-round peaks
-  (falling 1 V/s) and, from 33 V (`soften`) to 36 V (`softfull`), scales every
-  acceleration (which is also the deceleration) from 100 % down to 40 %
-  (`minaccel`). It comes back at 10 % a second once the peaks are lower. The
-  over-voltage alarm's level is not in the manual. It gives 24-36 V as the
-  supply range (`motor_supply.h`), so the alarm comes somewhere above 36 V.
-- **A 24 V supply should stay below that with a bare rod.** On the Test Rig one
-  of 23.3 V rose to 29.3 V at Speed 80 (measured, strokes of 45 mm). At Speed
-  100 that makes about 33 V (calculated, not measured). A heavy load or a
-  higher supply gets above it.
+- **Turn-round peaks.** The motor brakes into the supply at every turn-round
+  (19 V pumped to 25 V measured). The guard records these peaks: the latest one,
+  falling 1 V/s, and the highest since the start. Motor Health, `motor.health`
+  and `guard` show them. They change nothing.
+- **With the Force Limit on,** a fast stroke that the guard slows can turn round
+  up to 5 mm before its end. The carriage trails it and still gets to within
+  1 mm of the end (simulated).
+- **Low supply.** A settled supply under 18.5 V (`low`) shows "Low supply
+  18V" (the serial guard stops at 18 V).
+
+### Softer braking is off
+
+A braking motor feeds its supply, and too high a voltage stops it with the
+over-voltage alarm (0x15). The guard can brake more softly while the turn-round
+peaks are high. That costs speed, and nobody has measured that it helps. So it
+is off (`minaccel` 1): no voltage changes how a move speeds up or brakes.
+
+A development build switches it on with `guard set minaccel 0.4`, until the next
+restart. From 33 V (`soften`) to 36 V (`softfull`) every acceleration, which is
+also the deceleration, then goes from 100 % down to 40 %. It comes back at 10 %
+a second once the peaks are lower, and the header says "34V: soft braking".
+
+- **Why 33 V.** A 24 V supply should stay below that with a bare rod. On the
+  Test Rig one of 23.3 V rose to 29.3 V at Speed 80 (measured, strokes of
+  45 mm). At Speed 100 that makes about 33 V (calculated, not measured). A
+  heavy load or a higher supply gets above it.
 - **Only from the next move on.** The pulse driver has one value for speeding
   up and for braking, and it planned where to brake when the move got its
   target. A softer value on the way would carry the carriage past that point:
@@ -89,11 +101,22 @@ on a machine yet**: see the bench checklist.
   least the braking it has (`drive_guard::accelerationForMove`), and the softer
   one is for the next move from rest. `test/test_guarded_moves` runs the real
   pulse driver and the real Stroke Engine for this.
-- **With the Force Limit on,** a fast stroke that the guard slows can turn round
-  up to 5 mm before its end. The carriage trails it and still gets to within
-  1 mm of the end (simulated).
-- **Low supply.** A settled supply under 18.5 V (`low`) shows "Low supply
-  18V" (the serial guard stops at 18 V).
+- **Never for** a drawing, or for the Force Limit's brake against a body.
+
+To be measured before anybody switches it on for owners:
+
+1. How high a 24 V supply rises at Speed 80, 90 and 100, in Simple Penetration
+   and in Stroke Engine, with a bare rod and with a load.
+2. At which voltage alarm 0x15 comes. The manual doesn't say. It gives 24-36 V
+   as the supply range (`motor_supply.h`), so it is above 36 V. We have never
+   seen it.
+3. That a softer brake lowers the peaks where it sets in. So far it looks as if
+   it doesn't: on a supply of 19.2 V (Test Rig Thailand, 2026-12-10) a carriage
+   at 705 mm/s pumped it to 21.0 V with a brake of 7 m/s2, to 22.5 V with 10,
+   and to 23.6 V with 16 as well as with 49. At Speed 100 Simple Penetration
+   still brakes with 40 m/s2 at the softest setting. A lower speed did help: at
+   600 mm/s the supply rose to about 22 V.
+4. How much longer the strokes take.
 
 ## Alarms (0x0E)
 
@@ -138,8 +161,8 @@ second one in a row. Elsewhere it is shown on Motor Health and in BLE.
   message and recovery in place of the guard's own figures, because one answer
   holds 509 bytes (`lib/OSSMLogic/src/hat_answers_json.h`). The state
   characteristic (and MQTT state) adds `tempC`, `guard` (when not "ok":
-  `alarm`, `hot`, `derating`, `softDecel`, `lowSupply`, `warm`, `topSpeed`)
-  and `alarm` (when not 0), only with a HAT. That text has to fit into one
+  `alarm`, `hot`, `derating`, `lowSupply`, `warm`, `topSpeed`, and `softDecel`
+  with softer braking switched on) and `alarm` (when not 0), only with a HAT. That text has to fit into one
   message too: next to an update's version or a pairing code it leaves out
   `tempC` and `alarm` when it gets too long (`src/ossm/state_json.hpp`).
   `motor.health` always has them.
@@ -159,7 +182,7 @@ Development builds only (RAM only, back to the defaults on restart):
   firmware still sees the real readings). `guard sim off` ends all three.
 - `guard set <name> <value>`: `warn`, `derate`, `full`, `stop`, `resume`,
   `minspeed` (0-1), `mincap` (0-100), `reach` (mm/s per V), `soften`,
-  `softfull`, `minaccel` (0-1), `low`.
+  `softfull`, `minaccel` (0-1, 1 = softer braking off), `low`.
 
 The reach fit (`fit` in `RAD_DRIVE_GUARD`) keeps the highest speed over
 volts seen while the drive's output (0x13) is at 95 % or more and the
@@ -250,18 +273,20 @@ this branch carries Stiffness and the force reading: leave `stiffness 100`.
    no jump when the cap comes and goes, and the first pace again at the end.
    `header` "Hot 78C: slowed" with the cap, and empty again at the end.
 
-6. **Turn-round pumps and softer braking.**
+6. **Turn-round pumps, without and with softer braking.**
    Steps: `guard reset`; Simple Penetration stroke 100 %, speed 100, 20 s;
    Stroke Engine Simple Stroke 32 mm at speed 100, 20 s. `guard` after each.
-   Then `guard set soften <peak - 2>` and `guard set softfull <peak + 2>`
-   (peak = the `maxPeakVolts` just measured) and repeat both.
+   Then `guard set minaccel 0.4`, `guard set soften <peak - 2>` and
+   `guard set softfull <peak + 2>` (peak = the `maxPeakVolts` just measured),
+   and repeat both.
    Log: `DRIVE_GUARD,`, `FORCE,` (its `accel` column), `guard`.
    Pass: first runs: `maxPeakVolts` recorded (expected 24-26 V on 19 V, about
    33 V on 24 V), `accelShare` 1. Second runs: `accelShare` falls to 0.4-0.7
-   within a stroke of the first peak, the turn-round deceleration (`accel`
-   column) scales with it, and `maxPeakVolts` is lower than in the first runs.
-   No move ends past its target. No `RAD_DRIVE_ALARM`. Restart to put the
-   thresholds back.
+   within a stroke of the first peak, and the turn-round deceleration (`accel`
+   column) scales with it. No move ends past its target. No
+   `RAD_DRIVE_ALARM`. Record `maxPeakVolts` and the time of a stroke for both:
+   softer braking is worth its time only where the peaks get lower. Restart to
+   put the thresholds back.
 
 7. **Real heating.**
    Setup: Warm Up Mode, depth set past a padded stop, Force Limit 100,

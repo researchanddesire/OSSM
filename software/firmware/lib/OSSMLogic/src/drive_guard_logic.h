@@ -19,8 +19,9 @@
 //   runs tens of millimetres behind its command. The guard caps the top
 //   speed of every move at what the settled supply can reach. The same
 //   supply is pumped at every turn-round (19 V to 25 V measured) as the
-//   motor brakes into it; near the over-voltage alarm (0x15) the guard
-//   softens acceleration, which is also the deceleration, so less is pumped.
+//   motor brakes into it. The guard records those peaks. Near the
+//   over-voltage alarm (0x15) it can also soften acceleration, which is also
+//   the deceleration. That part is off: nobody has measured that it helps.
 //
 //   0x0E, alarm code. Decoded into a message and a recovery step.
 //
@@ -35,7 +36,7 @@
 // NOT MEASURED YET: every threshold below is a starting point named so the
 // bench can replace it (docs/drive-guard.md). The over-voltage alarm level
 // is not in the manual. It gives 24-36 V as the supply range, so the alarm
-// comes somewhere above 36 V, and the brake is at its softest there.
+// comes somewhere above 36 V.
 
 #include <algorithm>
 #include <cmath>
@@ -246,14 +247,15 @@ struct SupplyConfig {
     float reachMmSPerVolt = 46.0f;
     // Never cap the top speed below this, whatever the supply reads.
     float topSpeedFloorMmS = 300.0f;
-    // Turn-round peaks: acceleration softens from 1 at softenFromVolts to
-    // minAccelShare at softenFullVolts, where the motor's supply range ends.
-    // The start leaves a 24 V supply alone: on the Test Rig one of 23.3 V
-    // rose to 29.3 V at Speed 80, which makes about 33 V at Speed 100
-    // (calculated).
+    // Softer braking at the turn-round peaks. Off: with a minAccelShare of 1
+    // no voltage changes an acceleration. Below 1 it softens from 1 at
+    // softenFromVolts to minAccelShare at softenFullVolts, where the motor's
+    // supply range ends. The start leaves a 24 V supply alone: on the Test Rig
+    // one of 23.3 V rose to 29.3 V at Speed 80, which makes about 33 V at
+    // Speed 100 (calculated).
     float softenFromVolts = 33.0f;
     float softenFullVolts = motor_supply::maximumVolts;  // 36 V
-    float minAccelShare = 0.4f;
+    float minAccelShare = 1.0f;
     // The share comes back by this much per second once peaks are lower.
     float recoverSharePerS = 0.1f;
     // The peak tracker rises at once and falls this fast (V/s), so it holds

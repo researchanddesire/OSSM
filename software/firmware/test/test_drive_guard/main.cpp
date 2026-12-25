@@ -190,19 +190,36 @@ void test_a_bad_reading_never_caps_and_a_low_supply_warns() {
     TEST_ASSERT_EQUAL_FLOAT(300.0f, guard.topSpeedMmS(1000.0f));
 }
 
-void test_pumps_far_from_the_alarm_change_nothing() {
-    SupplyGuard guard;
-    uint32_t now = 0;
-    for (int i = 0; i < 20; ++i) {
-        hold(guard, 26.0f, now, 50);
-        hold(guard, 19.2f, now, 200);
+// Softer braking is off: no voltage changes a move. Every peak is recorded.
+void test_no_voltage_changes_an_acceleration() {
+    const int32_t accelerations[] = {1, 999, 40000, 2000000};
+    for (float volts = 18.0f; volts <= 60.0f; volts += 0.5f) {
+        SupplyGuard guard;
+        uint32_t now = 0;
+        hold(guard, volts, now, 1000);
+        TEST_ASSERT_EQUAL_FLOAT(volts, guard.peakVolts());
+        const float share = guard.accelShare();
+        TEST_ASSERT_TRUE(share == 1.0f);
+        TEST_ASSERT_FALSE(guard.softening());
+        for (const int32_t a : accelerations) {
+            TEST_ASSERT_EQUAL_INT32(a, scaleAcceleration(a, share));
+            TEST_ASSERT_EQUAL_INT32(a, accelerationForMove(a, share, true, 1));
+            TEST_ASSERT_EQUAL_INT32(a, accelerationForMove(a, share, false, 0));
+        }
+        hold(guard, 18.0f, now, 10000);
+        TEST_ASSERT_EQUAL_FLOAT(volts, guard.maxPeakVolts());
     }
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, guard.accelShare());
-    TEST_ASSERT_FALSE(guard.softening());
 }
 
-void test_pumps_of_a_24_volt_supply_change_nothing() {
-    SupplyGuard guard;
+// Softer braking for whoever switches it on.
+SupplyConfig softer() {
+    SupplyConfig config;
+    config.minAccelShare = 0.4f;
+    return config;
+}
+
+void test_switched_on_the_pumps_of_a_24_volt_supply_change_nothing() {
+    SupplyGuard guard(softer());
     uint32_t now = 0;
     // The Test Rig's supply rose from 23.3 to 29.3 V at Speed 80. At Speed
     // 100 that makes 32.7 V (calculated).
@@ -214,14 +231,14 @@ void test_pumps_of_a_24_volt_supply_change_nothing() {
     TEST_ASSERT_FALSE(guard.softening());
 }
 
-void test_braking_is_softest_where_the_motors_supply_range_ends() {
+void test_switched_on_braking_is_softest_where_the_motors_supply_range_ends() {
     // Nobody knows the alarm's level, but it has to be above that range.
-    const SupplyGuard guard;
-    TEST_ASSERT_EQUAL_FLOAT(guard.config().minAccelShare, guard.shareForPeak(motor_supply::maximumVolts));
+    const SupplyGuard guard(softer());
+    TEST_ASSERT_EQUAL_FLOAT(0.4f, guard.shareForPeak(motor_supply::maximumVolts));
 }
 
-void test_pumps_near_the_alarm_soften_braking_and_it_comes_back_slowly() {
-    SupplyGuard guard;
+void test_switched_on_a_high_peak_softens_braking_and_it_comes_back_slowly() {
+    SupplyGuard guard(softer());
     uint32_t now = 0;
     hold(guard, 28.0f, now, 1000);
     hold(guard, 34.5f, now, 50);  // halfway from 33 to 36 V
@@ -237,8 +254,8 @@ void test_pumps_near_the_alarm_soften_braking_and_it_comes_back_slowly() {
     TEST_ASSERT_EQUAL_FLOAT(1.0f, guard.accelShare());
 }
 
-void test_share_for_peak_is_monotonic() {
-    SupplyGuard guard;
+void test_switched_on_a_higher_peak_never_brakes_harder() {
+    const SupplyGuard guard(softer());
     float last = 1.0f;
     for (float v = 20.0f; v < 40.0f; v += 0.25f) {
         const float s = guard.shareForPeak(v);
@@ -414,18 +431,49 @@ void test_a_lost_servo_link_keeps_the_limits_until_play_ends() {
     driveGuard::setPlaying(false);
 }
 
-void test_a_lost_servo_link_keeps_a_softer_brake_until_play_ends() {
+// The same in the running protection: a peak is on record, and the moves, the
+// header and the notice stay as they are.
+void test_a_peak_of_the_supply_is_recorded_and_changes_nothing() {
+    guard::begin();
+    driveGuard::setPlaying(true);
+    guard::runMs(1000);
+    const uint32_t before = driveGuard::limitsGeneration();
+    for (const float peak : {28.0f, 31.0f, 34.0f, 36.0f, 48.0f, 60.0f}) {
+        for (int turn = 0; turn < 20; ++turn) {
+            guard::reading(35, peak);
+            guard::runMs(40);
+            TEST_ASSERT_TRUE(driveGuard::accelShare() == 1.0f);
+            TEST_ASSERT_EQUAL_FLOAT(peak, driveGuard::status().maxPeakVolts);
+            TEST_ASSERT_EQUAL_STRING("", guard::header());
+            TEST_ASSERT_EQUAL_STRING("ok", noticeId(driveGuard::status().notice));
+            guard::reading(35, 24);
+            guard::runMs(200);
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(before, driveGuard::limitsGeneration());
+    TEST_ASSERT_EQUAL_UINT32(0, driveGuard::speedCeilingHz());
+    driveGuard::setPlaying(false);
+}
+
+void test_a_development_build_switches_the_softer_brake_on() {
     guard::begin();
     driveGuard::setPlaying(true);
     guard::reading(35, 34);
     guard::runMs(1000);
+    TEST_ASSERT_TRUE(driveGuard::accelShare() == 1.0f);
+    TEST_ASSERT_TRUE(driveGuard::consoleCommand("guard set minaccel 0.4"));
+    guard::runMs(1000);
+    TEST_ASSERT_FLOAT_WITHIN(0.011f, 0.8f, driveGuard::accelShare());  // a third of the way from 33 to 36 V
+    TEST_ASSERT_EQUAL_STRING("34V: soft braking", guard::header());
+
+    // A servo that goes silent leaves it as it is until play ends.
     const float share = driveGuard::accelShare();
-    TEST_ASSERT_LESS_THAN_FLOAT(0.6f, share);
     guard::loseLink();
     guard::runMs(60000);
     TEST_ASSERT_EQUAL_FLOAT(share, driveGuard::accelShare());
     driveGuard::setPlaying(false);
     TEST_ASSERT_EQUAL_FLOAT(1, driveGuard::accelShare());
+    TEST_ASSERT_TRUE(driveGuard::consoleCommand("guard set minaccel 1"));
 }
 
 // 19.2 V: too weak for Speed 100, not low enough for "Low supply".
@@ -466,11 +514,11 @@ int main(int, char **) {
     RUN_TEST(test_top_speed_follows_the_settled_supply);
     RUN_TEST(test_turn_round_pumps_do_not_raise_the_top_speed);
     RUN_TEST(test_a_bad_reading_never_caps_and_a_low_supply_warns);
-    RUN_TEST(test_pumps_far_from_the_alarm_change_nothing);
-    RUN_TEST(test_pumps_of_a_24_volt_supply_change_nothing);
-    RUN_TEST(test_braking_is_softest_where_the_motors_supply_range_ends);
-    RUN_TEST(test_pumps_near_the_alarm_soften_braking_and_it_comes_back_slowly);
-    RUN_TEST(test_share_for_peak_is_monotonic);
+    RUN_TEST(test_no_voltage_changes_an_acceleration);
+    RUN_TEST(test_switched_on_the_pumps_of_a_24_volt_supply_change_nothing);
+    RUN_TEST(test_switched_on_braking_is_softest_where_the_motors_supply_range_ends);
+    RUN_TEST(test_switched_on_a_high_peak_softens_braking_and_it_comes_back_slowly);
+    RUN_TEST(test_switched_on_a_higher_peak_never_brakes_harder);
     RUN_TEST(test_reach_fit_counts_only_saturated_fast_samples);
     RUN_TEST(test_ceiling_falls_at_once_and_rises_slowly);
     RUN_TEST(test_clamps_leave_moves_under_the_ceiling_alone);
@@ -481,7 +529,8 @@ int main(int, char **) {
     RUN_TEST(test_a_move_is_held_back_only_when_it_would_have_been_faster);
     RUN_TEST(test_the_modes_own_header_comes_back_in_turn);
     RUN_TEST(test_a_lost_servo_link_keeps_the_limits_until_play_ends);
-    RUN_TEST(test_a_lost_servo_link_keeps_a_softer_brake_until_play_ends);
+    RUN_TEST(test_a_peak_of_the_supply_is_recorded_and_changes_nothing);
+    RUN_TEST(test_a_development_build_switches_the_softer_brake_on);
     RUN_TEST(test_a_weak_supply_is_named_while_it_slows_the_play);
     return UNITY_END();
 }

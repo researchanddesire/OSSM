@@ -24,6 +24,7 @@ struct portMUX_TYPE {};
 #define portEXIT_CRITICAL(mux) ((void)(mux))
 #define ESP_LOGE(...) ((void)0)
 
+#define VERSIONDEV  // with `guard set`
 #include "../../src/services/driveGuard.cpp"
 
 namespace {
