@@ -177,6 +177,71 @@ void test_next_move_from_rest_is_softer() {
     TEST_ASSERT_DOUBLE_WITHIN(2, msOfRamp(4000), msForFiveMm());
 }
 
+// ------------------------------------- a move that is slowed is reported
+
+namespace {
+// From rest to rest, in ms.
+int msOfMove(double mm, double mmS, double mmS2, double ceilingMmS) {
+    MotionAxis &axis = ossm::begin();
+    ossm::protect(1, ceilingMmS);
+    axis.setSpeedInHz(steps(mmS));
+    axis.setAcceleration(steps(mmS2));
+    axis.moveTo(steps(mm));
+    int ms = 0;
+    for (; axis.isRunning() && ms < 20000; ++ms) ossm::runMs(1);
+    return ms;
+}
+}  // namespace
+
+// The play screen says "slowed" for these moves, so the word is only true if
+// the ceiling makes them take longer. A short stroke never gets up to its
+// speed, and a ceiling above that changes nothing.
+void test_a_move_is_reported_as_slowed_when_the_ceiling_makes_it_longer() {
+    int longer = 0, same = 0;
+    for (double mm : {5., 10., 20., 40., 80., 160.}) {
+        for (double mmS2 : {2000., 10000., 50000.}) {
+            for (double mmS : {100., 300., 600., 1000.}) {
+                for (double ceiling : {300., 500., 883.}) {
+                    const int free = msOfMove(mm, mmS, mmS2, 0);
+                    const int before = ossm::slowedMoves();
+                    const int held = msOfMove(mm, mmS, mmS2, ceiling);
+                    const bool reported = ossm::slowedMoves() != before;
+                    // Between the two, the ceiling costs less than the ramp's
+                    // own rounding.
+                    if (held > free + 2) {
+                        TEST_ASSERT_TRUE(reported);
+                        ++longer;
+                    } else if (reported) {
+                        TEST_ASSERT_LESS_THAN_DOUBLE(std::sqrt(mm * mmS2) * 1.001, ceiling);
+                    } else {
+                        TEST_ASSERT_INT_WITHIN(1, free, held);
+                        ++same;
+                    }
+                }
+            }
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(40, longer);
+    TEST_ASSERT_GREATER_THAN_INT(80, same);
+}
+
+// Strokes: every one while the ceiling holds, none after it has let go.
+void test_strokes_are_reported_while_the_ceiling_holds_them() {
+    ossm::begin();
+    ossm::Strokes strokes(100, 60);
+    const auto reported = [](double ms) {
+        const int before = ossm::slowedMoves();
+        ossm::runMs(ms);
+        return ossm::slowedMoves() - before;
+    };
+    TEST_ASSERT_EQUAL_INT(0, reported(3000));
+    ossm::protect(1, 300);
+    TEST_ASSERT_GREATER_THAN_INT(4, reported(3000));
+    ossm::protect(1, 0);
+    reported(1000);  // the stroke that was under way
+    TEST_ASSERT_EQUAL_INT(0, reported(3000));
+}
+
 // ------------------------------------------------- the Force Limit's brake
 
 void test_force_limits_brake_is_never_softened() {
@@ -287,6 +352,8 @@ int main() {
     RUN_TEST(test_move_that_only_gets_another_target_keeps_its_brake);
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);
     RUN_TEST(test_next_move_from_rest_is_softer);
+    RUN_TEST(test_a_move_is_reported_as_slowed_when_the_ceiling_makes_it_longer);
+    RUN_TEST(test_strokes_are_reported_while_the_ceiling_holds_them);
     RUN_TEST(test_force_limits_brake_is_never_softened);
     RUN_TEST(test_lead_limit_has_no_work_outside_warm_up);
     RUN_TEST(test_lead_limit_slows_the_pulses_in_warm_up_and_ends_with_it);

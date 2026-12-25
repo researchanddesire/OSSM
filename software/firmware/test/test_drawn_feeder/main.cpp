@@ -130,6 +130,7 @@ State read(uint64_t ticket, bool) {
     state.stepsPerMm = 20;
     return state;
 }
+void noteSlowed() {}
 void readFiniteState(State &out, bool) { out.position = driver->tail; }
 uint32_t now() { return static_cast<uint32_t>(sim::us / 1000); }
 bool current(uint64_t ticket) { return ticket == revision; }
@@ -152,7 +153,7 @@ struct Drawing { const char *samples; size_t length; uint32_t periodMs; drawn_pa
 const Drawing drawn{"000023287530cb20ffffea60c350dac0ffffcb208ca05dc0753046501b5805dc", 64, 4000, drawn_pattern::SampleFormat::Q16, false};
 const Drawing marked{"00081b335a8ee4ffffc4a75d3c3c1603", 32, 2000, drawn_pattern::SampleFormat::Q8, true};
 
-enum class Change { None, Stop, Zero, Speed, Force };
+enum class Change { None, Stop, Zero, Speed, Limit, Force };
 struct Play {
     const Drawing &drawing = drawn;
     double percent = 10;
@@ -210,6 +211,7 @@ Result play(const Play &plan, Loop loop) {
             if (plan.change == Change::Stop) requestDrawnPatternStop();
             if (plan.change == Change::Zero) motor.speed = 0;
             if (plan.change == Change::Speed) motor.speed = 200 * (plan.percent > 50 ? 5 : 100);
+            if (plan.change == Change::Limit) motor.ceiling = 400;      // a hot motor or a weak supply: 20 mm/s
             if (plan.change == Change::Force) yield = true;
         }
         if (sim::us < to) advance(static_cast<unsigned>(to - sim::us));
@@ -293,7 +295,8 @@ void test_new_speeds_while_it_plays() {
 // the motor plays nothing more before a Stop than what the driver holds and the rows that are kept in any case.
 void test_changes_reach_the_motor_no_later() {
     const std::pair<Change, const char *> changes[] = {{Change::Stop, "a Stop"}, {Change::Zero, "Speed 0"},
-                                                       {Change::Speed, "a new Speed"}, {Change::Force, "the Force Limit"}};
+                                                       {Change::Speed, "a new Speed"}, {Change::Limit, "a lower limit of the motor"},
+                                                       {Change::Force, "the Force Limit"}};
     constexpr double longest = drawn_pattern::queuedDurationMs + drawn_pattern::maxGroupMs +
                                frame_plan::RawFramePlanner::retargetPrefix * drawn_pattern::pulseFrameMs;
     for (const auto &[change, name] : changes) for (const unsigned turnUs : {350u, 700u, 1100u}) {
@@ -315,7 +318,7 @@ void test_changes_reach_the_motor_no_later() {
         TEST_ASSERT_GREATER_THAN_UINT(60, moments);
         char what[80];
         snprintf(what, sizeof what, "%s, a turn takes %u us", name, turnUs);
-        printf("%-34s the motor follows after %5.2f and %5.2f ms, at most %5.2f and %5.2f\n", what, before / moments, now / moments,
+        printf("%-46s the motor follows after %5.2f and %5.2f ms, at most %5.2f and %5.2f\n", what, before / moments, now / moments,
                beforeMost, nowMost);
         TEST_ASSERT_TRUE_MESSAGE(nowMost <= longest, what);
         TEST_ASSERT_TRUE_MESSAGE(now / moments < before / moments + (change == Change::Force ? -.5 : .25), what);
