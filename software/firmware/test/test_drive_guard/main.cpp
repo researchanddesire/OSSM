@@ -221,7 +221,7 @@ SupplyConfig softer() {
 void test_switched_on_the_pumps_of_a_24_volt_supply_change_nothing() {
     SupplyGuard guard(softer());
     uint32_t now = 0;
-    // The Test Rig's supply rose from 23.3 to 29.3 V at Speed 80. At Speed
+    // The Test Rig's supply rose from 23.3 to 29.7 V at Speed 80. At Speed
     // 100 that makes 32.7 V (calculated).
     for (int i = 0; i < 100; ++i) {
         hold(guard, 32.7f, now, 50);

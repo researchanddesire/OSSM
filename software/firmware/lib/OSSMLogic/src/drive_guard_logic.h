@@ -250,9 +250,9 @@ struct SupplyConfig {
     // Softer braking at the turn-round peaks. Off: with a minAccelShare of 1
     // no voltage changes an acceleration. Below 1 it softens from 1 at
     // softenFromVolts to minAccelShare at softenFullVolts, where the motor's
-    // supply range ends. The start leaves a 24 V supply alone: on the Test Rig
-    // one of 23.3 V rose to 29.3 V at Speed 80, which makes about 33 V at
-    // Speed 100 (calculated).
+    // supply range ends. The start should leave a 24 V supply alone: on the
+    // Test Rig one of 23.3 V rose to 29.7 V at Speed 80, which makes 31 to
+    // 35 V at Speed 100 (calculated).
     float softenFromVolts = 33.0f;
     float softenFullVolts = motor_supply::maximumVolts;  // 36 V
     float minAccelShare = 1.0f;

@@ -90,9 +90,10 @@ restart. From 33 V (`soften`) to 36 V (`softfull`) every acceleration, which is
 also the deceleration, then goes from 100 % down to 40 %. It comes back at 10 %
 a second once the peaks are lower, and the header says "34V: soft braking".
 
-- **Why 33 V.** A 24 V supply should stay below that with a bare rod. On the
-  Test Rig one of 23.3 V rose to 29.3 V at Speed 80 (measured, strokes of
-  45 mm). At Speed 100 that makes about 33 V (calculated, not measured). A
+- **Why 33 V.** That is about the most that a 24 V supply should reach with a
+  bare rod. On the Test Rig one of 23.3 V rose to 24.1 V at Speed 40, 25.1 V at
+  52, 26.8 V at 66 and 29.7 V at 80 (measured, Simple Penetration, strokes of 40
+  to 45 mm). At Speed 100 that makes 31 to 35 V (calculated, not measured). A
   heavy load or a higher supply gets above it.
 - **Only from the next move on.** The pulse driver has one value for speeding
   up and for braking, and it planned where to brake when the move got its
