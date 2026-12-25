@@ -7,6 +7,7 @@
 #include "ossm/streaming/drawn_pattern.h"
 #include "constants/Version.h"
 #include "serialIdentityProtocol.h"
+#include "services/bench_load.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
 #include "services/bench_idle.h"
@@ -375,6 +376,7 @@ void console(void*) {
             }
             else if (strcmp(command, "hat") == 0) announceHat();
             else if (telemetryStream::command(command)) {}
+            else if (benchLoadCommand(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
             else if (benchIdleCommand(command)) {}
             else if (benchForceCommand(command)) {}
