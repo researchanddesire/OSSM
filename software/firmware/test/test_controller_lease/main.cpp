@@ -1,6 +1,8 @@
 // The control lease between a controller (a phone, a page) and the OSSM, with
 // several clients connected: a controller that goes quiet, and a stop from a
 // client that doesn't hold the lease (researchanddesire/rad-app#3631, #3641).
+// Also here, because it needs the same server: what a client reads as the
+// OSSM's state when that text is long (state_json.hpp).
 //
 // Real here: the RAD BLE server that the image runs (RadBle.cpp of the pinned
 // library, on the library's own stand-ins for the device), and the firmware's
@@ -40,6 +42,23 @@
 #include "../../src/services/communication/text_commands.h"
 #include "../../src/utils/bounded_queue.h"
 
+// The builder of the state text writes a position with two decimals, which the
+// library's stand-in for String can't.
+struct StateString : DeviceString {
+    using DeviceString::DeviceString;
+    StateString(const DeviceString &text) : DeviceString(text) {}
+    StateString(float value, int decimals) {
+        char text[24];
+        std::snprintf(text, sizeof(text), "%.*f", decimals, value);
+        *this += text;
+    }
+};
+#undef String
+#define String StateString
+#include "../../src/ossm/state_json.hpp"
+#undef String
+#define String DeviceString
+
 namespace {
 
 constexpr uint16_t PAGE = 1;    // drives
@@ -62,6 +81,7 @@ const radble::Resource RESOURCES[] = {
 class Ossm {
 public:
     std::string state = "menu.idle";
+    std::string stateText = R"({"state":"test"})";  // what the firmware hands to the library
     std::optional<float> speedBLE;
     bool homed = true;
     bool drawnMoves = false;   // a client's drawing plays, or still brakes
@@ -87,8 +107,9 @@ public:
         config.callbacks.commandHandler = [](JsonObjectConst request, void *self) {
             return static_cast<Ossm *>(self)->command(request);
         };
-        config.callbacks.snapshotHandler = [](radble::Surface, void *) -> String {
-            return R"({"state":"test"})";
+        config.callbacks.snapshotHandler = [](radble::Surface surface, void *self) -> String {
+            if (surface != radble::Surface::State) return "{}";
+            return static_cast<Ossm *>(self)->stateText.c_str();
         };
         config.callbacks.leaseStopHandler = [](uint16_t connection, void *self) {
             // As stopForExpiredLease(): this client is still linked.
@@ -98,8 +119,9 @@ public:
         config.context = this;
         config.security = radble::Security::Open;
         TEST_ASSERT_TRUE(server.begin(&gatt, config));
-        requests = gatt.getServiceByUUID(radble::OSSM_SERVICE_UUID)
-                       ->getCharacteristic("522b443a-4f53-534d-1000-420badbabe69");
+        NimBLEService *service = gatt.getServiceByUUID(radble::OSSM_SERVICE_UUID);
+        requests = service->getCharacteristic("522b443a-4f53-534d-1000-420badbabe69");
+        states = service->getCharacteristic("522b443a-4f53-534d-2000-420badbabe69");
         connect(PAGE);
     }
     ~Ossm() { server.end(); }
@@ -125,6 +147,12 @@ public:
             host::runServerTask();
             if (auto next = ramp.next(host::nowMs, speedBLE)) speedBLE = *next;
         }
+    }
+
+    // What a client gets that reads the state.
+    std::string readState() const {
+        const auto value = states->getValue();
+        return {reinterpret_cast<const char *>(value.data()), value.size()};
     }
 
     // Queues a request, until the server task wakes up; returns its id.
@@ -260,6 +288,7 @@ private:
     NimBLEServer gatt;
     radble::Server server;
     NimBLECharacteristic *requests = nullptr;
+    NimBLECharacteristic *states = nullptr;
     JsonDocument answer;
     uint32_t lastId = 0;
 };
@@ -607,6 +636,81 @@ void test_the_cap_waits_for_the_brake() {
     TEST_ASSERT_TRUE(ossm.requestsWithoutKnob.comingBack());
 }
 
+// Every key at its longest: a paired OSSM on a weak supply whose update failed
+// while it showed a pairing code, and a lease that has just begun.
+void test_the_longest_state_reaches_a_client_whole() {
+    const uint32_t before = host::nowMs;
+    host::nowMs = 4000000000UL;
+    {
+        Ossm ossm;
+        ossm.acquire(PAGE, 30, false);
+        StateJsonInput in;
+        in.timestamp = 4294967295UL;
+        in.state = "simplePenetration.preflight";
+        in.speed = in.stroke = in.sensation = in.depth = in.buffer = 100;
+        in.pattern = 10;
+        in.position = -1234.56f;
+        in.sessionId = "01234567-89ab-cdef-0123-456789abcdef";
+        in.firmwareProvenanceId = "0123456789012345678901234567890123456789012";
+        in.error = "update_failed";
+        in.pairingCode = "ABC123";
+        in.isPaired = true;
+        in.targetVersion = "10.20.300";
+        in.hat = true;
+        in.stiffness = in.tempC = 100;
+        in.guard = "lowSupply";
+        in.alarm = 0x15;
+        ossm.stateText = buildStateJson(in).c_str();
+        host::log.clear();
+        host::notifications.clear();
+        ossm.wait(3000);
+
+        const std::string read = ossm.readState();
+        TEST_ASSERT_LESS_OR_EQUAL(kStateMessageBytes, read.size());
+        // Long enough to say something: no key gave way without need.
+        TEST_ASSERT_GREATER_THAN(kStateMessageBytes - 40, read.size());
+        JsonDocument json;
+        TEST_ASSERT_FALSE(deserializeJson(json, read));
+        TEST_ASSERT_EQUAL_STRING("simplePenetration.preflight", json["state"]);
+        TEST_ASSERT_EQUAL_STRING("update_failed", json["error"]);
+        TEST_ASSERT_EQUAL_STRING("ABC123", json["pairingCode"]);
+        TEST_ASSERT_TRUE(json["lease"]["active"].as<bool>());
+        TEST_ASSERT_GREATER_THAN(0, std::count(host::notifications.begin(), host::notifications.end(), read));
+        TEST_ASSERT_TRUE_MESSAGE(host::log.find("not sent") == std::string::npos, host::log.c_str());
+    }
+    host::nowMs = before;
+}
+
+// The builder doesn't write such a text. If a change makes one, the client
+// keeps the whole state before it, and the log says so once.
+void test_a_state_that_is_too_long_is_told_in_the_log() {
+    Ossm ossm;
+    ossm.stateText = R"({"state":"menu.idle"})";
+    ossm.wait(3000);
+    const auto stateRead = [&] {
+        JsonDocument json;
+        TEST_ASSERT_FALSE(deserializeJson(json, ossm.readState()));
+        return std::string(json["state"] | "");
+    };
+    TEST_ASSERT_EQUAL_STRING("menu.idle", stateRead().c_str());
+
+    host::log.clear();
+    host::notifications.clear();
+    ossm.stateText = R"({"state":")" + std::string(kStateMessageBytes, 'x') + "\"}";
+    ossm.wait(30000);
+    TEST_ASSERT_EQUAL_STRING("menu.idle", stateRead().c_str());
+    TEST_ASSERT_EQUAL_UINT(0, host::notifications.size());
+    const std::string warning = "[RAD BLE] warning: state not sent";
+    const size_t first = host::log.find(warning);
+    TEST_ASSERT_TRUE_MESSAGE(first != std::string::npos, host::log.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(host::log.find(warning, first + 1) == std::string::npos, host::log.c_str());
+
+    // A text that fits is sent again.
+    ossm.stateText = R"({"state":"strokeEngine.pattern"})";
+    ossm.wait(3000);
+    TEST_ASSERT_EQUAL_STRING("strokeEngine.pattern", stateRead().c_str());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_a_frozen_page_stops_the_ossm);
@@ -631,5 +735,7 @@ int main(int, char **) {
     RUN_TEST(test_a_frozen_page_keeps_its_choice_about_the_knob);
     RUN_TEST(test_a_frozen_app_keeps_the_limit_it_set);
     RUN_TEST(test_the_cap_waits_for_the_brake);
+    RUN_TEST(test_the_longest_state_reaches_a_client_whole);
+    RUN_TEST(test_a_state_that_is_too_long_is_told_in_the_log);
     return UNITY_END();
 }

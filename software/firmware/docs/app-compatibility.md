@@ -99,6 +99,8 @@ Look for the Bluetooth service `522b443a-4f53-534d-0001-420badbabe69` and not fo
 
 **The state message can be cut.** It had between 103 and 267 bytes here. When your connection carries smaller packets, the end is missing: ask for a larger packet size (MTU), or read the characteristic.
 
+**A read never gives you half a state.** It is the whole state before or the whole new one. Only a connection with small packets reads it in several pieces, and those can come from two states: check that the JSON is complete, and read again if it isn't.
+
 **Reconnecting moves nothing.** The OSSM waits in its menu. Don't send targets from before the interruption.
 
 Drawn patterns use another interface on the same connection. It also stops the machine when the app stops answering: see [drawn-patterns.md](drawn-patterns.md).
