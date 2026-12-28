@@ -38,11 +38,21 @@ bool lookAtLead();
 // way it never asks for less than it has asked for before.
 void streamTo(double mm, double timeMs);
 
-// Stroke Engine's Simple Stroke between 0 and `mm`.
+// Stroke Engine's patterns, in the menu's order.
+constexpr int patterns = 7;
+const char *patternName(int pattern);
+
+// Stroke Engine's strokes between 0 and `mm`: Simple Stroke, or any pattern.
 class Strokes {
 public:
-    Strokes(double mm, double speedPercent);
+    Strokes(double mm, double speedPercent, int pattern = 0);
     ~Strokes();
+    // What the play loop does when one of these has changed.
+    void depth(double mm);
+    void stroke(double mm);
+    // A body holds the carriage at `mm`, and the Force Limit has it stay there
+    // at the motor's cap. More than the rail: it gives way.
+    void body(double mm);
     // What the play loop does at Speed 0, and how many ms that takes: it goes
     // on when the carriage stands. Then the first speed after that.
     double stop();

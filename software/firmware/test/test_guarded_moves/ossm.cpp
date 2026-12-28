@@ -225,6 +225,9 @@ std::unique_ptr<Task> strokingTask;
 // ArduinoFake wants a mock for each of these.
 uint32_t simulatedMillis() { return nowMs(); }
 void simulatedDelayUs(uint32_t) {}
+long arduinoMap(long x, long inMin, long inMax, long outMin, long outMax) {
+    return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+}
 struct SilentSerial {
     template <class Value> void println(const Value &) {}
     template <class... Values> void printf(const char *, const Values &...) {}
@@ -273,7 +276,9 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 // ---------------------------------------------------------- the real firmware
 
 #include "../../src/services/motorMotion.cpp"
+#define map arduinoMap
 #include "../../lib/StrokeEngine/src/StrokeEngine.cpp"
+#undef map
 // A release image has no lead limit (hat_features.h). Of the session, the
 // limit only asks whether Warm Up Mode plays.
 #define FIRMWARE_TRACK "staging"
@@ -404,14 +409,55 @@ void streamTo(double mm, double timeMs) {
 }
 
 namespace {
-machineGeometry geometry{200.0f, 6.0f};
+constexpr float railMm = 200, keepoutMm = 6;
+machineGeometry geometry{railMm, keepoutMm};
 motorProperties motorLimits{};
+
+const char *const patternNames[patterns] = {"Simple Stroke", "Teasing Pounding", "Robo Stroke", "Half'n'Half",
+                                           "Deeper",        "Stop'n'Go",        "Insist"};
+
+Pattern *patternAt(int pattern) {
+    const char *name = patternNames[pattern];
+    switch (pattern) {
+        case 1: return new TeasingPounding(name);
+        case 2: return new RoboStroke(name);
+        case 3: return new HalfnHalf(name);
+        case 4: return new Deeper(name);
+        case 5: return new StopNGo(name);
+        case 6: return new Insist(name);
+        default: return new SimpleStroke(name);
+    }
+}
+
+// The Force Limit's part of the play loop (services/forceLimit.h): the
+// carriage stays at the body while the command goes on.
+double bodyMm = 1e9;
+bool held = false;
+bool takeYield() {
+    const double lead = carriageMm() - bodyMm;
+    const bool meets = !held && lead > 1;
+    if (meets || lead <= 0) held = meets;
+    return meets;
+}
+bool yieldWaits() { return true; }
+held_stroke::Carriage heldCarriage() {
+    const double lead = std::max(0.0, carriageMm() - bodyMm);
+    held_stroke::Carriage carriage;
+    carriage.known = true;
+    carriage.pressing = lead > 0;
+    carriage.steps = static_cast<float>((carriageMm() - lead) * stepsPerMm);
+    return carriage;
+}
 }  // namespace
 
-Strokes::Strokes(double mm, double speedPercent) {
+const char *patternName(int pattern) { return patternNames[pattern]; }
+
+Strokes::Strokes(double mm, double speedPercent, int pattern) {
     motorLimits.maxSpeed = static_cast<float>(maxSpeed / stepsPerMm);
     motorLimits.maxAcceleration = static_cast<float>(maxAcceleration / stepsPerMm);
     motorLimits.stepsPerMillimeter = static_cast<float>(stepsPerMm);
+    bodyMm = 1e9;
+    held = false;
     engine = std::make_unique<StrokeEngine>();
     engine->bindMotionOwner(owner, motorSafetyEventCurrent);
     engine->begin(&geometry, &motorLimits, motor);
@@ -419,9 +465,17 @@ Strokes::Strokes(double mm, double speedPercent) {
     engine->setStroke(static_cast<float>(mm), false);
     engine->setDepth(static_cast<float>(mm), false);
     engine->setSpeed(static_cast<float>(speedPercent), false);
-    engine->setPattern(new SimpleStroke("Simple Stroke"), false);
+    engine->setPattern(patternAt(pattern), false);
     engine->startPatternForOwner(owner);
 }
+
+void Strokes::body(double mm) {
+    bodyMm = mm;
+    engine->setStrokeYield(takeYield, yieldWaits, heldCarriage);
+}
+
+void Strokes::depth(double mm) { engine->setDepth(static_cast<float>(mm), false); }
+void Strokes::stroke(double mm) { engine->setStroke(static_cast<float>(mm), true); }
 
 Strokes::~Strokes() { endStrokes(); }
 
