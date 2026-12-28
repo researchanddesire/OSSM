@@ -53,6 +53,35 @@ The next firmware report the OSSM sends to the dashboard says what was refused:
 The entry stays until a check ends without a refusal, or until the OSSM
 restarts.
 
+## The first starts of a new version
+
+A new version is on trial until it has shown that it works on this OSSM, with
+its settings, its OSSM HAT and its network. There are two points:
+
+1. **It has started.** The screen, the search for the OSSM HAT and the stored
+   settings are through, about a second after the power came on and right
+   before the home. A start that doesn't come this far has failed, whatever
+   ended it.
+2. **It has settled.** It has run for two minutes and the machine is not in
+   use, or it has loaded the next update. A crash before that is a failed start
+   too. Switching the OSSM off is not.
+
+After three failed starts the next one brings the version before back, if that
+one is still whole. The boot loader can do the same after the first start that
+does not come to point 1. Once a version has settled, nothing is counted any
+more, and nothing is written to flash.
+
+What a person sees:
+
+| | |
+| --- | --- |
+| After a crash | "OSSM Restarted". The rod stays where it is until somebody clicks the OSSM's own button, also after switching it off and on. |
+| Back on the version before | "Update Undone", with both versions, once the OSSM has homed. The page comes at each start until somebody clicks it away on the OSSM. A remote reads the error `update-undone` in the state. |
+| No other version on the OSSM | The new one goes on. |
+
+The dashboard goes on offering the version that was undone. Installing it once
+more is a new trial.
+
 ## Over Bluetooth
 
 Release builds (`staging` and `production`) take no firmware over Bluetooth.
@@ -70,3 +99,6 @@ signed releases only.
 - `software/firmware/test/security_firmware_provenance/test_response.py` checks
   signatures made by the release script, with keys that exist for one run.
 - `software/firmware/test/test_artifact_install` covers the download.
+- `software/firmware/test/test_version_trial` plays every order of starts,
+  crashes and power cuts of a new version, with either kind of boot loader and
+  with a store that is full.

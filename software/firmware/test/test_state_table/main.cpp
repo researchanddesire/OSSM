@@ -14,6 +14,8 @@ namespace fake {
 // What the guards ask.
 bool homed = false;
 bool slipped = false;       // the belt, in a tension test, and no home since
+bool resting = false;       // after a restart that nobody asked for
+bool undone = false;        // the last update was sent back, and nobody was told
 bool onOwnButton = false;   // the event comes from the OSSM's own button
 bool faultCurrent = true;
 bool leaving = false;       // a mode's task is on its way out
@@ -31,17 +33,18 @@ int homings = 0;
 int stops = 0;
 int restarts = 0;
 int testPresses = 0;
+int updatesRead = 0;
 bool rehomeNotice = false;
 bool homingSaidWhy = false;  // the homing page named the slipped belt
 std::string page;
 
 void reset() {
-    homed = slipped = onOwnButton = leaving = false;
+    homed = slipped = resting = undone = onOwnButton = leaving = false;
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
     paired = shortlyOffline = false;
     option = Menu::SimplePenetration;
-    homings = stops = restarts = testPresses = 0;
+    homings = stops = restarts = testPresses = updatesRead = 0;
     rehomeNotice = homingSaidWhy = false;
     page.clear();
     online = false;
@@ -64,6 +67,8 @@ bool ossmHasForceLimit() { return fake::hasHat; }
 bool ossmBeltSlipSeen() { return fake::slipSeenHoming; }
 bool ossmBeltTensionAfterHoming() { return fake::testAfterHoming; }
 bool ossmBeltTensionSlipped() { return fake::slipped; }
+bool ossmRestsAfterRestart() { return fake::resting; }
+bool ossmUpdateUndone() { return fake::undone; }
 bool ossmPressureHoldLeaving() { return fake::leaving; }
 bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &) { return true; }
 bool ossmTeachLeaving() { return fake::leaving; }
@@ -84,6 +89,7 @@ void ossmStartHoming() {
 void ossmSetHomed(const HomingPassDone &) {
     fake::homed = true;
     fake::slipped = false;
+    fake::resting = false;
 }
 void ossmSetNotHomed() { fake::homed = false; }
 void ossmEmergencyStop() { ++fake::stops; }
@@ -98,6 +104,12 @@ void ossmDrawHoming() {
 }
 void ossmDrawMenu() { fake::page = "menu"; }
 void ossmDrawBeltSlipped() { fake::page = "belt slipped"; }
+void ossmDrawRestarted() { fake::page = "restarted"; }
+void ossmShowUpdateUndone() {
+    fake::page = "update undone";
+    fake::undone = false;
+}
+void ossmReadUpdateFailed() { ++fake::updatesRead; }
 void ossmStartBeltTension() {
     fake::page = "belt test";
     fake::slipped = false;
@@ -483,6 +495,124 @@ void test_a_setup_network_that_closed_by_itself_says_so() {
     }
 }
 
+// ---- after a restart that nobody asked for
+
+void restartUnasked(Machine &machine) {
+    fake::resting = true;
+    machine.process_event(Done{});
+}
+
+void expectResting(const Machine &machine, const char *after) {
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.restarted", nameOf(machine).c_str(), after);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake::homings, after);
+}
+
+void test_the_rod_rests_after_a_restart_that_nobody_asked_for() {
+    Machine machine;
+    restartUnasked(machine);
+    expectResting(machine, "the start");
+    TEST_ASSERT_EQUAL_STRING("restarted", fake::page.c_str());
+}
+
+// The released RADR connects again and asks for its mode, up to four times,
+// and for the menu; an app has a home command and a virtual button.
+void test_nothing_from_outside_ends_the_rest_after_a_restart() {
+    Machine machine;
+    restartUnasked(machine);
+    for (int i = 0; i < 4; ++i) {
+        machine.process_event(ReturnToMenu{});
+        expectResting(machine, "a menu request");
+        machine.process_event(Home{});
+        expectResting(machine, "a home command");
+        for (int option = 0; option < static_cast<int>(Menu::NUM_OPTIONS); ++option) {
+            fake::option = static_cast<Menu>(option);
+            machine.process_event(ButtonPress{});
+            expectResting(machine, "a press from outside");
+        }
+        machine.process_event(DoublePress{});
+        machine.process_event(LongPress{});
+        machine.process_event(Done{});
+        machine.process_event(Error{});
+        machine.process_event(EmergencyStop{});
+        expectResting(machine, "everything else from outside");
+    }
+    own(machine, LongPress{});
+    expectResting(machine, "holding the own button");
+    TEST_ASSERT_EQUAL_INT(0, fake::restarts);
+}
+
+void test_the_own_button_ends_the_rest_and_the_next_menu_is_the_menu() {
+    Machine machine;
+    restartUnasked(machine);
+    own(machine, ButtonPress{});
+    TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
+    TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    machine.process_event(HomingPassDone{{}, 1});
+    machine.process_event(HomingPassDone{{}, 2});
+    TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+    machine.process_event(Home{});
+    TEST_ASSERT_EQUAL_INT(2, fake::homings);
+}
+
+// Somebody stops the homing that the press started. Behind the plain menu the
+// remote's next request would start it again.
+void test_a_stopped_homing_comes_back_to_the_rest() {
+    for (const bool ownButton : {true, false}) {
+        fake::reset();
+        Machine machine;
+        restartUnasked(machine);
+        own(machine, ButtonPress{});
+        if (ownButton) own(machine, LongPress{});
+        else machine.process_event(EmergencyStop{});
+        TEST_ASSERT_EQUAL_STRING("menu.restarted", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    }
+}
+
+void test_a_reviewed_motor_fault_comes_back_to_the_rest() {
+    Machine machine;
+    restartUnasked(machine);
+    machine.process_event(MotorSafetyFault{1});
+    TEST_ASSERT_EQUAL_STRING("error.idle", nameOf(machine).c_str());
+    machine.process_event(MotorSafetyReviewed{});
+    expectResting(machine, "a reviewed motor fault");
+}
+
+// An update that was sent back is told when the menu comes for the first time.
+// A remote's request leaves that page like any other, and the next menu is the
+// menu.
+void test_an_update_that_was_undone_is_told_once() {
+    for (const bool ownButton : {true, false}) {
+        fake::reset();
+        Machine machine;
+        fake::undone = true;
+        machine.process_event(Done{});
+        TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
+        machine.process_event(HomingPassDone{{}, 1});
+        machine.process_event(HomingPassDone{{}, 2});
+        TEST_ASSERT_EQUAL_STRING("update.failed", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_STRING("update undone", fake::page.c_str());
+        TEST_ASSERT_TRUE(fake::homed);
+        if (ownButton) own(machine, ButtonPress{});
+        else machine.process_event(ReturnToMenu{});
+        TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(ownButton ? 1 : 0, fake::updatesRead);
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    }
+}
+
+// The page about the rod comes first: its press homes.
+void test_the_rest_comes_before_the_news() {
+    Machine machine;
+    fake::undone = true;
+    restartUnasked(machine);
+    expectResting(machine, "the start");
+    own(machine, ButtonPress{});
+    machine.process_event(HomingPassDone{{}, 1});
+    machine.process_event(HomingPassDone{{}, 2});
+    TEST_ASSERT_EQUAL_STRING("update undone", fake::page.c_str());
+}
+
 // Every state there is, new ones included: whatever ends a page (a menu
 // request, which is also what a lost link sends, a held button, a stop) never
 // starts a homing.
@@ -490,13 +620,15 @@ int statesTried = 0;
 
 template <typename State, typename Event>
 void endWith(Event end) {
-    for (int flags = 0; flags < 32; ++flags) {
+    for (int flags = 0; flags < 128; ++flags) {
         fake::reset();
         fake::homed = flags & 1;
         fake::slipped = flags & 2;
         fake::leaving = flags & 4;
         fake::slipSeenHoming = flags & 8;
         fake::testAfterHoming = flags & 16;
+        fake::resting = flags & 32;
+        fake::undone = flags & 64;
         Machine machine;
         machine.set_current_states(sml::state<State>);
         // Some states only pass on to the next one: a mode that isn't homed
@@ -546,6 +678,13 @@ int main(int, char **) {
     RUN_TEST(test_a_short_break_opens_no_setup_network_from_outside);
     RUN_TEST(test_a_menu_request_without_wifi_fails_instead);
     RUN_TEST(test_a_setup_network_that_closed_by_itself_says_so);
+    RUN_TEST(test_the_rod_rests_after_a_restart_that_nobody_asked_for);
+    RUN_TEST(test_nothing_from_outside_ends_the_rest_after_a_restart);
+    RUN_TEST(test_the_own_button_ends_the_rest_and_the_next_menu_is_the_menu);
+    RUN_TEST(test_a_stopped_homing_comes_back_to_the_rest);
+    RUN_TEST(test_a_reviewed_motor_fault_comes_back_to_the_rest);
+    RUN_TEST(test_an_update_that_was_undone_is_told_once);
+    RUN_TEST(test_the_rest_comes_before_the_news);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);
     RUN_TEST(test_a_held_button_and_a_stop_start_a_homing_from_no_state);
     return UNITY_END();
