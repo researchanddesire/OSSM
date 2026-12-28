@@ -9,6 +9,8 @@
 #include <esp_partition.h>
 #include <esp_rom_crc.h>
 #include <esp_spi_flash.h>
+#include <esp_system.h>
+#include <esp_log.h>
 #include <esp_wifi.h>
 #include <lwip/sockets.h>
 #include <mbedtls/sha256.h>
@@ -63,6 +65,7 @@ const char *word(bool value) { return value ? "true" : "false"; }
 uint32_t cutAt = 0, dropAt = 0;                // bytes of the next load
 const esp_partition_t *slot = nullptr;         // the next load writes into it
 bool writes = false;                           // this load does
+bool real = false;                             // this load is a whole update
 unsigned char keptBack[16];                    // the file's first bytes, which Update doesn't write
 
 // 1: the Wi-Fi wakes for every beacon that announces packets, 2: for every third beacon, as the firmware sets it.
@@ -197,6 +200,7 @@ Thrown thrown;
 
 // Update takes one sector of memory here.
 bool Thrown::begin(std::size_t size, int command) {
+    if (real) return Update.begin(size, command);
     if (writes) return size <= slotRoom && Update.begin(size, command);
     held = malloc(SPI_FLASH_SEC_SIZE);
     return held != nullptr;
@@ -204,6 +208,10 @@ bool Thrown::begin(std::size_t size, int command) {
 
 std::size_t Thrown::write(std::uint8_t *bytes, std::size_t size) {
     const uint32_t at = millis();
+    if (real) {
+        if (Update.write(bytes, size) != size) return 0;
+        numbers.written += millis() - at;
+    }
     if (writes) {
         for (size_t i = 0; i < size && numbers.bytes + i < sizeof keptBack; ++i) keptBack[numbers.bytes + i] = bytes[i];
         if (Update.write(bytes, size) != size) return 0;
@@ -247,17 +255,27 @@ std::size_t Thrown::room(std::size_t bytes) {
 }
 
 void Thrown::abort() {
-    if (writes) Update.abort();
+    if (writes || real) Update.abort();
     free(held);
     held = nullptr;
 }
 
-bool Thrown::end(bool) {
+bool Thrown::end(bool even) {
+    if (real) {
+        const uint32_t started = millis();
+        numbers.stackRead = uxTaskGetStackHighWaterMark(nullptr);
+        numbers.slotRight = Update.end(even);
+        numbers.checkMs = millis() - started;
+        return numbers.slotRight;
+    }
     if (writes)
         checkSlot();
     else
         abort();
     return !writes || (numbers.slotRight && numbers.slotCannotStart && numbers.recordAfter == numbers.recordBefore);
+}
+int readFile(std::uint32_t at, unsigned char *bytes, std::size_t size) {
+    return spi_flash_read(fileAt + at, bytes, size) == ESP_OK ? int(size) : -1;
 }
 }  // namespace bench
 
@@ -270,8 +288,10 @@ void benchBegin(const firmware::Decision &decision) {
     numbers.freeLeast = numbers.largestLeast = numbers.roomLeast = UINT32_MAX;
     numbers.freeBefore = heap_caps_get_free_size(kInternal);
     numbers.largestBefore = heap_caps_get_largest_free_block(kInternal);
-    writes = slot != nullptr;
-    if (writes) numbers.recordBefore = startRecord();
+    real = bench::fileAt != 0;
+    bench::fileSize = kSize;
+    writes = !real && slot != nullptr;
+    if (writes || real) numbers.recordBefore = startRecord();
     refused = refusedSize = 0;
     low = UINT32_MAX;
     looking = true;
@@ -280,10 +300,10 @@ void benchBegin(const firmware::Decision &decision) {
 void benchPassed() { numbers.passed = true; }
 void benchHomeRefused() { Serial.print("\nRAD_BENCH_HOME refused\n"); }
 
-BenchUntilHere::~BenchUntilHere() {
+static void tellLoad() {
     looking = false;
     numbers.ended = millis();
-    if (writes) numbers.recordAfter = startRecord();
+    if (writes || real) numbers.recordAfter = startRecord();
     const uint32_t lowest = low;
     const Numbers &n = numbers;
     const bool read = n.pieces > 0;
@@ -316,10 +336,53 @@ BenchUntilHere::~BenchUntilHere() {
                       ul(slot->address), word(n.slotRight), word(n.slotCannotStart), word(n.imageRight), ul(n.written),
                       ul(n.checkMs), ul(n.stackRead), ul(n.recordBefore), ul(n.recordAfter),
                       ul(esp_ota_get_boot_partition()->address));
+    if (real)
+        Serial.printf(",\"real\":{\"done\":%s,\"write_ms\":%lu,\"end_ms\":%lu,\"stack_read\":%lu,\"record\":[%lu,%lu],"
+                      "\"runs\":%lu,\"starts\":%lu}",
+                      word(n.slotRight), ul(n.written), ul(n.checkMs), ul(n.stackRead), ul(n.recordBefore), ul(n.recordAfter),
+                      ul(esp_ota_get_running_partition()->address), ul(esp_ota_get_boot_partition()->address));
     Serial.print("}\n");
-    writes = false;
+    writes = real = false;
     slot = nullptr;
+    bench::fileAt = 0;
     cutAt = dropAt = 0;
+}
+
+BenchUntilHere::~BenchUntilHere() { tellLoad(); }
+
+void benchRestarts() {
+    if (!real) return;
+    tellLoad();
+    ESP_LOGW("BENCH", "Verified firmware installed; restarting");
+    Serial.flush();
+    esp_restart();
+}
+
+// What the loader knows about a slot: 0 new, 1 started for the first time, 2 good, 3 bad, 4 given up, -1 nothing.
+static int slotState(const esp_partition_t *part) {
+    esp_ota_img_states_t state;
+    return part != nullptr && esp_ota_get_state_partition(part, &state) == ESP_OK ? int(state) : -1;
+}
+
+static void tellStarts() {
+    const esp_partition_t *runs = esp_ota_get_running_partition(), *starts = esp_ota_get_boot_partition();
+    const esp_partition_t *other = esp_ota_get_next_update_partition(nullptr);
+    Serial.printf("\nRAD_BENCH_STARTS {\"runs\":%lu,\"starts\":%lu,\"state\":%d,\"other\":%lu,\"other_state\":%d,\"record\":%lu,"
+                  "\"reset\":%d,\"up_ms\":%lu,\"pending\":%s,\"token\":%s}\n",
+                  ul(runs ? runs->address : 0), ul(starts ? starts->address : 0), slotState(runs), ul(other ? other->address : 0),
+                  slotState(other), ul(startRecord()), int(esp_reset_reason()), ul(millis()),
+                  word(!firmware::provenance::readStored("pending").empty()), word(!firmware::provenance::currentToken().empty()));
+}
+
+static void armReal(uint32_t address) {
+    const esp_partition_t *runs = esp_ota_get_running_partition(), *starts = esp_ota_get_boot_partition();
+    const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+    const bool may = !loading && address != 0 && next != nullptr && runs != nullptr && starts != nullptr &&
+                     starts->address == runs->address && next->address != runs->address && address % SPI_FLASH_SEC_SIZE == 0;
+    if (!loading) bench::fileAt = may ? address : 0;
+    Serial.printf("\nRAD_BENCH_REAL {\"may\":%s,\"file\":%lu,\"at\":%lu,\"runs\":%lu,\"starts\":%lu,\"record\":%lu}\n", word(may),
+                  ul(bench::fileAt), ul(next ? next->address : 0), ul(runs ? runs->address : 0), ul(starts ? starts->address : 0),
+                  ul(startRecord()));
 }
 
 bool benchEnd() {
@@ -511,6 +574,17 @@ bool benchLoadCommand(const char *command) {
     if (strcmp(command, "away") == 0) {
         benchWifiAway();
         Serial.printf("\nRAD_BENCH_AWAY\n");
+        return true;
+    }
+    if (strncmp(command, "real ", 5) == 0) {
+        armReal(strtoul(command + 5, nullptr, 16));
+        return true;
+    } else if (strcmp(command, "starts") == 0) {
+        tellStarts();
+        return true;
+    } else if (strcmp(command, "offline") == 0) {
+        bench::offline = true;
+        Serial.printf("\nRAD_BENCH_OFFLINE\n");
         return true;
     }
     if (strcmp(command, "o") == 0) {

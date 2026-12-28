@@ -270,6 +270,7 @@ void runInstall() {
     }
 
     benchPassed();
+    benchRestarts();
 }
 
 void endUpdateTask() {
@@ -334,6 +335,7 @@ void ossmStartUpdate() {
 }
 
 void ossmStartInstall() {
+    if (bench::fileAt != 0) disarmMotorSafety();
     pauseMqttForTls();
     // A whole load used 6,328 bytes of it (Test Rig, 2026-12-24). What the
     // stack doesn't take is there for the connection.

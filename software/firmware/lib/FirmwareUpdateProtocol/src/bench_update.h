@@ -22,6 +22,11 @@ struct Thrown {
     std::size_t room(std::size_t bytes);
 };
 extern Thrown thrown;
+// `real`: where the next load finds its file in the flash. 0: in the storage, as always.
+inline std::uint32_t fileAt = 0, fileSize = 0;
+int readFile(std::uint32_t at, unsigned char *bytes, std::size_t size);
+// Emulator only: the check asks nobody.
+inline bool offline = false;
 // The offer handed over on USB, or the answer as it came.
 void answer(String &response);
 }  // namespace bench
