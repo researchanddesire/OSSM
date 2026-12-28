@@ -116,9 +116,9 @@ class Release:
         return result, text, kept.read_bytes()
 
     def runs(self, text, info):
-        """Whether `info` is the build that has started."""
-        found = re.findall(r"RAD_ID (\{.*\})", text)
-        return bool(found) and all(json.loads(row)["build"] in info["sha"] and json.loads(row)["build"] for row in found)
+        """Whether `info` is the build that has started. Two tasks may write at once and tear the line, so its first eight digits have to do."""
+        found = re.findall(r'RAD_ID \{.*?"build":"([0-9a-f]{8,40})', text)
+        return bool(found) and all(info["sha"].startswith(build) for build in found)
 
     def updated(self, joined):
         """What an update leaves: the new program in the second slot, and an entry that says to start it, marked as new."""
