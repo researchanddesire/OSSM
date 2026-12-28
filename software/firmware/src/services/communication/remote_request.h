@@ -47,13 +47,21 @@ inline bool isPlayMode(const std::string &state) {
 /// tension test (a mode would start under the hands that tighten the belt),
 /// the belt slip alert (it follows a home that a remote's mode request has
 /// started, the remote asks again right after it, and nobody would have read
-/// the alert before the mode ran), and the page after a slip in the test,
-/// whose click homes. A home command does nothing on them either: the OSSM
-/// can't tell a person's from one that a remote sends by itself. A menu
-/// request still leaves the first two.
+/// the alert before the mode ran), and the two pages below, whose click homes.
+/// A home command does nothing on them either: the OSSM can't tell a person's
+/// from one that a remote sends by itself. A menu request still leaves the
+/// first two.
+
+/// These two stand in for the menu until a home is done: the page after a slip
+/// in the belt tension test, and the page after a restart that nobody asked
+/// for. Only the OSSM's own button or a restart leaves them.
+inline bool isHomeFirstPage(const std::string &state) {
+    return startsWith(state, "menu.beltSlipped") || startsWith(state, "menu.restarted");
+}
+
 inline bool waitsForOwnButton(const std::string &state) {
     return startsWith(state, "beltTension") || startsWith(state, "beltSlipAlert") ||
-           startsWith(state, "menu.beltSlipped");
+           isHomeFirstPage(state);
 }
 
 enum class MenuRequest {
@@ -93,8 +101,8 @@ inline ModeRequest modeRequest(const std::string &state) {
 /// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
 /// `state`. Getting there means leaving the current page first: that would
 /// cancel homing, on the error page the presses that leave it restart the
-/// processor, and the page after a belt slip answers only the OSSM's own
-/// button. Restart itself is a recovery action and stays available
+/// processor, and two pages answer only the OSSM's own button
+/// (isHomeFirstPage). Restart itself is a recovery action and stays available
 /// everywhere.
 /// True when a requested restart has to stop a homing run first: the state
 /// machine has no menu transition out of homing, so the presses that reach
@@ -130,7 +138,7 @@ class RemotePick {
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return true;
     return !isHoming(state) && !startsWith(state, "error") &&
-           !startsWith(state, "menu.beltSlipped");
+           !isHomeFirstPage(state);
 }
 
 }  // namespace remote_request

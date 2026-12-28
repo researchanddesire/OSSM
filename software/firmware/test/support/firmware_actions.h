@@ -70,6 +70,7 @@ void drawPairingFailed() {}
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
+void drawRestarted() {}
 void drawLowSupply() {}
 void drawStiffness() {}
 void drawHealth(bool) {}
@@ -175,6 +176,11 @@ bool takeTaughtWindow(int, float &, float &) { return false; }
 }  // namespace teach
 namespace driveGuard {
 void setPlaying(bool) {}
+}
+namespace restartRest {
+bool waitsForPress() { return false; }
+void homed() {}
+void modeStarts() {}
 }
 namespace driveTuning {
 void restore() {}
