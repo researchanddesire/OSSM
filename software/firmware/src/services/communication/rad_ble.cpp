@@ -820,6 +820,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = stateMachine->process_event(UpdateUnavailable{});
         else
             return radble::Result::failure("unknown_path", "Unknown event path");
+        if (path == "event.returnToMenu" || path == "event.emergencyStop")
+            noteBleStopRequest(radBleServer.currentRequestConnection());
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this event");
@@ -847,6 +849,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = returnToMenuSafely();
             }
+            noteBleStopRequest(radBleServer.currentRequestConnection());
         } else if (path == "target.simplePenetration" ||
                    path == "target.strokeEngine" ||
                    path == "target.streaming") {
@@ -917,6 +920,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             disarmMotorSafety();
             calibration.isHomed = false;
             stateMachine->process_event(EmergencyStop{});
+            noteBleStopRequest(radBleServer.currentRequestConnection());
             // Apply the stop even if a latched error keeps its current UI.
             handled = true;
         } else if (path == "motion.position") {
