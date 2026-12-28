@@ -36,6 +36,7 @@ void ossmNoteRehomeAfterSlip();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
+void ossmToggleKnobChoice();
 void ossmStartSimplePenetration();
 void ossmStartStrokeEngine();
 void ossmEmergencyStop();
@@ -102,6 +103,7 @@ namespace actions {
     constexpr auto dismissLowSupply = []() { ossmDismissLowSupply(); };
 
     constexpr auto drawMenu = []() { ossmDrawMenu(); };
+    constexpr auto toggleKnobChoice = []() { ossmToggleKnobChoice(); };
 
     constexpr auto startHoming = []() { ossmStartHoming(); };
     constexpr auto homingStartupFailed = [] { return ossmHomingStartupFailed(); };

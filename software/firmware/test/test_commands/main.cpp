@@ -142,6 +142,20 @@ void test_setCommandValue_depth100_boundary() {
     TEST_ASSERT_EQUAL(100, result.value);
 }
 
+void test_setCommandValue_nearestAndDeepestPoint() {
+    TEST_ASSERT_TRUE(isValidBleCommand("set:min:20"));
+    TEST_ASSERT_TRUE(isValidBleCommand("set:max:75"));
+    auto result = setCommandValue(String("set:min:20"));
+    TEST_ASSERT_EQUAL(Commands::setMin, result.command);
+    TEST_ASSERT_EQUAL(20, result.value);
+    result = setCommandValue(String("set:max:75"));
+    TEST_ASSERT_EQUAL(Commands::setMax, result.command);
+    TEST_ASSERT_EQUAL(75, result.value);
+    TEST_ASSERT_EQUAL(Commands::ignore, setCommandValue(String("set:max:101")).command);
+    TEST_ASSERT_FALSE(isValidBleCommand("set:min:-1"));
+    TEST_ASSERT_FALSE(isValidBleCommand("set:minimum:5"));
+}
+
 void test_setCommandValue_speedNegative_returnsIgnore() {
     auto result = setCommandValue(String("set:speed:-1"));
     TEST_ASSERT_EQUAL(Commands::ignore, result.command);
@@ -386,6 +400,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_setCommandValue_speed50);
     RUN_TEST(test_setCommandValue_depth0_boundary);
     RUN_TEST(test_setCommandValue_depth100_boundary);
+    RUN_TEST(test_setCommandValue_nearestAndDeepestPoint);
     RUN_TEST(test_setCommandValue_speedNegative_returnsIgnore);
     RUN_TEST(test_setCommandValue_speed101_returnsIgnore);
     RUN_TEST(test_setCommandValue_speedAbc_returnsIgnore);

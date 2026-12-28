@@ -202,6 +202,21 @@ class StrokeEngine {
 
     /**************************************************************************/
     /*!
+      @brief  Set depth and stroke length together, so that no stroke is ever
+      planned with one of them new and the other one old. Settings take effect
+      with next stroke, or at once.
+      @param depth Depth in [mm]. Is constrained from 0 to TRAVEL
+      @param stroke Stroke length in [mm]. Is constrained from 0 to TRAVEL
+      @param usual Stroke length in [mm]. A shorter one gets no more
+      acceleration than this one (stroke_points::shortStrokeAcceleration), until
+      setStroke is used again
+      @param applyNow Set to true if changes should take effect immediately
+    */
+    /**************************************************************************/
+    void setWindow(float depth, float stroke, float usual, bool applyNow);
+
+    /**************************************************************************/
+    /*!
       @brief  Get the stroke length of a stroke.
       @return Stroke length in [mm].
     */
@@ -371,11 +386,13 @@ class StrokeEngine {
     int _previousDepth;
     int _stroke;
     int _previousStroke;
+    int _usualStroke = 0;  // steps; 0: no limit for short strokes
     float _timeOfStroke;
     float _speedPercent = 0.0f;
     float _sensation;
     bool _applyUpdate = false;
     void _recalcTimeOfStroke();
+    motionParameter _nextMotion();
     static void _strokingImpl(void *_this) {
         // Every start notifies the task. Before the first one there is no
         // servo to look at.

@@ -106,6 +106,7 @@ void setDrawnPatternReady(uint64_t, bool, const char *) {}
 uint32_t patternServiceMicros() { return 0; }
 bool serviceDrawnPattern(uint64_t, uint32_t, bool *, uint32_t *) { return false; }
 void loadDrawnPattern(const drawn_hold::Load &) {}
+PlayWindow playWindow() { return {settings.stroke, settings.depth, settings.gradualTravel}; }
 }
 
 namespace {
@@ -206,6 +207,7 @@ int pick(int from, int to) { return from + static_cast<int>(generator() % (to - 
 }  // namespace
 
 void setUp() {
+    fakeit::When(Method(ArduinoFake(), millis)).AlwaysDo([]() -> unsigned long { return nowMs; });
     axis = Axis{};
     stepper = &axis;
     calibration.isHomed = true;
@@ -289,6 +291,27 @@ void test_now_to_a_point_that_is_too_near_comes_back_to_it() {
     play({{0, "stream:0:500"}, {250, "stream:45:300:now"}}, 1000);
     TEST_ASSERT_GREATER_THAN_DOUBLE(38, lowest(250, 1000));
     EXPECT_AT(620, 45);
+}
+
+// The nearest or the deepest point was set (docs/stroke-points.md): a longer
+// travel grows by 100 mm a second, also under targets that don't wait.
+void test_now_does_not_run_ahead_of_a_travel_that_grows() {
+    settings.depth = 20;
+    settings.gradualTravel = true;
+    play({{0, "stream:0:200"}, {300, "set:depth:100"}, {310, "stream:0:50:now"}, {600, "stream:0:50:now"}, {1300, "stream:0:300:now"}}, 1900);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(78, lowest(0, 600));
+    TEST_ASSERT_GREATER_THAN_DOUBLE(49, lowest(600, 1300));
+    EXPECT_AT(1295, 50);
+    EXPECT_AT(1900, 0);
+}
+
+// A shorter travel counts at once, and the target that comes with it ends the
+// move to the old end.
+void test_now_ends_a_move_to_the_old_end_of_a_shorter_travel() {
+    settings.gradualTravel = true;
+    play({{0, "stream:0:1000"}, {200, "set:depth:30"}, {201, "stream:0:300:now"}}, 1200);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(69, lowest(0, 1200));
+    EXPECT_AT(1200, 70);
 }
 
 // Also when the new move can't be driven: no time, or Speed 0.
@@ -416,6 +439,8 @@ int main() {
     RUN_TEST(test_now_drops_every_target_that_waits);
     RUN_TEST(test_now_goes_on_the_same_way_without_a_stop);
     RUN_TEST(test_now_to_a_point_that_is_too_near_comes_back_to_it);
+    RUN_TEST(test_now_does_not_run_ahead_of_a_travel_that_grows);
+    RUN_TEST(test_now_ends_a_move_to_the_old_end_of_a_shorter_travel);
     RUN_TEST(test_now_ends_the_running_move_in_any_case);
     RUN_TEST(test_a_burst_into_an_obstacle);
     RUN_TEST(test_now_does_not_push_on_against_an_obstacle);
