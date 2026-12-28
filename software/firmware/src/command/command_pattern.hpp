@@ -13,7 +13,7 @@
 //
 //   go:(simplePenetration|strokeEngine|streaming|warmUp|menu|restart|update|pairing)
 //   go:(pressureHold|teach)     in images that offer them (hat_features.h)
-//   set:(speed|stroke|depth|sensation|buffer|pattern|force):<digits>
+//   set:(speed|stroke|depth|min|max|sensation|buffer|pattern|force):<digits>
 //   set:stiffness:<digits>      in images that offer it
 //   set:wifi:<ssid without |>|<password>
 //   stream:<digits>:<digits>
@@ -41,6 +41,7 @@ inline bool isValidBleCommand(const std::string& command,
         "restart",           "update",       "pairing",   "warmUp",
         "pressureHold", "teach"};
     static const char* const settings[] = {"speed",     "stroke", "depth",
+                                           "min",       "max",
                                            "sensation", "buffer", "pattern",
                                            "force", "stiffness"};
 

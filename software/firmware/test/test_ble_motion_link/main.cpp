@@ -16,6 +16,7 @@ void test_motion_commands() {
     const char *motion[] = {"go:strokeEngine", "go:simplePenetration",
                             "go:streaming",    "set:speed:10",
                             "set:pattern:2",   "set:stroke:0",
+                            "set:min:10",      "set:max:90",
                             "stream:50:100",   "go:warmUp"};
     for (const char *command : motion) {
         TEST_ASSERT_TRUE_MESSAGE(isMotionCommand(command), command);

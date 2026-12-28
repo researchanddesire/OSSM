@@ -1,12 +1,14 @@
 #include "streaming.h"
 #include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
+#include "drawn_pulse_queue.h"
 
 #include <queue>
 #include <chrono>
 #include <new>
 #include "force_limit_logic.h"
 #include "streaming_logic.h"
+#include "stroke_points_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
@@ -68,6 +70,7 @@ static void startStreamingTask(void *pvParameters) {
     PositionTime targetPositionTime{};
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
+    bool drawing = false; // a drawn pattern had the last turn
     // A streamed move was started, and nothing has ended it early since.
     bool underWay = false;
     // Brakes from the speed the carriage has, within Sensation (at least 1 %, for
@@ -84,6 +87,7 @@ static void startStreamingTask(void *pvParameters) {
         stepper->applySpeedAcceleration();
         stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
     };
+    stroke_points::StreamTravel travel;
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -94,25 +98,32 @@ static void startStreamingTask(void *pvParameters) {
             break;
         }
         if (!motorSafetyCanEnableOutputs()) { exitReason = "guard"; break; }
-        bool refillNow;
-        if (serviceDrawnPattern(safetyRevision, wakeUs, &refillNow)) {
+        if (drawing) {
             // Past the force ceiling, or held at the motor's own cap: the
             // drawing's clock runs on while the carriage waits there, and it
-            // joins in again when the drawing comes back.
+            // joins in again when the drawing comes back. This comes before
+            // the next row goes out, which then already knows it.
             drawn_hold::Load load;
             load.limited = forceLimit::active();
             load.yield = forceLimit::takeYield();
             load.waits = load.yield && forceLimit::yieldWaits();
             load.carriage = forceLimit::heldCarriage();
             loadDrawnPattern(load);
+        }
+        bool refillNow;
+        uint32_t overUs;
+        drawing = serviceDrawnPattern(safetyRevision, wakeUs, &refillNow, &overUs);
+        if (drawing) {
             extensionHold.clear();
+            travel.forget();
             haveTarget = false;
             underWay = false;
             lastPositionTime = {};
             best = std::chrono::steady_clock::now();
             // A depleted raw queue gets another separately guarded turn.
-            // All other paths, including driver retries, yield a full tick.
-            if (!refillNow) vTaskDelay(1);
+            // All other paths, including driver retries, yield a full tick,
+            // or up to three while the driver has no room for the next row.
+            if (!refillNow) vTaskDelay(pdMS_TO_TICKS(drawn_pattern::feederSleepMs(overUs)));
             continue;
         }
         // Past the force ceiling, or held at the motor's own cap: stop the
@@ -132,6 +143,9 @@ static void startStreamingTask(void *pvParameters) {
         // more than 0.
         const bool isSpeedZero = settings.speed < Config::Advanced::commandDeadZonePercentage;
         if (isSpeedZero && stepper->isRunning()) endRunningMove();
+        const PlayWindow window = playWindow();
+        travel.pass({window.stroke, window.depth}, window.gradual,
+                    calibration.measuredStrokeSteps, 1_mm, millis());
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
@@ -172,17 +186,13 @@ static void startStreamingTask(void *pvParameters) {
             best = std::chrono::steady_clock::now();
         }
         lastPositionTime = targetPositionTime;
-        int32_t maxStroke = streaming_logic::calculateMaxStroke(
-            settings.stroke, settings.depth,
-            calibration.measuredStrokeSteps);
-        int32_t depth = streaming_logic::calculateDepthOffset(
-            calibration.measuredStrokeSteps, maxStroke, settings.depth);
         const uint32_t speedLimit = isSpeedZero ? 0 : maxSpeed * (settings.speed / 100.0);
         const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
         // Never ask for a point outside the homed travel, whatever the
         // stream sent.
         const int32_t requestedPosition = streaming_logic::clampToHomedTravel(
-            streaming_logic::scaleStreamPosition(targetPositionTime.position, maxStroke, depth),
+            streaming_logic::scaleStreamPosition(targetPositionTime.position, travel.length(),
+                                                 travel.nearest()),
             calibration.measuredStrokeSteps);
         const int32_t currentPosition = stepper->getCurrentPosition();
         // The point is consumed either way, so the stream's timing carries on.

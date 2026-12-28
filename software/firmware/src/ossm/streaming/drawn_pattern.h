@@ -18,10 +18,16 @@ class DrawnWindowEdit {
 public:
     DrawnWindowEdit();
     ~DrawnWindowEdit();
-    void set(float strokePercent, float depthPercent);
+    // `gradual`: set as the nearest or the deepest point (SettingPercents::gradualTravel).
+    void set(float strokePercent, float depthPercent, bool gradual = false);
 private:
     std::unique_lock<std::mutex> guard_;
 };
+
+// Stroke and Depth as one of the edits above left them, never one of them new
+// and the other one old.
+struct PlayWindow { float stroke, depth; bool gradual; };
+PlayWindow playWindow();
 
 struct PatternReferenceLost { uint64_t revision; };
 bool patternOwnerCurrent(const PatternReferenceLost &event);
@@ -80,6 +86,7 @@ struct PatternStop {
 struct PatternServiceTiming {
     uint32_t atMs = 0, frame = 0, offUs = 0, outerUs = 0, mailboxUs = 0;
     uint32_t readUs = 0, commandGateUs = 0, serviceUs = 0;
+    uint32_t overUs = 0;    // how far the refused row would have overfilled the driver
     uint64_t intervalUs() const { return uint64_t(offUs) + outerUs + mailboxUs + serviceUs; }
 };
 struct PatternWork {
@@ -136,7 +143,10 @@ PatternPlannerLifetime drawnPatternPlannerLifetime();
 // Called only by the guarded streaming task.
 void setDrawnPatternReady(uint64_t revision, bool ready, const char *exitReason = "mode_exit");
 uint32_t patternServiceMicros();
-bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs = 0, bool *refillNow = nullptr);
+// `refillNow`: take another turn at once. `overUs`: the driver is full, and the
+// next row would go over its limit by that much; 0 in every other case.
+bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs = 0, bool *refillNow = nullptr,
+                         uint32_t *overUs = nullptr);
 // What the Force Limit reports, after every turn of serviceDrawnPattern(). A
 // carriage that meets something is held there while the drawing's clock runs
 // on, and joins in again on the drawing's way back (drawn_hold_logic.h).
