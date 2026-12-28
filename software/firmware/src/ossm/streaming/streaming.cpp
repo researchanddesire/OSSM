@@ -7,6 +7,7 @@
 #include <chrono>
 #include <new>
 #include "force_limit_logic.h"
+#include "nearer_end_logic.h"
 #include "streaming_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
@@ -70,21 +71,46 @@ static void startStreamingTask(void *pvParameters) {
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
     bool drawing = false; // a drawn pattern had the last turn
-    // A streamed move was started, and nothing has ended it early since.
+    // A streamed move was started, and nothing has ended it early since. Where
+    // it goes, and the deepest point at the last look.
     bool underWay = false;
-    // Brakes from the speed the carriage has, within Sensation (at least 1 %, for
-    // a brake of less than a second), but never softer than the move's own ramp:
+    int32_t target = 0;
+    int32_t lastDeepest = 0;
+    // From the speed the carriage has, within Sensation (at least 1 %, for a
+    // brake of less than a second), but never softer than the move's own ramp:
     // it always stops before the target it had.
-    auto endRunningMove = [&] {
-        if (!underWay) return;
-        underWay = false;
+    auto hardestBrake = [&] {
         const uint32_t ramp = stepper->getAcceleration();
         const uint32_t accelLimit = maxAccel * (max(settings.sensation, 1.0f) / 100.0);
         const uint32_t speed = max(stepper->getSpeedInMilliHz(), stepper->runningSpeedInMilliHz()) / 1000;
-        stepper->setAcceleration(force_limit::brakeAcceleration(
-            speed, ramp, force_limit::brakeMs, max(accelLimit, ramp)));
+        return force_limit::brakeAcceleration(
+            speed, ramp, force_limit::brakeMs, max(accelLimit, ramp));
+    };
+    auto endRunningMove = [&] {
+        if (!underWay) return;
+        underWay = false;
+        stepper->setAcceleration(hardestBrake());
         stepper->applySpeedAcceleration();
         stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
+    };
+    // A smaller Depth counts for the move that is on its way out, too: it ends
+    // there or, too late for that, as at Speed 0.
+    auto endAtDepth = [&](int32_t deepest) {
+        if (!underWay || !stepper->isRunning()) return;
+        const MotionAxis::Brake brake = stepper->runningBrake();
+        const bool out = brake.steps < 0 || target < brake.from;
+        if (!out || (target >= deepest && brake.from + brake.steps >= deepest)) return;
+        // nearer_end counts outwards, the native frame inwards.
+        const auto end = nearer_end::endAt(-deepest, -brake.from, -brake.steps,
+                                           stepper->runningAcceleration(), hardestBrake());
+        stepper->setAcceleration(end.acceleration);
+        // The drive guard can soften the brake: it would end past it, too.
+        if (end.pastLimit || stepper->runningAcceleration() < end.acceleration) {
+            endRunningMove();
+            return;
+        }
+        target = max(target, deepest);
+        stepper->moveToForOwner(target, safetyRevision, motorSafetyEventCurrent, false);
     };
     const char *exitReason = "mode_exit";
     for (;;) {
@@ -140,6 +166,9 @@ static void startStreamingTask(void *pvParameters) {
         // more than 0.
         const bool isSpeedZero = settings.speed < Config::Advanced::commandDeadZonePercentage;
         if (isSpeedZero && stepper->isRunning()) endRunningMove();
+        const int32_t deepest = streaming_logic::deepestTarget(settings.depth, calibration.measuredStrokeSteps);
+        if (deepest > lastDeepest) endAtDepth(deepest);
+        lastDeepest = deepest;
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
         PositionTime next;
@@ -218,6 +247,7 @@ static void startStreamingTask(void *pvParameters) {
             stepper->setSpeedInHz(move.speed);
             stepper->moveToForOwner(move.targetPosition, safetyRevision, motorSafetyEventCurrent, false);
             underWay = true;
+            target = move.targetPosition;
 
             ESP_LOGI("Streaming", "P(%d): %ld -> %ld = %ld, T: %.3f, S: %lu, A: %lu, Q: %zu",
                      targetPositionTime.position, static_cast<long>(currentPosition),

@@ -16,6 +16,8 @@ public:
     void send(int position, int timeMs);
     // In percent, as PlayControls hands them over from the knob or a remote.
     void speed(double percent);
+    void depth(double percent);
+    void stroke(double percent);
     void sensation(double percent);
     // For a test that ended early.
     static void leave();
