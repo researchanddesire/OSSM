@@ -62,6 +62,10 @@ void initStepper() {
     // The motor stays disabled until the appropriate motion mode has passed
     // its safety gate. A reboot must not energize it during HAT discovery.
     Stroker.setOutputGuard(motorSafetyCanEnableOutputs, enableMotorOutputs);
+    // Its task stays once Stroke Engine has played. Created at boot it does
+    // not have to find room beside an update check or a pairing round, which
+    // held a start up for 6.7 s (rad-app#2972).
+    Stroker.prepare();
 }
 
 bool enableMotorOutputs() {

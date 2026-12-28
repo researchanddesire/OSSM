@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "Strings.h"
+#include "mode_start.h"
 #include "pattern.h"
 #include "structs/SettingPercents.h"
 
@@ -96,6 +97,7 @@ struct {
     bool bindMotionOwner(uint64_t, bool (*)(uint64_t)) { return true; }
     template <class... Any>
     void setStrokeYield(Any...) {}
+    bool prepare() { return true; }
     template <class Motor>
     void begin(machineGeometry *, motorProperties *, Motor *) {}
     void thisIsHome(float, bool) {}
@@ -110,29 +112,17 @@ struct {
 namespace Tasks {
 TaskHandle_t runStrokeEngineTaskH = nullptr;
 constexpr int operationTaskCore = 0;
+mode_start::State modeStart = mode_start::State::Ready;
 bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *, void *context) {
     task(context);
     return true;
 }
 }  // namespace Tasks
 
-// ossm/OSSM.h, ossm/pages/pairing.h, services/communication/mqtt.h
+// ossm/OSSM.h, ossm/session_reporter.h
 #define OSSM_SOFTWARE_OSSM_H
-#define OSSM_PAGES_PAIRING_H
-#define LOCKBOX_MQTT_H
-#include <mqtt_client.h>
-struct {
-    String getCurrentState(bool) { return ""; }
-} device, *ossm = &device;
-namespace pages {
-bool isOssmPaired() { return false; }
-}  // namespace pages
-bool mqttConnected = false;
-esp_mqtt_client_handle_t mqttClient = nullptr;
-String mqttTopic() { return ""; }
-
-#include "constants/UserConfig.h"
-float UserConfig::mqttPublishFrequencyHz = 1;
+#include "ossm/session_reporter.h"
+void session_reporter::count(uint64_t) {}
 
 // ossm/state
 #define OSSM_STATE_STATE_H
