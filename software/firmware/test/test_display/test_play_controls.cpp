@@ -88,6 +88,38 @@ void test_drawPlayControls_streaming(void) {
     TEST_ASSERT_TRUE(savePBMGrouped(&u8g2, "play_controls", "play_streaming"));
 }
 
+// The knob sets the nearest and the deepest point (docs/stroke-points.md).
+void test_drawPlayControls_points(void) {
+    const struct {
+        const char* name;
+        ui::PlayControl control;
+        float nearest, deepest;
+    } pages[] = {
+        {"play_points_nearest", ui::PlayControl::STROKE, 20, 60},
+        {"play_points_deepest", ui::PlayControl::DEPTH, 20, 60},
+        {"play_points_narrow", ui::PlayControl::DEPTH, 42, 47},
+        {"play_points_full", ui::PlayControl::STROKE, 0, 100},
+    };
+    for (const auto& page : pages) {
+        ui::PlayControlsData data{};
+        data.speed = 50.0f;
+        data.sensation = 40.0f;
+        data.showPoints = true;
+        data.nearest = page.nearest;
+        data.deepest = page.deepest;
+        data.activeControl = page.control;
+        data.isStrokeEngine = true;
+        data.headerText = "Simple Stroke";
+        data.speedLabel = "Speed";
+        data.strokeLabel = "Stroke";
+        data.timeStr = "1:15";
+        initTestDisplay(&u8g2);
+        ui::drawPlayControls(&u8g2, data);
+        u8g2_SetMaxClipWindow(&u8g2);
+        TEST_ASSERT_TRUE(savePBMGrouped(&u8g2, "play_controls", page.name));
+    }
+}
+
 void test_drawPatternControls(void) {
     ui::TextPage page;
     page.title = "Teasing Pounding";
@@ -105,5 +137,6 @@ void register_play_controls_tests() {
     RUN_TEST(test_drawPlayControls_simple);
     RUN_TEST(test_drawPlayControls_strokeEngine);
     RUN_TEST(test_drawPlayControls_streaming);
+    RUN_TEST(test_drawPlayControls_points);
     RUN_TEST(test_drawPatternControls);
 }

@@ -22,6 +22,7 @@
 #include "guard_logic.h"
 #include "hat_answers_json.h"
 #include "hat_features.h"
+#include "ossm/play_controls/play_controls.h"
 #include "ossm/state/actions.h"
 #include "ossm/state/ble.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -120,6 +121,12 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"stroke", "motion.stroke", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
     {"depth", "motion.depth", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100}"},
+    // The same travel by its two ends, while a play mode has them. The answer
+    // to a write says where the point really is (docs/stroke-points.md).
+    {"nearest", "motion.nearest", "setting", "int", "percent", RWT,
+     "{\"min\":0,\"max\":100}"},
+    {"deepest", "motion.deepest", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
     {"sensation", "motion.sensation", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
@@ -264,6 +271,14 @@ void requestNetworkOtaTask(void*) {
     vTaskDelete(nullptr);
 }
 
+stroke_points::Point strokePoint(const String& path) {
+    return path == "motion.nearest" ? stroke_points::Point::Nearest : stroke_points::Point::Deepest;
+}
+
+radble::Result noSuchPoint() {
+    return radble::Result::failure("invalid_state", "Open a play mode that has this point first");
+}
+
 radble::Result settingValue(const String& path) {
     JsonDocument document;
     if (path == "motion.speed")
@@ -272,7 +287,11 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.stroke;
     else if (path == "motion.depth")
         document["value"] = settings.depth;
-    else if (path == "motion.sensation")
+    else if (path == "motion.nearest" || path == "motion.deepest") {
+        float value;
+        if (!play_controls::readPoint(strokePoint(path), value)) return noSuchPoint();
+        document["value"] = static_cast<int>(std::lround(value));
+    } else if (path == "motion.sensation")
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
@@ -772,7 +791,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return radble::Result::failure("invalid_value", "Value must be 0..100");
             if (path == "motion.stroke") command = "set:stroke:" + String(value);
             else if (path == "motion.depth") command = "set:depth:" + String(value);
-            else if (path == "motion.sensation") {
+            else if (path == "motion.nearest" || path == "motion.deepest") {
+                float now;
+                if (!play_controls::readPoint(strokePoint(path), now)) return noSuchPoint();
+                command = (path == "motion.nearest" ? "set:min:" : "set:max:") + String(value);
+            } else if (path == "motion.sensation") {
                 if (!setLeasedBleSensation(radBleServer.currentRequestConnection(), value))
                     return radble::Result::failure("disconnected", "Sensation controller disconnected");
                 return settingValue(path);

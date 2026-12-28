@@ -18,10 +18,16 @@ class DrawnWindowEdit {
 public:
     DrawnWindowEdit();
     ~DrawnWindowEdit();
-    void set(float strokePercent, float depthPercent);
+    // `gradual`: set as the nearest or the deepest point (SettingPercents::gradualTravel).
+    void set(float strokePercent, float depthPercent, bool gradual = false);
 private:
     std::unique_lock<std::mutex> guard_;
 };
+
+// Stroke and Depth as one of the edits above left them, never one of them new
+// and the other one old.
+struct PlayWindow { float stroke, depth; bool gradual; };
+PlayWindow playWindow();
 
 struct PatternReferenceLost { uint64_t revision; };
 bool patternOwnerCurrent(const PatternReferenceLost &event);

@@ -129,6 +129,8 @@ struct OSSMStateMachine {
             // Warm Up Mode is Stroke Engine with a force ceiling: same states.
             "menu.idle"_s + buttonPress[(isOption(Menu::WarmUp)) && hasForceLimit] / armWarmUp = "strokeEngine"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Streaming))] = "streaming"_s,
+            // What the knob sets in play: changed here, without leaving the menu.
+            "menu.idle"_s + buttonPress[isOption(Menu::KnobChoice)] / toggleKnobChoice,
             // Tuning-test builds only (src/ossm/ramp_test, docs/ramp-test.md).
             "menu.idle"_s + buttonPress[(isOption(Menu::RampTest)) && rampTestOffered] = "rampTest"_s,
             // Belt tension test: wired remote only (no Bluetooth target).
