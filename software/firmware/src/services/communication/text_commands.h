@@ -5,7 +5,6 @@
 #include <cstring>
 #include <string>
 
-#include "command_loop.h"
 #include "motion_link.h"
 
 // Text commands (go:/set:/stream:) wait in a queue until the Bluetooth loop
@@ -44,7 +43,12 @@ bool enqueueText(const Owner &owner, Queue &queue, uint16_t connection, const st
                  SetSpeed setSpeed) {
     if (command != "go:menu" && queue.size() >= Queue::capacity) return false;
     beforeTakeover(owner, queue, connection, command, setSpeed);
-    return command_loop::put(queue, Text(command.c_str()), command == "go:menu");
+    const Text value(command.c_str());
+    if (!queue.push(value)) {
+        if (command != "go:menu") return false;
+        queue.replaceAll(value);
+    }
+    return true;
 }
 
 }  // namespace motion_link
