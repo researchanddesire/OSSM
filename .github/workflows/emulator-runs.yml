@@ -101,7 +101,11 @@ jobs:
         with:
           path: ~/.cache/ossm-emulator/tools
           key: emulator-tools-${{ runner.os }}-${{ hashFiles('software/scripts/emulator/setup.sh') }}
-      - run: python -m pip install platformio==6.2.0
+      - name: Install PlatformIO
+        # The same hash-pinned release as every other workflow.
+        run: >-
+          python -m pip install --require-hashes --only-binary :all:
+          -r .github/requirements/platformio.txt
       - name: Install QEMU and the Xtensa GDB
         run: bash software/scripts/emulator/setup.sh
       - name: Build the firmware, its flash image and the primed image
