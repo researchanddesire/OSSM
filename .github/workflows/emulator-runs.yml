@@ -33,7 +33,7 @@ on:
       scenarios:
         description: Scenario ids, separated by spaces
         type: string
-        default: boot-menu stroke-engine simple-penetration
+        default: boot-menu stroke-engine simple-penetration stored-drawing
       tasks:
         description: Also record every allocation by its owning task (about a third more time)
         type: boolean
@@ -76,7 +76,7 @@ jobs:
       - name: Name the commit and the scenarios
         id: source
         env:
-          SCENARIOS: ${{ inputs.scenarios || 'boot-menu stroke-engine simple-penetration' }}
+          SCENARIOS: ${{ inputs.scenarios || 'boot-menu stroke-engine simple-penetration stored-drawing' }}
         run: |
           echo "sha=$(git -C firmware-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           python - <<'PY' >> "$GITHUB_OUTPUT"
@@ -151,6 +151,8 @@ jobs:
         with:
           path: ~/.cache/ossm-emulator/builds
           key: emulator-build-${{ github.run_id }}-${{ github.run_attempt }}
+          # One scenario started again has a new attempt number and no build of its own.
+          restore-keys: emulator-build-${{ github.run_id }}-
           fail-on-cache-miss: true
       - name: Install QEMU and the Xtensa GDB
         run: bash software/scripts/emulator/setup.sh

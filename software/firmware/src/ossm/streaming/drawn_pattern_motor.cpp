@@ -6,6 +6,7 @@
 #include "ossm/play_controls/play_controls.h"
 #include "ossm/state/settings.h"
 #include "services/communication/queue.h"
+#include "services/driveGuard.h"
 #include "services/motorMotion.h"
 #include "services/motorSafety.h"
 #include "services/stepper.h"
@@ -47,9 +48,12 @@ State read(uint64_t revision, bool annotated) {
     state.acceleration =
         baseAcceleration(Config::Driver::maxAcceleration * Config::Driver::stepsPerMM);
     state.speed = state.fullSpeed * state.fraction;
+    state.ceiling = driveGuard::speedCeilingHz();
     state.ready = true;
     return state;
 }
+
+void noteSlowed() { driveGuard::noteSlowed(); }
 
 void readFiniteState(State &state, bool checkQueue) {
     state.moving = stepper->isRunning();

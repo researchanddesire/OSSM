@@ -1,7 +1,7 @@
 #pragma once
 
-// The key exchange groups an HTTPS connection to the dashboard offers, in the
-// order offered (researchanddesire/rad-app#3492).
+// The key exchange groups a connection to the dashboard or the broker offers,
+// in the order offered (researchanddesire/rad-app#3492).
 //
 // mbedTLS 2.28 offers every curve it was built with, strongest first, so
 // secp521r1 leads its list, and the dashboard's hosts take the client's first
@@ -54,8 +54,8 @@ constexpr mbedtls_ecp_group_id mbedtlsGroup(Group group) {
 
 static_assert(OFFERED_GROUP_COUNT == 4, "list every offered group below");
 
-// Give this as esp_http_client_config_t::crt_bundle_attach: the certificate
-// bundle, as before, and the group order above.
+// Give this as crt_bundle_attach to esp_http_client or esp-mqtt: the
+// certificate bundle, as before, and the group order above.
 inline esp_err_t attachBundleFastGroups(void *conf) {
 #if defined(FIRMWARE_USE_IDF_CRT_BUNDLE)
     const esp_err_t result = esp_crt_bundle_attach(conf);

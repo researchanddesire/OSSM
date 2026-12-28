@@ -151,6 +151,7 @@ uint32_t speedCeilingHz() { return 0; }
 float accelShare() { return 1; }
 bool braking() { return false; }
 uint32_t limitsGeneration() { return 0; }
+void noteSlowed() {}
 }  // namespace driveGuard
 bool motorSafetyCanEnableOutputs() { return true; }
 bool motorSafetyEventCurrent(uint64_t asked) {
