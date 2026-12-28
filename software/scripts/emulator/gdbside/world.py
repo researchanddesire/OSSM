@@ -32,6 +32,7 @@ object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
 """
 import base64
 import json
+import os
 import struct
 import time
 
@@ -92,6 +93,7 @@ class Hook(gdb.Breakpoint):
 
     def stop(self):
         self.hits += 1
+        W.beat()
         try:
             result = self.fn()
         except Exception as e:  # keep the target running
@@ -101,7 +103,36 @@ class Hook(gdb.Breakpoint):
             if result is not True:
                 gdb.execute(f"set $a2 = {int(result)}")
             gdb.execute(f"set $pc = {self.ret_addr:#x}")
-        return W.ended
+        return W.ended or W.unplug_now
+
+
+def connect(port):
+    for attempt in range(40):                     # QEMU may still be opening its GDB port
+        try:
+            gdb.execute(f"target remote 127.0.0.1:{port}")
+            return
+        except gdb.error:
+            if attempt == 39:
+                raise
+            time.sleep(0.5)
+
+
+def power_cycle(out_dir, port):
+    """Have emulator.py end this QEMU and start a new one from the same flash;
+    then go on with that one. The breakpoints stay."""
+    asked = f"{out_dir}/power-cut"
+    with open(asked, "w"):
+        pass
+    give_up = time.time() + 60
+    while os.path.exists(asked):
+        if time.time() > give_up:
+            raise gdb.error("no new QEMU after the power cut")
+        time.sleep(0.2)
+    try:
+        gdb.execute("disconnect")
+    except gdb.error:                             # the old QEMU is gone already
+        pass
+    connect(port)
 
 
 class World:
@@ -118,6 +149,14 @@ class World:
         self.outcome = None           # why the run ended
         self.last_now = 0
         self.restarts = 0
+        self.crashes = 0              # crashes the scenario asked for
+        self.crash_now = False
+        self.power_cuts = 0           # and power cuts
+        self.unplug_now = False
+        self.heartbeat, self.beat_at = f"{out_dir}/heartbeat", 0
+        self.tick_base = 0            # firmware ms before the last restart
+        self.last_raw_tick = 0
+        self.on_restart = []          # called when the firmware starts again
         # stepper queue layout
         self.q_read = field_offset("StepperQueueBase", "read_idx", 192)
         self.q_running = field_offset("StepperQueue", "_isRunning", 213)
@@ -157,7 +196,49 @@ class World:
 
     # -- plumbing ---------------------------------------------------------
     def tick(self):
-        return struct.unpack("<I", bytes(self.inf.read_memory(self.tick_addr, 4)))[0]
+        """Firmware ms since the run began. A restart the scenario asked for
+        starts the firmware's own count again; the run's goes on."""
+        raw = struct.unpack("<I", bytes(self.inf.read_memory(self.tick_addr, 4)))[0]
+        if raw + 1000 < self.last_raw_tick and self.restarts < self.crashes + self.power_cuts:
+            self.firmware_restarted()
+        self.last_raw_tick = raw
+        return self.tick_base + raw
+
+    def firmware_restarted(self):
+        self.tick_base += self.last_raw_tick
+        self.restarts += 1
+        self.queues.clear()
+        self.press_started = None
+        self.last_frame = None
+        self.heaps, self.heaps_at = [], -1e9
+        print(f"[world] firmware restarted at {self.tick_base} ms, as the scenario asked", flush=True)
+        self.emit("e", self.tick_base, msg="firmware restarted", x=round(self.phys / STEPS_PER_MM, 2))
+        for fn in self.on_restart:
+            fn()
+
+    def crash(self):
+        """The task that feeds the stepper calls abort() next: the firmware's
+        own panic handler runs and restarts the processor."""
+        self.crashes += 1
+        self.crash_now = True
+        self.event("crash", x=round(self.phys / STEPS_PER_MM, 2),
+                   moving=self.tick() - self.last_step_ms < 10)
+
+    def unplug(self):
+        """A power cut: the driver stops here and starts the machine again from
+        the flash as it is (power_cycle)."""
+        self.power_cuts += 1
+        self.unplug_now = True
+        self.event("power cut", x=round(self.phys / STEPS_PER_MM, 2),
+                   moving=self.tick() - self.last_step_ms < 10)
+
+    def beat(self):
+        """Tells emulator.py that the firmware still runs."""
+        wall = time.time()
+        if wall - self.beat_at >= 5:
+            self.beat_at = wall
+            with open(self.heartbeat, "w"):
+                pass
 
     def rd(self, addr, n):
         return bytes(self.inf.read_memory(addr, n))
@@ -326,6 +407,10 @@ class World:
         wall = time.time()
         if self.wall_deadline and wall > self.wall_deadline:
             self.end("wall time limit")
+        if self.crash_now:
+            self.crash_now = False
+            gdb.execute(f"set $pc = {addr_of('abort'):#x}")
+            return None
         if wall - self.speed_wall >= 1.0:
             self.emit("v", now, wall=round(wall - self.wall_start, 1),
                       speed=round((now - self.speed_tick) / (wall - self.speed_wall)))
