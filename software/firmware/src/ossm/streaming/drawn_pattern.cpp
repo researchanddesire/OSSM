@@ -3,6 +3,7 @@
 #ifdef ESP_PLATFORM
 #pragma GCC optimize("O2")
 #endif
+#include "services/bench_force.h"
 #include "drawn_waveform.h"
 #include "drawn_modifier_motion.h"
 #include "drawn_pace_ceiling.h"
@@ -417,6 +418,7 @@ void holdDrawing(const drawn_hold::Load &load, uint32_t now) {
         std::swap(planner.hold, planner.holdBefore);
         ++planner.holdCount;
         planner.holdFrom = acceptedFrames + planner.retainedRows();
+        benchForcePlanned(planner.holdFrom, acceptedFrames);
     }
     planner.follow();
 }
@@ -760,6 +762,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
                     work.minRunningUs = std::min(work.minRunningUs, row.queuedUs);
                 if (row.queuedUs != UINT16_MAX) work.maxQueuedUs = std::max(work.maxQueuedUs, row.queuedUs);
             }
+            if (row.state == pattern_motor::Frame::Accepted) benchForceRow(acceptedFrames + committed - row.frames, row.frames, attempt.atUs, row.queuedUs);
             recordPulseSubmit(row, acceptedFrames + committed, attempt.atUs);
         }
         if (committed) result.frames = static_cast<uint8_t>(committed);

@@ -1,3 +1,4 @@
+#include "services/bench_page.h"
 #include "play_controls.h"
 #include "ossm/streaming/drawn_pattern.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -276,6 +277,7 @@ static void drawPlayControlsTask(void *pvParameters) {
     ScreenPacer pacer;
 
     while (isInCorrectState()) {
+        benchPageRound();
         displayStats::loop();
         const uint32_t click = encoderClick.snapshot();
 
@@ -491,6 +493,7 @@ static void drawPlayControlsTask(void *pvParameters) {
 
                 ui::drawPlayControls(display.getU8g2(), data);
                 flushDisplay();
+                benchPageTop(headerText);
                 shown = wanted;
                 distanceChanged = false;
                 chartChanged = false;
