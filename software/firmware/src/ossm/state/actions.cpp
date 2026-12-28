@@ -33,11 +33,13 @@
 #include "ossm/state/state.h"
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
+#include "services/communication/nimble.h"
 #include "services/encoder.h"
 #include "services/driveTuning.h"
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/forceLimit.h"
+#include "services/board.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
 #include "services/stepper.h"
@@ -119,12 +121,6 @@ void ossmDrawPreflight() {
     pages::drawPreflight();
 }
 
-// A mode entered over Bluetooth with the knob out of the speed path starts
-// stopped and under Bluetooth speed, not at whatever the knob is turned to.
-static void startAtBluetoothSpeedZero() {
-    if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
-}
-
 // A mode that opens starts its own session: the play page's timer, stroke
 // count and distance, and the values Bluetooth reports, start from zero.
 static void startSessionCounters() {
@@ -136,9 +132,7 @@ static void startSessionCounters() {
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 10;
     settings.gradualTravel = false;
@@ -204,9 +198,7 @@ void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
 
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     settings.stroke = 0;
     settings.depth = 50;
     settings.gradualTravel = false;
@@ -226,9 +218,7 @@ void ossmResetSettingsSimplePen() {
 void ossmResetSettingsStreaming() {
     sessionId = uuid();
 
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     settings.stroke = 50;
     settings.depth = 50;
     settings.gradualTravel = false;
@@ -398,6 +388,7 @@ void ossmDrawPairingFailed() {
 }
 
 void ossmClearRemoteMenuAction() {
+    noteMenuOpened();
     bleState.remoteMenuAction = false;
     session.warmUp = false;
     // Back in the menu: the last network job's result is no longer current,
@@ -464,9 +455,7 @@ void ossmDriveLabBack() { drive_lab::back(); }
 
 void ossmResetSettingsPressureHold() {
     sessionId = uuid();
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     // Past 5 mm (25 % of 20), steady, half swing. Force Limit off: the hold
     // sets the cap itself.
     settings.depth = 25;
@@ -503,9 +492,7 @@ bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event) {
 
 void ossmStartTeach() {
     sessionId = uuid();
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     // Force Limit off: teach by hand holds the cap at its least itself.
     settings.force = force_limit::offPercent;
     forceLimit::restart();
@@ -529,9 +516,7 @@ bool ossmTeachLeftCurrent(const TeachLeft &event) {
 
 void ossmStartFindDepth() {
     sessionId = uuid();
-    settings.speed = 0;
-    settings.speedBLE = std::nullopt;
-    startAtBluetoothSpeedZero();
+    resetSpeedForModeStart();
     // Force Limit off: Find Depth sets the cap itself (Warm Up Mode's).
     settings.force = force_limit::offPercent;
     forceLimit::restart();

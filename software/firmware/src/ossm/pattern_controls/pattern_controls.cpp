@@ -3,7 +3,6 @@
 #include "ossm/pages/health.h"
 
 #include "Strings.h"
-#include "app_speed.h"
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "guard_logic.h"
@@ -14,9 +13,11 @@
 #include "ossm/state/state.h"
 #include "services/display.h"
 #include "services/displayStats.h"
+#include "services/pageTask.h"
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
+#include "services/knobLimit.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -36,7 +37,7 @@ static constexpr int numberOfPatterns =
     sizeof(ui::strings::strokeEngineNames) / sizeof(ui::strings::strokeEngineNames[0]);
 
 static void drawPatternControlsTask(void *pvParameters) {
-    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
+    const uint32_t screen = static_cast<PageTask *>(pvParameters)->screen();
     const TaskHandle_t screenTask = xTaskGetCurrentTaskHandle();
     auto isInCorrectState = [screenTask]() {
         return screenTask == Tasks::drawPatternControlsTaskH &&
@@ -57,6 +58,7 @@ static void drawPatternControlsTask(void *pvParameters) {
     encoder.setEncoderValue(nextPattern * 3);
 
     showHeaderIcons = true;
+    PageSpeed pageSpeed(screen);
     knob_filter::TurnDetector knobTurn;
     knobTurn.reset(settings.speedKnob, millis());
     float requestedSpeed = settings.speed;
@@ -83,11 +85,10 @@ static void drawPatternControlsTask(void *pvParameters) {
             settings.speedBLE = std::nullopt;
             ::resetLastSpeedCommandWasFromBLE();
         }
-        requestedSpeed = app_speed::asked(speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
-                                          ::wasLastSpeedCommandFromBLE());
+        requestedSpeed = knobLimit::speed(speedKnob);
 
         // 1, or 0 while a force ceiling is set and cannot be measured.
-        const float speed = requestedSpeed * forceLimit::speedScale();
+        const float speed = pageSpeed.use(requestedSpeed, speedKnob) * forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
 
@@ -152,11 +153,11 @@ static void drawPatternControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
-void drawPatternControls() {
-    int stackSize = 3 * configMINIMAL_STACK_SIZE;
-    const uintptr_t screen = claimScreen();
-    xTaskCreate(drawPatternControlsTask, "drawPatternControlsTask", stackSize,
-                reinterpret_cast<void *>(screen), 1, &Tasks::drawPatternControlsTaskH);
-}
+static PageTask page(drawPatternControlsTask, "drawPatternControlsTask",
+                     3 * configMINIMAL_STACK_SIZE, &Tasks::drawPatternControlsTaskH, tskNO_AFFINITY);
+
+void drawPatternControls() { page.open(); }
+
+void askForPageAgain() { page.askAgain(); }
 
 }  // namespace pattern_controls

@@ -26,6 +26,8 @@ struct simulated_clock {
 };
 } }
 #include "../../src/ossm/state/ble.cpp"
+// No hand on the speed knob here (services/knobLimit.cpp).
+bool knobLimit::handHolds() { return false; }
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/services/communication/leased_speed.h"
 #define steady_clock simulated_clock
