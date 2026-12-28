@@ -15,9 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         server: [silent, slow]
-        place: [ffmpeg for the comment]
+        place: [ffmpeg for the tests, ffmpeg for the comment, OSSM emulator, RADR emulator]
         include:
+          - {place: ffmpeg for the tests, machine: ubuntu-24.04}
           - {place: ffmpeg for the comment, machine: ubuntu-latest}
+          - {place: OSSM emulator, machine: ubuntu-24.04}
+          - {place: RADR emulator, machine: ubuntu-24.04}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
