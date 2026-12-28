@@ -14,10 +14,8 @@
 #include "config.hpp"
 #include "gpio.hpp"
 #include "advertising_watch.h"
-#include "app_speed_command.h"
 #include "ble_pairing.h"
 #include "fts_logic.h"
-#include "knob_limit.h"
 #include "motion_link.h"
 #include "mqtt.h"
 #include "disconnect_speed.h"
@@ -49,36 +47,6 @@ static motion_link::DisconnectSpeed disconnectSpeed;
 // A lost controller's drawn pattern brakes first; the BLE loop returns to the
 // menu once it has ended. Any new motion command cancels that return.
 static std::atomic<bool> menuAfterDrawnBrake{false};
-static knob_limit::Requests knobRequests;
-
-// The controllers that switched the knob's cap off have gone: it comes back.
-// Call with motionOwnerLock held.
-static void returnKnobLimitLocked() {
-    if (knobRequests.comesBack()) USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
-}
-
-// Whether a speed that arrives now is the most the knob may ask for, or the
-// speed itself. While a drawing of a controller that has gone still brakes,
-// the cap waits, but the next controller's speed already counts as its limit.
-// Call with motionOwnerLock held.
-static bool knobInChargeLocked() {
-    return USE_SPEED_KNOB_AS_LIMIT || (knobRequests.comingBack() && Pins::Remote::hasSpeedKnob);
-}
-
-bool setSpeedKnobLimit(uint16_t connection, bool limit) {
-    std::lock_guard<std::mutex> guard(motionOwnerLock);
-    if (limit) {
-        knobRequests.switchOn();
-        USE_SPEED_KNOB_AS_LIMIT = true;
-        return true;
-    }
-    // A request already in the server task may race a disconnect.
-    if (connection == motion_link::kNoConnection || ble_gap_conn_find(connection, nullptr) != 0 ||
-        !knobRequests.switchOff(connection))
-        return false;
-    USE_SPEED_KNOB_AS_LIMIT = false;
-    return true;
-}
 
 static bool clearQueuedSpeeds() {
     bool lastWasZero = false;
@@ -91,7 +59,6 @@ static bool clearQueuedSpeeds() {
 }
 
 static void noteCommandLocked(uint16_t connection, const std::string &command) {
-    noteAppCommand(connection, command, knobInChargeLocked());
     // A legacy setting edit brakes a moving drawn pattern like a Stop. A
     // mode or stream command still takes the motor at once.
     const bool setting = command.rfind("set:", 0) == 0;
@@ -102,7 +69,6 @@ static void noteCommandLocked(uint16_t connection, const std::string &command) {
         })) return;
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
-    returnKnobLimitLocked();
 }
 
 void noteBleMotionCommand(uint16_t connection, const std::string &command) {
@@ -157,27 +123,8 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
         clearQueuedSpeeds();
         disconnectSpeed.cancel();
         menuAfterDrawnBrake = false;
-        returnKnobLimitLocked();
     }
     return result;
-}
-
-void noteBleStopRequest(uint16_t connection) {
-    std::lock_guard<std::mutex> guard(motionOwnerLock);
-    appSpeedLimit.stopRequested(connection);
-}
-
-void noteMenuOpened() {
-    std::lock_guard<std::mutex> guard(motionOwnerLock);
-    appSpeedLimit.menuOpened();
-}
-
-void resetSpeedForModeStart() {
-    std::lock_guard<std::mutex> guard(motionOwnerLock);
-    // The ramp of a lost remote would take the limit of an app that is still
-    // connected down to 0.
-    disconnectSpeed.cancel();
-    startModeSpeed(knobInChargeLocked());
 }
 
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
@@ -185,11 +132,9 @@ bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
     if (!pServer || connection == motion_link::kNoConnection ||
         ble_gap_conn_find(connection, nullptr) != 0) return false;
     if (!streaming::applyLeasedBleSpeed(motionOwner, connection, value, selectBleSource)) return false;
-    appSpeedLimit.set(connection, value, knobInChargeLocked());
     clearQueuedSpeeds();
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
-    returnKnobLimitLocked();
     return true;
 }
 
@@ -202,7 +147,6 @@ bool setLeasedBleSensation(uint16_t connection, uint8_t value) {
     if (changesOwner) clearQueuedSpeeds();
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
-    returnKnobLimitLocked();
     return true;
 }
 
@@ -304,8 +248,6 @@ class ServerCallbacks : public NimBLEServerCallbacks {
             std::lock_guard<std::mutex> guard(motionOwnerLock);
             stopMotion = motionOwner.onDisconnect(connInfo.getConnHandle(),
                                                   remaining);
-            appSpeedLimit.left(connInfo.getConnHandle());
-            knobRequests.disconnected(connInfo.getConnHandle());
             if (stopMotion) {
                 const bool pendingZero = clearQueuedSpeeds();
                 if (pendingZero) writeBleSpeed(0, true);
@@ -314,10 +256,6 @@ class ServerCallbacks : public NimBLEServerCallbacks {
                     writeBleSpeed(0, true);
                 }
             }
-            // A drawn pattern that is still braking keeps its speed until it
-            // stands; the BLE loop, or the next motion command, brings the
-            // knob's cap back then.
-            if (!drawnBraking && !menuAfterDrawnBrake) returnKnobLimitLocked();
         }
 
         // Set BLE connection status to false when no connections remain
@@ -465,7 +403,6 @@ void nimbleLoop(void* pvParameters) {
             {
                 std::lock_guard<std::mutex> guard(motionOwnerLock);
                 deferred = menuAfterDrawnBrake.exchange(false);
-                if (deferred) returnKnobLimitLocked();
             }
             if (deferred && ossm) ossm->ble_click("go:menu");
         }

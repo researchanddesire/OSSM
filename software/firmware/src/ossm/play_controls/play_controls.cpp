@@ -24,10 +24,8 @@
 #include "guard_logic.h"
 #include "knob_filter.h"
 #include "services/encoder.h"
-#include "services/knobLimit.h"
 #include "services/forceLimit.h"
 #include "force_limit_logic.h"
-#include "services/pageTask.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -123,7 +121,7 @@ struct ShownPlay {
 };
 
 static void drawPlayControlsTask(void *pvParameters) {
-    const uint32_t screen = static_cast<PageTask *>(pvParameters)->screen();
+    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
     const TaskHandle_t screenTask = xTaskGetCurrentTaskHandle();
     auto isInCorrectState = [screenTask]() {
         if (screenTask != Tasks::drawPlayControlsTaskH) return false;
@@ -168,7 +166,6 @@ static void drawPlayControlsTask(void *pvParameters) {
     showHeaderIcons = true;
     vTaskDelay(100);
 
-    PageSpeed pageSpeed(screen);
     knob_filter::TurnDetector knobTurn;
     knobTurn.reset(settings.speedKnob, millis());
     ShownPlay shown;
@@ -210,9 +207,16 @@ static void drawPlayControlsTask(void *pvParameters) {
             ::resetLastSpeedCommandWasFromBLE();
         }
 
-        next.speed = knobLimit::speed(next.speedKnob);
+        next.speed = next.speedKnob;
+        if (settings.speedBLE.has_value()) {
+            if (USE_SPEED_KNOB_AS_LIMIT) {
+                next.speed = next.speedKnob * settings.speedBLE.value() / 100;
+            } else if (::wasLastSpeedCommandFromBLE()) {
+                next.speed = settings.speedBLE.value();
+            }
+        }
+
         requestedSpeed = next.speed;
-        next.speed = pageSpeed.use(next.speed, next.speedKnob);
         // 1, or 0 while a force ceiling is set and cannot be measured.
         next.speed *= forceLimit::speedScale();
 
@@ -281,10 +285,6 @@ static void drawPlayControlsTask(void *pvParameters) {
         } else {
             headerText = ui::strings::simplePenetration;
         }
-        // The controller goes on showing the speed it asked for: say why the
-        // machine stays below it. The Force page keeps its own header.
-        if (headerText != forceHeader && knobLimit::holdsControllerBack())
-            headerText = ui::strings::knobLimitsSpeed;
         // While the drive guard has something to say (hot, slowed, soft
         // braking, low supply), it takes turns with the mode's own header,
         // which says how to stop a drawing. Not on the Force page, whose
@@ -314,14 +314,6 @@ static void drawPlayControlsTask(void *pvParameters) {
         wanted.header = headerText;
         wanted.headerHash = headerHash;
         wanted.seconds = isStreaming ? 0 : (now - session.startTime) / 1000;
-
-        // Why it does not move yet, over any other header.
-        if (pageSpeed.hint()) wanted.header = headerText = pageSpeed.hint();
-        const auto modeStart = Tasks::modeStart.load();
-        if (modeStart != mode_start::State::Ready)
-            wanted.header = headerText = modeStart == mode_start::State::Waiting
-                                             ? ui::strings::modeWaiting
-                                             : ui::strings::modeGaveUp;
 
         // The distance travelled changes all the time in Simple Penetration:
         // format it ten times a second and redraw when the text changes.
@@ -400,15 +392,18 @@ static void drawPlayControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
-// 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
-// Core 1: the radio and the 5 ms safety checks fill core 0 in play, and a task
-// without a core stays wherever it first uses the FPU. Everything that moves
-// the motor runs at a higher priority.
-static PageTask page(drawPlayControlsTask, "drawPlayControlsTask", 4 * configMINIMAL_STACK_SIZE,
-                     &Tasks::drawPlayControlsTaskH, 1);
-
-void drawPlayControls() { page.open(); }
-
-void askForPageAgain() { page.askAgain(); }
+void drawPlayControls() {
+    // 3,072 B: the page used 1,820 of 2,304 B (Test Rig, 2026-12-12).
+    int stackSize = 4 * configMINIMAL_STACK_SIZE;
+    // Claimed here, in the state machine's own thread, so a page drawn after
+    // this one always holds a later claim than this task.
+    const uintptr_t screen = claimScreen();
+    // Core 1: the radio and the 5 ms safety checks fill core 0 in play, and a
+    // task without a core stays wherever it first uses the FPU. Everything
+    // that moves the motor runs at a higher priority than this.
+    xTaskCreatePinnedToCore(drawPlayControlsTask, "drawPlayControlsTask", stackSize,
+                            reinterpret_cast<void *>(screen), 1,
+                            &Tasks::drawPlayControlsTaskH, 1);
+}
 
 }  // namespace play_controls
