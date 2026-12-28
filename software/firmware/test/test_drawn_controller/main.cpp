@@ -5,6 +5,8 @@
 #include <vector>
 #include <thread>
 #include "../../src/ossm/state/ble.cpp"
+// No hand on the speed knob here (services/knobLimit.cpp).
+bool knobLimit::handHolds() { return false; }
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/services/communication/leased_speed.h"
 #include "../../src/ossm/streaming/drawn_pattern.cpp"

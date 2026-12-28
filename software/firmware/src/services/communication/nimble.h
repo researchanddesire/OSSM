@@ -84,6 +84,11 @@ void resetSpeedForModeStart();
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command);
 void noteBleMotionCommand(uint16_t connHandle, const std::string& command);
 
+// A controller switches the speed knob's cap on its speed off or on. Off lasts
+// while a controller that asked for it is connected. False when the link has
+// already gone: the cap then stays (services/knobLimit.h).
+bool setSpeedKnobLimit(uint16_t connection, bool limit);
+
 streaming::PatternStart startBlePattern(uint16_t connection, const char *samples,
                                        size_t length, uint32_t periodMs, drawn_pattern::SampleFormat format,
                                        std::unique_ptr<drawn_pattern::Modifiers> modifiers);
