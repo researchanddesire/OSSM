@@ -9,6 +9,7 @@
 #include "constants/Menu.h"
 #include "homed_mode_note.h"
 #include "ossm/homing/homing.h"
+#include "ossm/play_controls/play_controls.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/menu.h"
 #include "ossm/state/state.h"
@@ -117,7 +118,8 @@ void drawMenuTask(void *context) {
     bool warmUp = !chooser && forceLimit::available();
     int count = mainMenuOptions(warmUp, hat_features::image, options, ble_pairing::required(), driveLabBuild,
                                 ramp_test::offered());
-    for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
+    bool knobPoints = play_controls::knobSetsPoints();
+    for (int index = 0; index < count; ++index) optionRows[index] = menuLabel(options[index], knobPoints);
     // Written only when the highlighted entry is not shown (Warm Up Mode
     // without an OSSM HAT): writing the value back raced a remote's choice.
     const Menu highlighted = menuState.currentOption;
@@ -187,11 +189,17 @@ void drawMenuTask(void *context) {
             warmUp = !warmUp;
             count = mainMenuOptions(warmUp, hat_features::image, options, ble_pairing::required(), driveLabBuild,
                                     ramp_test::offered());
-            for (int index = 0; index < count; ++index) optionRows[index] = menuStrings[options[index]];
+            for (int index = 0; index < count; ++index) optionRows[index] = menuLabel(options[index], knobPoints);
             row = menuRowOf(selected, options, count);
             menuState.currentOption = options[row];
             encoder.setBoundaries(0, clicksPerRow * count - 1, true);
             encoder.setEncoderValue(row * clicksPerRow);
+            redraw = true;
+        }
+        if (!chooser && knobPoints != play_controls::knobSetsPoints()) {
+            // The press on Knob Choice stays in the menu: only its name changes.
+            knobPoints = !knobPoints;
+            for (int index = 0; index < count; ++index) optionRows[index] = menuLabel(options[index], knobPoints);
             redraw = true;
         }
         if (!chooser) {
