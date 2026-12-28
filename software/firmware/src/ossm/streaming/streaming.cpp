@@ -7,8 +7,8 @@
 #include <chrono>
 #include <new>
 #include "force_limit_logic.h"
+#include "nearer_end_logic.h"
 #include "streaming_logic.h"
-#include "stroke_points_logic.h"
 #include "constants/Config.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/session.h"
@@ -71,23 +71,47 @@ static void startStreamingTask(void *pvParameters) {
     bool haveTarget = false;
     streaming_logic::ExtensionHold extensionHold;
     bool drawing = false; // a drawn pattern had the last turn
-    // A streamed move was started, and nothing has ended it early since.
+    // A streamed move was started, and nothing has ended it early since. Where
+    // it goes, and the deepest point at the last look.
     bool underWay = false;
-    // Brakes from the speed the carriage has, within Sensation (at least 1 %, for
-    // a brake of less than a second), but never softer than the move's own ramp:
+    int32_t target = 0;
+    int32_t lastDeepest = 0;
+    // From the speed the carriage has, within Sensation (at least 1 %, for a
+    // brake of less than a second), but never softer than the move's own ramp:
     // it always stops before the target it had.
-    auto endRunningMove = [&] {
-        if (!underWay) return;
-        underWay = false;
+    auto hardestBrake = [&] {
         const uint32_t ramp = stepper->getAcceleration();
         const uint32_t accelLimit = maxAccel * (max(settings.sensation, 1.0f) / 100.0);
         const uint32_t speed = max(stepper->getSpeedInMilliHz(), stepper->runningSpeedInMilliHz()) / 1000;
-        stepper->setAcceleration(force_limit::brakeAcceleration(
-            speed, ramp, force_limit::brakeMs, max(accelLimit, ramp)));
+        return force_limit::brakeAcceleration(
+            speed, ramp, force_limit::brakeMs, max(accelLimit, ramp));
+    };
+    auto endRunningMove = [&] {
+        if (!underWay) return;
+        underWay = false;
+        stepper->setAcceleration(hardestBrake());
         stepper->applySpeedAcceleration();
         stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
     };
-    stroke_points::StreamTravel travel;
+    // A smaller Depth counts for the move that is on its way out, too: it ends
+    // there or, too late for that, as at Speed 0.
+    auto endAtDepth = [&](int32_t deepest) {
+        if (!underWay || !stepper->isRunning()) return;
+        const MotionAxis::Brake brake = stepper->runningBrake();
+        const bool out = brake.steps < 0 || target < brake.from;
+        if (!out || (target >= deepest && brake.from + brake.steps >= deepest)) return;
+        // nearer_end counts outwards, the native frame inwards.
+        const auto end = nearer_end::endAt(-deepest, -brake.from, -brake.steps,
+                                           stepper->runningAcceleration(), hardestBrake());
+        stepper->setAcceleration(end.acceleration);
+        // The drive guard can soften the brake: it would end past it, too.
+        if (end.pastLimit || stepper->runningAcceleration() < end.acceleration) {
+            endRunningMove();
+            return;
+        }
+        target = max(target, deepest);
+        stepper->moveToForOwner(target, safetyRevision, motorSafetyEventCurrent, false);
+    };
     const char *exitReason = "mode_exit";
     for (;;) {
         const uint32_t wakeUs = patternServiceMicros();
@@ -115,7 +139,6 @@ static void startStreamingTask(void *pvParameters) {
         drawing = serviceDrawnPattern(safetyRevision, wakeUs, &refillNow, &overUs);
         if (drawing) {
             extensionHold.clear();
-            travel.forget();
             haveTarget = false;
             underWay = false;
             lastPositionTime = {};
@@ -143,13 +166,11 @@ static void startStreamingTask(void *pvParameters) {
         // more than 0.
         const bool isSpeedZero = settings.speed < Config::Advanced::commandDeadZonePercentage;
         if (isSpeedZero && stepper->isRunning()) endRunningMove();
-        const PlayWindow window = playWindow();
-        travel.pass({window.stroke, window.depth}, window.gradual,
-                    calibration.measuredStrokeSteps, 1_mm, millis());
+        const int32_t deepest = streaming_logic::deepestTarget(settings.depth, calibration.measuredStrokeSteps);
+        if (deepest > lastDeepest) endAtDepth(deepest);
+        lastDeepest = deepest;
         // Keep the actual popped item pending while waiting for reversal.
         // Producers can replace the front of a full queue at any time.
-        PositionTime next;
-        if (haveTarget && targetQueue.peek(next) && next.now) haveTarget = false;
         if (!haveTarget) haveTarget = targetQueue.pop(targetPositionTime);
         if (!haveTarget) {
             vTaskDelay(1);
@@ -157,9 +178,7 @@ static void startStreamingTask(void *pvParameters) {
         }
         const int delta = targetPositionTime.position - lastPositionTime.position;
         targetPositionTime.direction = streaming_logic::waypointDirection(delta, lastPositionTime.direction);
-        const bool running = stepper->isRunning();
-        if (targetPositionTime.direction != lastPositionTime.direction && running) {
-            if (targetPositionTime.now) endRunningMove();
+        if (targetPositionTime.direction != lastPositionTime.direction && stepper->isRunning()) {
             vTaskDelay(1);
             continue;
         }
@@ -174,7 +193,7 @@ static void startStreamingTask(void *pvParameters) {
             int16_t mincomp =  min(int(settings.buffer * 2),int(lastPositionTime.inTime));
             int16_t offset = mincomp - currentBuffer;
             int16_t lag = std::chrono::duration_cast<std::chrono::milliseconds>(targetPositionTime.setTime - best).count();
-            if (lag < 0 || lag > mincomp * 10 || targetPositionTime.now){
+            if (lag < 0 || lag > mincomp * 10){
                 best = targetPositionTime.setTime;
                 lag = 0;
                 offset = 0;
@@ -190,21 +209,19 @@ static void startStreamingTask(void *pvParameters) {
             best = std::chrono::steady_clock::now();
         }
         lastPositionTime = targetPositionTime;
+        int32_t maxStroke = streaming_logic::calculateMaxStroke(
+            settings.stroke, settings.depth,
+            calibration.measuredStrokeSteps);
+        int32_t depth = streaming_logic::calculateDepthOffset(
+            calibration.measuredStrokeSteps, maxStroke, settings.depth);
         const uint32_t speedLimit = isSpeedZero ? 0 : maxSpeed * (settings.speed / 100.0);
         const uint32_t accelLimit = maxAccel * (settings.sensation / 100.0);
         // Never ask for a point outside the homed travel, whatever the
         // stream sent.
         const int32_t requestedPosition = streaming_logic::clampToHomedTravel(
-            streaming_logic::scaleStreamPosition(targetPositionTime.position, travel.length(),
-                                                 travel.nearest()),
+            streaming_logic::scaleStreamPosition(targetPositionTime.position, maxStroke, depth),
             calibration.measuredStrokeSteps);
         const int32_t currentPosition = stepper->getCurrentPosition();
-        // Which way the carriage really goes from where it stands. The first
-        // target has none before it, and a move can end short of its target.
-        if (!running) {
-            lastPositionTime.direction = streaming_logic::waypointDirection(
-                requestedPosition - currentPosition, lastPositionTime.direction);
-        }
         // The point is consumed either way, so the stream's timing carries on.
         if (!extensionHold.allows(currentPosition, requestedPosition, static_cast<int32_t>(1_mm))) {
             vTaskDelay(1);
@@ -220,15 +237,13 @@ static void startStreamingTask(void *pvParameters) {
             stepper->setSpeedInHz(move.speed);
             stepper->moveToForOwner(move.targetPosition, safetyRevision, motorSafetyEventCurrent, false);
             underWay = true;
+            target = move.targetPosition;
 
             ESP_LOGI("Streaming", "P(%d): %ld -> %ld = %ld, T: %.3f, S: %lu, A: %lu, Q: %zu",
                      targetPositionTime.position, static_cast<long>(currentPosition),
                      static_cast<long>(move.targetPosition), static_cast<long>(move.distance),
                      timeSeconds, static_cast<unsigned long>(move.speed),
                      static_cast<unsigned long>(move.acceleration), targetQueue.size());
-        } else if (targetPositionTime.now && running) {
-            // It can't move (Speed 0, no time), but the running move is over.
-            endRunningMove();
         }
         vTaskDelay(1);
     }

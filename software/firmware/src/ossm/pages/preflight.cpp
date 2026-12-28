@@ -48,10 +48,9 @@ static void drawPreflightTask(void *pvParameters) {
 #endif
         displayStats::loop();
         if (speedPercentage < Config::Advanced::commandDeadZonePercentage) {
-            // The start checks the knob once more (guards::isPreflightSafe). A
-            // knob that moved in between keeps this page up and is read again.
-            if (stateMachine->process_event(Done{})) break;
-        }
+            stateMachine->process_event(Done{});
+            break;
+        };
 
         // The page shows the speed as a whole percentage.
         if (static_cast<int>(speedPercentage) != shownPercentage &&

@@ -6,14 +6,11 @@
 #include <vector>
 #include <thread>
 #include "../../src/ossm/state/ble.cpp"
-// No hand on the speed knob here (services/knobLimit.cpp).
-bool knobLimit::handHolds() { return false; }
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/services/communication/leased_speed.h"
 #include "../../src/ossm/streaming/drawn_pattern.cpp"
 #include "drive_cap_logic.h"
 #include "force_limit_logic.h"
-#include "stroke_points_logic.h"
 
 // Refuses one nothrow array size: a Play whose ring storage cannot be had.
 size_t refuseArraySize = 0;
@@ -1334,30 +1331,6 @@ void test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownershi
     TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
 }
 
-// A speed of zero from a client that doesn't hold the lease is a stop: the loop
-// brakes along its path and ends, and the motion stays with the client that
-// drives. That one can play again.
-void test_a_zero_speed_from_another_client_stops_and_leaves_the_owner() {
-    using motion_link::SpeedWrite;
-    motion_link::Owner link;
-    link.onMotionCommand(7);
-    settings.speedBLE = 60;
-    motor.speed = 16000;
-    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-    tick(50);
-    TEST_ASSERT_TRUE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_INT(int(SpeedWrite::Applied), int(writeSpeed(link, 8, "motion.speed", 0)));
-    TEST_ASSERT_EQUAL_FLOAT(0, settings.speedBLE.value());
-    TEST_ASSERT_EQUAL_UINT16(7, link.owner());
-    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
-    TEST_ASSERT_FALSE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
-    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-    TEST_ASSERT_EQUAL_INT(int(SpeedWrite::Applied), int(writeSpeed(link, 7, "motion.speed", 40)));
-    TEST_ASSERT_TRUE(drawnPatternActive()); // still the owner's own loop
-    cancelDrawnPattern();
-}
-
 void test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits() {
     motion_link::Owner link;
     link.onMotionCommand(8);
@@ -1620,8 +1593,7 @@ void test_modifier_zero_reproduces_each_original_target_and_strength_writes_obey
     for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
-    TEST_ASSERT_EQUAL_INT(7, link.owner());  // it shaped the motion and doesn't drive
-    link.onMotionCommand(8);
+    TEST_ASSERT_EQUAL_INT(8, link.owner());
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(launch(true)));
     TEST_ASSERT_TRUE(applyLeasedBleSensation(link, 8, 20));
     TEST_ASSERT_FALSE(drawnPatternActive());
@@ -2183,76 +2155,6 @@ static void checkWindowEditsAtDriverAdmission(bool viaBle) {
 void test_window_edit_serializes_with_finite_and_timed_driver_admission() {
     checkWindowEditsAtDriverAdmission(false);
     checkWindowEditsAtDriverAdmission(true);
-}
-
-// The nearest or the deepest point is set while a drawing plays: it brakes and
-// ends inside the travel that it was planned for, as after Depth and Stroke.
-void test_a_point_set_while_a_drawing_plays_ends_it_inside_the_old_travel() {
-    using namespace stroke_points;
-    for (const Point point : {Point::Nearest, Point::Deepest}) {
-        for (const float value : {0.0f, 20.0f, 49.0f, 75.0f, 98.0f}) {
-            motor.rail = 2000;
-            motor.speed = 1000;
-            motor.from = -2000;
-            motor.to = -1000;
-            settings.stroke = 50;
-            settings.depth = 100;
-            settings.gradualTravel = false;
-            TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
-            for (int i = 0; i < 400 && frames.empty(); ++i) tick();
-            tick(300);
-            TEST_ASSERT_TRUE(drawnPatternActive());
-            const auto edited = frames.size();
-            Travel travel{settings.stroke, settings.depth};
-            TEST_ASSERT_TRUE(place(Mode::Streaming, point, value, 100, travel));
-            { DrawnWindowEdit edit; edit.set(travel.stroke, travel.depth, true); }
-            for (unsigned elapsed = 0; elapsed < 6000 && drawnPatternActive(); ++elapsed) tick();
-            TEST_ASSERT_FALSE(drawnPatternActive());
-            TEST_ASSERT_EQUAL_STRING("window_changed", drawnPatternStatus().lastStop.reason);
-            for (size_t i = edited; i < frames.size(); ++i)
-                TEST_ASSERT_TRUE(frames[i] >= -2000 && frames[i] <= -1000);
-            const PlayWindow window = playWindow();
-            TEST_ASSERT_TRUE(window.gradual);
-            TEST_ASSERT_EQUAL_FLOAT(travel.stroke, window.stroke);
-            TEST_ASSERT_EQUAL_FLOAT(travel.depth, window.depth);
-        }
-    }
-}
-
-// Once a point is used, the Depth that a remote still remembers does not bring
-// the sudden change back. Without the points nothing is gradual.
-void test_an_old_depth_stays_gradual_after_a_point_was_set() {
-    settings.stroke = settings.depth = 50;
-    settings.gradualTravel = false;
-    { DrawnWindowEdit edit; edit.set(50, 40); }
-    TEST_ASSERT_FALSE(playWindow().gradual);
-    // A point that is already there counts as used, too.
-    { DrawnWindowEdit edit; edit.set(50, 40, true); }
-    TEST_ASSERT_TRUE(playWindow().gradual);
-    { DrawnWindowEdit edit; edit.set(50, 90); }
-    TEST_ASSERT_TRUE(playWindow().gradual);
-    TEST_ASSERT_EQUAL_FLOAT(90, playWindow().depth);
-    settings.gradualTravel = false;
-}
-
-void test_stroke_and_depth_are_never_read_half_changed() {
-    settings.stroke = settings.depth = 10;
-    std::atomic<bool> done{false};
-    std::thread writer([&done] {
-        for (int i = 0; i < 20000; ++i) {
-            DrawnWindowEdit edit;
-            edit.set(i % 101, i % 101, true);
-        }
-        done = true;
-    });
-    int torn = 0;
-    while (!done) {
-        const PlayWindow window = playWindow();
-        if (window.stroke != window.depth) ++torn;
-    }
-    writer.join();
-    settings.gradualTravel = false;
-    TEST_ASSERT_EQUAL_INT(0, torn);
 }
 
 void test_window_edits_at_zero_wait_for_deliberate_motion_and_preserve_equal_step_bounds() {
@@ -3277,9 +3179,6 @@ int main() {
     RUN_TEST(test_planner_lifecycle_ends_every_play_and_reuses_its_blocks);
     RUN_TEST(test_play_without_ring_storage_ends_its_planner_and_a_retry_reuses_it);
     RUN_TEST(test_window_edit_serializes_with_finite_and_timed_driver_admission);
-    RUN_TEST(test_a_point_set_while_a_drawing_plays_ends_it_inside_the_old_travel);
-    RUN_TEST(test_an_old_depth_stays_gradual_after_a_point_was_set);
-    RUN_TEST(test_stroke_and_depth_are_never_read_half_changed);
     RUN_TEST(test_window_edits_at_zero_wait_for_deliberate_motion_and_preserve_equal_step_bounds);
     RUN_TEST(test_zero_window_rejects_direct_and_stored_play_without_arming);
     RUN_TEST(test_changed_positive_waiting_window_requires_new_play_before_first_driver_write);
@@ -3323,7 +3222,6 @@ int main() {
     RUN_TEST(test_marked_plateau_streams_six_hz_and_hard_stops);
     RUN_TEST(test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_time);
     RUN_TEST(test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownership);
-    RUN_TEST(test_a_zero_speed_from_another_client_stops_and_leaves_the_owner);
     RUN_TEST(test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits);
     RUN_TEST(test_no_phase_catchup_after_backpressure_or_a_scheduling_gap);
     RUN_TEST(test_verified_prime_tail_freezes_phase_and_preserves_raw_starvation_deadline);

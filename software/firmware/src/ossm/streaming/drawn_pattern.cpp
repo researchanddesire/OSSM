@@ -45,20 +45,6 @@ std::mutex lock;
 // A same-owner Stop or edit waiting on the mailbox takes precedence over
 // optional refill writes. The actual physical guard revokes independently.
 std::atomic<unsigned> pendingControl{0};
-// Stroke and Depth change as a pair, for the tasks that plan strokes and read
-// both without the mailbox: they never wait for a slower task here.
-#ifdef ESP_PLATFORM
-portMUX_TYPE windowMux = portMUX_INITIALIZER_UNLOCKED;
-struct WindowGuard {
-    WindowGuard() { portENTER_CRITICAL(&windowMux); }
-    ~WindowGuard() { portEXIT_CRITICAL(&windowMux); }
-};
-#else
-std::mutex windowMux;
-struct WindowGuard {
-    std::lock_guard<std::mutex> guard{windowMux};
-};
-#endif
 struct ControlRequest {
     ControlRequest() { ++pendingControl; }
     ~ControlRequest() { --pendingControl; }
@@ -906,24 +892,17 @@ DrawnWindowEdit::DrawnWindowEdit() : guard_(lock, std::defer_lock) {
 
 DrawnWindowEdit::~DrawnWindowEdit() { --pendingControl; }
 
-void DrawnWindowEdit::set(float stroke, float depth, bool gradual) {
+void DrawnWindowEdit::set(float stroke, float depth) {
     if (!std::isfinite(stroke) || !std::isfinite(depth) ||
         stroke < 0 || stroke > 100 || depth < 0 || depth > 100) return;
-    if (gradual) settings.gradualTravel = true;
     if (settings.stroke == stroke && settings.depth == depth) return;
     if (stage != Stage::Idle) {
         const int32_t span = streaming_logic::calculateMaxStroke(stroke, depth, windowRail);
         const int32_t offset = streaming_logic::calculateDepthOffset(windowRail, span, depth);
         confirmWindow(-offset - span, -offset, settings.speed == 0, pattern_motor::now());
     }
-    WindowGuard pair;
     settings.stroke = stroke;
     settings.depth = depth;
-}
-
-PlayWindow playWindow() {
-    WindowGuard pair;
-    return {settings.stroke, settings.depth, settings.gradualTravel};
 }
 
 bool patternOwnerCurrent(const PatternReferenceLost &event) {
@@ -1054,8 +1033,7 @@ bool renewDrawnPattern(uint64_t revision) {
     return true;
 }
 
-// RAD BLE has checked the connection-bound control lease, except for a speed
-// of zero: that is a stop, and it may come from a client without the lease.
+// Called only after RAD BLE validates the connection-bound control lease.
 // Keep the speed write and decision about the current loop together so a wired
 // start or disconnect cannot take ownership between those operations.
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
@@ -1067,17 +1045,17 @@ bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
     if (local || link.owner() != connection)
         brakeLocked("stop", pattern_motor::now());
     writeBleSpeed(value, selectBleSource);
-    link.onSpeed(connection, value);
+    link.onMotionCommand(connection);
     return true;
 }
 
-// Sensation shapes the motion and leaves it with the client that drives.
-bool applyLeasedBleSensation(const motion_link::Owner &link, uint16_t connection, uint8_t value) {
+bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value) {
     if (connection == motion_link::kNoConnection || value > 100) return false;
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
     if (local || link.owner() != connection) brakeLocked("stop", pattern_motor::now());
     pattern_motor::setSensation(value);
+    link.onMotionCommand(connection);
     return true;
 }
 

@@ -18,16 +18,10 @@ class DrawnWindowEdit {
 public:
     DrawnWindowEdit();
     ~DrawnWindowEdit();
-    // `gradual`: set as the nearest or the deepest point (SettingPercents::gradualTravel).
-    void set(float strokePercent, float depthPercent, bool gradual = false);
+    void set(float strokePercent, float depthPercent);
 private:
     std::unique_lock<std::mutex> guard_;
 };
-
-// Stroke and Depth as one of the edits above left them, never one of them new
-// and the other one old.
-struct PlayWindow { float stroke, depth; bool gradual; };
-PlayWindow playWindow();
 
 struct PatternReferenceLost { uint64_t revision; };
 bool patternOwnerCurrent(const PatternReferenceLost &event);
@@ -45,7 +39,7 @@ PatternStart startOwnedDrawnPattern(const char *hex, size_t length, uint32_t per
 bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
-bool applyLeasedBleSensation(const motion_link::Owner &link, uint16_t connection, uint8_t value);
+bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
 // Immediate end: mode exit, legacy streaming, OTA and storage paths.
 void cancelDrawnPattern();
 // An ordinary user Stop (BLE pattern.stop, wired double-click). Moving

@@ -8,7 +8,6 @@
 #include <cstdint>
 
 #include "MotionAxis.h"
-#include "stroke_points_logic.h"
 
 namespace ossm {
 
@@ -26,6 +25,12 @@ double carriageMm();
 void protect(float share, double ceilingMmS = 0);
 // How many moves the axis has reported as slower than asked for.
 int slowedMoves();
+// The motor protection ends the session in `ms`, whatever runs then, as when the
+// client that drives is gone (controller_loss.h, then cancelMotorHomingSession):
+// what the session asks for no longer counts, and nothing more is planned. The
+// pulses planned already, some 10 ms, still go out; on the board the motor's
+// outputs are off by then.
+void endSessionIn(double ms);
 // Warm Up's lead limit in mm/s (0 = the mode's own speed back).
 void leadLimit(double mmS);
 // Whether Warm Up Mode plays. Then the carriage follows its pulses at no more
@@ -39,28 +44,27 @@ bool lookAtLead();
 // way it never asks for less than it has asked for before.
 void streamTo(double mm, double timeMs);
 
-// The rail that Strokes plays on and what Stroke Engine keeps free at its ends.
-constexpr float railMm = 200;
-constexpr float keepoutMm = 6;
 // Stroke Engine's patterns, in the menu's order.
 constexpr int patterns = 7;
 const char *patternName(int pattern);
 
-// Stroke Engine's Simple Stroke between 0 and `mm`, or any pattern in a travel.
+// Stroke Engine's strokes between 0 and `mm`: Simple Stroke, or any pattern.
 class Strokes {
 public:
-    Strokes(double mm, double speedPercent);
-    Strokes(int pattern, float sensation, stroke_points::Span travel, double speedPercent);
+    Strokes(double mm, double speedPercent, int pattern = 0);
     ~Strokes();
-    // What the play loop does while the nearest and the deepest point are
-    // used: the travel goes one step towards the wanted one. Gives the travel
-    // that the next stroke is planned with.
-    stroke_points::Span follow(stroke_points::Span wanted);
+    // What the play loop does when one of these has changed.
+    void depth(double mm);
+    void stroke(double mm);
+    // A body holds the carriage at `mm`, and the Force Limit has it stay there
+    // at the motor's cap. More than the rail: it gives way.
+    void body(double mm);
+    // What the play loop does at Speed 0, and how many ms that takes: it goes
+    // on when the carriage stands. Then the first speed after that.
+    double stop();
+    void start(double speedPercent);
     // What the play loop does ten times a second while a remote owns the speed.
     void remoteSpeed(double speedPercent);
-
-private:
-    stroke_points::Glide glide_;
 };
 
 }  // namespace ossm

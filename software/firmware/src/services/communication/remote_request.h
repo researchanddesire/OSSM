@@ -4,8 +4,6 @@
 #include <atomic>
 #include <string>
 
-#include "pairing_session.h"
-
 // What a request from a Bluetooth remote (a RADR, the RAD App, the
 // dashboard) may do in each state of the machine. No hardware dependencies,
 // so it is tested natively.
@@ -43,23 +41,6 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "teach") ||
            startsWith(state, "findDepth") ||
            startsWith(state, "rampTest");
-}
-
-/// The machine is in use: it homes, it is in a mode or in the belt test, it
-/// holds the carriage for a setting, or it is writing an update. A restart or
-/// a new name would break into that.
-inline bool isInUse(const std::string &state) {
-    return isHoming(state) || isPlayMode(state) || startsWith(state, "beltTension") ||
-           startsWith(state, "stiffness") || startsWith(state, "driveLab") ||
-           state == "update.installing";
-}
-
-/// A RAD BLE request that restarts or renames the machine.
-inline bool isRestartOrRename(const std::string &operation, const std::string &path) {
-    return operation == "system.restart" ||
-           (operation == "target.set" && path == "target.restart") ||
-           ((operation == "setting.write" || operation == "setting.reset") &&
-            path == "device.name");
 }
 
 /// Pages that somebody at the OSSM has to end, with its own button: the belt
@@ -100,28 +81,27 @@ enum class ModeRequest {
 /// does nothing and the remote asks again once the menu is up. On the error
 /// page a press opens help and the next one restarts the processor; in a
 /// play mode it switches the knob to the next control. Neither is what the
-/// remote asked for. Nothing starts to move while an update is written.
+/// remote asked for.
 inline ModeRequest modeRequest(const std::string &state) {
     if (state == "menu.idle") return ModeRequest::Press;
     if (isHoming(state) || isPlayMode(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || state == "update.installing" || waitsForOwnButton(state))
+        startsWith(state, "restart") || waitsForOwnButton(state))
         return ModeRequest::Ignore;
     return ModeRequest::LeaveThenPress;
 }
 
-/// True when a remote may open a menu page (update, Wi-Fi, help) in `state`.
-/// Getting there means leaving the current page first: that would cancel
-/// homing, on the error page the presses that leave it restart the
+/// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
+/// `state`. Getting there means leaving the current page first: that would
+/// cancel homing, on the error page the presses that leave it restart the
 /// processor, and the page after a belt slip answers only the OSSM's own
-/// button. Pairing has a stricter rule of its own, below. Restart itself is a
-/// recovery action: it stays available on every page where the machine stands
-/// still, the error page included, but never breaks into a machine in use.
-/// Homing ends by itself, in the menu or on the error page, so a machine that
-/// can't home is restarted from there.
-inline bool menuActionAllowed(const std::string &state, bool isRestart) {
-    if (isRestart) return !isInUse(state);
-    return !isHoming(state) && !startsWith(state, "error") &&
-           state != "update.installing" && !startsWith(state, "menu.beltSlipped");
+/// button. Restart itself is a recovery action and stays available
+/// everywhere.
+/// True when a requested restart has to stop a homing run first: the state
+/// machine has no menu transition out of homing, so the presses that reach
+/// the Restart entry would go nowhere and the remote, already told the
+/// restart is coming, would wait for nothing.
+inline bool restartStopsHoming(const std::string &state) {
+    return startsWith(state, "homing.");
 }
 
 // A remote's choice of a menu entry, held for the one button press that
@@ -146,24 +126,11 @@ class RemotePick {
     std::atomic<int> pick_{none};
 };
 
-/// Where the machine is when an app or a remote asks it to pair. Pairing
-/// never interrupts what the machine does: not a mode, not a setting it holds
-/// the carriage for, not homing, not an update that is being looked for or
-/// installed, and not a page that somebody at the OSSM has to end. The Wi-Fi
-/// setup page under Pairing's own title is a page like any other.
-///
-/// `bluetoothUpdate`: an app is sending an update over Bluetooth, and the
-/// machine waits for the end of it in its menu.
-inline pairing_session::Place pairingPlace(const std::string &state, bool bluetoothUpdate) {
-    using pairing_session::Place;
-    if (bluetoothUpdate) return Place::Busy;
-    if (state == "pairing" || state == "pairing.idle" || state == "pairing.failed" ||
-        startsWith(state, "pairing.success"))
-        return Place::Window;
-    if (state.empty() || isInUse(state) || waitsForOwnButton(state) || startsWith(state, "error") ||
-        startsWith(state, "restart") || state == "update" || state == "update.checking")
-        return Place::Busy;
-    return Place::Free;
+
+inline bool menuActionAllowed(const std::string &state, bool isRestart) {
+    if (isRestart) return true;
+    return !isHoming(state) && !startsWith(state, "error") &&
+           !startsWith(state, "menu.beltSlipped");
 }
 
 }  // namespace remote_request

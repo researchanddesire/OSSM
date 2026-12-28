@@ -19,12 +19,6 @@ using SemaphoreHandle_t = void *;
 #define tskNO_AFFINITY 0x7fffffff
 #define configMINIMAL_STACK_SIZE 768
 
-// One thread: nothing to lock out (services/knobLimit.cpp).
-using portMUX_TYPE = int;
-#define portMUX_INITIALIZER_UNLOCKED 0
-#define portENTER_CRITICAL(mux) (void)(mux)
-#define portEXIT_CRITICAL(mux) (void)(mux)
-
 TickType_t xTaskGetTickCount();
 void vTaskDelay(TickType_t ticks);
 void vTaskDelayUntil(TickType_t *wake, TickType_t period);

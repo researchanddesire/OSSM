@@ -87,7 +87,6 @@ void setDrawnPatternReady(uint64_t, bool, const char *) {}
 uint32_t patternServiceMicros() { return 0; }
 bool serviceDrawnPattern(uint64_t, uint32_t, bool *, uint32_t *) { return false; }
 void loadDrawnPattern(const drawn_hold::Load &) {}
-PlayWindow playWindow() { return {settings.stroke, settings.depth, false}; }
 }  // namespace streaming
 
 bool motorSafetyBeginNormalOperation(uint64_t) { return true; }
@@ -131,6 +130,8 @@ void Streaming::send(int position, int timeMs) {
                      true);
 }
 void Streaming::speed(double percent) { settings.speed = static_cast<float>(percent); }
+void Streaming::depth(double percent) { settings.depth = static_cast<float>(percent); }
+void Streaming::stroke(double percent) { settings.stroke = static_cast<float>(percent); }
 void Streaming::sensation(double percent) { settings.sensation = static_cast<float>(percent); }
 
 double outMm() { return -carriageMm(); }

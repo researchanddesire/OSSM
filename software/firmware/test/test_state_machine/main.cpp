@@ -6,8 +6,6 @@
 // action may wait while the machine can move.
 
 #include "ossm/streaming/drawn_pattern.h"  // before Arduino's min()
-#include "knob_limit.h"
-#include "stroke_points_logic.h"
 #include "streaming_logic.h"
 #include "ossm/streaming/saved_pattern.h"
 #include "support/firmware_actions.h"
@@ -84,13 +82,6 @@ float speedScale() { return scale; }
 int takePeakPercent() { return 0; }
 }  // namespace forceLimit
 
-namespace knobLimit {
-float speed(float knobPercent);
-bool holdsControllerBack() { return false; }
-bool handHolds() { return false; }
-void startedAtMachine() {}
-}  // namespace knobLimit
-
 namespace menu {
 struct WiredPatternChoice {};
 void drawMenu() { claimScreen(); }
@@ -109,10 +100,7 @@ constexpr auto isOption = [](Menu option) { return [option] { return chosen == o
 constexpr auto isPreflightSafe = [] { return knobDown; };
 constexpr auto isNotHomed = [] { return false; };
 constexpr auto isOnline = [] { return false; };
-constexpr auto needsWifi = [] { return false; };
-constexpr auto setupLocked = [] { return false; };
-constexpr auto windowPaired = [](const PairingEnded &event) { return event.paired; };
-constexpr auto windowFailed = [](const PairingEnded &event) { return !event.paired; };
+constexpr auto isRemoteMenuAction = [] { return false; };
 }  // namespace guards
 
 #include "ossm/state/machine.h"
@@ -149,8 +137,7 @@ std::atomic<mode_start::State> modeStart{mode_start::State::Ready};
 namespace streaming {
 DrawnWindowEdit::DrawnWindowEdit() {}
 DrawnWindowEdit::~DrawnWindowEdit() {}
-void DrawnWindowEdit::set(float, float, bool) {}
-PlayWindow playWindow() { return {settings.stroke, settings.depth, false}; }
+void DrawnWindowEdit::set(float, float) {}
 bool hasSavedPattern() { return false; }
 bool drawnPatternActive() { return false; }
 bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }
@@ -172,17 +159,6 @@ void ossmCloseBluetoothPairing() {}
 void ossmDrawBluetoothPairing() {}
 void ossmDrawForgetBluetooth() {}
 void ossmForgetBluetooth() {}
-
-// services/knobLimit.cpp, with a cap that no controller switches off.
-float knobLimit::speed(float knobPercent) {
-    return knob_limit::machineSpeed({
-        .knob = knobPercent,
-        .asked = settings.speedBLE,
-        .capped = USE_SPEED_KNOB_AS_LIMIT,
-        .heldLevel = std::nullopt,
-        .controllerSpokeLast = wasLastSpeedCommandFromBLE(),
-    });
-}
 
 // nimble.cpp, without the radio's lock and its lost-link ramp.
 void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
@@ -231,7 +207,7 @@ void send(const char *command) {  // nimble.cpp and OSSM::ble_click
 }
 // What is left of a knob turned all the way up.
 float speedOfFullKnob() {
-    return knobLimit::speed(100);
+    return app_speed::asked(100, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT, wasLastSpeedCommandFromBLE());
 }
 
 // Runs the page that was opened last, the real task, until the last step is

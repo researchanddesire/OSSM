@@ -78,6 +78,24 @@ void test_scaleStreamPosition_clamps_the_percentage(void) {
                             streaming_logic::scaleStreamPosition(-5, maxStroke, depth));
 }
 
+// ─── deepestTarget ───
+
+void test_deepestTarget_is_where_0_percent_goes_at_any_stroke(void) {
+    for (const float depthPct : {0.0f, 1.0f, 37.0f, 60.0f, 100.0f}) {
+        for (const float strokePct : {0.0f, 1.0f, 50.0f, 100.0f}) {
+            const int32_t stroke = streaming_logic::calculateMaxStroke(strokePct, depthPct, 10000.0f);
+            const int32_t offset = streaming_logic::calculateDepthOffset(10000.0f, stroke, depthPct);
+            TEST_ASSERT_INT32_WITHIN(1, streaming_logic::scaleStreamPosition(0, stroke, offset),
+                                     streaming_logic::deepestTarget(depthPct, 10000.0f));
+        }
+    }
+}
+
+void test_deepestTarget_stays_in_the_homed_travel(void) {
+    TEST_ASSERT_EQUAL_INT32(-10000, streaming_logic::deepestTarget(120.0f, 10000.0f));
+    TEST_ASSERT_EQUAL_INT32(0, streaming_logic::deepestTarget(-5.0f, 10000.0f));
+}
+
 // ─── clampToHomedTravel ───
 // Native frame: home is 0, the calibrated rail reaches -measuredStrokeSteps.
 
@@ -207,30 +225,11 @@ void test_extension_hold_ends_with_the_streams_retraction(void) {
     TEST_ASSERT_TRUE(hold.allows(-1980, -3000, 20));
 }
 
-// A target can replace the running retraction (stream:P:T:now), and one
-// without time to run moves nothing. Asking for it is not enough then.
-void test_extension_hold_is_back_when_the_retraction_did_not_run(void) {
-    streaming_logic::ExtensionHold hold;
-    hold.yielded();
-    TEST_ASSERT_TRUE(hold.allows(-2000, -1500, 20));   // 25 mm back
-    TEST_ASSERT_FALSE(hold.allows(-1990, -3000, 20));  // replaced after 0.5 mm
-    TEST_ASSERT_TRUE(hold.held());
-    TEST_ASSERT_FALSE(hold.allows(-1990, -1975, 20));
-    TEST_ASSERT_TRUE(hold.allows(-1990, -1500, 20));   // back again,
-    TEST_ASSERT_TRUE(hold.allows(-1985, -1000, 20));   // and further on the way
-    TEST_ASSERT_TRUE(hold.allows(-1970, -3000, 20));   // 1 mm out: a new extension
-    TEST_ASSERT_TRUE(hold.allows(-1990, -3000, 20));
-}
-
 void test_extension_hold_is_dropped_when_the_limit_is_switched_off(void) {
     streaming_logic::ExtensionHold hold;
     hold.yielded();
     hold.clear();
     TEST_ASSERT_FALSE(hold.held());
-    TEST_ASSERT_TRUE(hold.allows(-2000, -3000, 20));
-    hold.yielded();
-    TEST_ASSERT_TRUE(hold.allows(-2000, -1500, 20));
-    hold.clear();
     TEST_ASSERT_TRUE(hold.allows(-2000, -3000, 20));
 }
 
@@ -364,6 +363,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_scaleStreamPosition_0_percent);
     RUN_TEST(test_scaleStreamPosition_50_percent);
     RUN_TEST(test_scaleStreamPosition_clamps_the_percentage);
+    RUN_TEST(test_deepestTarget_is_where_0_percent_goes_at_any_stroke);
+    RUN_TEST(test_deepestTarget_stays_in_the_homed_travel);
+
     RUN_TEST(test_clampToHomedTravel_leaves_targets_inside_the_travel);
     RUN_TEST(test_clampToHomedTravel_stops_at_home);
     RUN_TEST(test_clampToHomedTravel_stops_at_the_far_end);
@@ -375,7 +377,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_extension_hold_passes_every_move_until_a_yield);
     RUN_TEST(test_extension_hold_refuses_deeper_points_after_a_yield);
     RUN_TEST(test_extension_hold_ends_with_the_streams_retraction);
-    RUN_TEST(test_extension_hold_is_back_when_the_retraction_did_not_run);
     RUN_TEST(test_extension_hold_is_dropped_when_the_limit_is_switched_off);
     RUN_TEST(test_a_stream_into_a_load_waits_then_rejoins_on_the_way_out);
 
