@@ -30,6 +30,8 @@
 
 // ------------------------------------------ what the pages ask of the firmware
 
+#define ESP_LOGW(...) ((void)0)
+
 // utils/StrokeEngineHelper.h
 #define STROKE_ENGINE_HELPER_H
 enum PlayControls { STROKE, DEPTH, SENSATION, BUFFER, FORCE };
@@ -113,13 +115,17 @@ bool endPlayForDriveGuard() { return false; }
 namespace streaming {
 DrawnWindowEdit::DrawnWindowEdit() {}
 DrawnWindowEdit::~DrawnWindowEdit() {}
-void DrawnWindowEdit::set(float stroke, float depth) {
+void DrawnWindowEdit::set(float stroke, float depth, bool gradual) {
+    settings.gradualTravel = gradual;
     settings.stroke = stroke;
     settings.depth = depth;
 }
 bool drawnPatternActive() { return false; }
 bool hasSavedPattern() { return false; }
 }  // namespace streaming
+
+#include "ossm/state/calibration.h"
+CalibrationState calibration{};
 
 // services/panelBus.h: the wired remote's screen answers four times a second.
 #include "services/panelBus.h"
@@ -365,6 +371,44 @@ void test_both_pages_play_at_the_same_speed() {
     TEST_ASSERT_EQUAL_INT(0, differs);
 }
 
+// The knob on the two points of the stroke (docs/stroke-points.md): only a turn
+// of the knob changes them, and at the other point it stops.
+void test_the_knob_on_the_nearest_point() {
+    const float railMm = 200;
+    calibration.measuredStrokeSteps = railMm * Config::Driver::stepsPerMM;
+    appPlays();
+    play_controls::togglePointsKnob();
+    TEST_ASSERT_TRUE(play_controls::knobSetsPoints());
+    const auto stands = [](float nearest, float deepest) {
+        float now;
+        TEST_ASSERT_TRUE(play_controls::readPoint(stroke_points::Point::Nearest, now));
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, nearest, now);
+        TEST_ASSERT_TRUE(play_controls::readPoint(stroke_points::Point::Deepest, now));
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, deepest, now);
+    };
+    stay(playPage, 200, [&](int look) {
+        if (look == 0) {
+            TEST_ASSERT_TRUE(play_controls::setRemotePoint(stroke_points::Point::Deepest, 80));
+            TEST_ASSERT_TRUE(play_controls::setRemotePoint(stroke_points::Point::Nearest, 37.4f));
+        }
+        if (look == 50) {
+            stands(37.4f, 80);  // the knob shows 37 and writes nothing back
+            TEST_ASSERT_EQUAL(37, encoder.value);
+            encoder.value = 60;
+        }
+        if (look == 100) {
+            stands(60, 80);
+            encoder.value = 95;
+        }
+        if (look == 150) {
+            stands(80 - stroke_points::minGap, 80);
+            TEST_ASSERT_EQUAL(80 - stroke_points::minGap, encoder.value);
+        }
+    });
+    play_controls::togglePointsKnob();
+    calibration = {};
+}
+
 void test_asked_speed() {
     const auto asked = [](float knob, std::optional<float> app, bool knobInCharge, bool appSpokeLast) {
         return knob_limit::machineSpeed({.knob = knob, .asked = app, .capped = knobInCharge,
@@ -388,6 +432,7 @@ int main() {
     RUN_TEST(test_a_knob_that_is_the_limit_works_as_before);
     RUN_TEST(test_the_knob_has_the_speed_after_the_controller_left);
     RUN_TEST(test_both_pages_play_at_the_same_speed);
+    RUN_TEST(test_the_knob_on_the_nearest_point);
     RUN_TEST(test_asked_speed);
     return UNITY_END();
 }
