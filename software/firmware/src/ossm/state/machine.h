@@ -136,7 +136,7 @@ struct OSSMStateMachine {
             "menu.idle"_s + buttonPress[(isOption(Menu::BeltTension)) && hasForceLimit] / selectBeltTension = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::TensionTestSimple))] / selectTensionTestSimple = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
-            "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && needsWifi] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && needsWifi] / failPairingOffline = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::UpdateOSSM))] = "update"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::WiFiSetup)) && !setupLocked] = "wifi"_s,
@@ -261,13 +261,17 @@ struct OSSMStateMachine {
             "beltTension.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
             "beltTension.idle"_s + event<ThermalStop> / (emergencyStop, setNotHomed) = "coolDown"_s,
 
-            "pairing"_s / checkPairing = "pairing.idle"_s,
-            "pairing.idle"_s + done = "pairing.success"_s,
+            // docs/pairing.md. Wi-Fi may be gone when a press asks for another
+            // code: on the OSSM itself that leads to its Wi-Fi setup.
+            "pairing"_s [isOnline] / checkPairing = "pairing.idle"_s,
+            "pairing"_s / failPairingOffline = "pairing.failed"_s,
+            "pairing.idle"_s + event<PairingEnded>[windowPaired] = "pairing.success"_s,
+            "pairing.idle"_s + event<PairingEnded>[windowFailed] / failPairing = "pairing.failed"_s,
             "pairing.idle"_s + buttonPress = "menu"_s,
             "pairing.idle"_s + longPress = "menu"_s,
-            "pairing.idle"_s + error / drawPairingFailed = "pairing.failed"_s,
             "pairing.idle"_s + returnToMenu = "menu"_s,
-            "pairing.failed"_s + buttonPress = "menu"_s,
+            "pairing.failed"_s + buttonPress[!isOnline && pressedOnDevice] = "pairing.wifi"_s,
+            "pairing.failed"_s + buttonPress = "pairing"_s,
             "pairing.failed"_s + longPress = "menu"_s,
             "pairing.failed"_s + returnToMenu = "menu"_s,
 

@@ -3,6 +3,7 @@
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
+#include <atomic>
 #include <mutex>
 
 #include <Preferences.h>
@@ -146,8 +147,6 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"metric", "setting.displayMetric", "setting", "bool", "", RW, ""},
     {"home_position", "setting.afterHomingPosition", "setting", "float", "mm",
      RW, "{\"min\":0,\"max\":100}"},
-    {"mqtt_rate", "setting.mqttPublishFrequency", "setting", "float", "Hz",
-     RW, "{\"min\":1,\"max\":100}"},
     {"device_name", "device.name", "setting", "string", "", RWP,
      "{\"maxBytes\":24,\"emptyResets\":true}"},
     {"firmware_provenance", "device.firmwareProvenance", "setting", "object",
@@ -296,8 +295,6 @@ radble::Result settingValue(const String& path) {
         document["value"] = UserConfig::displayMetric;
     else if (path == "setting.afterHomingPosition")
         document["value"] = UserConfig::afterHomingPositionMm.load();
-    else if (path == "setting.mqttPublishFrequency")
-        document["value"] = UserConfig::mqttPublishFrequencyHz;
     else if (path == "device.name") {
         Preferences preferences;
         preferences.begin("UserConfig", true);
@@ -724,17 +721,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             UserConfig::afterHomingPositionMm.store(value);
             return settingValue(path);
         }
-        if (path == "setting.mqttPublishFrequency") {
-            if (!args["value"].is<float>())
-                return radble::Result::failure("invalid_value",
-                                               "A numeric MQTT frequency is required");
-            const float value = args["value"] | 0.0f;
-            if (value < 1.0f || value > 100.0f)
-                return radble::Result::failure("invalid_value",
-                                               "MQTT frequency must be 1..100 Hz");
-            UserConfig::mqttPublishFrequencyHz = value;
-            return settingValue(path);
-        }
         switch (motion_link::dispatchLeasedSpeed(path.c_str(), args["value"],
                     radBleServer.currentRequestConnection(), setLeasedBleSpeed)) {
             case motion_link::SpeedWrite::Applied: return settingValue(path);
@@ -888,16 +874,23 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing" || path == "target.wifi" ||
-                   path == "target.update" || path == "target.help") {
+        } else if (path == "target.pairing") {
+            if (!remote_request::menuActionAllowed(stateName, false))
+                return radble::Result::failure(
+                    "invalid_state",
+                    "Not available while homing, on the error page or after a belt slip");
+            // Success as well when the page has a code already.
+            if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
+                return radble::Result::failure("busy", "Not while the OSSM plays or updates");
+            handled = true;
+        } else if (path == "target.wifi" || path == "target.update" || path == "target.help") {
             // Opening a menu page leaves the current one, which would
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
                     "Not available while homing, on the error page or after a belt slip");
-            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
-                                       : path == "target.wifi"   ? Menu::WiFiSetup
+            handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
@@ -1180,7 +1173,12 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     return result;
 }
 
+std::atomic<bool> updateOverBluetooth{false};
+
+// The library calls it with `starting` false however the update has ended:
+// finished, failed, given up or its app gone.
 radble::Result prepareOta(bool starting, const char*, void*) {
+    updateOverBluetooth = starting;
     if (!starting) return radble::Result::success();
     streaming::cancelDrawnPattern();
     disarmMotorSafety();
@@ -1218,6 +1216,8 @@ void releaseDiagnosticOutputs(void*) {
 }
 
 }  // namespace
+
+bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
 
 radble::Server radBleServer;
 
