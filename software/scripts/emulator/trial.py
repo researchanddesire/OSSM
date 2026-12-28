@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""trial.py <before build> <signed build> <out>: one whole update from the image `before` to the image `signed`, in the emulator.
+"""trial.py <before build> <signed build> <out> [<boot loader>]: one whole update from the image `before` to the image `signed`, in the emulator.
 
 Both are bench images (they never home). The file of `signed` lies in a part of the flash that nothing uses. `before` checks an offer for
 it, loads it from there with its own code, writes the second program slot with it, makes that slot the one to start, and restarts. Then
 the emulator starts what lies in the flash now, with the symbols of `signed`. Three more: a file with one wrong byte, the power gone in
 the middle of the load, the power gone after the restart but before the new image confirms itself.
+
+With a <boot loader> (a bootloader.bin) that one starts everything, not the one of `before`. A boot loader that knows the way back marks a new
+image as "being tried" at its first start. The image then has to confirm itself, or the next start is the old one's. A boot loader without it
+leaves the mark at "new", and the new image stays. WAY_BACK=yes or no says what this one has to do.
 """
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -22,6 +27,8 @@ import emulator  # noqa: E402
 
 FIRST, SECOND, FILE = 0x10000, 0x790000, 0xA00000
 RECORD = slice(0xE000, 0x10000)
+LOADER = slice(0x1000, 0x8000)
+NEW, TRIED, GOOD, GIVEN_UP = 0, 1, 2, 4       # what the start record says about a slot
 STORAGE = "https://acjajruwevyyatztbkdf.supabase.co/storage/v1/object/public/ossm-firmware/releases/"
 HOME = ["Home", "correct horse"]
 say_lock = threading.Lock()
@@ -32,13 +39,25 @@ def say(*words):
         print(*words, flush=True)
 
 
+def marks(flash):
+    """What the start record says about the slots: {address: mark}."""
+    data, found = flash.read_bytes()[RECORD], {}
+    for at in (0, 0x1000):
+        number, mark = struct.unpack_from("<I20xI", data, at)
+        if number != 0xFFFFFFFF:
+            found[(FIRST, SECOND)[(number - 1) % 2]] = mark if mark != 0xFFFFFFFF else None
+    return found
+
+
 def scenario(name, steps, milestones=(), firmware_ms=120000):
     return {"schema": "rad-scenario/1", "id": name, "name": name, "routers": {HOME[0]: HOME[1]}, "limits": {"firmware_ms": firmware_ms},
             "milestones": list(milestones), "steps": steps}
 
 
 class Trial:
-    def __init__(self, before, signed, out):
+    def __init__(self, before, signed, out, loader=None):
+        self.loader = Path(loader).read_bytes() if loader else None
+        self.way_back = os.environ["WAY_BACK"] == "yes"
         self.before, self.signed, self.out = builder.load(before), builder.load(signed), Path(out)
         self.new = self.image(self.signed)
         self.old = self.image(self.before)
@@ -55,7 +74,7 @@ class Trial:
         assert hashlib.sha256(data[:end - 32]).digest() == data[end - 32:end], "not a sealed image"
         return data[:end]
 
-    def run(self, name, info, flash, sc, wall_s=7200):
+    def run(self, name, info, flash, sc, wall_s=1500):
         out = self.out / name
         kept = self.out / f"{name}.flash"
         session = emulator.Session(emulator.find_tools(), str(flash), info["elf"], str(out), scenario=sc, end_tick=sc["limits"]["firmware_ms"],
@@ -114,6 +133,9 @@ class Trial:
         flash = bytearray(Path(self.before["flash"]).read_bytes())
         assert SECOND + len(self.new) < FILE, "the file would lie under the slot's new program"
         flash[FILE:FILE + len(self.new)] = self.new
+        if self.loader:
+            assert self.loader[0] == 0xE9 and len(self.loader) <= LOADER.stop - LOADER.start, "not a boot loader"
+            flash[LOADER] = self.loader.ljust(LOADER.stop - LOADER.start, b"\xff")
         self.source = self.out / "source.flash"
         self.source.write_bytes(flash)
         sc = scenario("join", [{"after": "menu", "do": [{"at": 3000, "join": HOME}]},
@@ -134,29 +156,50 @@ class Trial:
         self.expect("update", "the second slot holds the file", data[SECOND:SECOND + len(self.new)] == self.new)
         self.expect("update", "the first slot is unchanged", data[FIRST:FIRST + len(self.old)] == self.old)
         self.expect("update", "it restarts", result.get("outcome") == self.RESTART["ends"])
+        self.expect("update", f"the new image is marked as new: {marks(flash)}", marks(flash).get(SECOND) == NEW)
         both = [threading.Thread(target=self.guard, args=(work, flash)) for work in (self.starts, self.interrupted)]
         [t.start() for t in both], [t.join() for t in both]
 
     def starts(self, flash):
-        sc = scenario("new-image", [{"after": "menu", "do": [{"at": 6000, "bench": "starts"}, {"at": 12000, "end": True}]}])
-        result, text, _ = self.run("new-image", self.signed, flash, sc)
-        row = self.row(text, "RAD_BENCH_STARTS")
-        self.expect("new-image", "the new image runs from the second slot and has confirmed itself", row.get("runs") == SECOND and row.get("state") == 2)
-        self.expect("new-image", "it reaches the menu", result.get("finished") is True)
-        self.expect("new-image", "it is the build of #177", self.row(text, "RAD_ID").get("build", "") in self.signed["sha"] and bool(self.row(text, "RAD_ID").get("build")))
+        """The new image starts, and starts once more."""
+        for name in ("new-image", "new-image-again"):
+            flash = self.new_starts(name, flash)
+
+    def new_starts(self, name, flash):
+        sc = scenario(name, [{"after": "menu", "do": [{"at": 6000, "bench": "starts"}, {"at": 12000, "end": True}]}])
+        result, text, flash = self.run(name, self.signed, flash, sc, 600)
+        row, want = self.row(text, "RAD_BENCH_STARTS"), GOOD if self.way_back else NEW
+        self.expect(name, f"the new image runs from the second slot, its mark is {row.get('state')}, expected {want}",
+                    row.get("runs") == SECOND and row.get("starts") == SECOND and row.get("state") == want and marks(flash).get(SECOND) == want)
+        self.expect(name, "it reaches the menu", result.get("finished") is True)
+        self.expect(name, "it is the new build", self.row(text, "RAD_ID").get("build", "") in self.signed["sha"] and bool(self.row(text, "RAD_ID").get("build")))
+        if name == "new-image":
+            self.expect(name, f"it confirms itself: {self.way_back}", ("Confirmed pending OTA application" in text) is self.way_back)
+        return flash
 
     def interrupted(self, flash):
-        """The power goes before the new image has confirmed itself: the loader goes back to the old one."""
+        """The power goes before the new image has confirmed itself. With the way back the old one starts then, and can update once more."""
         sc = scenario("unconfirmed", [], [{"symbol": "ossmConfirmRunningImage", "label": "confirms", "ends": "power gone before the confirmation"}])
-        result, _, flash = self.run("unconfirmed", self.signed, flash, sc)
+        result, _, flash = self.run("unconfirmed", self.signed, flash, sc, 600)
         self.expect("unconfirmed", "the power went before the confirmation", result.get("outcome") == "power gone before the confirmation")
-        self.old_starts("back", flash)
+        self.expect("unconfirmed", f"the new image is marked as {'being tried' if self.way_back else 'new'}: {marks(flash)}",
+                    marks(flash).get(SECOND) == (TRIED if self.way_back else NEW))
+        if not self.way_back:
+            self.new_starts("stays", flash)
+            return
+        back = self.old_starts("back", flash)
+        self.expect("back", f"the new image is given up: {marks(back)}", marks(back).get(SECOND) == GIVEN_UP)
+        sc = scenario("second-try", self.update(self.version), self.MARKS + [self.RESTART], 900000)
+        result, text, flash = self.run("second-try", self.before, back, sc)
+        self.expect("second-try", "the old one updates once more", result.get("outcome") == self.RESTART["ends"] and marks(flash).get(SECOND) == NEW)
+        self.new_starts("second-try-starts", flash)
 
     def old_starts(self, name, flash):
         sc = scenario(name, [{"after": "menu", "do": [{"at": 6000, "bench": "starts"}, {"at": 9000, "end": True}]}])
-        result, text, _ = self.run(name, self.before, flash, sc)
+        result, text, kept = self.run(name, self.before, flash, sc, 600)
         row = self.row(text, "RAD_BENCH_STARTS")
-        self.expect(name, "1.0.85's code runs from the first slot", row.get("runs") == FIRST and result.get("finished") is True)
+        self.expect(name, "the old image runs from the first slot", row.get("runs") == FIRST and row.get("starts") == FIRST and result.get("finished") is True)
+        return kept
 
     def wrong(self):
         flash = bytearray(self.joined.read_bytes())
@@ -186,6 +229,8 @@ class Trial:
 
     def all(self):
         self.out.mkdir(parents=True, exist_ok=True)
+        say(f"boot loader: {f'{len(self.loader)} bytes, SHA-256 {hashlib.sha256(self.loader).hexdigest()}' if self.loader else 'of the build'}; "
+            f"with the way back: {self.way_back}")
         say(f"before {self.before['sha'][:8]}, {len(self.old)} bytes; signed {self.signed['sha'][:8]}, {len(self.new)} bytes")
         self.prepare()
         threads = [threading.Thread(target=self.guard, args=(work,)) for work in (self.good, self.wrong, self.cut)]
@@ -195,4 +240,4 @@ class Trial:
 
 
 if __name__ == "__main__":
-    sys.exit(Trial(*sys.argv[1:4]).all())
+    sys.exit(Trial(*sys.argv[1:5]).all())

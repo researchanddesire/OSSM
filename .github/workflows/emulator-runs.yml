@@ -13,9 +13,14 @@ on:
         description: Commit it updates to
         type: string
         required: true
+      loader:
+        description: Run of the PlatformIO CI whose production boot loader is played too
+        type: string
+        required: true
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -66,10 +71,17 @@ jobs:
           key: trial-build-${{ matrix.sha }}
 
   trial:
-    name: Update in the emulator
+    name: Update in the emulator (${{ matrix.name }})
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: production boot loader, loader: production, way_back: "yes", to: "${{ inputs.signed }}" }
+          - { name: production boot loader to the same code, loader: production, way_back: "yes", to: "${{ inputs.before }}" }
+          - { name: boot loader of the build, loader: "", way_back: "no", to: "${{ inputs.signed }}" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -87,12 +99,23 @@ jobs:
           path: ~/.cache/ossm-emulator/builds
           key: trial-build-${{ inputs.signed }}
           fail-on-cache-miss: true
+      - name: Get the production boot loader
+        if: matrix.loader == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.loader }}
+        run: |
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n firmware-bin -D "$RUNNER_TEMP/loader"
+          sha256sum "$RUNNER_TEMP/loader/bootloader.bin"
       - name: Install QEMU and the Xtensa GDB
         run: bash software/scripts/emulator/setup.sh
       - name: Update, and start what is there then
         env:
           BEFORE: ${{ inputs.before }}
-          SIGNED: ${{ inputs.signed }}
+          SIGNED: ${{ matrix.to }}
+          LOADER: ${{ matrix.loader }}
+          WAY_BACK: ${{ matrix.way_back }}
         run: |
           b="$HOME/.cache/ossm-emulator/builds"
-          python -u software/scripts/emulator/trial.py "$b/${BEFORE:0:12}-staging-16mb" "$b/${SIGNED:0:12}-staging-16mb" "$RUNNER_TEMP/trial"
+          python -u software/scripts/emulator/trial.py "$b/${BEFORE:0:12}-staging-16mb" "$b/${SIGNED:0:12}-staging-16mb" "$RUNNER_TEMP/trial" \
+            ${LOADER:+"$RUNNER_TEMP/loader/bootloader.bin"}
