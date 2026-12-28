@@ -672,6 +672,16 @@ void test_the_page_with_both_points_fits_from_the_narrowest_to_the_full_travel()
     }
 }
 
+void test_the_knob_line_of_the_play_page_fits_beside_the_icons(void) {
+    // Shown while the person holds a controller back with the knob
+    // (services/knobLimit.h). setHeader() draws it in capitals.
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::header);
+    std::string line(ui::strings::knobLimitsSpeed);
+    for (char &letter : line) letter = static_cast<char>(toupper(letter));
+    TEST_ASSERT_LESS_OR_EQUAL(ui::ICON_AREA_X, u8g2_GetStrWidth(&display, line.c_str()));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -705,5 +715,6 @@ int main(int, char **) {
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
     RUN_TEST(test_every_menu_row_fits_its_frame);
     RUN_TEST(test_the_page_with_both_points_fits_from_the_narrowest_to_the_full_travel);
+    RUN_TEST(test_the_knob_line_of_the_play_page_fits_beside_the_icons);
     return UNITY_END();
 }

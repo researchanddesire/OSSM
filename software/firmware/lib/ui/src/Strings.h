@@ -67,6 +67,8 @@ namespace ui {
         static const char powerGoodTitle[] PROGMEM = "Power Good";
         static const char powerGoodBody[] PROGMEM = "Homing continues.";
         static const char streaming[] PROGMEM = "Streaming (beta)";
+        // The person turned the knob down while a controller plays.
+        static const char knobLimitsSpeed[] PROGMEM = "Knob limits speed";
         static const char deepThroatTrainerSync[] PROGMEM =
             "DeepThroat Sync";
         static const char pairing[] PROGMEM = "Pairing";
@@ -101,6 +103,20 @@ namespace ui {
         static const char force[] PROGMEM = "Force";
         static const char accel[] PROGMEM = "Accel";
         static const char max[] PROGMEM = "Max";
+        // While internal RAM has no room for the task that moves the motor, in
+        // the play page's header. It is asked for during five seconds; after
+        // that nothing moves until the mode is opened again (modeGaveUp), also
+        // when there is room later and the page itself comes back.
+        static const char modeWaiting[] PROGMEM = "Waiting for memory";
+        // No room for the page itself, whose task also reads the speed knob.
+        // The machine may be moving then.
+        static const char pageWaitingBody[] PROGMEM =
+            "The knob does nothing until the page is back. Hold the button to stop.";
+        static const char modeGaveUp[] PROGMEM = "Open the mode again";
+        // The page is back and the knob or an app asked for more in the
+        // meantime: the speed waits until it is asked for anew.
+        static const char speedKnobToZero[] PROGMEM = "Turn the knob to 0";
+        static const char speedChange[] PROGMEM = "Change the speed";
 
         // ============================================================
         // Warnings / errors
