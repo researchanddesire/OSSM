@@ -2,9 +2,7 @@
 //
 // The real tasks of both run here (play_controls.cpp and pattern_controls.cpp).
 // A script turns the knob and sends what an app sends, once per pass of the
-// page's loop. The knob's limit is the real one as well (services/knobLimit.cpp):
-// a knob that is turned down holds an app back, so its position counts as a
-// share of the speed the app asks for.
+// page's loop.
 
 #include <Arduino.h>
 #include <ArduinoFake.h>
@@ -23,14 +21,13 @@
 
 #include <freertos/FreeRTOS.h>
 
+#include "app_speed.h"
 #include "encoder_click.h"
 #include "mode_start.h"
 #include "ossm/state/settings.h"
 #include "ui.h"
 
 // ------------------------------------------ what the pages ask of the firmware
-
-#define ESP_LOGW(...) ((void)0)
 
 // utils/StrokeEngineHelper.h
 #define STROKE_ENGINE_HELPER_H
@@ -115,32 +112,13 @@ bool endPlayForDriveGuard() { return false; }
 namespace streaming {
 DrawnWindowEdit::DrawnWindowEdit() {}
 DrawnWindowEdit::~DrawnWindowEdit() {}
-void DrawnWindowEdit::set(float stroke, float depth, bool gradual) {
-    settings.gradualTravel = gradual;
+void DrawnWindowEdit::set(float stroke, float depth) {
     settings.stroke = stroke;
     settings.depth = depth;
 }
 bool drawnPatternActive() { return false; }
 bool hasSavedPattern() { return false; }
 }  // namespace streaming
-
-#include "ossm/state/calibration.h"
-CalibrationState calibration{};
-
-// services/panelBus.h: the wired remote's screen answers four times a second.
-#include "services/panelBus.h"
-uint32_t nowMs = 0;
-namespace panelBus {
-uint32_t answers() { return nowMs / 250; }
-bool missing() { return false; }
-}  // namespace panelBus
-
-struct {
-    void printf(const char *, ...) {}
-} noConsole;
-#define Serial noConsole
-#include "../../src/services/knobLimit.cpp"
-#undef Serial
 
 #include "../../src/ossm/state/ble.cpp"
 #include "../../src/ossm/state/settings.cpp"
@@ -151,6 +129,7 @@ struct {
 // ------------------------------------------------------------------ the clock
 
 namespace {
+uint32_t nowMs = 0;
 std::function<void()> afterLook;
 int pageTask;
 }  // namespace
@@ -222,7 +201,6 @@ void appPlays(bool knobIsLimit = false) {
     bleState = {};
     bleState.hasActiveConnection = true;
     USE_SPEED_KNOB_AS_LIMIT = knobIsLimit;
-    knobLimit::startedAtMachine();
     knob = 80;
     appSends(60);
     TEST_ASSERT_EQUAL_FLOAT(knobIsLimit ? 48 : 60, stay(playPage, 30).back());
@@ -241,12 +219,11 @@ void tearDown() {}
 
 // ------------------------------------------------------------------- the tests
 
-// The app asks for 60 %. A knob at 15 % lets it have 15 % of that: 9 %.
-void test_a_knob_turned_down_holds_the_app_at_its_share() {
+void test_speed_from_the_knob() {
     appPlays();
-    TEST_ASSERT_EQUAL_FLOAT(9, stay(playPage, 200, turn(80, 15, 60)).back());
-    onEveryLook(9, stay(patternPage, 500), "pattern page");
-    onEveryLook(9, stay(playPage, 200), "play page again");
+    TEST_ASSERT_EQUAL_FLOAT(15, stay(playPage, 200, turn(80, 15, 60)).back());
+    onEveryLook(15, stay(patternPage, 500), "pattern page");
+    onEveryLook(15, stay(playPage, 200), "play page again");
 }
 
 void test_speed_from_the_knob_down_to_zero() {
@@ -258,10 +235,8 @@ void test_speed_from_the_knob_down_to_zero() {
     }
     TEST_ASSERT_EQUAL_FLOAT(0, before);
     onEveryLook(0, stay(playPage, 200), "play page again");
-    // And up again, as on the play page: 20 % of the app's 60.
-    TEST_ASSERT_EQUAL_FLOAT(12, stay(patternPage, 200, turn(0, 20, 30)).back());
-    // All the way up gives the app its speed back.
-    TEST_ASSERT_EQUAL_FLOAT(60, stay(patternPage, 200, turn(20, 100, 60)).back());
+    // And up again, as on the play page.
+    TEST_ASSERT_EQUAL_FLOAT(20, stay(patternPage, 200, turn(0, 20, 30)).back());
 }
 
 void test_a_knob_at_rest_leaves_the_app_its_speed() {
@@ -269,18 +244,16 @@ void test_a_knob_at_rest_leaves_the_app_its_speed() {
         appPlays();
         knob = rest;
         settings.speedKnob = rest;
-        knobLimit::startedAtMachine();  // it rested there from the start
         // It reads up to 1 % differently from look to look.
         onEveryLook(60, stay(patternPage, 500, [&](int look) { knob = rest + (look % 3) * 0.5f; }), "pattern page");
     }
 }
 
-// A new speed from the app doesn't end the limit: it gets 15 % of that too.
-void test_speed_from_an_app_while_the_knob_holds_it_back() {
+void test_speed_from_an_app() {
     appPlays();
     stay(playPage, 200, turn(80, 15, 60));
     onEveryLook(0, stay(patternPage, 100, [](int look) { if (look == 0) appSends(0); }), "Stop");
-    onEveryLook(4.5f, stay(patternPage, 100, [](int look) { if (look == 0) appSends(30); }), "Speed 30");
+    onEveryLook(30, stay(patternPage, 100, [](int look) { if (look == 0) appSends(30); }), "Speed 30");
 }
 
 void test_stop_from_an_app() {
@@ -345,16 +318,10 @@ void test_both_pages_play_at_the_same_speed() {
         const auto settingsBefore = settings;
         const auto bleBefore = bleState;
         const bool limitBefore = USE_SPEED_KNOB_AS_LIMIT;
-        const auto handBefore = knobLimit::hand;
-        const uint32_t startMs = nowMs;
         const auto play = [&](const Page &page) {
             settings = settingsBefore;
             bleState = bleBefore;
             USE_SPEED_KNOB_AS_LIMIT = limitBefore;
-            knobLimit::hand = handBefore;
-            // The play page waits 100 ms before its first look. Both pages see
-            // the same knob at the same time.
-            nowMs = startMs + (page.open == playPage.open ? 0 : 100);
             return stay(page, 400, [&](int look) {
                 const Event &event = events[look];
                 knob = event.knob;
@@ -371,49 +338,8 @@ void test_both_pages_play_at_the_same_speed() {
     TEST_ASSERT_EQUAL_INT(0, differs);
 }
 
-// The knob on the two points of the stroke (docs/stroke-points.md): only a turn
-// of the knob changes them, and at the other point it stops.
-void test_the_knob_on_the_nearest_point() {
-    const float railMm = 200;
-    calibration.measuredStrokeSteps = railMm * Config::Driver::stepsPerMM;
-    appPlays();
-    play_controls::togglePointsKnob();
-    TEST_ASSERT_TRUE(play_controls::knobSetsPoints());
-    const auto stands = [](float nearest, float deepest) {
-        float now;
-        TEST_ASSERT_TRUE(play_controls::readPoint(stroke_points::Point::Nearest, now));
-        TEST_ASSERT_FLOAT_WITHIN(0.01f, nearest, now);
-        TEST_ASSERT_TRUE(play_controls::readPoint(stroke_points::Point::Deepest, now));
-        TEST_ASSERT_FLOAT_WITHIN(0.01f, deepest, now);
-    };
-    stay(playPage, 200, [&](int look) {
-        if (look == 0) {
-            TEST_ASSERT_TRUE(play_controls::setRemotePoint(stroke_points::Point::Deepest, 80));
-            TEST_ASSERT_TRUE(play_controls::setRemotePoint(stroke_points::Point::Nearest, 37.4f));
-        }
-        if (look == 50) {
-            stands(37.4f, 80);  // the knob shows 37 and writes nothing back
-            TEST_ASSERT_EQUAL(37, encoder.value);
-            encoder.value = 60;
-        }
-        if (look == 100) {
-            stands(60, 80);
-            encoder.value = 95;
-        }
-        if (look == 150) {
-            stands(80 - stroke_points::minGap, 80);
-            TEST_ASSERT_EQUAL(80 - stroke_points::minGap, encoder.value);
-        }
-    });
-    play_controls::togglePointsKnob();
-    calibration = {};
-}
-
 void test_asked_speed() {
-    const auto asked = [](float knob, std::optional<float> app, bool knobInCharge, bool appSpokeLast) {
-        return knob_limit::machineSpeed({.knob = knob, .asked = app, .capped = knobInCharge,
-                                         .heldLevel = std::nullopt, .controllerSpokeLast = appSpokeLast});
-    };
+    using app_speed::asked;
     TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, true, true));
     TEST_ASSERT_EQUAL_FLOAT(70, asked(70, std::nullopt, false, true));
     TEST_ASSERT_EQUAL_FLOAT(35, asked(70, 50, true, true));
@@ -424,15 +350,14 @@ void test_asked_speed() {
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_a_knob_turned_down_holds_the_app_at_its_share);
+    RUN_TEST(test_speed_from_the_knob);
     RUN_TEST(test_speed_from_the_knob_down_to_zero);
     RUN_TEST(test_a_knob_at_rest_leaves_the_app_its_speed);
-    RUN_TEST(test_speed_from_an_app_while_the_knob_holds_it_back);
+    RUN_TEST(test_speed_from_an_app);
     RUN_TEST(test_stop_from_an_app);
     RUN_TEST(test_a_knob_that_is_the_limit_works_as_before);
     RUN_TEST(test_the_knob_has_the_speed_after_the_controller_left);
     RUN_TEST(test_both_pages_play_at_the_same_speed);
-    RUN_TEST(test_the_knob_on_the_nearest_point);
     RUN_TEST(test_asked_speed);
     return UNITY_END();
 }

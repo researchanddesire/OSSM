@@ -9,7 +9,6 @@
 #include <cstring>
 #include <new>
 
-#include "Strings.h"
 #include "components/HeaderBar.h"
 #include "constants/Config.h"
 #include "constants/Pins.h"
@@ -29,7 +28,6 @@
 #include "services/driveGuard.h"
 #include "services/encoder.h"
 #include "services/forceLimit.h"
-#include "services/knobLimit.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include "services/ossmHat.h"
@@ -239,7 +237,11 @@ float Mode::readKnob() {
         settings.speedBLE = std::nullopt;
         ::resetLastSpeedCommandWasFromBLE();
     }
-    const float value = knobLimit::speed(knob);
+    float value = knob;
+    if (settings.speedBLE.has_value()) {
+        if (USE_SPEED_KNOB_AS_LIMIT) value = knob * settings.speedBLE.value() / 100;
+        else if (::wasLastSpeedCommandFromBLE()) value = settings.speedBLE.value();
+    }
     requested_ = value;
     settings.speedKnob = knob;
     if (settings.speed != value) settings.speed = value;
@@ -503,9 +505,7 @@ void Mode::draw(bool force) {
     char lines[6][24] = {};
     char header[24] = {};
     driveGuard::headerText(header, sizeof(header));
-    snprintf(lines[0], sizeof(lines[0]), "%s", header[0] ? header
-                                                    : knobLimit::holdsControllerBack() ? ui::strings::knobLimitsSpeed
-                                                                                       : "Pressure hold");
+    snprintf(lines[0], sizeof(lines[0]), "%s", header[0] ? header : "Pressure hold");
     switch (phase_) {
         case Phase::Waiting:
             snprintf(lines[1], sizeof(lines[1]), "%s", needsKnobZero_ ? "Knob to 0, then up" : "Turn knob to press");

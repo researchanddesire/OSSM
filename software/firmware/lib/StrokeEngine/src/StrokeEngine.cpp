@@ -8,7 +8,6 @@
 #include "force_limit_logic.h"
 #include "held_stroke_logic.h"
 #include "pattern.h"
-#include "stroke_points_logic.h"
 
 #ifdef DEBUG_TALKATIVE
 namespace {
@@ -180,7 +179,6 @@ void StrokeEngine::setStroke(float stroke, bool applyNow = false) {
         // Constrain stroke between minStep and maxStep
         _stroke = constrain(int(stroke * _motor->stepsPerMillimeter), _minStep,
                             _maxStep);
-        _usualStroke = 0;
 
         pattern->setStroke(_stroke);
 
@@ -202,28 +200,6 @@ void StrokeEngine::setStroke(float stroke, bool applyNow = false) {
         }
 
         // give back mutex
-        xSemaphoreGive(_patternMutex);
-    }
-}
-
-void StrokeEngine::setWindow(float depth, float stroke, float usual, bool applyNow) {
-    if (xSemaphoreTake(_patternMutex, portMAX_DELAY) == pdTRUE) {
-        _depth = constrain(int(depth * _motor->stepsPerMillimeter), _minStep,
-                           _maxStep);
-        _stroke = constrain(int(stroke * _motor->stepsPerMillimeter), _minStep,
-                            _maxStep);
-        _usualStroke = constrain(int(usual * _motor->stepsPerMillimeter), _minStep,
-                                 _maxStep);
-
-        pattern->setDepth(_depth);
-        pattern->setStroke(_stroke);
-
-        _recalcTimeOfStroke();
-        pattern->setTimeOfStroke(_timeOfStroke);
-
-        // The stroking thread applies it to the stroke that is running.
-        if (_state == PATTERN && applyNow) _applyUpdate = true;
-
         xSemaphoreGive(_patternMutex);
     }
 }
@@ -747,7 +723,7 @@ void StrokeEngine::_stroking() {
                 // Nothing more to command until the stroke turns round.
             } else if (_applyUpdate == true) {
                 // Ask pattern for update on motion parameters
-                currentMotion = _nextMotion();
+                currentMotion = pattern->nextTarget(_index);
                 // A live update during the stroke that follows a yield must
                 // not turn it back into a push, nor into a faster pull.
                 if (afterYield.active && afterYield.index == _index) {
@@ -814,7 +790,7 @@ void StrokeEngine::_stroking() {
                 _index++;
 
                 // Querey new set of pattern parameters
-                currentMotion = _nextMotion();
+                currentMotion = pattern->nextTarget(_index);
 
                 // Pattern may introduce pauses between strokes
                 if (currentMotion.skip == false) {
@@ -983,14 +959,6 @@ void StrokeEngine::_applyMotionProfile(motionParameter *motion, motion_owner::Ti
             _callbackTelemetry(position, speed, clipping);
         }
     }
-}
-
-motionParameter StrokeEngine::_nextMotion() {
-    motionParameter motion = pattern->nextTarget(_index);
-    if (_stroke < _usualStroke)
-        motion.acceleration = int(stroke_points::shortStrokeAcceleration(
-            motion.acceleration, _maxStepAcceleration, _stroke, _usualStroke, pattern->strokePart()));
-    return motion;
 }
 
 void StrokeEngine::_recalcTimeOfStroke() {

@@ -97,10 +97,6 @@ class Pattern {
     */
     virtual void setSensation(float sensation) { _sensation = sensation; }
 
-    //! How much of the stroke the pattern's strokes use, 0 to 1. Below 1 only
-    //! for a pattern that keeps the speed of the full stroke for a part of it.
-    virtual float strokePart() const { return 1.0f; }
-
     //! Retrives the name of a pattern
     /*!
       @return c_string containing the name of a pattern
@@ -631,8 +627,6 @@ class Insist : public Pattern {
         _stroke = stroke;
         _updateStrokeTiming();
     }
-
-    float strokePart() const { return _strokeFraction; }
 
     motionParameter nextTarget(unsigned int index) {
         // acceleration & speed to meet the profile

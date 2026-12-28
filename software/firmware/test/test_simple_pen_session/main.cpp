@@ -80,7 +80,6 @@ private:
 // What the person does, asked every millisecond. The session ends with false.
 std::function<bool()> person;
 bool plays = false;
-uint32_t now = 0;
 }  // namespace
 
 // ------------------------------------------- what the loop asks of the firmware
@@ -97,7 +96,6 @@ inline void vTaskDelay(uint32_t ms) {
     for (; ms > 0 && plays; --ms) {
         ++nowMs;
         motor.pass(1);
-        ++now;
         plays = person();
     }
 }
@@ -210,8 +208,6 @@ void playBefore(bool homedSince) {
 }  // namespace
 
 void setUp() {
-    ArduinoFakeReset();
-    fakeit::When(Method(ArduinoFake(), millis)).AlwaysDo([] { return now; });
     motor.forceStop();
     motor.home();
     motor.stopMs = 0;
