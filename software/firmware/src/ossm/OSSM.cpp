@@ -6,6 +6,7 @@
 #include "FirmwareProvenance.h"
 
 #include "command/commands.hpp"
+#include "ossm/pages/pairing.h"
 #include "ossm/play_controls/play_controls.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/calibration.h"
@@ -111,6 +112,27 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     return true;
 }
 
+pairing_session::OpenAction OSSM::requestPairing() {
+    using pairing_session::OpenAction;
+    if (stateMachine == nullptr) return OpenAction::RefuseBusy;
+    String stateName;
+    writeStateName(stateName);
+    const OpenAction action = pairing_session::decideOpen(
+        remote_request::pairingPlace(stateName.c_str(), bluetoothUpdateRunning()),
+        pages::pairingPhase());
+    if (action == OpenAction::RefuseBusy) {
+        ESP_LOGW("OSSM", "Pairing request refused in %s", stateName.c_str());
+    }
+    if (action != OpenAction::Open) return action;
+    // Not out of the menu: a mode that somebody has started there since must
+    // go on.
+    if (stateName != "menu.idle") stateMachine->process_event(ReturnToMenu{});
+    if (!stateMachine->is("menu.idle"_s)) return OpenAction::RefuseBusy;
+    // Set in the menu, not before: entering it clears the flag.
+    bleState.remoteMenuAction = true;
+    return pressMenuEntryForRemote(Menu::Pairing) ? OpenAction::Open : OpenAction::RefuseBusy;
+}
+
 // A remote's mode request is a press on that mode's menu entry, so it is only
 // made from the menu (remote_request::modeRequest). During homing it is
 // dropped: homing ends in the menu and the remote asks again.
@@ -195,7 +217,7 @@ void OSSM::ble_click(String commandString) {
             triggerMenuActionFromBle(Menu::UpdateOSSM);
             break;
         case Commands::goToPairing:
-            triggerMenuActionFromBle(Menu::Pairing);
+            requestPairing();
             break;
         case Commands::setSpeed:
             writeBleSpeed(command.value, true);
@@ -260,40 +282,34 @@ bool OSSM::stateChanged(state_fingerprint::Watch<String> &watch) {
                            static_cast<int>(settings.pattern), static_cast<int>(settings.force),
                            forceLimit::available() ? 1 : 0, networkStatus.isPaired ? 1 : 0},
                           networkStatus.error,
-                          networkStatus.pairingCode,
+                          pages::pairingCodeOnScreen(),
                           networkStatus.targetVersion,
                           sessionId});
 }
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ MQTT TELEMETRY PAYLOAD — SHARED CONTRACT WITH RAD DASHBOARD        │
-// │                                                                    │
-// │ This payload is published via MQTT to `ossm/{macAddress}` and      │
-// │ received by the Dashboard at:                                      │
-// │   rad-app/src/app/api/lockbox/event/ossm/[mac]/route.ts            │
-// │                                                                    │
-// │ The Dashboard validates it with a Zod schema (payloadSchema).      │
-// │ ANY change here MUST be mirrored in that Zod schema, and vice      │
-// │ versa, or telemetry ingestion will silently fail (400 Bad Request). │
-// │                                                                    │
-// │ Required fields (all must be present):                             │
-// │   timestamp  : number   — millis() uptime                         │
-// │   state      : string   — Boost.SML state name                    │
-// │   speed      : integer  — cast from float                         │
-// │   stroke     : integer  — cast from float                         │
-// │   sensation  : integer  — cast from float                         │
-// │   depth      : integer  — cast from float                         │
-// │   pattern    : integer  — StrokePatterns enum ordinal             │
-// │   position   : number   — stepper position in mm (float)          │
-// │   sessionId  : UUID     — regenerated each time a play mode starts  │
-// │                                                                    │
-// │ Optional fields:                                                   │
-// │   meta       : string   — JSON-encoded metadata (optional)         │
-// │                                                                    │
-// │ This is also sent over BLE via NimBLE notifications.               │
-// │ See: test/test_mqtt_payload/ for contract tests.                   │
-// └──────────────────────────────────────────────────────────────────────┘
-String OSSM::getCurrentState(bool includePairingCode) {
+// The OSSM's state: what a Bluetooth remote reads, and the body of every
+// message on `ossm/<login or MAC>` (session_reporter.cpp).
+//
+// SHARED CONTRACT WITH THE DASHBOARD. It receives the messages in rad-app,
+// packages/supabase/functions/ossm-mqtt-telemetry, and refuses one that does
+// not fit its schema. Change both together, the dashboard first.
+//
+// Always there:
+//   timestamp  : number   millis() when the point was taken
+//   state      : string   Boost.SML state name
+//   speed, stroke, sensation, depth : integers, 0 to 100
+//   pattern    : integer  StrokePatterns ordinal
+//   position   : number   mm
+//   sessionId  : UUID     a new one each time a play mode starts
+// Only in a message (session_report::addToState):
+//   ageMs      : integer  how long ago the point was taken
+//   counts     : {ageMs, playingMs, strokes, pathMm} since the session began,
+//                ageMs ago
+//   earlier    : [[timestamp, position, speed, stroke, sensation, depth,
+//                pattern], ...], the points before this one, oldest first
+//
+// See test/test_mqtt_payload and test/test_session_report.
+StateJsonInput OSSM::stateInput() {
     StateJsonInput input;
     writeStateName(input.state);
 
@@ -322,9 +338,13 @@ String OSSM::getCurrentState(bool includePairingCode) {
     input.position = positionMm;
     input.sessionId = sessionId;
     input.error = networkStatus.error;
-    input.pairingCode = networkStatus.pairingCode;
+    input.pairingCode = pages::pairingCodeOnScreen();
     input.isPaired = networkStatus.isPaired;
     input.targetVersion = networkStatus.targetVersion;
     input.firmwareProvenanceId = provenanceId;
-    return buildStateJson(input, includePairingCode);
+    return input;
+}
+
+String OSSM::getCurrentState(bool includePairingCode) {
+    return buildStateJson(stateInput(), includePairingCode);
 }
