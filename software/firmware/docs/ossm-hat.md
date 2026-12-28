@@ -1440,8 +1440,10 @@ no measured carriage position (it comes back with the next homing run)
   so a stroke that ends early ends at or before its set depth. Simple
   Penetration and Stroke Engine turn around.
   A streamed position stops where it is and takes no deeper point until the
-  stream asks for a retraction of at least 1 mm; it then follows the stream
-  again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
+  stream asks for a retraction of at least 1 mm. It then follows the stream
+  again, and the next push is free to go in once the carriage is that far out
+  (`streaming_logic::ExtensionHold`): a retraction that had no time to run, or
+  that the next point replaced at once (`stream:P:T:now`), does not count.
   Without that hold a stream that keeps asking for depth would go back into
   the load each time the limiter re-arms. A drawn or saved pattern goes back
   to where the ceiling was passed, waits there and joins the drawing again on
