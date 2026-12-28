@@ -233,10 +233,8 @@ again only if the servo answers and follows STEP/DIR at that moment. Earlier
 releases kept a fault across restarts, but only for a servo in RS-485 control.
 Their stored entries are ignored.
 
-On the test bench a fault can also be cleared without a restart, by the reviewed
-reset over RAD BLE: `target.guardReset` with `reviewed: true`. Only development
-and staging builds offer it (`remote_surface::kBenchImage`); a release image and
-the OSSM ALT answer it like an unknown path. It stops the motor again and then
+A fault can also be cleared without a restart, by the reviewed reset over RAD
+BLE: `target.guardReset` with `reviewed: true`. It stops the motor again and then
 wants proof from the HAT that it stands still: 100 ms without movement, less
 than 0.5 A, a supply between 18 and 36 V, no fatal alarm, ENA HIGH and the servo
 in STEP/DIR control. A monitor that never started (G4) cannot be reset this way.
@@ -813,7 +811,7 @@ RAD BLE has these read-only items about the motor:
 | `motor.currentAmps`, `motor.voltageVolts` | The servo's supply current and voltage; `unavailable` without a fresh reading |
 
 None of them moves, arms or resets anything. The reviewed reset is
-`target.guardReset`, in bench builds only ([What the user sees](#what-the-user-sees)).
+`target.guardReset` ([What the user sees](#what-the-user-sees)).
 
 The Analog surface also includes explicitly named amp/volt fields, and Motion
 reports `positionSource`. Existing `analog.motorCurrent` and
@@ -1440,10 +1438,8 @@ no measured carriage position (it comes back with the next homing run)
   so a stroke that ends early ends at or before its set depth. Simple
   Penetration and Stroke Engine turn around.
   A streamed position stops where it is and takes no deeper point until the
-  stream asks for a retraction of at least 1 mm. It then follows the stream
-  again, and the next push is free to go in once the carriage is that far out
-  (`streaming_logic::ExtensionHold`): a retraction that had no time to run, or
-  that the next point replaced at once (`stream:P:T:now`), does not count.
+  stream asks for a retraction of at least 1 mm; it then follows the stream
+  again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
   Without that hold a stream that keeps asking for depth would go back into
   the load each time the limiter re-arms. A drawn or saved pattern goes back
   to where the ceiling was passed, waits there and joins the drawing again on

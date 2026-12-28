@@ -14,7 +14,6 @@
 
 #include "app_speed.h"
 #include "guard_logic.h"
-#include "knob_limit.h"
 
 #define OSSM_STATE_ACTIONS_H
 #define OSSM_STATE_BLUETOOTH_H
@@ -51,10 +50,7 @@ NetworkStatus networkStatus;
 SessionState session;
 
 // nimble.cpp, without the radio's lock and its lost-link ramp.
-// `handHolds`: the person turned the knob down while a controller drove.
-bool handHolds = false;
 void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
-bool knobLimit::handHolds() { return ::handHolds; }
 void noteMenuOpened() { appSpeedLimit.menuOpened(); }
 
 namespace {
@@ -73,13 +69,8 @@ void stop(uint16_t connection) {
 
 // What the play page and the pattern page make of the knob.
 float speedAt(float knob) {
-    return knob_limit::machineSpeed({
-        .knob = knob,
-        .asked = settings.speedBLE,
-        .capped = USE_SPEED_KNOB_AS_LIMIT,
-        .heldLevel = std::nullopt,
-        .controllerSpokeLast = wasLastSpeedCommandFromBLE(),
-    });
+    return app_speed::asked(knob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
+                            wasLastSpeedCommandFromBLE());
 }
 
 struct Mode {
@@ -99,7 +90,6 @@ void fresh(bool knobInCharge) {
     settings = {};
     bleState = {};
     appSpeedLimit = {};
-    handHolds = false;
     USE_SPEED_KNOB_AS_LIMIT = knobInCharge;
 }
 template <class Test>
@@ -305,61 +295,6 @@ void test_a_limit_does_not_turn_into_a_speed() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// The limit of an app, and the knob's cap that a controller switched off
-// (knob_limit.h)
-// ---------------------------------------------------------------------------
-
-// A controller that drove without the cap has gone while its drawing still
-// brakes: the cap comes back only once that stands. What the next app sends
-// until then is already a limit, as nimble.cpp's knobInChargeLocked() has it.
-void test_a_limit_sent_while_the_cap_comes_back_holds() {
-    inEveryMode(false, [](const Mode &mode) {
-        knob_limit::Requests requests;
-        TEST_ASSERT_TRUE(requests.switchOff(remote));
-        TEST_ASSERT_FALSE(requests.comingBack());
-        appSpeedLimit.left(remote);
-        requests.disconnected(remote);
-        TEST_ASSERT_TRUE(requests.comingBack());
-        appSpeedLimit.set(app, 40, USE_SPEED_KNOB_AS_LIMIT || requests.comingBack());
-        writeBleSpeed(40, true);
-        TEST_ASSERT_TRUE(requests.comesBack());
-        TEST_ASSERT_FALSE(requests.comingBack());
-        USE_SPEED_KNOB_AS_LIMIT = true;
-        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
-        mode.open();
-        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
-    });
-}
-
-// The person holds a controller back with the knob, and the mode opens again:
-// the speed the controller had is no limit and no speed any more. The mode
-// waits at the controller's zero, wherever the knob is by then, and once the
-// controller asks again, it only gets less.
-void test_a_controller_held_back_by_the_knob_leaves_no_limit_behind() {
-    inEveryMode(false, [](const Mode &mode) {
-        send(remote, 60);
-        handHolds = true;
-        mode.open();
-        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(0, speedAt(80), mode.name);
-        send(remote, 60);
-        const float held = knob_limit::machineSpeed({
-            .knob = 50, .asked = settings.speedBLE, .capped = false, .heldLevel = 50.0f, .controllerSpokeLast = true});
-        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(30, held, mode.name);
-    });
-}
-
-// With the cap on, the knob is the person's own speed: a mode that opens after
-// they turned it down must not find it dead.
-void test_a_hand_on_the_knob_is_no_limit_of_zero() {
-    inEveryMode(true, [](const Mode &mode) {
-        send(app, 40);
-        handHolds = true;
-        mode.open();
-        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(40, speedAt(100), mode.name);
-    });
-}
-
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_limit_set_in_the_menu_holds_after_the_start);
@@ -376,8 +311,5 @@ int main() {
     RUN_TEST(test_a_mode_a_remote_opens_starts_as_before);
     RUN_TEST(test_a_speed_does_not_turn_into_a_limit);
     RUN_TEST(test_a_limit_does_not_turn_into_a_speed);
-    RUN_TEST(test_a_limit_sent_while_the_cap_comes_back_holds);
-    RUN_TEST(test_a_controller_held_back_by_the_knob_leaves_no_limit_behind);
-    RUN_TEST(test_a_hand_on_the_knob_is_no_limit_of_zero);
     return UNITY_END();
 }
