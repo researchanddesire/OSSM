@@ -8,9 +8,7 @@
  * shown on the display and reported over the BLE state characteristic.
  *
  * error codes: "wifi" | "low-memory" | "check-failed" | "install-failed" |
- *              "update-refused" | "pairing-failed"
- * "update-refused": the offered update is not a signed Research + Desire
- * release for this OSSM. Nothing was downloaded or changed.
+ *              "pairing-failed"
  */
 struct NetworkStatus {
     String error;
