@@ -1,248 +1,89 @@
 name: Emulator runs
 
-# Builds the staging firmware of the commit, boots it under Espressif's QEMU
-# and plays the scenarios in software/scripts/emulator/scenarios against a
-# modelled motor, rail, knob, encoder and screen. Each scenario leaves a run
-# file a viewer can replay; `emulator-runs-<sha>` holds them with index.json.
-# Not a required check. See software/scripts/emulator/README.md.
-#
-# Two checkouts in every job: the tooling (this workflow's own commit, at the
-# workspace root) and the firmware to run (in firmware-source/). For a pull
-# request and a push both are the same commit. A manual run takes the tooling
-# from the branch it is started from and the firmware from `ref`, so a commit
-# from before the tooling existed can be run too.
+# Only on this throwaway branch: tries the way around a slow package server.
+# The steps are taken word for word out of the workflow files they stand in.
 on:
-  pull_request:
-    branches: [staging, main]
-    paths:
-      - 'software/firmware/**'
-      - 'software/scripts/emulator/**'
-      - '.github/workflows/emulator-runs.yml'
-  push:
-    branches: [staging, main]
-    paths:
-      - 'software/firmware/**'
-      - 'software/scripts/emulator/**'
-      - '.github/workflows/emulator-runs.yml'
   workflow_dispatch:
-    inputs:
-      ref:
-        description: Branch, tag or commit whose firmware to run (default, the branch this is started from)
-        type: string
-        default: ''
-      scenarios:
-        description: Scenario ids, separated by spaces
-        type: string
-        default: boot-menu stroke-engine simple-penetration stored-drawing
-      tasks:
-        description: Also record every allocation by its owning task (about a third more time)
-        type: boolean
-        default: false
-
 permissions:
   contents: read
-
-# A new push to a pull request replaces its run. Runs for commits on staging
-# and main, and manual runs, are never cancelled: every commit keeps its files.
-concurrency:
-  group: emulator-runs-${{ github.event.pull_request.number || inputs.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  build:
-    name: Build the staging image
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    outputs:
-      sha: ${{ steps.source.outputs.sha }}
-      scenarios: ${{ steps.source.outputs.scenarios }}
-    steps:
-      # A pull request is built at its own head commit, not at the merge commit,
-      # so the run files belong to a commit of the branch.
-      - name: Check out the tooling
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Check out the firmware to run
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.ref || github.sha }}
-          path: firmware-source
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Name the commit and the scenarios
-        id: source
-        env:
-          SCENARIOS: ${{ inputs.scenarios || 'boot-menu stroke-engine simple-penetration stored-drawing' }}
-        run: |
-          echo "sha=$(git -C firmware-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, re
-          ids = os.environ["SCENARIOS"].split()
-          folder = "software/scripts/emulator/scenarios"
-          bad = [i for i in ids if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", i)
-                 or not os.path.exists(f"{folder}/{i}.scenario.json")]
-          if bad or not ids:
-              raise SystemExit(f"no such scenario: {bad}")
-          print("scenarios=" + json.dumps(ids))
-          PY
-      - name: Test the tooling
-        run: python -m unittest discover -s software/scripts/emulator -p 'test_*.py'
-      - name: Cache PlatformIO's packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.platformio
-          key: emulator-platformio-${{ runner.os }}-${{ hashFiles('firmware-source/software/firmware/platformio.ini', 'firmware-source/software/firmware/dependencies.lock', 'firmware-source/Software/platformio.ini') }}
-      - name: Cache QEMU and the Xtensa GDB
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ossm-emulator/tools
-          key: emulator-tools-${{ runner.os }}-${{ hashFiles('software/scripts/emulator/setup.sh') }}
-      - run: python -m pip install platformio==6.2.0
-      - name: Install QEMU and the Xtensa GDB
-        run: bash software/scripts/emulator/setup.sh
-      - name: Build the firmware, its flash image and the primed image
-        env:
-          REF_NAME: ${{ github.head_ref || inputs.ref || github.ref_name }}
-        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 2
-      # The build (ELF and flash images) passes to the scenario jobs through the
-      # cache, never through an artifact: it holds the build's settings.
-      - name: Keep the build for the scenario jobs
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ossm-emulator/builds
-          key: emulator-build-${{ github.run_id }}-${{ github.run_attempt }}
-
-  scenario:
-    name: Run ${{ matrix.scenario }}
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
+  try:
+    name: ${{ matrix.place }}, server ${{ matrix.server }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(needs.build.outputs.scenarios) }}
+        server: [silent, slow]
+        place: [ffmpeg for the tests, ffmpeg for the comment, OSSM emulator, RADR emulator]
+        include:
+          - {place: ffmpeg for the tests, machine: ubuntu-24.04}
+          - {place: ffmpeg for the comment, machine: ubuntu-latest}
+          - {place: OSSM emulator, machine: ubuntu-24.04}
+          - {place: RADR emulator, machine: ubuntu-24.04}
     steps:
-      - name: Check out the tooling
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      # Only read: its platformio.ini names the credentials a run file must not hold.
-      - name: Check out the firmware that was built
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ matrix.place == 'RADR emulator' }}
         with:
-          ref: ${{ needs.build.outputs.sha }}
-          path: firmware-source
+          repository: researchanddesire/radr
+          ref: b55f827fef910df15ce928ce0c052ba5834b41a5
+          path: radr
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - name: Restore QEMU and the Xtensa GDB
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ossm-emulator/tools
-          key: emulator-tools-${{ runner.os }}-${{ hashFiles('software/scripts/emulator/setup.sh') }}
-      - name: Restore the build
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ossm-emulator/builds
-          key: emulator-build-${{ github.run_id }}-${{ github.run_attempt }}
-          # One scenario started again has a new attempt number and no build of its own.
-          restore-keys: emulator-build-${{ github.run_id }}-
-          fail-on-cache-miss: true
-      - name: Install QEMU and the Xtensa GDB
-        run: bash software/scripts/emulator/setup.sh
-      - name: Play the scenario
+      - name: Make the machine's own package server ${{ matrix.server }}
         env:
-          SCENARIO: ${{ matrix.scenario }}
-          SHA: ${{ needs.build.outputs.sha }}
-          TASKS: ${{ inputs.tasks }}
-          OSSM_EMU_PR: ${{ github.event.pull_request.number }}
-          OSSM_EMU_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SERVER: ${{ matrix.server }}
         run: |
-          flags=()
-          if [[ "$TASKS" == "true" ]]; then flags+=(--tasks); fi
-          python software/scripts/emulator/ossm_emu.py run \
-            --build "$HOME/.cache/ossm-emulator/builds/${SHA:0:12}-staging" \
-            --scenario "$SCENARIO" --out emulator-runs --gzip --raw "$RUNNER_TEMP/raw" "${flags[@]}"
-      - name: Check the run file (schema, size, no credentials)
-        if: ${{ !cancelled() }}
-        run: python software/scripts/emulator/ossm_emu.py check emulator-runs --firmware-dir firmware-source
-      - name: Show the end of the driver's log
-        if: ${{ failure() }}
-        run: tail -n 60 "$RUNNER_TEMP/raw/gdb.log" || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ !cancelled() }}
-        with:
-          name: emulator-run-${{ needs.build.outputs.sha }}-${{ matrix.scenario }}
-          path: emulator-runs/*.radrun.json.gz
-          if-no-files-found: error
-          retention-days: 3
-
-  report:
-    name: Emulator runs
-    needs: [build, scenario]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read   # the base branch's run files, for the comparison
-    steps:
-      - name: Check out the tooling
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Check out the firmware that was built
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.build.outputs.sha }}
-          path: firmware-source
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: emulator-run-${{ needs.build.outputs.sha }}-*
-          merge-multiple: true
-          path: emulator-runs
-      - name: Index and check the run files
-        run: |
-          python software/scripts/emulator/ossm_emu.py index emulator-runs
-          python software/scripts/emulator/ossm_emu.py check emulator-runs --firmware-dir firmware-source
-      - name: Fetch the base branch's latest run files
-        if: ${{ github.event_name == 'pull_request' }}
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref }}
-        run: python software/scripts/emulator/ossm_emu.py fetch-base --branch "$BASE_REF" --out base-runs
-      - name: Write the summary
-        run: python software/scripts/emulator/ossm_emu.py summary emulator-runs --base base-runs --out "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: emulator-runs-${{ needs.build.outputs.sha }}
-          path: |
-            emulator-runs/index.json
-            emulator-runs/*.radrun.json.gz
-          if-no-files-found: error
-          retention-days: 90
-      - name: Every scenario ran and passed
-        env:
-          WANTED: ${{ needs.build.outputs.scenarios }}
-        run: |
-          python software/scripts/emulator/ossm_emu.py check emulator-runs --firmware-dir firmware-source --strict
-          python - <<'PY'
-          import json, os
-          want = json.loads(os.environ["WANTED"])
-          have = [f[:-len(".radrun.json.gz")] for f in os.listdir("emulator-runs") if f.endswith(".radrun.json.gz")]
-          missing = sorted(set(want) - set(have))
-          if missing:
-              raise SystemExit(f"no run file for: {missing}")
+          cat /etc/apt/apt-mirrors.txt
+          if [ "$SERVER" = silent ]; then
+            # An address nobody has, and every packet to it is dropped.
+            echo "192.0.2.1 azure.archive.ubuntu.com" | sudo tee -a /etc/hosts
+            sudo iptables -I OUTPUT -d 192.0.2.1 -j DROP
+          else
+            # Every file is there, but it takes five seconds until it comes.
+            cat > "$RUNNER_TEMP/slow.py" <<'PY'
+          import http.server, time
+          class Slow(http.server.BaseHTTPRequestHandler):
+              protocol_version = "HTTP/1.1"
+              def do_GET(self):
+                  time.sleep(5)
+                  self.send_response(302)
+                  self.send_header("Location", "http://archive.ubuntu.com" + self.path)
+                  self.send_header("Content-Length", "0")
+                  self.end_headers()
+          http.server.ThreadingHTTPServer(("127.0.0.1", 80), Slow).serve_forever()
           PY
+            sudo nohup python3 "$RUNNER_TEMP/slow.py" > "$RUNNER_TEMP/slow.log" 2>&1 &
+            echo "127.0.0.1 azure.archive.ubuntu.com" | sudo tee -a /etc/hosts
+          fi
+          sleep 1; getent hosts azure.archive.ubuntu.com
+      - name: Install as the workflow does
+        env:
+          PLACE: ${{ matrix.place }}
+        run: |
+          case $PLACE in
+            "OSSM emulator") cp software/scripts/emulator/setup.sh "$RUNNER_TEMP/step.sh";;
+            "RADR emulator") cp radr/software/scripts/emulator/setup.sh "$RUNNER_TEMP/step.sh";;
+            *) /usr/bin/python3 - <<'PY' > "$RUNNER_TEMP/step.sh"
+          import os, yaml
+          job, name = {"ffmpeg for the tests": ("harness_tests", "Install ffmpeg for the evidence video tests"),
+                       "ffmpeg for the comment": (None, "Install ffmpeg")}[os.environ["PLACE"]]
+          jobs = yaml.safe_load(open(".github/workflows/pr-firmware.yml"))["jobs"]
+          found = [s["run"] for j, v in jobs.items() if job in (None, j) for s in v.get("steps", []) if s.get("name") == name]
+          assert len(found) == 1, found
+          print(found[0], end="")
+          PY
+          ;; esac
+          start=$SECONDS
+          bash -e "$RUNNER_TEMP/step.sh" 2>&1 | tee "$RUNNER_TEMP/out.txt"
+          test "${PIPESTATUS[0]}" = 0
+          took=$((SECONDS - start))
+          echo "$PLACE took $took seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -q "Asking Ubuntu's own servers" "$RUNNER_TEMP/out.txt"   # the way around was taken
+          test "$took" -ge 60 && test "$took" -le 180
+          case $PLACE in ffmpeg*) ffmpeg -version | head -1;; esac
+      - name: How many files the slow server was asked for
+        if: ${{ always() && matrix.server == 'slow' }}
+        run: grep -c GET "$RUNNER_TEMP/slow.log" || true
