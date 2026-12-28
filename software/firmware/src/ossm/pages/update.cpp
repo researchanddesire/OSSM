@@ -39,6 +39,7 @@ const char* networkErrorReason(const String& code) {
     if (code == "low-memory") return ui::strings::reasonLowMemory;
     if (code == "check-failed") return ui::strings::reasonCheckFailed;
     if (code == "install-failed") return ui::strings::reasonInstallFailed;
+    if (code == "update-refused") return ui::strings::reasonUpdateRefused;
     if (code == "pairing-failed") return ui::strings::reasonPairingFailed;
     return ui::strings::reasonUnknown;
 }
@@ -58,7 +59,9 @@ void drawUpdateFailed() {
     showHeaderIcons = true;
 
     if (beginPage()) {
-        ui::TextPage page = ui::pages::updateFailedPage;
+        ui::TextPage page = networkStatus.error == "update-refused"
+                                ? ui::pages::updateRefusedPage
+                                : ui::pages::updateFailedPage;
         page.subtitle = networkErrorReason(networkStatus.error);
         if (networkStatus.error == "low-memory") {
             page.body = ui::strings::updateLowMemoryBody;
