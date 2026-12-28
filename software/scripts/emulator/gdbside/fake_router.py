@@ -75,6 +75,8 @@ class Radio:
         self.look_at = None                # when to look into the flash
         self.events = Instead("_ZN9OneButton4tickEv")
         self.web = Instead("WiFiManager::process")
+        # Bench: in the place of one look at the force reading, in the console's task.
+        self.console = Instead("forceLimit::consolePoll")
 
     # -- the driver -----------------------------------------------------------------
     def set_config(self):
@@ -112,6 +114,21 @@ class Radio:
         else:
             self.web.add("setup_join::save", network)
 
+    def bench(self, command):
+        """A line of the bench helper, as the console passes it on."""
+        self.console.add("benchLoadCommand", [command.encode() + b"\0"])
+
+    def join(self, name, password):
+        """WiFi.begin(name, password), as the firmware's own setup calls it."""
+        for begin in ("_ZN12WiFiSTAClass5beginEPKcS1_lPKhb", "_ZN12WiFiSTAClass5beginEPKcS1_iPKhb"):
+            try:
+                find_returns(begin)
+            except (gdb.error, gdb.GdbError):
+                continue
+            self.console.add(begin, [world.addr_of("WiFi"), name.encode() + b"\0", password.encode() + b"\0", 0, 0, 1])
+            return
+        raise gdb.GdbError("no WiFi.begin")
+
     def switch(self, name, on):
         (self.on.add if on else self.on.discard)(name)
         if not on and self.online and self.online[0] == name:
@@ -124,7 +141,7 @@ class Radio:
         if self.look_at and now >= self.look_at:
             self.look_at = None
             self.look_into_flash()
-        for calls in (self.events, self.web):
+        for calls in (self.events, self.web, self.console):
             if calls.enabled != bool(calls.waiting):
                 calls.enabled = bool(calls.waiting)
 

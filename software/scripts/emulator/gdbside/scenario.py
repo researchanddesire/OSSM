@@ -38,7 +38,7 @@ PRESS_MS = 120            # live "press"
 LONG_MS = 1300            # live "long"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "knob", "knob_ramp", "press", "times",
-               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "save", "router"}
+               "gap_ms", "button", "end", "retry_until", "retry_ms", "retries", "save", "router", "bench", "join"}
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 MACHINE_KEYS = {"stop_percent"}
 
@@ -152,6 +152,8 @@ class Player:
         self.on_homing_failed = self.sc.get("on_homing_failed", "end")
         self.homing_failed_at = None
         self.finished = False                 # the scenario reached an "end" action
+        # Power goes at the n-th time a milestone comes up: {label: [times left, outcome]}
+        self.ends = {m["label"]: [m.get("nth", 1), m["ends"]] for m in self.sc.get("milestones", []) if "ends" in m}
 
     # -- helpers ---------------------------------------------------------------
     def phase(self):
@@ -212,6 +214,10 @@ class Player:
                 fn = lambda: w.set_button(0)
         elif "save" in act:
             fn = lambda: w.radio.save(*act["save"])
+        elif "bench" in act:
+            fn = lambda: w.radio.bench(act["bench"])
+        elif "join" in act:
+            fn = lambda: w.radio.join(*act["join"])
         elif "router" in act:
             fn = lambda: w.radio.switch(act["router"][0], act["router"][1] == "on")
         elif act.get("end"):
@@ -256,6 +262,12 @@ class Player:
         now = w.tick()
         if label == "_health":
             w.emit("h", now)
+            return
+        if label in self.ends:
+            self.ends[label][0] -= 1
+            if self.ends[label][0] <= 0:
+                w.event(self.ends[label][1])
+                w.end(self.ends[label][1])
             return
         extra = {}
         if label == "homing failed":
