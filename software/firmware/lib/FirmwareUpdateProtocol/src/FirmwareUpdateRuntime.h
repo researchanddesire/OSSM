@@ -63,17 +63,18 @@ inline bool postCheck(const char *apiBaseUrl, const DeviceReport &report,
                                    report.firmwareHash.c_str());
 
     bool success = false;
-    if (esp_http_client_open(client, body.size()) != ESP_OK ||
-        esp_http_client_write(client, body.data(), body.size()) !=
-            static_cast<int>(body.size())) {
+    if (!bench::offline &&
+        (esp_http_client_open(client, body.size()) != ESP_OK ||
+         esp_http_client_write(client, body.data(), body.size()) !=
+             static_cast<int>(body.size()))) {
         error = "firmware check request failed";
     } else {
-        esp_http_client_fetch_headers(client);
-        const int status = esp_http_client_get_status_code(client);
+        if (!bench::offline) esp_http_client_fetch_headers(client);
+        const int status = bench::offline ? 200 : esp_http_client_get_status_code(client);
         String response;
         char buffer[512];
         int read = 0;
-        while ((read = esp_http_client_read(client, buffer, sizeof(buffer))) > 0) {
+        while (!bench::offline && (read = esp_http_client_read(client, buffer, sizeof(buffer))) > 0) {
             if (response.length() + read > 32768) {
                 error = "firmware response is too large";
                 response.clear();
@@ -145,7 +146,10 @@ class ArtifactConnection {
     ArtifactConnection(const ArtifactConnection &) = delete;
     ArtifactConnection &operator=(const ArtifactConnection &) = delete;
 
-    bool isOpen() const { return client_ != nullptr && !lastAnswer_; }
+    bool isOpen() const {
+        if (bench::fileAt != 0) return fileNext_ != UINT32_MAX;
+        return client_ != nullptr && !lastAnswer_;
+    }
 
     bool mayOpen() const {
         return heap_caps_get_free_size(MEMORY) >= FREE_TO_OPEN &&
@@ -161,6 +165,16 @@ class ArtifactConnection {
 
     parts::Answer ask(const parts::Range &range) {
         parts::Answer answer;
+        if (bench::fileAt != 0) {
+            fileNext_ = range.first;
+            snprintf(contentRange_, sizeof(contentRange_), "bytes %lu-%lu/%lu",
+                     static_cast<unsigned long>(range.first), static_cast<unsigned long>(range.last),
+                     static_cast<unsigned long>(bench::fileSize));
+            answer.status = 206;
+            answer.length = range.length();
+            answer.contentRange = contentRange_;
+            return answer;
+        }
         std::optional<IdleBreaks> breaks;
         if (!isOpen()) {
             close();
@@ -192,12 +206,18 @@ class ArtifactConnection {
     }
 
     int read(unsigned char *bytes, std::size_t size) {
+        if (bench::fileAt != 0) {
+            const int got = bench::readFile(fileNext_, bytes, size);
+            fileNext_ += got > 0 ? got : 0;
+            return got;
+        }
         return esp_http_client_read(client_, reinterpret_cast<char *>(bytes),
                                     size);
     }
 
     void close() {
         lastAnswer_ = false;
+        fileNext_ = UINT32_MAX;
         if (client_ == nullptr) return;
         esp_http_client_close(client_);
         esp_http_client_cleanup(client_);
@@ -240,6 +260,7 @@ class ArtifactConnection {
     esp_http_client_handle_t client_ = nullptr;
     char contentRange_[48] = "";
     bool lastAnswer_ = false;  // the server closes after this one
+    std::uint32_t fileNext_ = UINT32_MAX;
     const std::uint32_t started_ = now();
 };
 
