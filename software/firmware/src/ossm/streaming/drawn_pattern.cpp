@@ -5,7 +5,6 @@
 #endif
 #include "drawn_waveform.h"
 #include "drawn_modifier_motion.h"
-#include "drawn_pace_ceiling.h"
 #include "drawn_phase_rate.h"
 #include "drawn_pattern.h"
 #include "drawn_frame_planner.h"
@@ -128,7 +127,6 @@ drawn_hold::Part holdPart;
 uint32_t holdSequence = 0, holdLookedAt = 0;
 bool holdAtZero = false;
 double drawingPeak = 0, drawingPeakOut = 0, stepsPerMm = 0;
-drawn_pattern::PaceCeiling paceCeiling;
 
 drawn_pattern::MarkedPhase motionPhase;
 drawn_pattern::VibrationClock vibration;
@@ -432,17 +430,6 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         caps.fraction = 0;
         caps.speed = 0;
     }
-    // A hot motor or a weak supply slows the drawing down. The Speed that is
-    // set stays what it is, here in the reports as on the screen.
-    const double askedFraction = caps.fraction;
-    if (askedFraction > 0) {
-        caps.fraction = paceCeiling.limit(askedFraction, caps.ceiling, curve, double(caps.to) - caps.from,
-                                          caps.fullSpeed, caps.acceleration, drawn_pattern::pulseFrameMs);
-        if (caps.fraction < askedFraction) {
-            caps.speed = caps.fullSpeed * caps.fraction;
-            pattern_motor::noteSlowed();
-        }
-    }
     const bool zero = caps.fraction == 0;
     if (!(caps.fullSpeed > 0 && caps.stepsPerMm > 0 && caps.fraction >= 0 && caps.fraction <= 1 &&
           caps.acceleration >= 0 && (caps.acceleration >= 1 || zero))) {
@@ -483,8 +470,8 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
     } else if (superseded) {
         vibrationBudget = rawPlanner->previousBudget;
     }
-    speedStatus.speedPct = 100. * askedFraction;
-    speedStatus.nominalMmS = caps.fullSpeed * askedFraction / caps.stepsPerMm;
+    speedStatus.speedPct = 100. * caps.fraction;
+    speedStatus.nominalMmS = caps.fullSpeed * caps.fraction / caps.stepsPerMm;
     if (zero) {
         goalRate = 0;
         effectivePeriod = speedStatus.periodMs = 0;
@@ -568,10 +555,7 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
             // At 100% the approach is no faster than the drawing's own peak.
             const uint32_t frameMs = drawn_pattern::pulseFrameMs;
             const auto fastest = curve.pace(span, caps.fullSpeed, caps.acceleration, 1, frameMs);
-            // A drawing that stands still has no peak of its own.
-            const double top = paceCeiling.value() > 0 ? std::min(caps.fullSpeed, paceCeiling.value() / caps.fraction)
-                                                       : caps.fullSpeed;
-            approachLimits = drawn_pattern::Approach::limits(std::abs(double(entry) - approachFrom), top,
+            approachLimits = drawn_pattern::Approach::limits(std::abs(double(entry) - approachFrom), caps.fullSpeed,
                                                              fastest.peak, caps.acceleration, caps.fraction, frameMs);
         }
         if (nextReserve && !fading) {
@@ -728,7 +712,6 @@ void service(uint32_t now, unsigned pulseFramesPerTurn, unsigned allowance,
         unsigned committed = 0;
         uint32_t since = submitStart;
         const auto &last = batch.attempts[batch.count - 1].result;
-        work.lastService.overUs = last.overUs;
         for (unsigned n = 0; n < batch.count; ++n) {
             const auto &attempt = batch.attempts[n];
             const auto &row = attempt.result;
@@ -958,7 +941,6 @@ static PatternStart startPattern(const char *hex, size_t length, uint32_t period
     activeMarkers = planner->marking.get();
     rawClockStarted = fillingRaw = false;
     curve = incoming;
-    paceCeiling = {};
     speedStatus = {};
     speedStatus.state = "waiting";
     speedStatus.speedPct = caps.fraction * 100.;
@@ -1142,11 +1124,10 @@ PatternPlannerLifetime drawnPatternPlannerLifetime() {
             RawFramePlanner::workersStarted(), RawFramePlanner::workersExited()};
 }
 namespace {
-bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *overUs, unsigned frameLimit,
+bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, unsigned frameLimit,
                  bool continuing, unsigned &allowance, bool &recharge, bool &mayResumePause) {
     recharge = false;
     if (refillNow) *refillNow = false;
-    if (overUs) *overUs = 0;
     const uint32_t callUs = patternServiceMicros();
     std::unique_lock<std::mutex> guard(lock);
     if (stage == Stage::Idle || owner != revision) return false;
@@ -1179,8 +1160,6 @@ bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *
     lastServiceEnd = patternServiceMicros();
     haveServiceEnd = true;
     turn.serviceUs = lastServiceEnd - acquiredUs;
-    // An assist takes time of its own first: look again after one tick then.
-    if (overUs && !assist) *overUs = turn.overUs;
     if (turn.intervalUs() >= work.longestService.intervalUs()) work.longestService = turn;
     // When a zero edit found no prepared braking row, the worker or the
     // assisting feeder can publish it while this mailbox is unlocked.
@@ -1198,7 +1177,7 @@ bool serviceTurn(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *
 }
 } // namespace
 
-bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs, bool *refillNow, uint32_t *overUs) {
+bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs, bool *refillNow) {
     constexpr unsigned ordinaryBatch = 3;
     // The starting work allowance excludes timed intervals spent inside an
     // admitted batch. Hardware admission always uses the live FAS ticks.
@@ -1206,12 +1185,12 @@ bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs, bool *refillNow, ui
     bool recharge = false;
     unsigned allowance = maximumBatch;
     bool mayResumePause = true;
-    const bool active = serviceTurn(revision, wakeUs, refillNow, overUs, ordinaryBatch, false, allowance, recharge, mayResumePause);
+    const bool active = serviceTurn(revision, wakeUs, refillNow, ordinaryBatch, false, allowance, recharge, mayResumePause);
     // Refill below the watermark during steady motion as well as at a live
     // retarget. Yield after one bounded visit, at the 14 ms refill
     // watermark, at the first declined write or on new control intent.
     while (recharge)
-        serviceTurn(revision, 0, refillNow, overUs, 1, true, allowance, recharge, mayResumePause);
+        serviceTurn(revision, 0, refillNow, 1, true, allowance, recharge, mayResumePause);
     return active;
 }
 } // namespace streaming

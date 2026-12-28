@@ -18,8 +18,7 @@
 //   supply reaches), and every acceleration is scaled down when turn-round
 //   pumps near the over-voltage alarm, from the next move on: one that is
 //   under way keeps its brake (services/motorMotion.cpp). The speed the user
-//   set (settings.speed, the knob, BLE) is not changed. When the servo goes
-//   silent, the limits stay as they are until play ends.
+//   set (settings.speed, the knob, BLE) is not changed.
 //
 //   The output cap. Past the derating temperature the Force Limit's setting
 //   in force comes down (forceLimit::setGuardPercent); the cap follows by
@@ -41,7 +40,7 @@ void setPlaying(bool playing);
 
 // The limits a move gets now (services/motorMotion.cpp): speed ceiling in
 // steps per second (0 = none) and the acceleration's share (1 = none). Not
-// playing, or no HAT when play began: none. Never blocks; safe anywhere.
+// playing, or no HAT: none. Never blocks; safe anywhere.
 uint32_t speedCeilingHz();
 float accelShare();
 // The Force Limit is braking a stroke against a body (forceLimit::endStroke
@@ -51,9 +50,6 @@ bool braking();
 // Changes whenever either of the above changes, so a move can tell whether
 // its speed must be put again.
 uint32_t limitsGeneration();
-// A move or a drawing of the running play goes slower than it was asked to,
-// because of the ceiling. The header says "slowed" while these come in.
-void noteSlowed();
 
 enum class Stop : uint8_t { None, CoolDown, Alarm };
 // Once per cause: play has to end now. For Alarm, alarmText() is the error
@@ -104,8 +100,7 @@ struct Status {
 Status status();
 
 // The play screen's header while the guard has something to say; empty
-// otherwise. At most 21 characters. The play screen lets it take turns with
-// the mode's own header (drive_guard::guardHasHeader).
+// otherwise. At most 21 characters.
 void headerText(char *out, unsigned size);
 
 // USB serial (services/serialIdentity.cpp): `guard` prints RAD_DRIVE_GUARD
