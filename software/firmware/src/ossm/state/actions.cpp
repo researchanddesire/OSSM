@@ -43,6 +43,7 @@
 #include "ossm/state/error.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/random.h"
 #include "constants/Config.h"
@@ -341,6 +342,14 @@ void ossmDrawUpdateWiFi() {
     pages::drawUpdateWiFi();
 }
 
+void ossmDrawWiFiClosed() {
+    pages::drawWiFiClosed();
+}
+
+void ossmDrawWiFiJoin() {
+    pages::drawWiFiJoin();
+}
+
 void ossmDrawUpdate() {
     pages::drawUpdate();
 }
@@ -377,8 +386,16 @@ void ossmDrawPairingSuccess() {
     pages::drawPairingSuccess();
 }
 
-void ossmDrawPairingFailed() {
-    pages::drawPairingFailed();
+void ossmFailPairing() {
+    pages::failPairing();
+}
+
+void ossmFailPairingOffline() {
+    pages::failPairingOffline();
+}
+
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) {
+    return event.paired == paired && pages::isCurrentPairingWindow(event.window);
 }
 
 void ossmClearRemoteMenuAction() {
@@ -418,6 +435,7 @@ void ossmSetNotHomed() {
 }
 
 void ossmResetWiFi() {
+    setup_join::drop();
     wm.resetSettings();
 }
 

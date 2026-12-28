@@ -233,10 +233,8 @@ again only if the servo answers and follows STEP/DIR at that moment. Earlier
 releases kept a fault across restarts, but only for a servo in RS-485 control.
 Their stored entries are ignored.
 
-On the test bench a fault can also be cleared without a restart, by the reviewed
-reset over RAD BLE: `target.guardReset` with `reviewed: true`. Only development
-and staging builds offer it (`remote_surface::kBenchImage`); a release image and
-the OSSM ALT answer it like an unknown path. It stops the motor again and then
+A fault can also be cleared without a restart, by the reviewed reset over RAD
+BLE: `target.guardReset` with `reviewed: true`. It stops the motor again and then
 wants proof from the HAT that it stands still: 100 ms without movement, less
 than 0.5 A, a supply between 18 and 36 V, no fatal alarm, ENA HIGH and the servo
 in STEP/DIR control. A monitor that never started (G4) cannot be reset this way.
@@ -795,7 +793,7 @@ it writes the stall that was open at that moment, then again when that stall
 ends. Only the first refusal of a boot is kept. The read-only `feedback` command
 prints the latest stall and the refusal. Each line also gives the longest gap since
 boot for every stage, with the time it ended (`longest`). The `last` object gives
-the last time homing finished, MQTT started and connected, a pairing-status round started,
+the last time homing finished, MQTT started and connected, a sign-in with the dashboard started,
 and a BLE central connected. The pull-request harness drops these lines from its
 redacted log, so read them from a raw serial capture.
 
@@ -813,7 +811,7 @@ RAD BLE has these read-only items about the motor:
 | `motor.currentAmps`, `motor.voltageVolts` | The servo's supply current and voltage; `unavailable` without a fresh reading |
 
 None of them moves, arms or resets anything. The reviewed reset is
-`target.guardReset`, in bench builds only ([What the user sees](#what-the-user-sees)).
+`target.guardReset` ([What the user sees](#what-the-user-sees)).
 
 The Analog surface also includes explicitly named amp/volt fields, and Motion
 reports `positionSource`. Existing `analog.motorCurrent` and
@@ -1440,8 +1438,10 @@ no measured carriage position (it comes back with the next homing run)
   so a stroke that ends early ends at or before its set depth. Simple
   Penetration and Stroke Engine turn around.
   A streamed position stops where it is and takes no deeper point until the
-  stream asks for a retraction of at least 1 mm; it then follows the stream
-  again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
+  stream asks for a retraction of at least 1 mm. It then follows the stream
+  again, and the next push is free to go in once the carriage is that far out
+  (`streaming_logic::ExtensionHold`): a retraction that had no time to run, or
+  that the next point replaced at once (`stream:P:T:now`), does not count.
   Without that hold a stream that keeps asking for depth would go back into
   the load each time the limiter re-arms. A drawn or saved pattern goes back
   to where the ceiling was passed, waits there and joins the drawing again on
@@ -1504,7 +1504,7 @@ Over BLE:
 
 | Command or field | Meaning |
 | --- | --- |
-| `set:force:<0-100>` | Set the ceiling in any play mode; 100 switches it off. Send it after entering the mode. Unlike the other settings it does not take motion ownership or brake a running drawn pattern. |
+| `set:force:<0-100>` | Set the ceiling in any play mode; 100 switches it off. Send it after entering the mode. Unlike the other settings it does not brake a running drawn pattern. |
 | `go:warmUp` | Enter Warm Up Mode from the menu. Ignored without a HAT. |
 | state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
 | RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `yields` (strokes ended early) and `speedScale` (1, or 0 while the readings are missing). |
