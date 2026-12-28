@@ -26,6 +26,8 @@
 #include "services/communication/ble_pairing.h"
 #endif
 #include "services/ossmHealth.h"
+#include "services/serialKnob.h"
+#include "services/benchMemory.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include "services/telemetryStream.h"
@@ -370,6 +372,8 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (serial_knob::consoleCommand(command)) {}  // BENCH ONLY
+            else if (bench_memory::consoleCommand(command)) {}  // BENCH ONLY
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
 #if OSSM_HAT_SERIAL_BACKEND
@@ -436,6 +440,8 @@ void console(void*) {
         teach::consolePoll();
         find_depth::consolePoll();
         registerScan::consolePoll();
+        serial_knob::consolePoll();  // BENCH ONLY
+        bench_memory::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
