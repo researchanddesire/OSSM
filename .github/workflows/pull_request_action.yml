@@ -17,7 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: knob, sha: "0c028f18615b8d90da36f183f9dd522be5ec1daa", environment: staging-16mb }
+          - { name: compare, sha: "e489e45d7b37c005f66ec0662e11014e5d8095c0", environment: staging-16mb }
+          - { name: limit, sha: "367f4f30cd08250d23c30d0a6e2464835ea088c2", environment: staging-16mb }
+          - { name: knob, sha: "97b399dd0bcc2c7c2603940ebf17f0dd9479b473", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
