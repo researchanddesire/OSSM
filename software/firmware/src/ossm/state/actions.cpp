@@ -39,7 +39,6 @@
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/forceLimit.h"
-#include "services/board.h"
 #include "force_limit_logic.h"
 #include "ossm/state/error.h"
 #include "services/stepper.h"
