@@ -16,8 +16,8 @@
 #include "advertising_watch.h"
 #include "app_speed_command.h"
 #include "ble_pairing.h"
-#include "command_loop.h"
 #include "fts_logic.h"
+#include "knob_limit.h"
 #include "motion_link.h"
 #include "mqtt.h"
 #include "disconnect_speed.h"
@@ -49,7 +49,36 @@ static motion_link::DisconnectSpeed disconnectSpeed;
 // A lost controller's drawn pattern brakes first; the BLE loop returns to the
 // menu once it has ended. Any new motion command cancels that return.
 static std::atomic<bool> menuAfterDrawnBrake{false};
-static std::atomic<TaskHandle_t> loopTask{nullptr};
+static knob_limit::Requests knobRequests;
+
+// The controllers that switched the knob's cap off have gone: it comes back.
+// Call with motionOwnerLock held.
+static void returnKnobLimitLocked() {
+    if (knobRequests.comesBack()) USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
+}
+
+// Whether a speed that arrives now is the most the knob may ask for, or the
+// speed itself. While a drawing of a controller that has gone still brakes,
+// the cap waits, but the next controller's speed already counts as its limit.
+// Call with motionOwnerLock held.
+static bool knobInChargeLocked() {
+    return USE_SPEED_KNOB_AS_LIMIT || (knobRequests.comingBack() && Pins::Remote::hasSpeedKnob);
+}
+
+bool setSpeedKnobLimit(uint16_t connection, bool limit) {
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    if (limit) {
+        knobRequests.switchOn();
+        USE_SPEED_KNOB_AS_LIMIT = true;
+        return true;
+    }
+    // A request already in the server task may race a disconnect.
+    if (connection == motion_link::kNoConnection || ble_gap_conn_find(connection, nullptr) != 0 ||
+        !knobRequests.switchOff(connection))
+        return false;
+    USE_SPEED_KNOB_AS_LIMIT = false;
+    return true;
+}
 
 static bool clearQueuedSpeeds() {
     bool lastWasZero = false;
@@ -62,7 +91,7 @@ static bool clearQueuedSpeeds() {
 }
 
 static void noteCommandLocked(uint16_t connection, const std::string &command) {
-    noteAppCommand(connection, command, USE_SPEED_KNOB_AS_LIMIT);
+    noteAppCommand(connection, command, knobInChargeLocked());
     // A legacy setting edit brakes a moving drawn pattern like a Stop. A
     // mode or stream command still takes the motor at once.
     const bool setting = command.rfind("set:", 0) == 0;
@@ -73,6 +102,7 @@ static void noteCommandLocked(uint16_t connection, const std::string &command) {
         })) return;
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
+    returnKnobLimitLocked();
 }
 
 void noteBleMotionCommand(uint16_t connection, const std::string &command) {
@@ -82,16 +112,16 @@ void noteBleMotionCommand(uint16_t connection, const std::string &command) {
 }
 
 bool enqueueLegacyBleCommand(uint16_t connection, const std::string &command) {
-    const bool isStop = command == "go:menu";
-    {
-        std::lock_guard<std::mutex> guard(motionOwnerLock);
-        // A rejected overflow does not take ownership or alter queued speed.
-        if (!isStop && messageQueue.size() >= MessageQueue::capacity) return false;
-        if (motionOwner.owner() != connection && motion_link::isMotionCommand(command)) clearQueuedSpeeds();
-        if (!command_loop::put(messageQueue, String(command.c_str()), isStop)) return false;
-        noteCommandLocked(connection, command);
+    std::lock_guard<std::mutex> guard(motionOwnerLock);
+    // A rejected overflow does not take ownership or alter queued speed.
+    if (command != "go:menu" && messageQueue.size() >= MessageQueue::capacity) return false;
+    if (motionOwner.owner() != connection && motion_link::isMotionCommand(command)) clearQueuedSpeeds();
+    const String value(command.c_str());
+    if (!messageQueue.push(value)) {
+        if (command != "go:menu") return false;
+        messageQueue.replaceAll(value);
     }
-    if (const TaskHandle_t loop = loopTask.load()) xTaskNotifyGive(loop);
+    noteCommandLocked(connection, command);
     return true;
 }
 
@@ -127,6 +157,7 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
         clearQueuedSpeeds();
         disconnectSpeed.cancel();
         menuAfterDrawnBrake = false;
+        returnKnobLimitLocked();
     }
     return result;
 }
@@ -146,7 +177,7 @@ void resetSpeedForModeStart() {
     // The ramp of a lost remote would take the limit of an app that is still
     // connected down to 0.
     disconnectSpeed.cancel();
-    startModeSpeed(USE_SPEED_KNOB_AS_LIMIT);
+    startModeSpeed(knobInChargeLocked());
 }
 
 bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
@@ -154,10 +185,11 @@ bool setLeasedBleSpeed(uint16_t connection, float value, bool selectBleSource) {
     if (!pServer || connection == motion_link::kNoConnection ||
         ble_gap_conn_find(connection, nullptr) != 0) return false;
     if (!streaming::applyLeasedBleSpeed(motionOwner, connection, value, selectBleSource)) return false;
-    appSpeedLimit.set(connection, value, USE_SPEED_KNOB_AS_LIMIT);
+    appSpeedLimit.set(connection, value, knobInChargeLocked());
     clearQueuedSpeeds();
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
+    returnKnobLimitLocked();
     return true;
 }
 
@@ -170,6 +202,7 @@ bool setLeasedBleSensation(uint16_t connection, uint8_t value) {
     if (changesOwner) clearQueuedSpeeds();
     disconnectSpeed.cancel();
     menuAfterDrawnBrake = false;
+    returnKnobLimitLocked();
     return true;
 }
 
@@ -272,6 +305,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
             stopMotion = motionOwner.onDisconnect(connInfo.getConnHandle(),
                                                   remaining);
             appSpeedLimit.left(connInfo.getConnHandle());
+            knobRequests.disconnected(connInfo.getConnHandle());
             if (stopMotion) {
                 const bool pendingZero = clearQueuedSpeeds();
                 if (pendingZero) writeBleSpeed(0, true);
@@ -280,6 +314,10 @@ class ServerCallbacks : public NimBLEServerCallbacks {
                     writeBleSpeed(0, true);
                 }
             }
+            // A drawn pattern that is still braking keeps its speed until it
+            // stands; the BLE loop, or the next motion command, brings the
+            // knob's cap back then.
+            if (!drawnBraking && !menuAfterDrawnBrake) returnKnobLimitLocked();
         }
 
         // Set BLE connection status to false when no connections remain
@@ -405,45 +443,13 @@ static void stepLostConnectionRamp() {
 // every 3 s while that lasts.
 static advertising_watch::Watch advertisingWatch(1500, 3000);
 
-namespace {
-// The hardware's side of command_loop::pass().
-struct LoopPort {
-    state_fingerprint::Watch<String> lastState;
-    uint32_t lastMessageTime = 0;
-
-    bool runNext() {
-        if (!runNextLegacyCommand()) return false;
-        // Trigger LED communication pulse for command processing
-        pulseForCommunication();
-        return true;
-    }
-    void pause() { vTaskDelay(1); }
-    uint32_t nowMs() { return millis(); }
-    bool stateKnown() const { return lastState.known(); }
-    void compareState(uint32_t currentTime) {
-        const bool stateChanged = ossm->stateChanged(lastState);
-        if (stateChanged) {
-            String currentState = ossm->getCurrentState();
-            ESP_LOGD(NIMBLE_TAG, "State changed to: %s", currentState.c_str());
-            radBleServer.publishStateNotification(currentState);
-        }
-        if (stateChanged || currentTime - lastMessageTime > 1000) {
-            lastMessageTime = currentTime;
-            pulseForCommunication();
-        }
-    }
-    void sleep(uint32_t ms) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms)); }
-};
-}  // namespace
-
 void nimbleLoop(void* pvParameters) {
     NimBLEServer* pServer = (NimBLEServer*)pvParameters;
     /** Loop here and send notifications to connected peers */
 
-    loopTask = xTaskGetCurrentTaskHandle();
-    LoopPort port;
+    state_fingerprint::Watch<String> lastState;
     int lastConnCount = 0;
-    uint32_t lastStatusCheck = 0;
+    uint32_t lastMessageTime = 0, lastStatusCheck = 0;
     uint32_t lastRampStepMs = 0;
     while (true) {
         // Ramp the BLE speed down after the link that drove motion dropped.
@@ -459,6 +465,7 @@ void nimbleLoop(void* pvParameters) {
             {
                 std::lock_guard<std::mutex> guard(motionOwnerLock);
                 deferred = menuAfterDrawnBrake.exchange(false);
+                if (deferred) returnKnobLimitLocked();
             }
             if (deferred && ossm) ossm->ble_click("go:menu");
         }
@@ -482,25 +489,51 @@ void nimbleLoop(void* pvParameters) {
         if (currentConnCount == 0) {
             lastConnCount = 0;
 
-            // The first command of a new link ends this sleep.
-            port.sleep(disconnectSpeed.active() ? 50 : 200);
+            vTaskDelay(pdMS_TO_TICKS(disconnectSpeed.active() ? 50 : 200));
             continue;
         }
 
         // Clear last state when connection count changes
         if (currentConnCount != lastConnCount) {
-            port.lastState.forget();
+            lastState.forget();
             lastConnCount = currentConnCount;
         }
 
         // Cached when the service is created, before this task is started.
         if (!pStateCharacteristic) {
-            port.lastState.forget();
+            lastState.forget();
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
 
-        command_loop::pass(port, lastStatusCheck);
+        // Commands and disconnect handling retain their per-tick service.
+        bool handledCommand = false;
+        while (runNextLegacyCommand()) {
+            handledCommand = true;
+
+            // Trigger LED communication pulse for command processing
+            pulseForCommunication();
+
+            vTaskDelay(1);
+        }
+
+        const uint32_t currentTime = millis();
+        if (!handledCommand && lastState.known() && currentTime - lastStatusCheck < 20) {
+            vTaskDelay(1);
+            continue;
+        }
+        lastStatusCheck = currentTime;
+        const bool stateChanged = ossm->stateChanged(lastState);
+        if (stateChanged) {
+            String currentState = ossm->getCurrentState();
+            ESP_LOGD(NIMBLE_TAG, "State changed to: %s", currentState.c_str());
+            radBleServer.publishStateNotification(currentState);
+        }
+        if (stateChanged || currentTime - lastMessageTime > 1000) {
+            lastMessageTime = currentTime;
+            pulseForCommunication();
+        }
+        vTaskDelay(1);
     }
 }
 

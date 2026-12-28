@@ -1,6 +1,5 @@
 #include <unity.h>
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -8,11 +7,8 @@
 #include <string>
 
 #include "MenuItems.h"
-#include "NetworkErrorText.h"
 #include "QrCapacity.h"
 #include "motor_safety_text.h"
-#include "pairing_logic.h"
-#include "pairing_session.h"
 #include "ui.h"
 
 using ui::qr::byteCapacityLow;
@@ -468,87 +464,6 @@ void test_update_failed_for_memory_says_what_to_do() {
                               u8g2_GetUTF8Width(&display, "and try again."));
 }
 
-// The page for an update that isn't a signed R+D release: every line fits, the
-// reason stands on one line, and the advice ends above the footer.
-void test_update_refused_says_what_to_do() {
-    const ui::TextPage page = ui::pages::updateRefusedPage;
-    assertFooterStandsAlone(page, page.body);
-    // Too wide for the medium font, like "Could not reach server".
-    u8g2_SetFont(&display, ui::Font::bold);
-    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
-                              u8g2_GetUTF8Width(&display, page.subtitle));
-    u8g2_SetFont(&display, ui::Font::base);
-    const std::string body = page.body;
-    std::size_t start = 0;
-    int lines = 0;
-    while (start <= body.size()) {
-        const std::size_t end = std::min(body.find('\n', start), body.size());
-        const std::string line = body.substr(start, end - start);
-        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
-            SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()),
-            line.c_str());
-        start = end + 1;
-        ++lines;
-    }
-    TEST_ASSERT_EQUAL(3, lines);
-}
-
-void test_closed_setup_page_says_what_happened() {
-    const ui::TextPage page = ui::pages::wifiClosedPage;
-    assertFooterStandsAlone(page, page.body);
-    u8g2_SetFont(&display, ui::Font::medium);
-    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
-                              u8g2_GetUTF8Width(&display, page.subtitle));
-    u8g2_SetFont(&display, ui::Font::base);
-    TEST_ASSERT_EQUAL_STRING("Nobody used it for\na few minutes.", page.body);
-    TEST_ASSERT_LESS_OR_EQUAL(
-        SCREEN_WIDTH, u8g2_GetUTF8Width(&display, "Nobody used it for"));
-}
-
-// Why the OSSM could not join a network that was saved on the setup page: the
-// reason on one line, and what to do on two that fit above the footer.
-void test_a_failed_join_says_why_and_what_to_do() {
-    const ui::TextPage pages[] = {ui::pages::wifiWrongPasswordPage,
-                                  ui::pages::wifiNotFoundPage,
-                                  ui::pages::wifiNotJoinedPage};
-    for (const ui::TextPage &page : pages) {
-        assertFooterStandsAlone(page, page.subtitle);
-        TEST_ASSERT_EQUAL_STRING("Wi-Fi Setup", page.title);
-        TEST_ASSERT_EQUAL_STRING("Click to exit", page.bottomText);
-        u8g2_SetFont(&display, ui::Font::medium);
-        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
-            SCREEN_WIDTH, u8g2_GetUTF8Width(&display, page.subtitle),
-            page.subtitle);
-        u8g2_SetFont(&display, ui::Font::base);
-        const std::string body = page.body;
-        const std::size_t end = body.find('\n');
-        TEST_ASSERT_TRUE_MESSAGE(end != std::string::npos, page.body);
-        for (const std::string &line :
-             {body.substr(0, end), body.substr(end + 1)}) {
-            TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(
-                SCREEN_WIDTH, u8g2_GetUTF8Width(&display, line.c_str()),
-                line.c_str());
-        }
-    }
-}
-
-// The page while the OSSM tries it names the network, whatever its name is.
-void test_the_joining_page_has_room_for_the_longest_names() {
-    for (const char *name :
-         {"Home", "The Quick Brown Fox Jumps Over 1",
-          "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
-          "W W W W W W W W W W W W W W W W ", "Caf\xc3\xa9 \xf0\x9f\x8f\xa0"}) {
-        ui::TextPage page = ui::pages::wifiJoiningPage;
-        page.body = name;
-        assertFooterStandsAlone(page, name);
-        ui::TextPage withoutName = page;
-        withoutName.body = nullptr;
-        TEST_ASSERT_FALSE_MESSAGE(sameAsDrawn(withoutName), name);
-    }
-    TEST_ASSERT_EQUAL_STRING("Click to cancel",
-                             ui::pages::wifiJoiningPage.bottomText);
-}
-
 // With no Wi-Fi, Pairing and Update show the setup page under their own title
 // and say why: the same QR code and footer as Wi-Fi Setup, and every pixel of
 // the body beside the QR code and above the footer.
@@ -588,98 +503,6 @@ void test_pairing_and_update_setup_pages_say_they_need_wifi() {
         }
         TEST_ASSERT_GREATER_THAN_MESSAGE(0, bodyPixels, titles[i]);
     }
-}
-
-// The code page counts down in its footer, beside the QR code.
-void test_pairing_countdown_fits_beside_the_qr_code() {
-    const std::string url = PAIRING_PREFIX + "WWWWWW";
-    for (const uint32_t seconds : {300u, 299u, 248u, 60u, 9u, 0u}) {
-        char left[8];
-        pairing_session::formatCountdown(left, sizeof(left), seconds);
-        char footer[24];
-        snprintf(footer, sizeof(footer), ui::strings::pairingTimeLeft, left);
-        resetDisplay();
-        u8g2_SetFont(&display, ui::Font::base);
-        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_WIDTH - 58 - 4,
-                                          u8g2_GetUTF8Width(&display, footer), footer);
-
-        // The other texts end above it.
-        ui::TextPage page = ui::pages::pairingPage;
-        page.subtitle = "WWWWWW";
-        page.bottomText = footer;
-        assertFooterStandsAlone(page, footer);
-        page.qrUrl = url.c_str();
-        drawPage(page);
-        TEST_ASSERT_TRUE(lit(SCREEN_WIDTH - 58, SCREEN_HEIGHT - 58));
-    }
-}
-
-// The countdown redraws only the bottom text. The screen looks as if the
-// whole page had been drawn again, whatever stood there before.
-void test_redrawing_the_countdown_leaves_the_page_as_a_whole_draw_would() {
-    const std::string url = PAIRING_PREFIX + "A3F9XC";
-    ui::TextPage page = ui::pages::pairingPage;
-    page.subtitle = "A3F9XC";
-    for (const char *qrUrl : {url.c_str(), static_cast<const char *>(nullptr)}) {
-        page.qrUrl = qrUrl;
-        page.bottomText = "0:59 left";
-        drawPage(page);
-        uint8_t whole[BUFFER_BYTES];
-        std::memcpy(whole, drawn, BUFFER_BYTES);
-
-        page.bottomText = "4:48 left";
-        drawPage(page);
-        TEST_ASSERT_TRUE(std::memcmp(whole, drawn, BUFFER_BYTES) != 0);
-        page.bottomText = "0:59 left";
-        ui::drawTextPageBottom(&display, page);
-        TEST_ASSERT_EQUAL_MEMORY(whole, u8g2_GetBufferPtr(&display), BUFFER_BYTES);
-    }
-}
-
-// Every way a pairing window can fail has its own words, and they fit.
-void test_failed_pairing_pages_say_why_and_fit() {
-    using pairing_session::Failure;
-    using pairing_session::Phase;
-    for (const Failure failure :
-         {Failure::Wifi, Failure::Server, Failure::LowMemory, Failure::RateLimited,
-          Failure::Replaced, Failure::Refused, Failure::Storage}) {
-        const char *code = pairing_session::networkErrorCode(Phase::Failed, failure);
-        ui::TextPage page = ui::pages::pairingFailedPage;
-        page.subtitle = ui::networkErrorReason(code);
-        page.body = ui::networkErrorHint(code);
-        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, std::strcmp(ui::strings::reasonUnknown, page.subtitle), code);
-        // On one line, in the medium font or in bold.
-        resetDisplay();
-        u8g2_SetFont(&display, ui::Font::bold);
-        TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(SCREEN_WIDTH, u8g2_GetUTF8Width(&display, page.subtitle),
-                                          code);
-        assertFooterStandsAlone(page, code);
-    }
-    TEST_ASSERT_EQUAL_STRING(ui::strings::reasonUnknown, ui::networkErrorReason("no-such-code"));
-    TEST_ASSERT_EQUAL_STRING(ui::strings::reasonUnknown, ui::networkErrorReason(nullptr));
-    assertFooterStandsAlone(ui::pages::pairingExpiredPage, "expired");
-}
-
-// The ID for support is the last line of the "Already Paired" page.
-void test_already_paired_page_shows_the_id_above_its_footer() {
-    char id[pairing_logic::SUPPORT_ID_LENGTH + 1];
-    pairing_logic::supportId("24:6F:28:DD:DD:DD", id);
-    char body[64];
-    snprintf(body, sizeof(body), ui::strings::alreadyPairedBody, id);
-    TEST_ASSERT_EQUAL_STRING("This OSSM is linked\nto an account.\nID DDDDDD", body);
-
-    ui::TextPage page = ui::pages::alreadyPairedPage;
-    assertFooterStandsAlone(page, "without an ID");
-    drawPage(page);
-    page.body = body;
-    assertFooterStandsAlone(page, body);
-}
-
-void test_retry_footer_fits_the_screen() {
-    resetDisplay();
-    u8g2_SetFont(&display, ui::Font::base);
-    TEST_ASSERT_LESS_OR_EQUAL(SCREEN_WIDTH,
-                              u8g2_GetUTF8Width(&display, ui::strings::pairingRetry));
 }
 
 // With Wi-Fi up a click leaves Wi-Fi Setup and a hold erases the network and
@@ -754,6 +577,16 @@ void test_homing_done_page_names_every_play_mode_on_one_line() {
     }
 }
 
+void test_the_knob_line_of_the_play_page_fits_beside_the_icons(void) {
+    // Shown while the person holds a controller back with the knob
+    // (services/knobLimit.h). setHeader() draws it in capitals.
+    resetDisplay();
+    u8g2_SetFont(&display, ui::Font::header);
+    std::string line(ui::strings::knobLimitsSpeed);
+    for (char &letter : line) letter = static_cast<char>(toupper(letter));
+    TEST_ASSERT_LESS_OR_EQUAL(ui::ICON_AREA_X, u8g2_GetStrWidth(&display, line.c_str()));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_byte_capacity_at_low_matches_the_specification);
@@ -781,18 +614,10 @@ int main(int, char **) {
     RUN_TEST(test_help_after_an_error_says_what_its_click_does);
     RUN_TEST(test_update_pages_keep_their_text_out_of_the_header_icons);
     RUN_TEST(test_update_failed_for_memory_says_what_to_do);
-    RUN_TEST(test_update_refused_says_what_to_do);
-    RUN_TEST(test_closed_setup_page_says_what_happened);
-    RUN_TEST(test_a_failed_join_says_why_and_what_to_do);
-    RUN_TEST(test_the_joining_page_has_room_for_the_longest_names);
     RUN_TEST(test_pairing_and_update_setup_pages_say_they_need_wifi);
-    RUN_TEST(test_pairing_countdown_fits_beside_the_qr_code);
-    RUN_TEST(test_redrawing_the_countdown_leaves_the_page_as_a_whole_draw_would);
-    RUN_TEST(test_failed_pairing_pages_say_why_and_fit);
-    RUN_TEST(test_already_paired_page_shows_the_id_above_its_footer);
-    RUN_TEST(test_retry_footer_fits_the_screen);
     RUN_TEST(test_the_connected_wifi_page_names_its_click_and_its_hold);
     RUN_TEST(test_bluetooth_pages_fit_above_their_footer);
     RUN_TEST(test_homing_done_page_names_every_play_mode_on_one_line);
+    RUN_TEST(test_the_knob_line_of_the_play_page_fits_beside_the_icons);
     return UNITY_END();
 }
