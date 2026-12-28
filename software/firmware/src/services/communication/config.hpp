@@ -7,6 +7,8 @@
 #include <NimBLEUUID.h>
 
 #include "Arduino.h"
+#include "nimble.h"
+#include "services/knobLimit.h"
 
 /** Handler class for speed knob config characteristic */
 class SpeedKnobConfigCallbacks : public NimBLECharacteristicCallbacks {
@@ -25,11 +27,11 @@ class SpeedKnobConfigCallbacks : public NimBLECharacteristicCallbacks {
         static const char error_invalid[] PROGMEM = "error:invalid_value";
 
         if (configValue == "true" || configValue == "1" || configValue == "t") {
-            USE_SPEED_KNOB_AS_LIMIT = true;
+            setSpeedKnobLimit(connInfo.getConnHandle(), true);
             pCharacteristic->setValue(String(FPSTR(true_str)));
         } else if (configValue == "false" || configValue == "0" ||
                    configValue == "f") {
-            USE_SPEED_KNOB_AS_LIMIT = false;
+            setSpeedKnobLimit(connInfo.getConnHandle(), false);
             pCharacteristic->setValue(String(FPSTR(false_str)));
         } else {
             ESP_LOGW(NIMBLE_TAG, "Invalid speed knob config value: %s",
@@ -44,8 +46,10 @@ class SpeedKnobConfigCallbacks : public NimBLECharacteristicCallbacks {
         static const char true_str[] PROGMEM = "true";
         static const char false_str[] PROGMEM = "false";
 
-        String value = USE_SPEED_KNOB_AS_LIMIT ? String(FPSTR(true_str))
-                                               : String(FPSTR(false_str));
+        // What counts now: true as well while the person holds the
+        // controller back with the knob (services/knobLimit.h).
+        String value = knobLimit::limits() ? String(FPSTR(true_str))
+                                           : String(FPSTR(false_str));
         ESP_LOGD(NIMBLE_TAG, "Speed knob config read: %s", value.c_str());
         pCharacteristic->setValue(value);
     }

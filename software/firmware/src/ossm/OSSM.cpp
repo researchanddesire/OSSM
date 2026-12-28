@@ -21,6 +21,7 @@
 #include "hat_features.h"
 #include "services/board.h"
 #include "services/forceLimit.h"
+#include "services/knobLimit.h"
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
 #include "services/communication/mqtt.h"
@@ -69,22 +70,17 @@ bool pressMenuEntryForRemote(Menu option) {
 
 bool OSSM::triggerMenuActionFromBle(Menu option) {
     if (stateMachine == nullptr) return false;
-    String stateName;
-    writeStateName(stateName);
+    const String stateName = stateForLegacyCommands();
     const bool isRestart = option == Menu::Restart;
     // Leaving the current page would cancel a homing run, and on the error
-    // page the presses that leave it restart the processor.
+    // page the presses that leave it restart the processor. A restart waits
+    // until the machine is out of use.
     if (!remote_request::menuActionAllowed(stateName.c_str(), isRestart)) {
         ESP_LOGW("OSSM", "BLE menu action %d refused in %s", (int)option,
                  stateName.c_str());
         return false;
     }
     bleState.remoteMenuAction = true;
-    // Restart is the one request that may end a homing run. A menu request
-    // cannot, so stop the run the way a long press does.
-    if (isRestart && remote_request::restartStopsHoming(stateName.c_str())) {
-        stateMachine->process_event(EmergencyStop{});
-    }
     // A second go:update while an update is offered is the install confirmation.
     if (option == Menu::UpdateOSSM && stateMachine->is("update.available"_s)) {
         stateMachine->process_event(ButtonPress{});
@@ -164,7 +160,7 @@ static void requestModeFromBle(Menu option, const String &stateName) {
     // reset both run inside it. A mode that has to home first is entered
     // after this call has returned, so it still waits for the knob.
     bleState.startingUnderBluetoothSpeed =
-        guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
+        guard_logic::startsUnderBluetoothSpeed(true, knobLimit::limits());
     pressMenuEntryForRemote(option);
     bleState.startingUnderBluetoothSpeed = false;
 }
@@ -173,8 +169,7 @@ void OSSM::ble_click(String commandString) {
     CommandValue command = commandFromString(commandString);
     ESP_LOGD("OSSM", "COMMAND: %d", command.command);
 
-    String currentState;
-    writeStateName(currentState);
+    const String currentState = stateForLegacyCommands();
 
     switch (command.command) {
         case Commands::goToStrokeEngine:
@@ -232,12 +227,6 @@ void OSSM::ble_click(String commandString) {
             break;
         case Commands::setDepth:
             play_controls::setRemoteControl(PlayControls::DEPTH, command.value);
-            break;
-        case Commands::setMin:
-            play_controls::setRemotePoint(stroke_points::Point::Nearest, command.value);
-            break;
-        case Commands::setMax:
-            play_controls::setRemotePoint(stroke_points::Point::Deepest, command.value);
             break;
         case Commands::setSensation:
             play_controls::setRemoteControl(PlayControls::SENSATION, command.value);

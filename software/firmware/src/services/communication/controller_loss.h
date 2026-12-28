@@ -5,6 +5,7 @@
 
 #include "app_speed.h"
 #include "disconnect_speed.h"
+#include "knob_limit.h"
 #include "motion_link.h"
 
 // What the machine does when the client that drives it is gone. No hardware
@@ -25,13 +26,16 @@ namespace motion_link {
 /// How a client went.
 enum class Gone { LinkDropped, LeaseRanOut };
 
-/// The speed limit that the client set (app_speed.h) ends with its connection.
-/// A client that only went quiet is still connected and may drive again without
-/// a new connection, so it keeps it. The limit doesn't move the machine: that has
-/// stopped, and the next mode starts at zero.
-inline void forgetSpeedRules(Gone how, uint16_t connection, app_speed::Limit &limit) {
+/// The speed limit that the client set (app_speed.h) and its wish to have the
+/// speed without the knob (knob_limit.h) end with its connection. A client that
+/// only went quiet is still connected and may drive again without a new
+/// connection, so it keeps both. Neither moves the machine: it has stopped, and
+/// the next mode starts at zero.
+inline void forgetSpeedRules(Gone how, uint16_t connection, app_speed::Limit &limit,
+                             knob_limit::Requests &requests) {
     if (how == Gone::LeaseRanOut) return;
     limit.left(connection);
+    requests.disconnected(connection);
 }
 
 /// What is left for the caller, after it has let go of the ownership lock.

@@ -16,7 +16,7 @@
     {"after": "homing pass 1", "chapter": "Homing"},
     {"after": "homing pass 2"},
     {"after": "menu", "chapter": "Menu", "timeout_ms": 30000, "do": [
-      {"at": 1500, "encoder": 60, "label": "encoder: down to Saved Patterns"},
+      {"at": 1500, "encoder": 54, "label": "encoder: down to Saved Patterns"},
       {"at": 3000, "press": 120, "label": "button pressed", "retry_until": "list of drawings"}
     ]},
     {"after": "list of drawings", "chapter": "List of drawings", "timeout_ms": 30000, "do": [
