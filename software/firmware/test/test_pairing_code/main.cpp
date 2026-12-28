@@ -78,6 +78,26 @@ void test_reads_the_code_from_the_answer() {
         codeFromAnswer(answer, R"({"pairingCode":["A3F9XC"],"isPaired":false})")));
 }
 
+void test_support_id_is_the_end_of_the_mac_address() {
+    char id[pairing_logic::SUPPORT_ID_LENGTH + 1];
+    pairing_logic::supportId("24:6F:28:A1:B2:C3", id);
+    TEST_ASSERT_EQUAL_STRING("A1B2C3", id);
+    pairing_logic::supportId("24:6f:28:0a:0b:0c", id);
+    TEST_ASSERT_EQUAL_STRING("0A0B0C", id);
+    pairing_logic::supportId("246F28A1B2C3", id);
+    TEST_ASSERT_EQUAL_STRING("A1B2C3", id);
+}
+
+void test_no_support_id_without_a_whole_mac_address() {
+    char id[pairing_logic::SUPPORT_ID_LENGTH + 1];
+    for (const char *mac : {"", "A1:B2:C3", "24:6F:28:A1:B2", "24:6F:28:A1:B2:C3:D4"}) {
+        pairing_logic::supportId(mac, id);
+        TEST_ASSERT_EQUAL_STRING("", id);
+    }
+    pairing_logic::supportId(nullptr, id);
+    TEST_ASSERT_EQUAL_STRING("", id);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_accepts_dashboard_codes);
@@ -85,5 +105,7 @@ int main(int, char **) {
     RUN_TEST(test_rejects_short_and_long_codes);
     RUN_TEST(test_rejects_other_characters);
     RUN_TEST(test_reads_the_code_from_the_answer);
+    RUN_TEST(test_support_id_is_the_end_of_the_mac_address);
+    RUN_TEST(test_no_support_id_without_a_whole_mac_address);
     return UNITY_END();
 }

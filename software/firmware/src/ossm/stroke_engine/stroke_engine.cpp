@@ -1,17 +1,13 @@
 #include "stroke_engine.h"
 
-#include <mqtt_client.h>
-#include <atomic>
 #include <new>
 
-#include "constants/UserConfig.h"
 #include "ossm/OSSM.h"
-#include "ossm/pages/pairing.h"
+#include "ossm/session_reporter.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
-#include "services/communication/mqtt.h"
 #include "services/forceLimit.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
@@ -23,8 +19,6 @@ namespace sml = boost::sml;
 using namespace sml;
 
 namespace stroke_engine {
-
-static void startStatePublisherWhenUseful();
 
 static void setEnginePattern(StrokePatterns pattern) {
     switch (pattern) {
@@ -118,8 +112,8 @@ static void startStrokeEngineTask(void *pvParameters) {
     mode_start::PatternStart patternStart;
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
-        // Pairing or the MQTT connection may arrive during play.
-        startStatePublisherWhenUseful();
+        // Pairing may arrive during play.
+        session_reporter::count(safetyRevision);
         if (patternStart.due(isChangeSignificant(lastSetting.speed, settings.speed) ||
                              wasLastSpeedCommandFromBLE())) {
             bool hasTask = true;
@@ -180,72 +174,6 @@ static void startStrokeEngineTask(void *pvParameters) {
     vTaskDelete(nullptr);
 }
 
-// One publisher at a time, also when a new play starts while the last
-// one's publisher is still asleep (it then carries on).
-static std::atomic<bool> statePublisherRunning{false};
-
-static void publishStateTask(void *pvParameters) {
-    auto isInCorrectState = []() {
-        return stateMachine->is("strokeEngine"_s) ||
-               stateMachine->is("strokeEngine.idle"_s) ||
-               stateMachine->is("strokeEngine.pattern"_s);
-    };
-
-    const TickType_t publishInterval = pdMS_TO_TICKS(
-        (int)(1000.0f / UserConfig::mqttPublishFrequencyHz));
-
-    TickType_t lastWakeTime = xTaskGetTickCount();
-
-    while (isInCorrectState()) {
-        if (!mqttConnected || !pages::isOssmPaired()) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            lastWakeTime = xTaskGetTickCount();
-            continue;
-        }
-
-        vTaskDelayUntil(&lastWakeTime, publishInterval);
-
-        String payload = ossm->getCurrentState(/*includePairingCode=*/false);
-        String topic = mqttTopic();
-
-        int result = esp_mqtt_client_publish(
-            mqttClient, topic.c_str(), payload.c_str(), payload.length(), 0,
-            false);
-
-        if (result < 0) {
-            ESP_LOGD("MQTT", "Publish failed: %d", result);
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            lastWakeTime = xTaskGetTickCount();
-        }
-    }
-
-    statePublisherRunning = false;
-    vTaskDelete(nullptr);
-}
-
-// The publisher has nothing to do on an OSSM that is not paired to the
-// dashboard or has no MQTT connection, which is every Bluetooth-only OSSM.
-// Created with every play regardless, its 3.8 KB stack only split the free
-// internal RAM. Create it once there is something to publish to.
-static void startStatePublisherWhenUseful() {
-    static bool failureLogged = false;
-    if (!mqttConnected || !pages::isOssmPaired()) return;
-    if (statePublisherRunning.exchange(true)) return;
-    if (xTaskCreatePinnedToCore(publishStateTask, "publishStateTask",
-                                5 * configMINIMAL_STACK_SIZE, nullptr,
-                                tskIDLE_PRIORITY + 1, nullptr,
-                                Tasks::operationTaskCore) == pdPASS) {
-        failureLogged = false;
-        return;
-    }
-    statePublisherRunning = false;
-    // Asked again on the control task's next pass: report the first failure.
-    if (!failureLogged) {
-        failureLogged = true;
-        ESP_LOGE("StrokeEngine", "Could not create the state publishing task");
-    }
-}
-
 void startStrokeEngine() {
     // Keep the current low-stack allocation and retry policy. The captured
     // revision stays fixed while task creation retries, so stop cannot be undone.
@@ -256,10 +184,7 @@ void startStrokeEngine() {
     if (!Tasks::startOperation(startStrokeEngineTask, "startStrokeEngineTask",
                                stackSize, &Tasks::runStrokeEngineTaskH, revision)) {
         delete revision;
-        return;
     }
-
-    startStatePublisherWhenUseful();
 }
 
 }  // namespace stroke_engine
