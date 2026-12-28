@@ -126,7 +126,7 @@ To be measured before anybody switches it on for owners:
 | 0x10 battery | The encoder's battery is empty. The motor keeps running; homing finds the position. | nothing (Motor Health and BLE only) | |
 | 0x12 overflow | Not certain, see below. | "The motor stopped with an alarm. Turn its power off and on, then restart." | A12 |
 | 0x14 stall | A stall alarm. The firmware writes 0x18 with units digit 0, so this should never appear. | the same | A14 |
-| 0x15 over-voltage | The supply went too high while braking. A bigger supply or a brake resistor helps. | "The motor's power went too high. Restart, then play slower or with a bigger power supply." | A15 |
+| 0x15 over-voltage | The supply went too high while braking. A bigger supply or a brake resistor helps. | "The motor's power went too high. Turn it off and on, then play slower or use a bigger supply." | A15 |
 | anything else | See the servo's manual. | the same as 0x12 | A and the number |
 
 The motor's manual names 0x12 only "overflow alarm" and doesn't explain it, and

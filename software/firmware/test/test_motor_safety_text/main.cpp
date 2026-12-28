@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <algorithm>
 #include <cstring>
 #include <set>
 #include <string>
@@ -93,6 +94,9 @@ void test_an_alarm_text_ends_in_the_alarms_number() {
     TEST_ASSERT_TRUE(endsWith(alarmText(0x12).c_str(), " Code A12"));
     TEST_ASSERT_TRUE(endsWith(alarmText(0x15).c_str(), " Code A15"));
     TEST_ASSERT_TRUE(endsWith(alarmText(0x05).c_str(), " Code A05"));
+    // Only the motor's own power switched off and on clears an alarm.
+    TEST_ASSERT_TRUE(alarmText(0x12).find("off and on") != std::string::npos);
+    TEST_ASSERT_TRUE(alarmText(0x15).find("off and on") != std::string::npos);
     // The register's widest value still fits.
     TEST_ASSERT_TRUE(endsWith(alarmText(0xFFFF).c_str(), " Code AFFFF"));
 }
@@ -114,8 +118,9 @@ void test_the_offer_names_what_is_given_up_and_keeps_the_code() {
 // support: each one names something to do first.
 void test_every_text_names_a_step_the_customer_can_take() {
     for (const std::string &text : everyText()) {
-        const std::size_t step = text.find("restart") != std::string::npos
-            ? text.find("restart") : text.find("Restart");
+        std::size_t step = std::string::npos;
+        for (const char *words : {"restart", "Restart", "off and on"})
+            step = std::min(step, text.find(words));
         TEST_ASSERT_TRUE_MESSAGE(step != std::string::npos, text.c_str());
         const std::size_t support = text.find("contact support");
         TEST_ASSERT_TRUE_MESSAGE(support == std::string::npos || step < support, text.c_str());
