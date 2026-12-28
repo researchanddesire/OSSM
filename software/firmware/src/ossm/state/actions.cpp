@@ -43,7 +43,6 @@
 #include "ossm/state/error.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
-#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/random.h"
 #include "constants/Config.h"
@@ -434,10 +433,7 @@ void ossmSetNotHomed() {
     calibration.isHomed = false;
 }
 
-void ossmResetWiFi() {
-    setup_join::drop();
-    wm.resetSettings();
-}
+void ossmResetWiFi() { forgetWiFi(); }
 
 bool ossmWithoutHatOffered() { return pages::withoutHatOffered(); }
 
