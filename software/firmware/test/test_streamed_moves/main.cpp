@@ -67,6 +67,7 @@ bool USE_LATENCY_COMPENSATION = false;
 #define OSSM_SOFTWARE_TASKS_H
 #define configMINIMAL_STACK_SIZE 768
 void vTaskDelay(int ms);
+#define pdMS_TO_TICKS(ms) (ms)
 void vTaskDelete(void *) {}
 namespace Tasks {
 constexpr int stepperCore = 1, streamingPriority = 21;
