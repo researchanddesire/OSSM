@@ -36,6 +36,8 @@
 #include "services/board.h"
 #include "services/communication/remote_request.h"
 #include "services/communication/nimble.h"
+#include "services/communication/wifi_access.h"
+#include "services/communication/wifi_join.hpp"
 #include "services/direct_ota_policy.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
@@ -1191,6 +1193,20 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     return radble::Result::success();
 }
 
+// Asked before every operation that needs the control lease, the ones the
+// library runs itself included.
+radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
+    if (wifi_access::changesNetwork(request.operation, request.path)) {
+        const auto verdict = bleWifiWriteVerdict();
+        if (verdict != wifi_window::Verdict::Allow) {
+            const auto refusal = wifi_access::refusal(verdict);
+            return radble::Result::failure(refusal.code, refusal.message);
+        }
+    }
+    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
+    return radble::Result::success();
+}
+
 void releaseDiagnosticOutputs(void*) {
     streaming::cancelRemoteDrawnPattern();
     discardModifierUpload();
@@ -1230,7 +1246,7 @@ bool initRadBle(NimBLEServer* server) {
                                        : ossm->getCurrentState();
             },
             .otaVerifyHandler = nullptr,
-            .authorizeHandler = nullptr,
+            .authorizeHandler = authorizeRadBle,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,

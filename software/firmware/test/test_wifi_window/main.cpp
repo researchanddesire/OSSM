@@ -11,13 +11,15 @@
 
 using wifi_window::decide;
 using wifi_window::isSetupPage;
+using wifi_window::mayOpenSetup;
+using wifi_window::OfflineWait;
 using wifi_window::refusal;
 using wifi_window::Verdict;
 
 void setUp() {}
 void tearDown() {}
 
-// decide(wifiConnected, isPaired, setupPageShown, motionRunning)
+// decide(online, isPaired, setupPageShown, motionRunning)
 
 void test_offline_machine_takes_credentials() {
     TEST_ASSERT_TRUE(decide(false, true, false, false) == Verdict::Allow);
@@ -59,7 +61,7 @@ void test_setup_pages_by_state_name() {
          {"", "idle", "menu", "menu.idle", "homing.forward", "help.idle",
           "update.idle", "error.idle", "pairing.failed", "pairing.success.idle",
           "savedPatterns.idle", "strokeEngine.idle", "streaming.idle",
-          "simplePenetration.idle"}) {
+          "simplePenetration.idle", "wifi.closed"}) {
         TEST_ASSERT_FALSE_MESSAGE(isSetupPage(state), state);
     }
 }
@@ -98,8 +100,92 @@ void test_paired_online_machine_by_state() {
     TEST_ASSERT_TRUE(forState(false, false, "") == Verdict::Allow);
 }
 
+// The device glue: a paired machine asked over Bluetooth, with no page open.
+static Verdict paired(OfflineWait &wait, bool connected, uint32_t nowMs) {
+    return decide(!wait.offline(connected, nowMs), true, false, false);
+}
+
+void test_a_short_break_does_not_open_a_paired_machine() {
+    OfflineWait wait;
+    wait.begin(1000);
+    TEST_ASSERT_TRUE(paired(wait, true, 5000) == Verdict::LockedOnline);
+    TEST_ASSERT_TRUE(paired(wait, false, 5001) == Verdict::LockedOnline);
+    TEST_ASSERT_TRUE(paired(wait, false, 64999) == Verdict::LockedOnline);
+    TEST_ASSERT_TRUE(paired(wait, false, 65000) == Verdict::Allow);
+    // It stays open until the machine is on Wi-Fi again.
+    wait.begin(65001);
+    TEST_ASSERT_TRUE(paired(wait, false, 65002) == Verdict::Allow);
+    TEST_ASSERT_TRUE(paired(wait, true, 70000) == Verdict::LockedOnline);
+    TEST_ASSERT_TRUE(paired(wait, false, 70001) == Verdict::LockedOnline);
+}
+
+void test_a_restart_does_not_open_a_paired_machine() {
+    // Bluetooth is up before Wi-Fi was asked to connect at all.
+    OfflineWait wait;
+    TEST_ASSERT_TRUE(paired(wait, false, 90000) == Verdict::LockedOnline);
+    wait.begin(90000);
+    TEST_ASSERT_TRUE(paired(wait, false, 90001) == Verdict::LockedOnline);
+    TEST_ASSERT_TRUE(paired(wait, false, 149999) == Verdict::LockedOnline);
+    // Its network is gone: the owner sets a new one from the dashboard.
+    TEST_ASSERT_TRUE(paired(wait, false, 150000) == Verdict::Allow);
+}
+
+void test_looking_for_networks_again_and_again_does_not_open_it() {
+    OfflineWait wait;
+    wait.begin(0);
+    TEST_ASSERT_TRUE(paired(wait, true, 3000) == Verdict::LockedOnline);
+    for (uint32_t now = 4000; now < 600000; now += 4000) {
+        wait.begin(now);
+        TEST_ASSERT_TRUE(paired(wait, false, now + 3999) == Verdict::LockedOnline);
+    }
+}
+
+void test_a_new_owner_never_waits() {
+    // Not paired: taken in the first second, off Wi-Fi and on it.
+    OfflineWait wait;
+    TEST_ASSERT_TRUE(decide(!wait.offline(false, 1), false, false, false) == Verdict::Allow);
+    wait.begin(1);
+    TEST_ASSERT_TRUE(decide(!wait.offline(false, 2), false, false, false) == Verdict::Allow);
+    TEST_ASSERT_TRUE(decide(!wait.offline(true, 3), false, false, false) == Verdict::Allow);
+    // Paired with somebody else's account: the page on the machine opens it.
+    TEST_ASSERT_TRUE(decide(!wait.offline(false, 4), true, true, false) == Verdict::Allow);
+}
+
+void test_who_may_open_the_setup_network() {
+    // mayOpenSetup(online, isPaired, pressedOnDevice)
+    TEST_ASSERT_TRUE(mayOpenSetup(true, true, true));
+    TEST_ASSERT_TRUE(mayOpenSetup(true, false, false));
+    TEST_ASSERT_TRUE(mayOpenSetup(false, false, false));
+    TEST_ASSERT_TRUE(mayOpenSetup(false, true, false));
+    TEST_ASSERT_FALSE(mayOpenSetup(true, true, false));
+
+    // A remote's press in the seconds in which a paired machine looks for
+    // networks opens nothing.
+    OfflineWait wait;
+    TEST_ASSERT_FALSE(wait.offline(true, 1000));
+    wait.begin(2000);
+    TEST_ASSERT_FALSE(mayOpenSetup(!wait.offline(false, 4000), true, false));
+}
+
+void test_the_wait_survives_the_clock() {
+    OfflineWait wait;
+    wait.begin(0xFFFFFF00u);
+    TEST_ASSERT_FALSE(wait.offline(false, 0x100u));
+    TEST_ASSERT_TRUE(wait.offline(false, 0xFFFFFF00u + 60000u));
+    // Another task read the clock a moment before the wait began.
+    OfflineWait other;
+    other.begin(1001);
+    TEST_ASSERT_FALSE(other.offline(false, 1000));
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_short_break_does_not_open_a_paired_machine);
+    RUN_TEST(test_a_restart_does_not_open_a_paired_machine);
+    RUN_TEST(test_looking_for_networks_again_and_again_does_not_open_it);
+    RUN_TEST(test_a_new_owner_never_waits);
+    RUN_TEST(test_who_may_open_the_setup_network);
+    RUN_TEST(test_the_wait_survives_the_clock);
     RUN_TEST(test_offline_machine_takes_credentials);
     RUN_TEST(test_unpaired_machine_takes_credentials_online);
     RUN_TEST(test_setup_page_opens_the_window_on_a_paired_online_machine);

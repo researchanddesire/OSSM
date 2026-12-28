@@ -10,6 +10,7 @@
 
 #include "services/setup_portal.h"
 #include "wifi_keeper.h"
+#include "wifi_window.h"
 
 WiFiManager wm;
 Preferences wifiPrefs;
@@ -25,6 +26,10 @@ std::atomic<bool> attemptRunning{false};
 std::atomic<bool> retryRunning{false};
 std::atomic<bool> credentialsChanged{false};
 wifi_keeper::Keeper keeper(keeperFirstWaitMs, keeperLongestWaitMs);
+
+// Asked by the keeper's timer and by the Bluetooth host task.
+portMUX_TYPE offlineMux = portMUX_INITIALIZER_UNLOCKED;
+wifi_window::OfflineWait offlineWait;
 
 // On a short task of its own: the tick runs on the esp_timer task, which has
 // no stack to spare for the Wi-Fi calls.
@@ -50,6 +55,7 @@ void wifiRetryTask(void*) {
 }
 
 void keeperTick(void*) {
+    wifiCountsAsOffline();  // sees the last moment with Wi-Fi
     if (credentialsChanged.exchange(false)) keeper.fresh();
     if (!keeper.due(WiFi.status() == WL_CONNECTED, attemptRunning.load(), lastStationEventMs.load(),
                     millis()))
@@ -74,10 +80,25 @@ void startKeeper() {
 }
 }  // namespace
 
-// The web server answers a request with the first handler that matches it,
-// upload callbacks included, so these win over WiFiManager's own routes, which
-// it registers after this callback.
-static void refuseSetupRoutes() {
+static std::atomic<bool> setupExit{false};
+
+// Answers nothing: it only sees that Exit was chosen, because WiFiManager
+// reports Exit and the time limit alike.
+class SetupExitWatcher : public RequestHandler {
+   public:
+    bool canHandle(HTTPMethod, String uri) override {
+        if (uri == "/exit") setupExit = true;
+        return false;
+    }
+};
+
+// WiFiManager calls this for every setup page it opens, before it registers
+// its own routes. The web server answers a request with the first handler that
+// matches it, upload callbacks included, so these win. The server deletes its
+// handlers when the page closes.
+static void prepareSetupRoutes() {
+    setupExit = false;
+    wm.server->addHandler(new SetupExitWatcher());
     for (const char *route : setup_portal::REFUSED_ROUTES) {
         wm.server->on(
             route, HTTP_ANY,
@@ -103,7 +124,7 @@ void initWM() {
     wm.setMenu(menu, setup_portal::MENU_SIZE);
     wm.setShowInfoUpdate(false);
     wm.setShowInfoErase(false);
-    wm.setWebServerCallback(refuseSetupRoutes);
+    wm.setWebServerCallback(prepareSetupRoutes);
 
 #if defined(WIFI_SSID) && defined(WIFI_PASSWORD)
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -111,6 +132,7 @@ void initWM() {
     WiFi.begin();
 #endif
     lastStationEventMs = millis();
+    restartOfflineWait();
     startKeeper();
 
     ESP_LOGI("WM", "WiFi initialization complete, status: %d", WiFi.status());
@@ -132,6 +154,24 @@ bool setWiFiCredentials(const String& ssid, const String& password) {
     ESP_LOGI("WM", "WiFi credentials saved to NVS");
     return true;
 }
+
+bool wifiCountsAsOffline() {
+    const bool connected = WiFi.status() == WL_CONNECTED;
+    portENTER_CRITICAL(&offlineMux);
+    const bool offline = offlineWait.offline(connected, millis());
+    portEXIT_CRITICAL(&offlineMux);
+    return offline;
+}
+
+void restartOfflineWait() {
+    portENTER_CRITICAL(&offlineMux);
+    offlineWait.begin(millis());
+    portEXIT_CRITICAL(&offlineMux);
+}
+
+bool wifiJoinRunning() { return attemptRunning; }
+
+bool setupExitChosen() { return setupExit; }
 
 bool connectWiFi() {
     // Read credentials from NVS
