@@ -48,7 +48,7 @@ The sign-in's handshake and the MQTT client do not fit into internal RAM togethe
 - After a failed try, or when it did not fit in time, it tries again, first after a minute, then less and less often up to once an hour.
 - One answer ends it until the next start.
 
-`pages::mayHaveOwner()` decides whether the OSSM sends its play to the dashboard. It does with an owner, before it has ever had an answer, and as long as a code is out: from the moment the dashboard gives it until the dashboard says that somebody has used it, or that nobody can any more. If the page is left, the last question gets no answer or the power goes off, nobody knows, and the OSSM goes on sending, also after a restart. A sign-in that answers "not paired" settles it only for the next start, because the code works until it runs out. What is not sent is missing from the owner's statistics.
+`pages::mayHaveOwner()` decides whether the OSSM sends its play to the dashboard. It does with an owner, before it has ever had an answer, and as long as a code is out: from the moment the dashboard gives it until the dashboard says that somebody has used it, or that nobody can any more. If the page is left, the last question gets no answer or the power goes off, nobody knows, and the OSSM goes on sending, also after a restart. A sign-in that answers "not paired" settles it only for the next start, because the code works until it runs out. What is not sent is missing from the owner's statistics. Each answer that says that nobody owns the OSSM, a new code included, also drops the plays that were counted before it and not sent yet: the next owner never gets them.
 
 ## What it asks the dashboard
 

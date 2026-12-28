@@ -15,6 +15,7 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
+#include "ossm/session_reporter.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
 #include "ossm/streaming/drawn_pattern.h"
@@ -82,6 +83,8 @@ bool isOssmPaired() { return ownerMemory.stored() == Stored::Paired; }
 
 bool mayHaveOwner() { return ownerMemory.mayHaveOwner(); }
 
+uint32_t timesWithoutOwner() { return ownerMemory.timesFree(); }
+
 // `codeOut`: a code can be used that the next start has to know of. A sign-in
 // that answers "not paired" settles an older one for the next start: by then it
 // has run out.
@@ -99,6 +102,16 @@ static void rememberOwner(bool paired, bool codeOut = false) {
     prefs.end();
 }
 
+// Seconds between two session reports, as the dashboard last answered
+// (session_reporter::setSeconds). Kept across restarts for the same reason.
+static void rememberReportSeconds(uint8_t seconds) {
+    session_reporter::setSeconds(seconds);
+    Preferences prefs;
+    if (!prefs.begin("pairing", false)) return;
+    if (prefs.getUChar("reportSeconds", 0) != seconds) prefs.putUChar("reportSeconds", seconds);
+    prefs.end();
+}
+
 // The dashboard has given this OSSM a code, or says that nobody has used it and
 // nobody can any more. Either way there is no owner yet.
 static void rememberCode(bool out) {
@@ -112,6 +125,7 @@ static void loadStoredOwner() {
     const bool known = prefs.isKey("paired");
     const bool paired = known && prefs.getBool("paired", false);
     const bool codeOut = known && prefs.getBool("codeOut", false);
+    session_reporter::setSeconds(prefs.getUChar("reportSeconds", 0));
     prefs.end();
     if (!known) return;
     // Unless the pairing page was quicker.
@@ -693,6 +707,7 @@ static bool signIn() {
         if (!answer.understood) return false;
         takeBrokerLogin(body.as<JsonVariantConst>());
         rememberOwner(answer.isPaired);
+        rememberReportSeconds(body["sessionReportSeconds"] | uint8_t{0});
     }
     return sign_in_schedule::isAnswer(reply.status);
 }

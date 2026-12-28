@@ -38,6 +38,10 @@ bool isOssmPaired();
 // clearly has no owner.
 bool mayHaveOwner();
 
+// How often the dashboard has said since the start that this OSSM has no owner.
+// Whatever was counted before the last time belongs to nobody who comes after.
+uint32_t timesWithoutOwner();
+
 // Schedules the sign-in with the dashboard and, once that is over, MQTT. Call
 // once, when the boot homing run has ended.
 void startSignIn();

@@ -234,6 +234,7 @@ class OwnerMemory {
     bool answered(bool paired) {
         const Stored before = stored_.exchange(paired ? Stored::Paired : Stored::Unpaired);
         if (paired) codeOut_ = false;
+        else ++timesFree_;
         return paired && before != Stored::Paired;
     }
 
@@ -249,9 +250,15 @@ class OwnerMemory {
     // for the owner.
     bool mayHaveOwner() const { return stored() != Stored::Unpaired || codeOut_.load(); }
 
+    // How often the dashboard has said "not paired" since the start. What was
+    // counted before such an answer is the last owner's, and the next one must
+    // never get it, also when a code that is out brings them a moment later.
+    uint32_t timesFree() const { return timesFree_.load(); }
+
    private:
     std::atomic<Stored> stored_{Stored::Unknown};
     std::atomic<bool> codeOut_{false};
+    std::atomic<uint32_t> timesFree_{0};
 };
 
 // One pairing window. Not thread-safe: the firmware guards it with a
