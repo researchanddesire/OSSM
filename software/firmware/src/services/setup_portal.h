@@ -5,6 +5,7 @@
 // (test/test_setup_portal).
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace setup_portal {
@@ -47,6 +48,45 @@ constexpr unsigned idleLimitSeconds(bool joining, int devicesOnNetwork) {
     return devicesOnNetwork > 0 ? OCCUPIED_LIMIT_S : IDLE_LIMIT_S;
 }
 
+// The setup network belongs to one task, from opening it to closing it.
+// Closing takes about a second, trying a network can take minutes, and
+// WiFiManager must not be used by two tasks: it has no lock, and reports the
+// network as open until the end of that second. So a page that opens meanwhile
+// is only noted here, and the running task goes on with it. The callers share
+// a lock (pages/wifi.cpp).
+class PageTurns {
+  public:
+    // A page opened. It asks for the setup network unless the OSSM is on
+    // Wi-Fi. True: a task has to be started for it.
+    bool opened(bool asksForNetwork) {
+        ++page_;
+        asksForNetwork_ = asksForNetwork;
+        if (!asksForNetwork || running_) return false;
+        running_ = true;
+        return true;
+    }
+
+    // The page that opened last, and whether it asks for the network.
+    std::uint32_t page() const { return page_; }
+    bool asksForNetwork() const { return asksForNetwork_; }
+
+    // The task has closed the network of this page. True: it ends. False:
+    // another page has opened that asks for the network.
+    bool done(std::uint32_t page) {
+        if (page != page_ && asksForNetwork_) return false;
+        running_ = false;
+        return true;
+    }
+
+    // There was no memory for the task.
+    void notStarted() { running_ = false; }
+
+  private:
+    std::uint32_t page_ = 0;
+    bool asksForNetwork_ = false;
+    bool running_ = false;
+};
+
 // Closes the setup page. Exit in the browser closes it as well, and
 // WiFiManager must not be asked to close a page that is closed already.
 template <typename Manager>
@@ -75,11 +115,35 @@ Next look(Manager &manager, bool online, bool exitChosen) {
 }
 
 // What the page's task still tells the state machine. Closing the setup network
-// takes about a second, and the page may have been left meanwhile. Another
-// screen must not get the page's answer: `Done` starts the machine from the
-// preflight screen.
+// takes about a second, and the page may have been left meanwhile, or left and
+// opened again. Another screen must not get the page's answer: `Done` starts
+// the machine from the preflight screen.
 constexpr Next answer(Next seen, bool pageOpen) {
     return pageOpen ? seen : Next::Stay;
+}
+
+// What the setup network's task does, for one page after the other. `Setup` is
+// what it works with (pages/wifi.cpp).
+template <typename Setup>
+void serve(Setup &setup) {
+    std::uint32_t page = 0;
+    do {
+        page = setup.page();
+        Next next = Next::Stay;
+        if (setup.wanted()) {
+            if (setup.online())
+                next = Next::Online;
+            else
+                setup.open();
+        }
+        while (next == Next::Stay && setup.wanted()) {
+            // A page that was left and opened again while a network was tried
+            // finds the setup network still open.
+            page = setup.page();
+            next = setup.look();
+        }
+        setup.finish(answer(next, setup.wanted() && page == setup.page()));
+    } while (!setup.done(page));
 }
 
 }  // namespace setup_portal
