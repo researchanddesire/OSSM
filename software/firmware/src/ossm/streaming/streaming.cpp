@@ -1,3 +1,4 @@
+#include "services/bench_force.h"
 #include "streaming.h"
 #include "drawn_hold_logic.h"
 #include "drawn_pattern.h"
@@ -102,8 +103,8 @@ static void startStreamingTask(void *pvParameters) {
             // joins in again when the drawing comes back. This comes before
             // the next row goes out, which then already knows it.
             drawn_hold::Load load;
-            load.limited = forceLimit::active();
-            load.yield = forceLimit::takeYield();
+            load.limited = benchForceLimited(forceLimit::active());
+            load.yield = benchForceYield(forceLimit::takeYield());
             load.waits = load.yield && forceLimit::yieldWaits();
             load.carriage = forceLimit::heldCarriage();
             loadDrawnPattern(load);

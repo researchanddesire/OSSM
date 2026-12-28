@@ -454,6 +454,15 @@ bool consoleCommand(const char *command) {
     return true;
 }
 
+void benchHeat(int celsius, int percent) {
+    portENTER_CRITICAL(&mux);
+    pendingThermal.minSpeedShare = celsius > 0 ? percent / 100.0f : ThermalConfig{}.minSpeedShare;
+    portEXIT_CRITICAL(&mux);
+    configChanged = true;
+    simTempC = celsius > 0 ? static_cast<float>(celsius) : NAN;
+    announce();
+}
+
 void consolePoll() {
     if (streamIntervalMs == 0) return;
     const uint32_t now = millis();
