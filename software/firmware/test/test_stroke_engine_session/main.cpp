@@ -1,7 +1,7 @@
 // What a session of Stroke Engine plays. The mode's real task
 // (stroke_engine.cpp) drives a stand-in for the engine, with the real patterns.
 
-#include <ArduinoFake.h>
+#include <Arduino.h>
 #undef abs
 #undef round
 #include <unity.h>
@@ -18,7 +18,6 @@
 #include "pattern.h"
 #include "structs/SettingPercents.h"
 
-using namespace fakeit;
 using std::abs;
 
 SettingPercents settings{};
@@ -105,7 +104,6 @@ struct {
     void setSpeed(float, bool) {}
     void setStroke(float, bool) {}
     void setDepth(float, bool) {}
-    void setWindow(float, float, float, bool) {}
     void setSensation(float, bool) {}
 } Stroker;
 
@@ -121,10 +119,23 @@ bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *,
 }
 }  // namespace Tasks
 
-// ossm/OSSM.h, ossm/session_reporter.h
+// ossm/OSSM.h, ossm/pages/pairing.h, services/communication/mqtt.h
 #define OSSM_SOFTWARE_OSSM_H
-#include "ossm/session_reporter.h"
-void session_reporter::count(uint64_t) {}
+#define OSSM_PAGES_PAIRING_H
+#define LOCKBOX_MQTT_H
+#include <mqtt_client.h>
+struct {
+    String getCurrentState(bool) { return ""; }
+} device, *ossm = &device;
+namespace pages {
+bool isOssmPaired() { return false; }
+}  // namespace pages
+bool mqttConnected = false;
+esp_mqtt_client_handle_t mqttClient = nullptr;
+String mqttTopic() { return ""; }
+
+#include "constants/UserConfig.h"
+float UserConfig::mqttPublishFrequencyHz = 1;
 
 // ossm/state
 #define OSSM_STATE_STATE_H
@@ -155,9 +166,6 @@ bool motorSafetyCanEnableOutputs() { return true; }
 bool motorSafetyEventCurrent(uint64_t) { return true; }
 MotorSafetyStatus getMotorSafetyStatus() { return {}; }
 
-#include "ossm/streaming/drawn_pattern.h"
-streaming::PlayWindow streaming::playWindow() { return {settings.stroke, settings.depth, false}; }
-
 #include "../../src/ossm/stroke_engine/stroke_engine.cpp"
 
 // ------------------------------------------------------------------ the tests
@@ -185,7 +193,6 @@ void play(std::function<bool()> then) {
 }  // namespace
 
 void setUp() {
-    When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
     Stroker.whileSettingPattern = nullptr;
     choose(0);
     play([] { return false; });

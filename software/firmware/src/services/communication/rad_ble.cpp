@@ -3,7 +3,6 @@
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
-#include <atomic>
 #include <mutex>
 
 #include <Preferences.h>
@@ -24,7 +23,6 @@
 #include "guard_logic.h"
 #include "hat_answers_json.h"
 #include "hat_features.h"
-#include "ossm/play_controls/play_controls.h"
 #include "ossm/state/actions.h"
 #include "ossm/state/ble.h"
 #include "ossm/streaming/saved_pattern.h"
@@ -41,9 +39,6 @@
 #include "services/communication/remote_request.h"
 #include "services/communication/remote_surface.h"
 #include "services/communication/nimble.h"
-#include "services/communication/wifi_access.h"
-#include "services/communication/wifi_join.hpp"
-#include "services/direct_ota_policy.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
@@ -70,11 +65,6 @@ constexpr uint16_t R = radble::RESOURCE_READABLE |
 constexpr uint16_t RW = R | radble::RESOURCE_WRITABLE |
                         radble::RESOURCE_LEASE_REQUIRED;
 constexpr uint16_t RWS = RW | radble::RESOURCE_SAFETY_CRITICAL;
-// The emergency stop: every connected client may send it, with or without the
-// control lease (RadBLE's README, "Stopping without the lease"). A speed of
-// zero is the other stop; motion.speed keeps the flag for every other speed.
-constexpr uint16_t RWStop = R | radble::RESOURCE_WRITABLE |
-                            radble::RESOURCE_SAFETY_CRITICAL;
 constexpr uint16_t RS = R | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWST = RWS | radble::RESOURCE_STREAMABLE;
@@ -134,12 +124,6 @@ constexpr radble::Resource ALL_RESOURCES[] = {
      "{\"min\":0,\"max\":100}"},
     {"depth", "motion.depth", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
-    // The same travel by its two ends, while a play mode has them. The answer
-    // to a write says where the point really is (docs/stroke-points.md).
-    {"nearest", "motion.nearest", "setting", "int", "percent", RWT,
-     "{\"min\":0,\"max\":100}"},
-    {"deepest", "motion.deepest", "setting", "int", "percent", RWT,
-     "{\"min\":0,\"max\":100}"},
     {"sensation", "motion.sensation", "setting", "int", "percent", RWT,
      "{\"min\":0,\"max\":100}"},
     {"buffer", "motion.buffer", "setting", "int", "percent", RWT,
@@ -162,6 +146,8 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"metric", "setting.displayMetric", "setting", "bool", "", RW, ""},
     {"home_position", "setting.afterHomingPosition", "setting", "float", "mm",
      RW, "{\"min\":0,\"max\":100}"},
+    {"mqtt_rate", "setting.mqttPublishFrequency", "setting", "float", "Hz",
+     RW, "{\"min\":1,\"max\":100}"},
     {"device_name", "device.name", "setting", "string", "", RWP,
      "{\"maxBytes\":24,\"emptyResets\":true}"},
     {"firmware_provenance", "device.firmwareProvenance", "setting", "object",
@@ -192,7 +178,7 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"help", "target.help", "target", "event", "", RW, ""},
     {"restart", "target.restart", "target", "event", "", RW, ""},
     {"home", "target.home", "target", "event", "", RWS, ""},
-    {"emergency", "target.emergencyStop", "target", "event", "", RWStop, ""},
+    {"emergency", "target.emergencyStop", "target", "event", "", RWS, ""},
     {"return_to_menu", "event.returnToMenu", "event", "event", "", RW,
      ""},
     {"home_event", "event.home", "event", "event", "", RWS, ""},
@@ -281,14 +267,6 @@ void requestNetworkOtaTask(void*) {
     vTaskDelete(nullptr);
 }
 
-stroke_points::Point strokePoint(const String& path) {
-    return path == "motion.nearest" ? stroke_points::Point::Nearest : stroke_points::Point::Deepest;
-}
-
-radble::Result noSuchPoint() {
-    return radble::Result::failure("invalid_state", "Open a play mode that has this point first");
-}
-
 radble::Result settingValue(const String& path) {
     JsonDocument document;
     if (path == "motion.speed")
@@ -297,11 +275,7 @@ radble::Result settingValue(const String& path) {
         document["value"] = settings.stroke;
     else if (path == "motion.depth")
         document["value"] = settings.depth;
-    else if (path == "motion.nearest" || path == "motion.deepest") {
-        float value;
-        if (!play_controls::readPoint(strokePoint(path), value)) return noSuchPoint();
-        document["value"] = static_cast<int>(std::lround(value));
-    } else if (path == "motion.sensation")
+    else if (path == "motion.sensation")
         document["value"] = settings.sensation;
     else if (path == "motion.buffer")
         document["value"] = settings.buffer;
@@ -322,6 +296,8 @@ radble::Result settingValue(const String& path) {
         document["value"] = UserConfig::displayMetric;
     else if (path == "setting.afterHomingPosition")
         document["value"] = UserConfig::afterHomingPositionMm.load();
+    else if (path == "setting.mqttPublishFrequency")
+        document["value"] = UserConfig::mqttPublishFrequencyHz;
     else if (path == "device.name") {
         Preferences preferences;
         preferences.begin("UserConfig", true);
@@ -751,6 +727,17 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             UserConfig::afterHomingPositionMm.store(value);
             return settingValue(path);
         }
+        if (path == "setting.mqttPublishFrequency") {
+            if (!args["value"].is<float>())
+                return radble::Result::failure("invalid_value",
+                                               "A numeric MQTT frequency is required");
+            const float value = args["value"] | 0.0f;
+            if (value < 1.0f || value > 100.0f)
+                return radble::Result::failure("invalid_value",
+                                               "MQTT frequency must be 1..100 Hz");
+            UserConfig::mqttPublishFrequencyHz = value;
+            return settingValue(path);
+        }
         switch (motion_link::dispatchLeasedSpeed(path.c_str(), args["value"],
                     radBleServer.currentRequestConnection(), setLeasedBleSpeed)) {
             case motion_link::SpeedWrite::Applied: return settingValue(path);
@@ -791,11 +778,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return radble::Result::failure("invalid_value", "Value must be 0..100");
             if (path == "motion.stroke") command = "set:stroke:" + String(value);
             else if (path == "motion.depth") command = "set:depth:" + String(value);
-            else if (path == "motion.nearest" || path == "motion.deepest") {
-                float now;
-                if (!play_controls::readPoint(strokePoint(path), now)) return noSuchPoint();
-                command = (path == "motion.nearest" ? "set:min:" : "set:max:") + String(value);
-            } else if (path == "motion.sensation") {
+            else if (path == "motion.sensation") {
                 if (!setLeasedBleSensation(radBleServer.currentRequestConnection(), value))
                     return radble::Result::failure("disconnected", "Sensation controller disconnected");
                 return settingValue(path);
@@ -902,23 +885,16 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing") {
-            if (!remote_request::menuActionAllowed(stateName, false))
-                return radble::Result::failure(
-                    "invalid_state",
-                    "Not available while homing, on the error page or after a belt slip");
-            // Success as well when the page has a code already.
-            if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
-                return radble::Result::failure("busy", "Not while the OSSM plays or updates");
-            handled = true;
-        } else if (path == "target.wifi" || path == "target.update" || path == "target.help") {
+        } else if (path == "target.pairing" || path == "target.wifi" ||
+                   path == "target.update" || path == "target.help") {
             // Opening a menu page leaves the current one, which would
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
                     "Not available while homing, on the error page or after a belt slip");
-            handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
+            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
+                                       : path == "target.wifi"   ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
@@ -1165,15 +1141,10 @@ constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 // give back about 8 KB. The app and the Radar send one request at a time.
 constexpr uint8_t kRadBleQueueDepth = 8;
 
-// Only development builds take an image over Bluetooth
-// (services/direct_ota_policy.h). They install only signed releases (RAD BLE
-// 2), and only of this hardware: V2 (16 MB) and V1 (4 MB) are published
-// separately. The track is named too, so a release build that ever offers the
-// channel cannot be moved to the other track over Bluetooth. OSSM ALT has no
-// published releases yet.
-constexpr radble::ChannelMask kDirectOtaChannels =
-    direct_ota::offeredOnTrack(FIRMWARE_TRACK) ? radble::CHANNEL_APPLICATION_OTA
-                                               : 0;
+// Direct OTA installs only signed releases (RAD BLE 2), and only of this
+// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
+// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
+// no published releases yet.
 #if defined(OSSM_ALT)
 constexpr const char* kOtaHardwareVariant = "alt";
 #elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
@@ -1202,13 +1173,12 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     return result;
 }
 
-// An app is writing an update over Bluetooth. The library calls prepareOta with
-// `starting` false however that has ended: finished, failed, given up or its
-// app gone.
-std::atomic<bool> updateOverBluetooth{false};
+// The library reports the start and every end of a direct update here, also
+// when its client doesn't come back.
+std::atomic<bool> directUpdate{false};
 
 radble::Result prepareOta(bool starting, const char*, void*) {
-    updateOverBluetooth = starting;
+    directUpdate = starting;
     if (!starting) return radble::Result::success();
     streaming::cancelDrawnPattern();
     disarmMotorSafety();
@@ -1232,14 +1202,6 @@ radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
         remote_request::isInUse(currentStateName().c_str()))
         return radble::Result::failure(
             "invalid_state", "Stop the OSSM first: it is moving, homing or updating");
-    if (wifi_access::changesNetwork(request.operation, request.path)) {
-        const auto verdict = bleWifiWriteVerdict();
-        if (verdict != wifi_window::Verdict::Allow) {
-            const auto refusal = wifi_access::refusal(verdict);
-            return radble::Result::failure(refusal.code, refusal.message);
-        }
-    }
-    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
     return radble::Result::success();
 }
 
@@ -1251,13 +1213,11 @@ void releaseDiagnosticOutputs(void*) {
 
 }  // namespace
 
-bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
-
 radble::Server radBleServer;
 
 String stateForLegacyCommands() {
     String name = "update.installing";
-    if (!updateOverBluetooth) OSSM::writeStateName(name);
+    if (!directUpdate) OSSM::writeStateName(name);
     return name;
 }
 
@@ -1275,7 +1235,8 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_ANALOG | radble::CAP_MOTION |
                         radble::CAP_CONNECTIVITY | radble::CAP_INDICATOR |
                         radble::CAP_SENSOR_STREAM,
-        .channels = radble::CHANNEL_SENSOR_STREAM | kDirectOtaChannels,
+        .channels = radble::CHANNEL_SENSOR_STREAM |
+                    radble::CHANNEL_APPLICATION_OTA,
         .resources = RESOURCES.data(),
         .resourceCount = RESOURCES.size(),
         .callbacks = {
@@ -1291,9 +1252,6 @@ bool initRadBle(NimBLEServer* server) {
             },
             .otaVerifyHandler = nullptr,
             .authorizeHandler = authorizeRadBle,
-            .leaseStopHandler = [](uint16_t connection, void*) {
-                stopForExpiredLease(connection);
-            },
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,
