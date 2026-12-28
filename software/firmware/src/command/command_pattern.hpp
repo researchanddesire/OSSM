@@ -16,7 +16,7 @@
 //   set:(speed|stroke|depth|min|max|sensation|buffer|pattern|force):<digits>
 //   set:stiffness:<digits>      in images that offer it
 //   set:wifi:<ssid without |>|<password>
-//   stream:<digits>:<digits>[:now]
+//   stream:<digits>:<digits>
 namespace ble_command {
 
 inline bool startsWith(const std::string& text, const char* prefix) {
@@ -54,10 +54,8 @@ inline bool isValidBleCommand(const std::string& command,
     }
     if (startsWith(command, "stream:")) {
         const size_t colon = command.find(':', 7);
-        if (colon == std::string::npos || !isDigits(command, 7, colon)) return false;
-        const size_t word = command.find(':', colon + 1);
-        return isDigits(command, colon + 1, word == std::string::npos ? command.size() : word) &&
-               (word == std::string::npos || command.compare(word, std::string::npos, ":now") == 0);
+        return colon != std::string::npos && isDigits(command, 7, colon) &&
+               isDigits(command, colon + 1, command.size());
     }
     if (startsWith(command, "set:wifi:")) {
         const size_t bar = command.find('|', 9);

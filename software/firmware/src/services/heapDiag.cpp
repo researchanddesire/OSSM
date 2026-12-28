@@ -14,6 +14,8 @@
 #include <soc/soc_memory_types.h>
 #include <sys/queue.h>
 
+#include <strings.h>
+
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
@@ -543,7 +545,7 @@ IRAM_ATTR void *__wrap_heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
     size_t bytes;
     if (__builtin_mul_overflow(n, size, &bytes)) return nullptr;
     void *result = heap_caps_malloc(bytes, caps);
-    if (result != nullptr) memset(result, 0, bytes);
+    if (result != nullptr) bzero(result, bytes);
     return result;
 }
 
@@ -562,7 +564,7 @@ IRAM_ATTR void *__wrap_heap_caps_calloc_prefer(size_t n, size_t size, size_t num
     va_start(args, num);
     void *result = ossm_heapdiag_prefer(bytes, num, args);
     va_end(args);
-    if (result != nullptr) memset(result, 0, bytes);
+    if (result != nullptr) bzero(result, bytes);
     return result;
 }
 }
