@@ -120,6 +120,7 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
+| `stored-drawing` | home, pick a stored drawing in Saved Patterns, Streaming, double press to play it, knob 30 %, long press back to the menu; no task may use more than 80 % of its stack | about 45 s |
 | `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 53 s |
 
 ### The summary
@@ -227,6 +228,8 @@ milliseconds after the milestone.
   hosted runs missed the double press): a step that waits for the page's milestone, with
   `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens
   ends the run as `incomplete` instead of passing on another path.
+- `"boot": {"primed": true, "stored_drawing": true}` starts from an OSSM with one drawing in its first
+  slot (`storage.py`), because nothing in a run can store one. It costs a priming boot of its own.
 - `"machine": {"stop_percent": 4.07}` sets how much a stop raises the current sensor's reading (12.2
   if left out; homing's limit is 6).
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,
