@@ -40,7 +40,7 @@ public:
     }
 };
 
-// The firmware's own background TLS job (the pairing status round) and the
+// The firmware's own background TLS job (the sign-in after a start) and the
 // probe do not both fit in internal RAM on every board. A probe that failed
 // while such a job ran says nothing about the network: the observer retries
 // it and keeps its last verdict, whose age it still reports.
