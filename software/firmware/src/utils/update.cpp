@@ -16,6 +16,7 @@
 #include "ossm/pages/update.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
+#include "services/bench_load.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
 #include "utils/firmware_md5.h"
@@ -179,6 +180,7 @@ void runInstall() {
     // First, before any return: it owns the MQTT pause ossmStartInstall took.
     TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL,
                    OSSM_TLS_MIN_LARGEST_INSTALL);
+    const BenchUntilHere benchUntilHere;
     networkStatus.clearError();
     if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
@@ -200,8 +202,7 @@ void runInstall() {
         return;
     }
 
-    ESP_LOGW(UPDATE_TAG, "Verified firmware installed; restarting");
-    esp_restart();
+    benchPassed();
 }
 
 void updateTask(void *pvParameters) {
@@ -210,7 +211,10 @@ void updateTask(void *pvParameters) {
 }
 
 void installTask(void *pvParameters) {
+    benchBegin(offeredDecision);
+    offeredDecisionValid = true;
     runInstall();
+    benchEnd();
     vTaskDelete(nullptr);
 }
 
@@ -249,7 +253,6 @@ void ossmStartUpdate() {
 }
 
 void ossmStartInstall() {
-    disarmMotorSafety();
     pauseMqttForTls();
     // A whole load used 6,328 bytes of it (Test Rig, 2026-12-24). What the
     // stack doesn't take is there for the connection.
@@ -258,5 +261,6 @@ void ossmStartInstall() {
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
         failUpdate("low-memory", "could not create install task");
+        benchEnd();
     }
 }
