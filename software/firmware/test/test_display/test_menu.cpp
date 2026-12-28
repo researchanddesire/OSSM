@@ -13,7 +13,7 @@ static void toSnakeCase(const char* src, char* dst, int maxLen) {
             dst[j++] = '_';
         } else if (c == '(' || c == ')') {
             continue;
-        } else if (isalnum(static_cast<unsigned char>(c)) || c == '_') {
+        } else {
             dst[j++] = tolower(c);
         }
     }

@@ -9,8 +9,6 @@
 #include <vector>
 
 #include <ArduinoFake.h>
-#undef abs
-#undef round
 #include <unity.h>
 
 #include "MotionAxis.h"

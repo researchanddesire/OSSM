@@ -3,6 +3,8 @@
 #include <driver/i2c.h>
 #include <freertos/FreeRTOS.h>
 
+#include <atomic>
+
 namespace {
 // The port Arduino's Wire opens for U8g2. Nothing else uses it.
 constexpr i2c_port_t port = I2C_NUM_0;
@@ -17,6 +19,9 @@ constexpr size_t maxCommands = 8;
 uint8_t head[2 + maxCommands];
 size_t commands = 0;
 uint8_t dataHead[2];
+
+std::atomic<uint32_t> taken{0};
+std::atomic<bool> lastMissed{false};
 
 // A transfer the panel did not take is not repeated here: scrubDisplay()
 // sends every row again within two seconds.
@@ -44,7 +49,9 @@ void send(u8x8_t *u8x8, const uint8_t *data, size_t size) {
         add(i2c_master_write(link, data, size, true));
     }
     add(i2c_master_stop(link));
-    if (result == ESP_OK) i2c_master_cmd_begin(port, link, timeout);
+    if (result == ESP_OK) result = i2c_master_cmd_begin(port, link, timeout);
+    if (result == ESP_OK) ++taken;
+    lastMissed = result != ESP_OK;
     i2c_cmd_link_delete_static(link);
     commands = 0;
 }
@@ -76,5 +83,9 @@ uint8_t transfer(u8x8_t *u8x8, uint8_t message, uint8_t value, void *pointer) {
 namespace panelBus {
 
 void install(u8x8_t *u8x8) { u8x8->cad_cb = transfer; }
+
+uint32_t answers() { return taken; }
+
+bool missing() { return lastMissed; }
 
 }  // namespace panelBus

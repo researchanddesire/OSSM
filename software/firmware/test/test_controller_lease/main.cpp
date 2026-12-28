@@ -71,7 +71,10 @@ public:
     uint32_t commandMs = 0;  // how long the OSSM takes for a command
     motion_link::Owner owner;
     motion_link::DisconnectSpeed ramp;
+    // The speed knob's side (app_speed.h, knob_limit.h).
     app_speed::Limit limit;
+    knob_limit::Requests requestsWithoutKnob;
+    bool capped = true;
     BoundedQueue<std::string, 64> queue;
 
     Ossm() {
@@ -222,7 +225,8 @@ public:
         };
         const auto next = motion_link::controllerGone(owner, ramp, connection, others,
                                                       host::nowMs, Machine{*this});
-        motion_link::forgetSpeedRules(how, connection, limit);
+        motion_link::forgetSpeedRules(how, connection, limit, requestsWithoutKnob);
+        if (next != motion_link::AfterLoss::MenuAfterBrake && requestsWithoutKnob.comesBack()) capped = true;
         if (next == motion_link::AfterLoss::Menu) requestMenu();
         menuAfterBrake = next == motion_link::AfterLoss::MenuAfterBrake;
     }
@@ -558,17 +562,49 @@ void test_the_holder_sets_whole_percentages() {
     TEST_ASSERT_EQUAL_FLOAT(0, *ossm.speedBLE);
 }
 
+// A remote switches the knob's cap off once, when it connects. Its page freezes
+// and wakes up on the same connection: it has the speed alone again, as before.
+// When the connection goes, the cap is back.
+void test_a_frozen_page_keeps_its_choice_about_the_knob() {
+    Ossm ossm;
+    ossm.requestsWithoutKnob.switchOff(PAGE);
+    ossm.capped = false;
+    ossm.drive(PAGE, ossm.acquire(PAGE, 5, true));
+    ossm.wait(9000);
+    TEST_ASSERT_TRUE(ossm.rests());
+    TEST_ASSERT_FALSE(ossm.capped);
+    ossm.drive(PAGE, ossm.acquire(PAGE, 5, true));
+    ossm.drop(PAGE);
+    ossm.wait(4000);
+    TEST_ASSERT_TRUE(ossm.rests());
+    TEST_ASSERT_TRUE(ossm.capped);
+}
+
 // An app has limited the knob to 40 % and freezes. The person may go on with
 // the knob, and still gets no more than that: the app is connected.
 void test_a_frozen_app_keeps_the_limit_it_set() {
     Ossm ossm;
-    ossm.limit.set(PAGE, 40, true);
+    ossm.limit.set(PAGE, 40, ossm.capped);
     ossm.drive(PAGE, ossm.acquire(PAGE, 5, true));
     ossm.wait(9000);
     TEST_ASSERT_TRUE(ossm.rests());
-    TEST_ASSERT_EQUAL_FLOAT(40, ossm.limit.atModeStart(true).value_or(100));
+    TEST_ASSERT_EQUAL_FLOAT(40, ossm.limit.atModeStart(ossm.capped).value_or(100));
     ossm.drop(PAGE);
-    TEST_ASSERT_FALSE(ossm.limit.atModeStart(true).has_value());
+    TEST_ASSERT_FALSE(ossm.limit.atModeStart(ossm.capped).has_value());
+}
+
+// The cap waits until the drawing of a lost controller has braked, so the
+// drawing keeps the speed it brakes from.
+void test_the_cap_waits_for_the_brake() {
+    Ossm ossm;
+    ossm.requestsWithoutKnob.switchOff(PAGE);
+    ossm.capped = false;
+    ossm.drive(PAGE, ossm.acquire(PAGE, 5, true));
+    ossm.drawnMoves = true;
+    ossm.drop(PAGE);
+    TEST_ASSERT_TRUE(ossm.menuAfterBrake);
+    TEST_ASSERT_FALSE(ossm.capped);
+    TEST_ASSERT_TRUE(ossm.requestsWithoutKnob.comingBack());
 }
 
 int main(int, char **) {
@@ -592,6 +628,8 @@ int main(int, char **) {
     RUN_TEST(test_a_frozen_page_stops_although_another_client_changed_the_depth);
     RUN_TEST(test_everything_else_needs_the_lease);
     RUN_TEST(test_the_holder_sets_whole_percentages);
+    RUN_TEST(test_a_frozen_page_keeps_its_choice_about_the_knob);
     RUN_TEST(test_a_frozen_app_keeps_the_limit_it_set);
+    RUN_TEST(test_the_cap_waits_for_the_brake);
     return UNITY_END();
 }

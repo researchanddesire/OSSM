@@ -1,7 +1,6 @@
 #include "services/serialIdentity.h"
 #include "board.h"
 
-#include "ossm/play_controls/play_controls.h"
 #include "services/driveTuning.h"
 #include "services/stiffness.h"
 #include "services/driveGuard.h"
@@ -93,7 +92,6 @@ void initBoard(bool waitForDisableHold) {
     // A tuning session a restart cut short: the drive's own values go back.
     driveTuning::begin();
     stiffness::begin();
-    play_controls::loadKnobChoice();
     // Thermal and supply guard, alarm messages: reads only (driveGuard.h).
     driveGuard::begin();
     // A HAT owns IO2/IO22/IO33; otherwise the expansion pins are outputs.
