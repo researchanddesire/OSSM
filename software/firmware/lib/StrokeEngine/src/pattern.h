@@ -669,9 +669,11 @@ class Insist : public Pattern {
         // maximum speed of the longest trapezoidal motion (full stroke)
         _speed = int(1.5 * _stroke / _timeOfStroke);
 
-        // Acceleration to hold 1/3 profile with fractional strokes
-        _acceleration =
-            int(3.0 * _nextMove.speed / (_timeOfStroke * _strokeFraction));
+        // Acceleration to hold 1/3 profile with fractional strokes. At either
+        // end of the sensation no stroke is left to divide by: the move that
+        // still leads there is made like a full stroke.
+        const float fraction = _strokeFraction > 0 ? _strokeFraction : 1.0f;
+        _acceleration = int(3.0 * _speed / (_timeOfStroke * fraction));
 
         // Calculate fractional stroke length
         _realStroke = int((float)_stroke * _strokeFraction);
