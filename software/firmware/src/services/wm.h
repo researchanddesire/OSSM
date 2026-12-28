@@ -15,8 +15,12 @@ bool wifiCountsAsOffline();
 // Starts that time again: with the first attempt after a start, and before a
 // look for networks, which takes the OSSM off its own.
 void restartOfflineWait();
-// connectWiFi() is running, on whichever task.
+// A network is being tried, for the setup page or over Bluetooth, on whichever
+// task.
 bool wifiJoinRunning();
+// The setup page has closed without a new network: connects to the stored one
+// now, not only when the keeper asks (wifi_keeper.h).
+void lookForOwnNetwork();
 // Exit was chosen on the open setup page.
 bool setupExitChosen();
 String getWiFiStatus();

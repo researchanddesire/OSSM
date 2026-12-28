@@ -282,6 +282,7 @@ struct OSSMStateMachine {
             "pairing.wifi.idle"_s + longPress = "menu"_s,
             "pairing.wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
             "pairing.wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
+            "pairing.wifi.idle"_s + wifiJoinChanged / drawWiFiJoin,
 
             "update"_s [isOnline] / (drawUpdate, startUpdate) = "update.checking"_s,
             "update"_s [needsWifi] / (setNetworkError("wifi"), drawUpdateFailed) = "update.failed"_s,
@@ -293,6 +294,7 @@ struct OSSMStateMachine {
             "update.wifi.idle"_s + longPress = "menu"_s,
             "update.wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
             "update.wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
+            "update.wifi.idle"_s + wifiJoinChanged / drawWiFiJoin,
             "update.checking"_s + updateUnavailable / drawNoUpdate = "update.idle"_s,
             "update.checking"_s + updateAvailable / drawUpdateAvailable = "update.available"_s,
             "update.checking"_s + updateFailed / drawUpdateFailed = "update.failed"_s,
@@ -313,6 +315,7 @@ struct OSSMStateMachine {
             "wifi.idle"_s + longPress[pressedOnDevice] / resetWiFi = "restart"_s,
             "wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
             "wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
+            "wifi.idle"_s + wifiJoinChanged / drawWiFiJoin,
             "wifi.closed"_s + buttonPress = "menu"_s,
             "wifi.closed"_s + longPress = "menu"_s,
             "wifi.closed"_s + returnToMenu = "menu"_s,

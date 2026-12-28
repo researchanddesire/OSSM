@@ -8,6 +8,29 @@ the OSSM has no Wi-Fi yet. There are three ways to set the network:
 - the dashboard or the app, over Bluetooth,
 - a Radar that shares its own network, over Bluetooth.
 
+## Saving a network
+
+Save on the setup page tries the network at once. The OSSM shows
+"Connecting..." and the name, and the page on the phone asks every three seconds
+how it went. Then both say the same:
+
+| They say | What happened |
+| --- | --- |
+| "Wrong password" | The router refused it twice, or it has fewer than eight characters. |
+| "Network not found" | None of three tries found the network. |
+| "Can't connect" | The network is there, but the OSSM was not on it within 30 seconds. |
+
+The setup page stays open, so the network can be saved again. When the OSSM gets
+on the network, the setup network closes, as it always did, and the phone goes
+back to its own Wi-Fi.
+
+A new network is stored only once the OSSM is on it. Until then the flash keeps
+the one it had, so a mistyped password, a restart or a power cut in between
+loses nothing. After a failure, or when the page is left while the OSSM tries,
+the old network is the one in use again, and the OSSM connects to it as soon as
+the setup page has closed. A network that arrives over Bluetooth is still stored
+before the OSSM tries it.
+
 ## The setup page closes by itself
 
 The setup network closes five minutes after the last page a browser asked for,
@@ -29,15 +52,16 @@ about a minute. While it plays, it never does.
 
 The minute also starts when the OSSM starts, and again with every look for
 networks, because both take it off Wi-Fi for some seconds. Once it is over, the
-OSSM takes a network until it is on Wi-Fi again. So after a change of router,
+OSSM takes a network until it is on Wi-Fi again. While it tries a network that
+was saved on the setup page, it takes no other. So after a change of router,
 the dashboard, the app or a Radar can set the new network a minute after the
 OSSM was switched on. A Radar offers its network when it connects: connect it
 again if it was there earlier. Wi-Fi Setup on the OSSM works at once.
 
 | Request | Answer when refused |
 | --- | --- |
-| `set:wifi:` and `9;` | `fail:wifi:locked`, or `fail:wifi:busy_motion` while it plays |
-| RAD BLE `wifi.configure`, `wifi.connect`, `wifi.forget`, `target.set` on `target.wifi` | `unauthorized`, or `invalid_state` while it plays |
+| `set:wifi:` and `9;` | `fail:wifi:locked`, `fail:wifi:busy_motion` while it plays, or `fail:wifi:busy` while it tries a network |
+| RAD BLE `wifi.configure`, `wifi.connect`, `wifi.forget`, `target.set` on `target.wifi` | `unauthorized`, or `invalid_state` while it plays or tries a network |
 
 A remote's press or menu request opens the setup network under the same rule. The
 OSSM's own button always opens it. When a remote may not, Wi-Fi Setup stays
@@ -50,5 +74,5 @@ and only the OSSM's own button does that.
 
 ## Tests
 
-`test_setup_portal`, `test_wifi_window` and `test_wifi_access` in
-`software/firmware/test`.
+`test_setup_portal`, `test_wifi_join`, `test_wifi_window` and `test_wifi_access`
+in `software/firmware/test`.

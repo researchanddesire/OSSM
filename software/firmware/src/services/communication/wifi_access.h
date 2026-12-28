@@ -39,6 +39,8 @@ struct Refusal {
 inline Refusal refusal(wifi_window::Verdict verdict) {
     if (verdict == wifi_window::Verdict::BusyMotion)
         return {"invalid_state", "Stop the OSSM before changing its Wi-Fi"};
+    if (verdict == wifi_window::Verdict::BusyJoining)
+        return {"invalid_state", "The OSSM is joining a Wi-Fi network"};
     return {"unauthorized", "Open Wi-Fi Setup on the OSSM first"};
 }
 

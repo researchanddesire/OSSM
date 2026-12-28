@@ -12,6 +12,7 @@
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
 #include "services/display.h"
+#include "services/setup_join.h"
 #include "services/setup_portal.h"
 #include "services/tasks.h"
 #include "services/wm.h"
@@ -68,7 +69,10 @@ struct SetupNetwork {
                stateMachine->is("update.wifi.idle"_s);
     }
 
-    bool online() { return WiFiClass::status() == WL_CONNECTED; }
+    // On a new network only once that one is stored.
+    bool online() {
+        return WiFiClass::status() == WL_CONNECTED && !setup_join::running();
+    }
 
     uint32_t page() {
         PageTurnsLock lock;
@@ -88,9 +92,6 @@ struct SetupNetwork {
     // leave the screen asking for "OSSM Setup" with nothing broadcasting.
     void open() {
         wm.setConfigPortalBlocking(false);
-        wm.setCleanConnect(true);
-        wm.setConnectTimeout(30);
-        wm.setConnectRetries(5);
         for (int attempt = 0; attempt < setupNetworkAttempts; attempt++) {
             if (attempt > 0) {
                 logInternalRam("OSSM Setup network did not start; retrying");
@@ -107,6 +108,8 @@ struct SetupNetwork {
         wm.setConfigPortalTimeout(setup_portal::idleLimitSeconds(
             wifiJoinRunning(), WiFi.softAPgetStationNum()));
         wm.process();
+        if (setup_join::service())
+            stateMachine->process_event(WifiJoinChanged{});
 
         const auto next = setup_portal::look(wm, online(), setupExitChosen());
         if (next == setup_portal::Next::Stay) vTaskDelay(50);
@@ -115,6 +118,7 @@ struct SetupNetwork {
 
     // The page must not go on asking for a network that is gone.
     void finish(setup_portal::Next next) {
+        setup_join::cancel();
         switch (next) {
             case setup_portal::Next::Online:
                 stateMachine->process_event(Done{});
@@ -131,6 +135,7 @@ struct SetupNetwork {
                 setup_portal::close(wm);
                 break;
         }
+        lookForOwnNetwork();
     }
 };
 
@@ -153,6 +158,17 @@ void startSetupPortal(bool asksForNetwork) {
                                4 * configMINIMAL_STACK_SIZE, &Tasks::wmTaskH)) {
         PageTurnsLock lock;
         pageTurns.notStarted();
+    }
+}
+
+const ui::TextPage &joinFailedPage(WifiJoin::Outcome why) {
+    switch (why) {
+        case WifiJoin::Outcome::WrongPassword:
+            return ui::pages::wifiWrongPasswordPage;
+        case WifiJoin::Outcome::NotFound:
+            return ui::pages::wifiNotFoundPage;
+        default:
+            return ui::pages::wifiNotJoinedPage;
     }
 }
 
@@ -181,6 +197,17 @@ void drawWiFi() { drawSetupPage(ui::pages::wifiDisconnectedPage); }
 void drawPairingWiFi() { drawSetupPage(ui::pages::pairingWifiPage); }
 
 void drawUpdateWiFi() { drawSetupPage(ui::pages::updateWifiPage); }
+
+void drawWiFiJoin() {
+    ui::TextPage page = ui::pages::wifiJoiningPage;
+    page.body = setup_join::network();
+    if (page.body[0] == '\0') page = joinFailedPage(setup_join::outcome());
+    if (beginPage()) {
+        showHeaderIcons = true;
+        ui::drawTextPage(display.getU8g2(), page);
+        endPage();
+    }
+}
 
 void drawWiFiClosed() {
     if (beginPage()) {

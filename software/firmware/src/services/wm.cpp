@@ -8,6 +8,7 @@
 #include <atomic>
 #include <esp_timer.h>
 
+#include "services/setup_join.h"
 #include "services/setup_portal.h"
 #include "wifi_keeper.h"
 #include "wifi_window.h"
@@ -108,15 +109,12 @@ static void prepareSetupRoutes() {
             },
             []() {});
     }
+    wm.server->on(setup_portal::SAVE_ROUTE, HTTP_ANY, setup_join::answerSave);
 }
 
 void initWM() {
     WiFi.useStaticBuffers(false);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
-
-    wm.setSaveConfigCallback([]() {
-        ESP_LOGI("WM", "WiFi credentials saved to NVS");
-    });
 
     const char *menu[setup_portal::MENU_SIZE];
     for (std::size_t i = 0; i < setup_portal::MENU_SIZE; ++i)
@@ -134,6 +132,7 @@ void initWM() {
     lastStationEventMs = millis();
     restartOfflineWait();
     startKeeper();
+    setup_join::begin();
 
     ESP_LOGI("WM", "WiFi initialization complete, status: %d", WiFi.status());
 }
@@ -169,7 +168,18 @@ void restartOfflineWait() {
     portEXIT_CRITICAL(&offlineMux);
 }
 
-bool wifiJoinRunning() { return attemptRunning; }
+bool wifiJoinRunning() { return attemptRunning || setup_join::running(); }
+
+void lookForOwnNetwork() {
+    wifi_config_t stored = {};
+    if (WiFi.status() == WL_CONNECTED || attemptRunning ||
+        esp_wifi_get_config(WIFI_IF_STA, &stored) != ESP_OK || stored.sta.ssid[0] == 0) {
+        return;
+    }
+    credentialsChanged = true;
+    lastStationEventMs = millis();
+    WiFi.begin();
+}
 
 bool setupExitChosen() { return setupExit; }
 

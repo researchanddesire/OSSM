@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "services/setup_portal.h"
+#include "services/setup_reply.h"
 
 using setup_portal::routeRefused;
 
@@ -31,6 +32,62 @@ void test_the_menu_shows_nothing_that_is_refused() {
             routeRefused((std::string("/") + entry).c_str()), entry);
     }
     TEST_ASSERT_EQUAL(2, setup_portal::MENU_SIZE);
+}
+
+namespace {
+
+std::string replyPage(const setup_portal::Reply &reply) {
+    std::string page;
+    setup_portal::addReplyPage(page, reply);
+    return page;
+}
+
+bool holds(const std::string &page, const char *text) {
+    return page.find(text) != std::string::npos;
+}
+
+}  // namespace
+
+// The phone's page asks again while the OSSM tries the network, and stops
+// asking once there is an answer.
+void test_the_answer_to_save_asks_again_until_the_login_is_over() {
+    const std::string joining =
+        replyPage({"Connecting", "This can take half a minute.", "Home"});
+    TEST_ASSERT_TRUE(holds(
+        joining, "<meta http-equiv=\"refresh\" content=\"3;url=/wifisave\">"));
+    TEST_ASSERT_TRUE(holds(joining, "<h2>Connecting</h2>"));
+    TEST_ASSERT_TRUE(holds(joining, "<b>Home</b>"));
+    TEST_ASSERT_FALSE(routeRefused(setup_portal::SAVE_ROUTE));
+
+    const std::string refused =
+        replyPage({"Wrong Password", "Check the password and save it again."});
+    TEST_ASSERT_FALSE(holds(refused, "refresh"));
+    TEST_ASSERT_TRUE(holds(refused, "<h2>Wrong Password</h2>"));
+    TEST_ASSERT_TRUE(holds(refused, "Check the password and save it again."));
+    for (const std::string &page : {joining, refused}) {
+        TEST_ASSERT_TRUE(holds(page, "<a href=\"/wifi\">"));
+        TEST_ASSERT_EQUAL_STRING("</body></html>",
+                                 page.substr(page.size() - 14).c_str());
+        // answerSave() asks for this much memory at once.
+        TEST_ASSERT_LESS_THAN(1200, page.size());
+    }
+}
+
+// Whoever is in range can give a network any name.
+void test_a_network_name_is_text_in_the_answer() {
+    const std::string page = replyPage(
+        {"Connecting", "", "<script>alert(\"1\")</script> & 'Co'"});
+    TEST_ASSERT_FALSE(holds(page, "<script>"));
+    TEST_ASSERT_TRUE(
+        holds(page,
+              "<b>&lt;script&gt;alert(&quot;1&quot;)&lt;/script&gt; &amp; "
+              "&#39;Co&#39;</b>"));
+    // The longest name, each letter written out.
+    const std::string longest(32, '"');
+    TEST_ASSERT_LESS_THAN(
+        1200, replyPage({"Connecting", "This can take half a minute.",
+                         longest.c_str()})
+                  .size());
 }
 
 void test_the_page_closes_when_nobody_uses_it() {
@@ -349,6 +406,8 @@ int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_network_form_and_its_steps_are_served);
     RUN_TEST(test_the_menu_shows_nothing_that_is_refused);
+    RUN_TEST(test_the_answer_to_save_asks_again_until_the_login_is_over);
+    RUN_TEST(test_a_network_name_is_text_in_the_answer);
     RUN_TEST(test_the_page_closes_when_nobody_uses_it);
     RUN_TEST(test_a_page_is_closed_once);
     RUN_TEST(test_the_network_never_outlives_its_page);

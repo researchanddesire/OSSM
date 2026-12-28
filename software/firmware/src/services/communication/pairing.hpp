@@ -25,7 +25,9 @@
  *        for wifiConnected=1, or read back "ok:wifi:connected" /
  *        "fail:wifi:connection_failed" once the task completes.
  *        Refused with "fail:wifi:locked" or "fail:wifi:busy_motion" outside
- *        the setup window (lib/OSSMLogic/src/wifi_window.h); nothing is saved.
+ *        the setup window (lib/OSSMLogic/src/wifi_window.h), and with
+ *        "fail:wifi:busy" while the OSSM tries a network from its setup page;
+ *        nothing is saved.
  */
 
 class PairingCallbacks : public NimBLECharacteristicCallbacks {
