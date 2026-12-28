@@ -328,6 +328,60 @@ void test_stroke_after_a_stop_starts_as_gently_as_the_ones_before() {
     TEST_ASSERT_DOUBLE_WITHIN(10, msOfRamp(250), msForFiveMm());
 }
 
+// What still goes out once a session has ended: 8 ms and the command they end in.
+constexpr double plannedMs = 12;
+
+// Speed 0 brakes, and the client that drives goes meanwhile: the harder stop of
+// the two counts, at once. It doesn't wait for the brake, the brake doesn't go
+// on after it, and the next session starts as gently as any.
+void test_lost_controller_ends_the_brake_of_speed_0() {
+    for (double speed : {3.0, 10.0, 40.0, 100.0}) {
+        char what[48];
+        std::snprintf(what, sizeof what, "Speed %.0f", speed);
+        double brakeMs = 0;
+        for (bool lost : {false, true}) {
+            ossm::begin();
+            {
+                ossm::Strokes strokes(160, speed);
+                while (ossm::carriageMm() < 80) ossm::runMs(1);
+                if (lost) ossm::endSessionIn(brakeMs / 2);
+                const double ms = strokes.stop();
+                if (!lost) {
+                    brakeMs = ms;
+                    continue;
+                }
+                TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(2, brakeMs / 2, ms, what);
+                ossm::runMs(plannedMs);
+                const double at = ossm::carriageMm();
+                ossm::runMs(500);
+                // At the lowest speeds the last step takes longer than that.
+                TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, at, ossm::carriageMm(), what);
+            }
+            ossm::Strokes next(160, 10);
+            // 100 mm/s, over 160 mm in thirds of 0.8 s.
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(10, msOfRamp(125), msForFiveMm(), what);
+        }
+    }
+}
+
+// The other way round: the client is gone, then the mode's loop comes to its
+// Speed 0. There is nothing left for it to stop, nothing that it starts, and
+// what the next mode has set by then stays.
+void test_speed_0_after_a_lost_controller_moves_nothing() {
+    MotionAxis &axis = ossm::begin();
+    ossm::Strokes strokes(160, 40);
+    while (ossm::carriageMm() < 80) ossm::runMs(1);
+    ossm::endSessionIn(0);
+    ossm::runMs(plannedMs);
+    axis.setAcceleration(steps(70));
+    const double at = ossm::carriageMm();
+    TEST_ASSERT_EQUAL_DOUBLE(0, strokes.stop());
+    strokes.start(40);
+    ossm::runMs(500);
+    TEST_ASSERT_EQUAL_DOUBLE(at, ossm::carriageMm());
+    TEST_ASSERT_EQUAL_UINT32(steps(70), axis.getAcceleration());
+}
+
 // ------------------------------------------------------------- a smaller Depth
 
 namespace {
@@ -633,6 +687,8 @@ int main() {
     RUN_TEST(test_stop_is_short_at_every_speed);
     RUN_TEST(test_stop_takes_the_drive_guards_share);
     RUN_TEST(test_stroke_after_a_stop_starts_as_gently_as_the_ones_before);
+    RUN_TEST(test_lost_controller_ends_the_brake_of_speed_0);
+    RUN_TEST(test_speed_0_after_a_lost_controller_moves_nothing);
     RUN_TEST(test_smaller_depth_ends_the_stroke_on_its_way);
     RUN_TEST(test_stroke_ends_at_a_smaller_depth_when_it_can);
     RUN_TEST(test_smaller_depth_takes_the_drive_guards_share);

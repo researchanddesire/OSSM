@@ -321,6 +321,7 @@ namespace {
 FastAccelStepperEngine pulseEngineUnderTest;
 MotionAxis *motor = nullptr;
 uint64_t nextFill = 0;
+uint64_t sessionEnds = 0;  // 0: it goes on
 // The carriage behind its pulses, and its last reading.
 double freeMmS = 0, heldAtMm = 0;
 uint32_t heldAtMs = 0;
@@ -329,6 +330,7 @@ struct {
     float mm, lagMm;
 } reading;
 std::unique_ptr<StrokeEngine> engine;
+uint64_t strokesOwner = 0;
 
 void endStrokes() {
     if (strokingTask != nullptr) strokingTask->end();
@@ -339,7 +341,7 @@ void endStrokes() {
 
 MotionAxis &begin() {
     endStrokes();  // of a test that failed on the way
-    ticksNow = nextFill = 0;
+    ticksNow = nextFill = sessionEnds = 0;
     carriageSteps = 0;
     heldAtMm = heldAtMs = 0;
     reading = {};
@@ -361,6 +363,11 @@ void runMs(double ms) {
     while (ticksNow < until) {
         ticksNow += TICKS_PER_S / 100000;  // 10 us
         fas_queue[0].advance();
+        if (sessionEnds != 0 && ticksNow >= sessionEnds) {
+            sessionEnds = 0;
+            ++owner;
+            motor->forceStop();
+        }
         if (ticksNow >= nextFill) {
             nextFill += TICKS_PER_S / 1000 * DELAY_MS_BASE;
             pulseEngineUnderTest.manageSteppers();
@@ -376,6 +383,8 @@ void protect(float newShare, double ceilingMmS) {
     ceilingHz = static_cast<uint32_t>(ceilingMmS * stepsPerMm);
     ++generation;
 }
+
+void endSessionIn(double ms) { sessionEnds = ticksNow + 1 + static_cast<uint64_t>(ms * (TICKS_PER_S / 1000)); }
 
 int slowedMoves() { return slowed; }
 
@@ -459,14 +468,15 @@ Strokes::Strokes(double mm, double speedPercent, int pattern) {
     bodyMm = 1e9;
     held = false;
     engine = std::make_unique<StrokeEngine>();
-    engine->bindMotionOwner(owner, motorSafetyEventCurrent);
+    strokesOwner = owner;
+    engine->bindMotionOwner(strokesOwner, motorSafetyEventCurrent);
     engine->begin(&geometry, &motorLimits, motor);
     engine->thisIsHome(5.0f, false);
     engine->setStroke(static_cast<float>(mm), false);
     engine->setDepth(static_cast<float>(mm), false);
     engine->setSpeed(static_cast<float>(speedPercent), false);
     engine->setPattern(patternAt(pattern), false);
-    engine->startPatternForOwner(owner);
+    engine->startPatternForOwner(strokesOwner);
 }
 
 void Strokes::body(double mm) {
@@ -483,12 +493,12 @@ void Strokes::remoteSpeed(double speedPercent) { engine->setSpeed(static_cast<fl
 
 double Strokes::stop() {
     const uint32_t from = nowMs();
-    engine->stopMotionForOwner(owner);
+    engine->stopMotionForOwner(strokesOwner);
     return nowMs() - from;
 }
 
 void Strokes::start(double speedPercent) {
-    engine->startPatternForOwner(owner);
+    engine->startPatternForOwner(strokesOwner);
     remoteSpeed(speedPercent);
 }
 
