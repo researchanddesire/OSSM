@@ -151,6 +151,8 @@ jobs:
         with:
           path: ~/.cache/ossm-emulator/builds
           key: emulator-build-${{ github.run_id }}-${{ github.run_attempt }}
+          # One scenario started again has a new attempt number and no build of its own.
+          restore-keys: emulator-build-${{ github.run_id }}-
           fail-on-cache-miss: true
       - name: Install QEMU and the Xtensa GDB
         run: bash software/scripts/emulator/setup.sh

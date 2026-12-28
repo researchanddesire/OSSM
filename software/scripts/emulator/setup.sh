@@ -58,8 +58,21 @@ if [[ -n "$(missing)" ]]; then
   if command -v apt-get >/dev/null; then
     SUDO=""
     if [[ $EUID -ne 0 ]]; then SUDO=sudo; fi
-    $SUDO apt-get update -qq
-    $SUDO apt-get install -y -qq --no-install-recommends libslirp0 libsdl2-2.0-0 libatomic1 >/dev/null
+    LIBRARIES="libslirp0 libsdl2-2.0-0 libatomic1"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      # GitHub's machines ask the Ubuntu mirror of their own region first, and in one region it is
+      # hundreds of times slower. So after 60 seconds the download goes to Ubuntu's own servers.
+      download() { $SUDO timeout --kill-after=10 "$1" sh -c "apt-get update -qq && apt-get install -y -qq --no-install-recommends --download-only $LIBRARIES" >/dev/null; }
+      if ! download 60; then
+        echo "::warning::This machine's package mirror did not deliver within 60 seconds. Asking Ubuntu's own servers."
+        $SUDO sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+        $SUDO rm -f /etc/apt/sources.list.d/microsoft-prod.*
+        download 180
+      fi
+    else
+      $SUDO apt-get update -qq
+    fi
+    $SUDO apt-get install -y -qq --no-install-recommends $LIBRARIES >/dev/null
   fi
   if [[ -n "$(missing)" ]]; then
     missing >&2
