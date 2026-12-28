@@ -207,11 +207,30 @@ void test_extension_hold_ends_with_the_streams_retraction(void) {
     TEST_ASSERT_TRUE(hold.allows(-1980, -3000, 20));
 }
 
+// A target can replace the running retraction (stream:P:T:now), and one
+// without time to run moves nothing. Asking for it is not enough then.
+void test_extension_hold_is_back_when_the_retraction_did_not_run(void) {
+    streaming_logic::ExtensionHold hold;
+    hold.yielded();
+    TEST_ASSERT_TRUE(hold.allows(-2000, -1500, 20));   // 25 mm back
+    TEST_ASSERT_FALSE(hold.allows(-1990, -3000, 20));  // replaced after 0.5 mm
+    TEST_ASSERT_TRUE(hold.held());
+    TEST_ASSERT_FALSE(hold.allows(-1990, -1975, 20));
+    TEST_ASSERT_TRUE(hold.allows(-1990, -1500, 20));   // back again,
+    TEST_ASSERT_TRUE(hold.allows(-1985, -1000, 20));   // and further on the way
+    TEST_ASSERT_TRUE(hold.allows(-1970, -3000, 20));   // 1 mm out: a new extension
+    TEST_ASSERT_TRUE(hold.allows(-1990, -3000, 20));
+}
+
 void test_extension_hold_is_dropped_when_the_limit_is_switched_off(void) {
     streaming_logic::ExtensionHold hold;
     hold.yielded();
     hold.clear();
     TEST_ASSERT_FALSE(hold.held());
+    TEST_ASSERT_TRUE(hold.allows(-2000, -3000, 20));
+    hold.yielded();
+    TEST_ASSERT_TRUE(hold.allows(-2000, -1500, 20));
+    hold.clear();
     TEST_ASSERT_TRUE(hold.allows(-2000, -3000, 20));
 }
 
@@ -356,6 +375,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_extension_hold_passes_every_move_until_a_yield);
     RUN_TEST(test_extension_hold_refuses_deeper_points_after_a_yield);
     RUN_TEST(test_extension_hold_ends_with_the_streams_retraction);
+    RUN_TEST(test_extension_hold_is_back_when_the_retraction_did_not_run);
     RUN_TEST(test_extension_hold_is_dropped_when_the_limit_is_switched_off);
     RUN_TEST(test_a_stream_into_a_load_waits_then_rejoins_on_the_way_out);
 

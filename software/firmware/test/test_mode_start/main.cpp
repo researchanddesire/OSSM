@@ -3,6 +3,8 @@
 // The stroke engine runs here as it is in the firmware, on a FreeRTOS that
 // only notes what was asked of it and has no memory when the test says so.
 
+#include "stroke_points_logic.h"  // before Arduino's abs()
+
 #include <ArduinoFake.h>
 #include <unity.h>
 
