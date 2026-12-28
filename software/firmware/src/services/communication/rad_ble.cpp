@@ -32,6 +32,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "position_telemetry_logic.h"
+#include "services/serialKnob.h"
 #include "services/encoder.h"
 #include "services/board.h"
 #include "services/communication/remote_request.h"
@@ -54,6 +55,12 @@
 #ifndef FIRMWARE_BUILD_SHA
 #define FIRMWARE_BUILD_SHA "unknown"
 #endif
+
+// BENCH ONLY: the knob as it is turned over USB, or the real one.
+static int speedPotRaw() {
+    const int turned = serial_knob::raw();
+    return turned >= 0 ? turned : analogRead(Pins::Remote::speedPotPin);
+}
 
 namespace {
 
@@ -513,12 +520,12 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         }
         if (path == "analog.speedKnob")
             document["value"] = Pins::Remote::hasSpeedKnob
-                                    ? analogRead(Pins::Remote::speedPotPin)
+                                    ? speedPotRaw()
                                     : 0;
         else if (path == "analog.speedKnobPercent")
             document["value"] =
                 Pins::Remote::hasSpeedKnob
-                    ? analogRead(Pins::Remote::speedPotPin) * 100.0f / 4095.0f
+                    ? speedPotRaw() * 100.0f / 4095.0f
                     : 0.0f;
         else if (path == "analog.motorCurrent")
             document["value"] = analogRead(Pins::Driver::currentSensorPin);
@@ -1037,11 +1044,11 @@ String snapshot(radble::Surface surface, void*) {
             break;
         case radble::Surface::Analog:
             document["speedKnob"] = Pins::Remote::hasSpeedKnob
-                                        ? analogRead(Pins::Remote::speedPotPin)
+                                        ? speedPotRaw()
                                         : 0;
             document["speedKnobPercent"] =
                 Pins::Remote::hasSpeedKnob
-                    ? analogRead(Pins::Remote::speedPotPin) * 100.0f / 4095.0f
+                    ? speedPotRaw() * 100.0f / 4095.0f
                     : 0.0f;
             document["motorCurrent"] =
                 analogRead(Pins::Driver::currentSensorPin);
