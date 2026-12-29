@@ -1,7 +1,9 @@
 #include "restartRest.h"
 
 #include <Arduino.h>
+#include <esp_attr.h>
 #include <esp_log.h>
+#include <esp_rom_sys.h>
 #include <esp_system.h>
 #include <nvs.h>
 
@@ -10,6 +12,7 @@
 
 #include "ossm/state/state.h"
 #include "restart_rest_logic.h"
+#include "services/restAgain.h"
 #include "services/stepper.h"
 
 static_assert(static_cast<int>(ESP_RST_UNKNOWN) == restart_rest::Unknown &&
@@ -32,12 +35,31 @@ constexpr char storageNamespace[] = "restartRest";
 constexpr char storageKey[] = "modeOpen";
 constexpr uint32_t lookEveryMs = 500;
 
+// From a start that counts as switched on until the rod may move. A dip in the
+// supply leaves this memory alone; after a power cut it holds anything.
+constexpr uint32_t rodIsStill = 0x5354494C;  // "STIL"
+RTC_NOINIT_ATTR uint32_t sinceSwitchedOn;
+
 std::atomic<bool> resting{false};
 // What flash holds.
 std::atomic<bool> noted{false};
 // One writer at a time: a mode that starts while the last one is being
 // forgotten is noted again.
 std::mutex noteMutex;
+
+int resetReason() {
+    const int reason = static_cast<int>(esp_reset_reason());
+#if CONFIG_IDF_TARGET_ESP32S3
+    // The chip of the OSSM ALT has USB of its own. It names a reset from
+    // there, ESP-IDF 4.4 doesn't.
+    if (reason == ESP_RST_UNKNOWN) {
+        const auto named = esp_rom_get_reset_reason(0);
+        if (named == RESET_REASON_CORE_USB_UART) return restart_rest::Usb;
+        if (named == RESET_REASON_CORE_USB_JTAG) return restart_rest::Jtag;
+    }
+#endif
+    return reason;
+}
 
 bool readNote() {
     nvs_handle_t handle;
@@ -77,8 +99,10 @@ bool begin(bool imageKnown) {
     std::lock_guard<std::mutex> lock(noteMutex);
     noted = readNote();
     restart_rest::Start start;
-    start.reason = static_cast<int>(esp_reset_reason());
+    start.reason = resetReason();
     start.modeWasOpen = noted.load();
+    start.rested = restAgain::rested();
+    start.beforeItsHome = sinceSwitchedOn == rodIsStill;
     start.newImage = !imageKnown;
 #ifdef AJ_DEVELOPMENT_HARDWARE
     // A board without a motor doesn't home at start-up.
@@ -87,15 +111,18 @@ bool begin(bool imageKnown) {
     const bool rests = restart_rest::rests(start);
 #endif
     resting = rests;
-    ESP_LOGW(tag, "%s: reset reason %d, mode open %d, new image %d",
+    sinceSwitchedOn = !rests && restart_rest::switchedOn(start) ? rodIsStill : 0;
+    ESP_LOGW(tag, "%s: reset reason %d, mode open %d, new image %d, rested %d, before its home %d",
              rests ? "Resting until the button is pressed" : "Homing at once", start.reason,
-             start.modeWasOpen, start.newImage);
+             start.modeWasOpen, start.newImage, start.rested, start.beforeItsHome);
     // Nothing moves yet. The chip names a crash to this start only: noted, it
     // outlasts a power cut until the page has been up for a while (tick()). A
     // start that homes has nothing left to remember.
     note(rests);
     return rests;
 }
+
+void rodMayMove() { sinceSwitchedOn = 0; }
 
 bool waitsForPress() { return resting.load(); }
 

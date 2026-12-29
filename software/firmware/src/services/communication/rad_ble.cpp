@@ -1233,6 +1233,12 @@ bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
 
 radble::Server radBleServer;
 
+String stateForLegacyCommands() {
+    String name = "update.installing";
+    if (!updateOverBluetooth) OSSM::writeStateName(name);
+    return name;
+}
+
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {
         .identity = {

@@ -311,6 +311,10 @@ void Mode::startApproach() {
         needsKnobZero_ = true;
         return;
     }
+    // The knob at zero again by now, let go, or left: nothing starts, and the
+    // next pass does what was asked for.
+    if (leaveAsked.load() || releaseCount.load() != seenReleases_ ||
+        knobAtZero(steadyKnob_.update(readKnob(), config_), config_)) return;
     resumes_ = 0;
     ++status_.approaches;
     approachFromHere();

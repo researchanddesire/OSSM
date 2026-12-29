@@ -17,6 +17,10 @@ namespace restartRest {
 // the first start of a new image. True when the OSSM rests.
 bool begin(bool imageKnown);
 
+// A home is about to switch the motor on. Up to here a dip in the supply counts
+// as part of switching the OSSM on.
+void rodMayMove();
+
 // The page stands in for the menu until a home is done.
 bool waitsForPress();
 void homed();
