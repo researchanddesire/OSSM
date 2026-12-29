@@ -119,6 +119,17 @@ void test_only_these_pages_wait_for_the_own_button() {
         TEST_ASSERT_FALSE_MESSAGE(waitsForOwnButton(state), state);
 }
 
+void test_only_the_page_before_a_mode_waits_for_the_knob() {
+    using remote_request::waitsForKnob;
+    for (const char *mode : {"simplePenetration", "strokeEngine", "streaming", "pressureHold", "rampTest"}) {
+        TEST_ASSERT_TRUE_MESSAGE(waitsForKnob(std::string(mode) + ".preflight"), mode);
+        TEST_ASSERT_FALSE_MESSAGE(waitsForKnob(std::string(mode) + ".idle"), mode);
+    }
+    for (const char *state : kPages)
+        TEST_ASSERT_FALSE_MESSAGE(waitsForKnob(state), state);
+    TEST_ASSERT_FALSE(waitsForKnob("menu.idle"));
+}
+
 void test_mode_request_ignored_while_restarting() {
     TEST_ASSERT_TRUE(modeRequest("restart") == ModeRequest::Ignore);
 }
@@ -222,6 +233,7 @@ int main(int, char **) {
     RUN_TEST(test_nothing_from_outside_ends_the_page_after_a_belt_slip);
     RUN_TEST(test_nothing_from_outside_ends_the_page_after_a_restart);
     RUN_TEST(test_only_these_pages_wait_for_the_own_button);
+    RUN_TEST(test_only_the_page_before_a_mode_waits_for_the_knob);
     RUN_TEST(test_mode_request_is_not_a_press_in_a_play_mode);
     RUN_TEST(test_mode_request_leaves_info_pages_first);
     RUN_TEST(test_mode_request_ignored_while_restarting);

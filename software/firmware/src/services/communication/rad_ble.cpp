@@ -227,10 +227,16 @@ radble::Result ownButtonFirst() {
                                    "Look at the OSSM's screen, then press its right knob");
 }
 
+// A drawing ends by its own stop first, which keeps the home. Not from an
+// action of the state table: this waits for the drawing's lock.
+bool returnToMenu() {
+    streaming::cancelDrawnPattern();
+    return stateMachine->process_event(ReturnToMenu{});
+}
+
 bool returnToMenuSafely() {
     if (currentStateName().startsWith("menu")) return true;
-    return stateMachine->process_event(ReturnToMenu{}) &&
-           currentStateName().startsWith("menu");
+    return returnToMenu() && currentStateName().startsWith("menu");
 }
 
 bool selectMenuTarget(Menu target) {
@@ -258,7 +264,7 @@ void requestRestartTask(void*) {
 void requestNetworkOtaTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(500));
     if (stateMachine != nullptr) {
-        stateMachine->process_event(ReturnToMenu{});
+        returnToMenu();
         vTaskDelay(pdMS_TO_TICKS(20));
         // The state was checked when the request arrived, half a second ago.
         // A press means "open the update page" only in the menu.
@@ -798,9 +804,12 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return radble::Result::failure("invalid_value",
                                                "Unknown button event");
         } else if (operation == "event.emit" && path == "event.returnToMenu")
-            handled = stateMachine->process_event(ReturnToMenu{});
-        else if (operation == "event.emit" && path == "event.done")
+            handled = returnToMenu();
+        else if (operation == "event.emit" && path == "event.done") {
+            if (remote_request::waitsForKnob(currentStateName().c_str()))
+                return radble::Result::failure("invalid_state", "Turn the OSSM's speed knob down to zero");
             handled = stateMachine->process_event(Done{});
+        }
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home") {
@@ -828,11 +837,15 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool handled = false;
         bool deferred = false;
         const std::string stateName = state.c_str();
-        // The same rule as for the legacy go: commands (modeRequest).
-        if (remote_request::waitsForOwnButton(stateName) &&
-            (path == "target.simplePenetration" || path == "target.strokeEngine" ||
-             path == "target.streaming" || path == "target.warmUp" || path == "target.home"))
+        const bool isMode = path == "target.simplePenetration" || path == "target.strokeEngine" ||
+                            path == "target.streaming" || path == "target.warmUp";
+        // The same rules as for the legacy go: commands (modeRequest).
+        if (remote_request::waitsForOwnButton(stateName) && (isMode || path == "target.home"))
             return ownButtonFirst();
+        if (isMode && driveGuard::hot()) {
+            Serial.printf("RAD_DRIVE_GUARD_REFUSED %s\n", path.c_str());
+            return radble::Result::failure("invalid_state", "The motor is too hot and has to cool down first");
+        }
         if (path == "target.menu") {
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
