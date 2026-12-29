@@ -10,19 +10,19 @@ The toy mounting guide then shows how to mount a toy on the finished OSSM.
 
 | File | Guide | Version on the cover |
 | --- | --- | --- |
-| [stand-1.0.pdf](stand-1.0.pdf) | OSSM Stand Build Guide, PitClamp stand | 1.0.14 |
+| [stand-1.0.pdf](stand-1.0.pdf) | OSSM Stand Build Guide, pivot-plate stand with the PitClamp Mini V1.1 | 1.0.16 |
 | [actuator-1.0.pdf](actuator-1.0.pdf) | OSSM Actuator Build Guide, 24 mm thread with a separate belt clamp | 1.0.18 |
 | [wiring-1.0.pdf](wiring-1.0.pdf) | OSSM Wiring Guide, V2.3 board | 1.0.13 |
 | [remote-1.0.pdf](remote-1.0.pdf) | OSSM Wired Remote Guide, Remote V2 | 1.0.9 |
 | [toy-mounting-1.0.pdf](toy-mounting-1.0.pdf) | OSSM Toy Mounting Guide, flange plates and Vac-U-Lock | 1.0.4 |
 
-Stand 1.0 and Actuator 1.0 are the latest released editions.
+Stand 1.0 and Actuator 1.0 are the latest released editions. Stand 1.0 is the
+stand R+D ships.
 
 ## Earlier hardware
 
 | File | Guide | Version on the cover |
 | --- | --- | --- |
-| [stand-0.1.pdf](stand-0.1.pdf) | OSSM Stand Build Guide, pivot-plate stand with the PitClamp Mini V1.1 | 0.1.1 |
 | [stand-0.0.pdf](stand-0.0.pdf) | OSSM Stand Build Guide, pivot-plate stand with the earlier PitClamp Mini kit | 0.0.5 |
 
 ## Experimental (not released)
@@ -42,6 +42,12 @@ minor counts compatible part changes, and the patch counts documentation
 corrections. Each file is named for its `MAJOR.MINOR` edition and holds that
 edition's latest correction. A new correction replaces its file in place; a new
 minor edition, such as actuator 1.2, gets a new file.
+
+Until the end of December 2026 the pivot-plate stand's guide was
+`stand-0.1.pdf`, and `stand-1.0.pdf` was the guide of an earlier PitClamp stand.
+Its last version, 1.0.14, is kept for people who printed those parts:
+[stand-1.0.pdf at commit 3313344e](https://github.com/researchanddesire/OSSM/blob/3313344e2adc4bd9cb0314bcbf22d519098e140b/hardware/build-guides/stand-1.0.pdf).
+The pivot-plate stand's numbers go on from there, at 1.0.16.
 
 ## Thumbnails
 
