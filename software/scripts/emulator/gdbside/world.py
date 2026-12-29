@@ -126,7 +126,7 @@ def power_cycle(out_dir, port):
     give_up = time.time() + 60
     while os.path.exists(asked):
         if time.time() > give_up:
-            raise gdb.error("no new QEMU after the power cut")
+            raise gdb.error("no new QEMU after the power cut or the crash")
         time.sleep(0.2)
     try:
         gdb.execute("disconnect")
@@ -151,6 +151,7 @@ class World:
         self.restarts = 0
         self.crashes = 0              # crashes the scenario asked for
         self.crash_now = False
+        self.restart_now = False      # its panic handler is done (driver.py)
         self.power_cuts = 0           # and power cuts
         self.unplug_now = False
         self.heartbeat, self.beat_at = f"{out_dir}/heartbeat", 0
@@ -218,7 +219,8 @@ class World:
 
     def crash(self):
         """The task that feeds the stepper calls abort() next: the firmware's
-        own panic handler runs and restarts the processor."""
+        own panic handler runs. Then the driver starts the machine again from
+        the flash as it is, and the firmware is told that it crashed."""
         self.crashes += 1
         self.crash_now = True
         self.event("crash", x=round(self.phys / STEPS_PER_MM, 2),
