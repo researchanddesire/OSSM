@@ -868,7 +868,10 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             const String targetState = path.substring(strlen("target."));
             noteBleMotionCommand(radBleServer.currentRequestConnection(),
                                  std::string("go:") + targetState.c_str());
-            if (state.startsWith(targetState)) {
+            // Warm Up has Stroke Engine's states, with a limit to start with:
+            // from there it opens afresh, as Warm Up does from here.
+            const bool fromWarmUp = target == Menu::StrokeEngine && session.warmUp;
+            if (state.startsWith(targetState) && !fromWarmUp) {
                 handled = true;
             } else if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = target;
