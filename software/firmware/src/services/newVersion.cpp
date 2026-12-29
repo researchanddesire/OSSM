@@ -107,6 +107,9 @@ void begin() {
     if (trial.onTrial())
         ESP_LOGW(tag, "%s is new here: %d failed starts%s", VERSION, trial.note().failed,
                  resting ? ", resting until the button is pressed" : "");
+    else if (resting)
+        ESP_LOGW(tag, "%s crashed and was sent back: resting until the button is pressed",
+                 trial.undone());
 }
 
 void reached() {

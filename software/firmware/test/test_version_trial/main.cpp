@@ -209,7 +209,7 @@ void test_three_failed_starts_bring_the_old_version_back() {
         // It says so until somebody has read it, and stays whatever happens.
         TEST_ASSERT_TRUE(device.start(End::CutAfter));
         TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
-        TEST_ASSERT_TRUE(device.homed);
+        TEST_ASSERT_EQUAL(!crashes(end), device.homed);
         device.read();
         const int writes = device.writes;
         for (int i = 0; i < 12; ++i) {
@@ -231,6 +231,7 @@ void test_the_boot_loader_may_be_faster() {
         device.start(End::CutAfter);
         TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
         TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
+        TEST_ASSERT_EQUAL(!crashes(end), device.homed);
         device.read();
         const int writes = device.writes;
         for (int i = 0; i < 12; ++i) device.start(kEnds[i % 6]);
@@ -287,6 +288,82 @@ void test_after_a_crash_it_does_not_move_by_itself() {
     device.start(End::Settles);
     TEST_ASSERT_FALSE(device.homed);
     device.start(End::CutAfter);
+    TEST_ASSERT_TRUE(device.homed);
+}
+
+// The version that comes back knows of the crash. It does not move by itself
+// until somebody has read what happened, however often the power goes, and
+// writes nothing for that. Its own crashes later do not bring that back.
+void test_the_version_that_comes_back_does_not_move_by_itself_either() {
+    for (const bool goesBack : {false, true}) {
+        for (const End end : {End::CrashBefore, End::CrashAfter}) {
+            Device device = settledDevice(goesBack);
+            device.install(kNew);
+            for (int i = 0; device.running() == kNew && i < 5; ++i) device.start(end);
+            const bool bySelf = device.looks == 1;
+            TEST_ASSERT_EQUAL(!goesBack || end == End::CrashAfter, bySelf);
+            device.start(End::CutAfter);
+            TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
+            const int writes = device.writes;
+            for (int i = 0; i < 12; ++i) {
+                if (i > 0) device.start(kEnds[2 + i % 4]);
+                TEST_ASSERT_FALSE(device.homed);
+                TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
+            }
+            TEST_ASSERT_EQUAL_INT(writes, device.writes);
+            device.read();
+            TEST_ASSERT_EQUAL_INT(writes + 1, device.writes);
+            for (int i = 0; i < 12; ++i) {
+                device.start(kEnds[2 + i % 4]);
+                TEST_ASSERT_TRUE(device.homed);
+            }
+        }
+    }
+}
+
+// The crash is not forgotten when the power goes while the version is being
+// sent back, and not when the one before it had not settled either.
+void test_a_crash_is_remembered_on_the_way_back() {
+    for (const bool afterwards : {false, true}) {
+        Device device = settledDevice();
+        device.install(kNew);
+        for (int i = 0; i < 3; ++i) device.start(End::CrashAfter);
+        device.cutAt = device.writes;
+        device.cutAfterwards = afterwards;
+        TEST_ASSERT_TRUE(device.start(End::CutAfter));
+        TEST_ASSERT_EQUAL_UINT64(kNew, device.running());
+        for (int i = 0; i < 9; ++i) {
+            device.start(device.running() == kNew ? End::CrashAfter : End::CutAfter);
+            TEST_ASSERT_FALSE(device.homed);
+        }
+        TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
+    }
+    Device device;
+    device.start(End::CutAfter);
+    device.install(kNew);
+    for (int i = 0; i < 3; ++i) device.start(End::CrashAfter);
+    TEST_ASSERT_FALSE(device.start(End::CutAfter));
+    for (int i = 0; i < 3; ++i) {
+        device.start(End::CutAfter);
+        TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
+        TEST_ASSERT_FALSE(device.homed);
+    }
+    device.start(End::Settles);
+    device.start(End::CutAfter);
+    TEST_ASSERT_TRUE(device.homed);
+}
+
+// The program that was sent back is no longer here (another update broke off
+// in its slot): there is no page to read, so nothing waits for one.
+void test_a_rest_never_lasts_without_its_page() {
+    Device device = settledDevice();
+    device.install(kNew);
+    for (int i = 0; i < 4; ++i) device.start(End::CrashAfter);
+    device.start(End::CutAfter);
+    TEST_ASSERT_FALSE(device.homed);
+    device.slots[1 - device.active] = 0;
+    device.start(End::CutAfter);
+    TEST_ASSERT_EQUAL_STRING("", device.told.c_str());
     TEST_ASSERT_TRUE(device.homed);
 }
 
@@ -375,7 +452,11 @@ void test_every_order_of_starts() {
                     TEST_ASSERT_EQUAL(goes, !stayed);
                     if (goes) back = true;
                     TEST_ASSERT_EQUAL_UINT64(back ? kOld : kNew, device.running());
-                    if (back) continue;
+                    if (back) {
+                        if (!goes && end != End::CrashBefore && end != End::CutBefore)
+                            TEST_ASSERT_EQUAL(!crashed, device.homed);
+                        continue;
+                    }
                     if (end != End::CrashBefore && end != End::CutBefore) {
                         TEST_ASSERT_EQUAL(settled || !crashed, device.homed);
                     }
@@ -524,6 +605,9 @@ int main(int, char **) {
     RUN_TEST(test_a_pulled_plug_after_the_start_does_not_count);
     RUN_TEST(test_only_settling_ends_the_count);
     RUN_TEST(test_after_a_crash_it_does_not_move_by_itself);
+    RUN_TEST(test_the_version_that_comes_back_does_not_move_by_itself_either);
+    RUN_TEST(test_a_crash_is_remembered_on_the_way_back);
+    RUN_TEST(test_a_rest_never_lasts_without_its_page);
     RUN_TEST(test_without_another_program_it_goes_on_and_looks_only_once);
     RUN_TEST(test_going_back_works_as_often_as_somebody_tries_again);
     RUN_TEST(test_the_old_version_needs_to_know_nothing_of_it);

@@ -27,6 +27,8 @@ void tick();
 
 // After a crash of a version that has not settled, the rod stays where it is
 // until somebody presses the OSSM's own button (machine.h, menu.restarted).
+// The same in the version that comes back for it, at every start until its page
+// (undone()) is pressed away.
 bool rests();
 void homed();
 

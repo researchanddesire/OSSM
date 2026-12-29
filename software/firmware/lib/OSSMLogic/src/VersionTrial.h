@@ -37,7 +37,7 @@ class VersionTrial {
         char name[12] = {};    // its version, to show
         uint8_t step = 0;      // how far its last start came
         uint8_t failed = 0;    // its starts that failed
-        uint8_t crashed = 0;   // one of them ended in a crash
+        uint8_t crashed = 0;   // one of its starts ended in a crash
         uint8_t spare = 0;
     };
     static_assert(sizeof(Note) == 32, "the note is stored as it is");
@@ -85,10 +85,15 @@ class VersionTrial {
                               start.other != program_ &&
                               (last == Step::Started || last == Step::GivenUp);
         if (sentBack) copy(undone_, note_.name);
+        // Its crash outlasts it (hasCrashed()), also when the power went while
+        // it was being sent back and it starts once more.
+        const bool crashed = sentBack ? note_.crashed || (last == Step::Started && start.crashed)
+                                      : note_.crashed && note_.tried == program_;
         if (program_ == note_.settled) {
             if (last == Step::None || last == Step::GivenUp) return Act::Nothing;
             if (sentBack) gaveUp();
             else settle();
+            note_.crashed = crashed;
             return Act::Store;
         }
         // Its first start. Never back to a program that was just sent back:
@@ -96,6 +101,7 @@ class VersionTrial {
         settle();
         note_.tried = program_;
         copy(note_.name, start.version);
+        note_.crashed = crashed;
         step(sentBack ? Step::Alone : Step::Started);
         return Act::Store;
     }
@@ -121,9 +127,11 @@ class VersionTrial {
 
     bool onTrial() const { return program_ != 0 && note_.tried == program_ && step() != Step::GivenUp; }
 
-    // This version has crashed since it came, and has not settled. A device
-    // that moves by itself after a start asks first.
-    bool hasCrashed() const { return onTrial() && note_.crashed; }
+    // This version has crashed since it came, and has not settled, or it is
+    // back after another one crashed, and nobody has read so (told()). A
+    // device that moves by itself after a start asks first: somebody may
+    // still be where the crash left them.
+    bool hasCrashed() const { return note_.crashed && (onTrial() || undone() != nullptr); }
 
     // The version that was sent back, or nullptr. It is told once: told() is
     // true when the note has changed.
