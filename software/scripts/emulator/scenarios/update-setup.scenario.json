@@ -1,0 +1,108 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "update-setup",
+  "name": "Update without Wi-Fi",
+  "description": "Home, open Update with no Wi-Fi, leave it, open it again and save a network on the phone.",
+  "boot": {
+    "primed": true,
+    "hat": "none"
+  },
+  "limits": {
+    "firmware_ms": 120000,
+    "wall_s": 5400
+  },
+  "routers": {
+    "Home": "correct horse"
+  },
+  "milestones": [
+    {
+      "symbol": "pages::drawUpdateWiFi",
+      "label": "setup page"
+    },
+    {
+      "symbol": "_ZN11WiFiManager20shutdownConfigPortalEv",
+      "label": "setup network closes"
+    }
+  ],
+  "steps": [
+    {
+      "after": "homing pass 1",
+      "chapter": "Homing"
+    },
+    {
+      "after": "homing pass 2"
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu",
+      "do": [
+        {
+          "at": 1500,
+          "encoder_ramp": {
+            "steps": 4,
+            "each": 6,
+            "every_ms": 300
+          },
+          "label": "encoder: down to Update"
+        },
+        {
+          "at": 3800,
+          "press": 120,
+          "label": "button pressed: Update",
+          "retry_until": "setup page"
+        }
+      ]
+    },
+    {
+      "after": "setup page",
+      "chapter": "Update, no Wi-Fi",
+      "timeout_ms": 45000,
+      "do": [
+        {
+          "at": 6000,
+          "press": 120,
+          "label": "button pressed: back to the menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Menu again",
+      "timeout_ms": 45000,
+      "do": [
+        {
+          "at": 2500,
+          "press": 120,
+          "label": "button pressed: Update",
+          "retry_until": "setup page"
+        }
+      ]
+    },
+    {
+      "after": "setup page",
+      "chapter": "Update, no Wi-Fi",
+      "timeout_ms": 45000,
+      "do": [
+        {
+          "at": 5000,
+          "save": [
+            "Home",
+            "correct horse"
+          ],
+          "label": "the phone saves the network"
+        }
+      ]
+    },
+    {
+      "after": "network joined",
+      "chapter": "On Wi-Fi",
+      "timeout_ms": 60000,
+      "do": [
+        {
+          "at": 15000,
+          "end": true
+        }
+      ]
+    }
+  ]
+}
