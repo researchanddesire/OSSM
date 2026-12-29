@@ -8,6 +8,9 @@
 #include <WiFi.h>
 
 #include "constants/Version.h"
+#include "nimble.h"
+#include "ossm/pages/pairing.h"
+#include "pairing_session.h"
 #include "services/wm.h"
 #include "utils/firmware_md5.h"
 #include "wifi_join.hpp"
@@ -15,26 +18,42 @@
 /**
  * Pairing characteristic — used by the RAD dashboard BLE one-click pairing
  * flow. Mirrors the Lockbox pairing protocol so the dashboard can reuse the
- * same useBLE hook with a different config.
+ * same useBLE hook with a different config. docs/pairing.md has the whole
+ * protocol.
  *
- * Read:  "MAC;chip;wifiConnected;md5;version"
- *        wifiConnected: "1" = connected, "0" = not connected
+ * Read:  "MAC;chip;wifiConnected;md5;version;phase;detail;expiresIn"
+ *        wifiConnected: "1" = connected, "0" = not connected. Also "0" while
+ *        the OSSM tries a network from a write, and for a minute after it
+ *        could not join it: by then it may be back on its old one
+ *        (wifi_window::JoinAnswer).
+ *        phase: idle, busy, connecting, code, paired, failed or expired
+ *        detail: the code, or why it failed, or "already"
+ *        expiresIn: seconds the code still works, 0 without one
+ *        Apps older than the last three fields ignore them.
  *
- * Write: "9;ssid;password"  — provisions WiFi credentials
+ * Write: "P" opens the pairing page (refused while the machine plays, homes
+ *        or updates: phase stays "busy"), "C" asks the dashboard at once
+ *        whether the code has been claimed, "X" closes the page. The next
+ *        read says what came of it.
+ *
+ * Write: "9;ssid;password"  — joins this network. The OSSM stores it once it
+ *        is on it; until then it keeps the one it had (services/setup_join.h).
  *        Returns "ok:wifi:connecting" immediately; poll the read characteristic
  *        for wifiConnected=1, or read back "ok:wifi:connected" /
  *        "fail:wifi:connection_failed" once the task completes.
  *        Refused with "fail:wifi:locked" or "fail:wifi:busy_motion" outside
- *        the setup window (lib/OSSMLogic/src/wifi_window.h); nothing is saved.
+ *        the setup window (lib/OSSMLogic/src/wifi_window.h), and with
+ *        "fail:wifi:busy" while the OSSM tries another network.
  */
 
 class PairingCallbacks : public NimBLECharacteristicCallbacks {
     void onRead(NimBLECharacteristic* pCharacteristic,
                 NimBLEConnInfo& connInfo) override {
-        uint8_t wifiConnected = (WiFi.status() == WL_CONNECTED) ? 1 : 0;
+        uint8_t wifiConnected = bleWifiConnected() ? 1 : 0;
         String info = WiFi.macAddress() + ";" + ESP.getChipModel() + ";" +
                       String(wifiConnected) + ";" + sketchMd5() + ";" +
                       String(VERSION);
+        pages::appendPairingFields(info);
         pCharacteristic->setValue(info);
         ESP_LOGD("PAIRING_CHAR", "Read: %s", info.c_str());
     }
@@ -42,6 +61,23 @@ class PairingCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* pCharacteristic,
                  NimBLEConnInfo& connInfo) override {
         std::string value = pCharacteristic->getValue();
+
+        // The state machine is not run on the Bluetooth host task: its actions
+        // draw and create tasks. They take the queue of the go: commands.
+        using pairing_session::BleRequest;
+        const BleRequest request = pairing_session::parseBleRequest(value.data(), value.size());
+        if (request == BleRequest::Check) pages::requestPairingCheck();
+        if (request == BleRequest::Open || request == BleRequest::Leave) {
+            // Leaving is for the pairing page alone, never for a play mode.
+            const bool leave = request == BleRequest::Leave;
+            if ((!leave || pages::pairingPlace() == pairing_session::Place::Window) &&
+                !enqueueLegacyBleCommand(connInfo.getConnHandle(),
+                                         leave ? "go:menu" : "go:pairing")) {
+                ESP_LOGW("PAIRING_CHAR", "Command queue full; dropped a pairing request");
+            }
+        }
+        if (request != BleRequest::None) return;
+
         String cmd = String(value.c_str());
 
         // Expected format: "9;ssid;password"

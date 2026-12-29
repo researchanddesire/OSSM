@@ -146,28 +146,68 @@ inline bool isArtifactRole(const std::string &role) {
            role == "manifest";
 }
 
+// The Supabase Storage hosts the dashboard serves firmware from: production
+// (main releases) and staging (staging releases). Both are trusted on every
+// build, because the dashboard can move an OSSM to the other track and then
+// offers that track's releases. Any other host, including any other
+// *.supabase.co project, is refused. The Lockbox and the RADR hold the same
+// list.
+inline constexpr const char *TRUSTED_ARTIFACT_HOSTS[] = {
+    "acjajruwevyyatztbkdf.supabase.co",
+    "meuaxbjzqrszxdvmacug.supabase.co",
+};
+
+inline bool isTrustedArtifactHost(const std::string &host) {
+    for (const char *trusted : TRUSTED_ARTIFACT_HOSTS) {
+        if (host == trusted) return true;
+    }
+    return false;
+}
+
+// The object name after the bucket's releases/ prefix: path segments of
+// letters, digits, '.', '_' and '-' only, none of them empty, "." or "..".
+// So an address that passes the prefix test can never name an object outside
+// the release folder, however a server or proxy reads it.
+inline bool isPlainReleaseObjectPath(const std::string &path) {
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const std::size_t end = std::min(path.find('/', start), path.size());
+        const std::string segment = path.substr(start, end - start);
+        if (segment.empty() || segment == "." || segment == "..") return false;
+        for (const char character : segment) {
+            if (!std::isalnum(static_cast<unsigned char>(character)) &&
+                character != '.' && character != '_' && character != '-') {
+                return false;
+            }
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
 inline bool isHttpsArtifactUrl(const std::string &url,
                                const std::string &expectedBucket) {
     const std::string prefix = "https://";
-    const std::string hostSuffix = ".supabase.co";
     const std::string storagePath =
-        "/storage/v1/object/public/" + expectedBucket +
-        "/releases/";
-    if (url.rfind(prefix, 0) != 0 || url.find('@') != std::string::npos ||
-        url.find('#') != std::string::npos || url.find('?') != std::string::npos) {
-        return false;
-    }
+        "/storage/v1/object/public/" + expectedBucket + "/releases/";
+    if (url.rfind(prefix, 0) != 0) return false;
     const auto hostEnd = url.find('/', prefix.size());
     if (hostEnd == std::string::npos) return false;
-    const std::string host = url.substr(prefix.size(), hostEnd - prefix.size());
-    if (host.size() <= hostSuffix.size() ||
-        host.compare(host.size() - hostSuffix.size(), hostSuffix.size(),
-                     hostSuffix) != 0 ||
-        host.find(':') != std::string::npos) {
+    // A port, a user name or anything else beside the name is part of the
+    // compared text, so it is refused here as well.
+    if (!isTrustedArtifactHost(
+            url.substr(prefix.size(), hostEnd - prefix.size()))) {
         return false;
     }
-    return url.compare(hostEnd, storagePath.size(), storagePath) == 0;
+    if (url.compare(hostEnd, storagePath.size(), storagePath) != 0) return false;
+    return isPlainReleaseObjectPath(url.substr(hostEnd + storagePath.size()));
 }
+
+// parseDecision's error for a file that is not in our release storage. The
+// caller tells it from an answer it could not read, because this one is a
+// refused update and not a server that failed.
+inline constexpr const char *FOREIGN_ARTIFACT_ADDRESS =
+    "the update is not in Research + Desire's release storage";
 
 inline std::string serializeReport(const DeviceReport &report) {
     JsonDocument document;
@@ -331,9 +371,12 @@ inline bool parseDecision(const std::string &payload,
             !readRequiredString(item["sha256"], artifact.sha256) ||
             !item["sizeBytes"].is<std::uint32_t>() ||
             !item["installOrder"].is<int>() ||
-            !isArtifactRole(artifact.role) || !isSha256(artifact.sha256) ||
-            !isHttpsArtifactUrl(artifact.url, expectedBucket)) {
+            !isArtifactRole(artifact.role) || !isSha256(artifact.sha256)) {
             error = "invalid artifact";
+            return false;
+        }
+        if (!isHttpsArtifactUrl(artifact.url, expectedBucket)) {
+            error = FOREIGN_ARTIFACT_ADDRESS;
             return false;
         }
         artifact.sizeBytes = item["sizeBytes"].as<std::uint32_t>();
@@ -382,6 +425,133 @@ inline bool validateDecisionForReport(const DeviceReport &report,
         }
     }
     return true;
+}
+
+// The board a release has to be built for: V2 has 16 MB of flash and V1 has
+// 4 MB. The dashboard chooses the release by the same reported size
+// (VERSIONED_V2_FLASH_SIZE_BYTES), so an OSSM never refuses the board the
+// dashboard picked for it. The size of the chip counts and not the running
+// build, because some V2 boards still run the V1 partition layout.
+inline const char *hardwareVariantFor(const std::uint32_t flashSizeBytes) {
+    return flashSizeBytes >= 16U * 1024U * 1024U ? "v2" : "v1";
+}
+
+// The parts of a release that its signed provenance vouches for. They are
+// read from the verified token, never from the dashboard's answer.
+struct SignedRelease {
+    std::string track;
+    std::string deviceType;
+    std::string hardwareVariant;
+    std::string kind;
+    std::string version;
+    std::string buildSha;
+    std::string applicationSha256;
+    std::uint32_t applicationSizeBytes = 0;
+};
+
+// Why an offered update is not installed. An update is installed only when
+// its signature verifies and covers exactly what the answer offers. The names
+// are those of the Lockbox and the RADR.
+enum class UpdateRefusal {
+    NONE,
+    // The answer carries no provenance token.
+    MISSING_PROVENANCE,
+    // The token is not signed by a trusted release key, or it names another
+    // track, device type, version or build.
+    INVALID_PROVENANCE,
+    // The token is genuine but does not cover the offered application image.
+    RELEASE_MISMATCH,
+    // The answer asks for an image the signature does not cover.
+    UNSIGNED_ARTIFACT,
+    // The release was built for another board (V1 or V2).
+    WRONG_HARDWARE,
+    // A file is not in our release storage (FOREIGN_ARTIFACT_ADDRESS).
+    FOREIGN_ADDRESS,
+};
+
+inline const char *describeUpdateRefusal(const UpdateRefusal refusal) {
+    switch (refusal) {
+        case UpdateRefusal::NONE:
+            return "accepted";
+        case UpdateRefusal::MISSING_PROVENANCE:
+            return "the release has no signed provenance";
+        case UpdateRefusal::INVALID_PROVENANCE:
+            return "the release's provenance does not verify";
+        case UpdateRefusal::RELEASE_MISMATCH:
+            return "the signed provenance does not cover the offered image";
+        case UpdateRefusal::UNSIGNED_ARTIFACT:
+            return "the release asks for an image that is not signed";
+        case UpdateRefusal::WRONG_HARDWARE:
+            return "the release was built for other hardware";
+        case UpdateRefusal::FOREIGN_ADDRESS:
+            return FOREIGN_ARTIFACT_ADDRESS;
+    }
+    return "refused";
+}
+
+// The same as a short code for the dashboard (the "updateRefused" field of
+// the /firmware report, docs/firmware-updates.md). Codes are never renamed.
+inline const char *updateRefusalCode(const UpdateRefusal refusal) {
+    switch (refusal) {
+        case UpdateRefusal::NONE:
+            return "";
+        case UpdateRefusal::MISSING_PROVENANCE:
+            return "missing-signature";
+        case UpdateRefusal::INVALID_PROVENANCE:
+            return "invalid-signature";
+        case UpdateRefusal::RELEASE_MISMATCH:
+            return "release-mismatch";
+        case UpdateRefusal::UNSIGNED_ARTIFACT:
+            return "unsigned-file";
+        case UpdateRefusal::WRONG_HARDWARE:
+            return "wrong-hardware";
+        case UpdateRefusal::FOREIGN_ADDRESS:
+            return "foreign-address";
+    }
+    return "refused";
+}
+
+// The one application image of an offer, or nullptr when it has none or more
+// than one.
+inline const Artifact *offeredApplication(const Decision &decision) {
+    const Artifact *application = nullptr;
+    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
+        if (decision.artifacts[index].role != "application") continue;
+        if (application != nullptr) return nullptr;
+        application = &decision.artifacts[index];
+    }
+    return application;
+}
+
+// Decides whether a verified signature covers an offered update. `release`
+// holds the claims of a token whose signature has already been verified
+// against a trusted release key. `hardwareVariant` is this OSSM's board. The
+// signature of an OSSM release covers one image, the application, so an offer
+// with any other file is refused.
+inline UpdateRefusal checkSignedOffer(const DeviceReport &running,
+                                      const Decision &decision,
+                                      const std::string &hardwareVariant,
+                                      const SignedRelease &release) {
+    const Artifact *application = offeredApplication(decision);
+    if (application == nullptr) return UpdateRefusal::RELEASE_MISMATCH;
+    if (decision.artifactCount != 1) return UpdateRefusal::UNSIGNED_ARTIFACT;
+    if (release.track != decision.assignedTrack ||
+        release.deviceType != running.deviceType ||
+        release.version != decision.nextHopVersion ||
+        release.kind != decision.kind ||
+        (!decision.buildSha.empty() &&
+         !isSameBuild(release.buildSha, decision.buildSha)) ||
+        !isSha256(release.applicationSha256) ||
+        release.applicationSha256 != application->sha256 ||
+        release.applicationSizeBytes != application->sizeBytes) {
+        return UpdateRefusal::RELEASE_MISMATCH;
+    }
+    if (hardwareVariant.empty() || release.hardwareVariant != hardwareVariant) {
+        return UpdateRefusal::WRONG_HARDWARE;
+    }
+    // An older version is accepted: a rollback set on the admin firmware page
+    // is a signed release like any other.
+    return UpdateRefusal::NONE;
 }
 
 }  // namespace firmware

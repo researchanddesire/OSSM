@@ -19,11 +19,15 @@
 #include "services/encoder.h"
 #include "services/heapDiag.h"
 #include "services/led.h"
+#include "services/newVersion.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
+#include "services/restAgain.h"
+#include "services/restartRest.h"
+#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
@@ -76,9 +80,10 @@ extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
 // The MQTT TLS session competes with homing for internal RAM and can leave
-// the backward homing pass unable to start. Bring MQTT and the pairing check
-// up once the boot homing run is over (capped so comms still come up if
-// something else stalls). Later re-homes pause and resume MQTT themselves.
+// the backward homing pass unable to start. The sign-in with the dashboard
+// and MQTT start once the boot homing run is over (capped so comms still come
+// up if something else stalls). Later re-homes pause and resume MQTT
+// themselves.
 // It used 2,112 of 4,608 B (Test Rig, 2026-12-12) and logs what was left.
 static constexpr uint32_t bootWaitStackBytes = 3328;
 
@@ -121,18 +126,22 @@ static void hashNewImageAfterBootHoming() {
     ossmHealthBoot();
 }
 
-static void startPairingAfterBootHoming() {
+static void signInAfterBootHoming() {
     waitForBootHoming();
-    // Only schedules the pairing-status check: a timer starts each round,
-    // and retries if it cannot. MQTT's client is created when the first
-    // round is over; internal RAM cannot hold both at once (see
-    // ossm/pages/pairing.cpp).
-    pages::startPairingStatusCheck();
+    // Only schedules the sign-in with the dashboard: a timer starts it when
+    // there is room, and tries again if there is none. MQTT's client is
+    // created when it is over; internal RAM cannot hold both at once (see
+    // lib/OSSMLogic/src/sign_in_schedule.h).
+    pages::startSignIn();
 }
 
 void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
+    restAgain::begin();
+    // Before anything a new version could fail in. May start the version
+    // before this one instead.
+    newVersion::begin();
 #ifdef OSSM_HEAP_DIAG_ACTIVE
     heapDiagStart();  // before anything else allocates
 #endif
@@ -179,17 +188,29 @@ void __attribute__((weak)) setup() {
     const bool imageHashesStored = loadStoredImageHashes();
     streaming::loadSavedPattern();
 
+    // A crash, a dip in the supply or a power cut in a mode: the OSSM rests
+    // until its own button is pressed. So it does after a crash of a version
+    // that is new here, also when it was switched off since. No homing run is
+    // about to start, so a new image is hashed here, before that press can
+    // start one.
+    const bool rests = restartRest::begin(imageHashesStored) || newVersion::rests();
+    if (rests) restAgain::rest();
+    if (rests && !imageHashesStored) cacheSketchMd5();
+
     // The production health boot record carries the image's SHA-256. It
     // registers its Wi-Fi hook before the communication task starts Wi-Fi;
     // on a new image's first start that task sends it after hashing.
-    if (imageHashesStored) ossmHealthBoot();
+    if (imageHashesReady()) ossmHealthBoot();
+
+    // The board, the display, the HAT search and the stored settings are
+    // through: a new version has come this far. It is confirmed now and not
+    // later, because the state machine starts the boot homing run, and a flash
+    // write holds up the core that sends its steps.
+    newVersion::reached();
+    ossmConfirmRunningImage();
 
     // Initialize state machine after global state is set up
     initStateMachine();
-
-    // The board, display, and state machine initialized successfully. Confirm
-    // the running image if a rollback-capable bootloader marked it pending.
-    ossmConfirmRunningImage();
 
     // ialize LED for BLE and machine status indication
     ESP_LOGI("MAIN", "LED initialized for BLE and machine status indication");
@@ -228,10 +249,13 @@ void __attribute__((weak)) setup() {
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
+                restartRest::tick();
+                newVersion::tick();
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
 #endif
+                setup_join::storeAtRest();
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
@@ -245,6 +269,7 @@ void __attribute__((weak)) setup() {
         [](void *pvParameters) {
             ESP_LOGD("MAIN", "Initializing communication services");
             hashNewImageAfterBootHoming();
+            pages::loadStoredPairing();
             initNimble();
             initWM();
             // The wait for the boot homing run goes to a small task, so this
@@ -256,7 +281,7 @@ void __attribute__((weak)) setup() {
             // not create its task.
             if (xTaskCreatePinnedToCore(
                     [](void *) {
-                        startPairingAfterBootHoming();
+                        signInAfterBootHoming();
                         ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
                                  (unsigned)uxTaskGetStackHighWaterMark(nullptr),
                                  (unsigned)bootWaitStackBytes);
@@ -264,7 +289,7 @@ void __attribute__((weak)) setup() {
                     },
                     "bootWait", bootWaitStackBytes, nullptr, 1, nullptr, 0) != pdPASS) {
                 ESP_LOGW("MAIN", "Boot wait task did not start; waiting here");
-                startPairingAfterBootHoming();
+                signInAfterBootHoming();
             }
             ESP_LOGW("MAIN", "Communication start task: stack left=%u of %u",
                      (unsigned)uxTaskGetStackHighWaterMark(nullptr),

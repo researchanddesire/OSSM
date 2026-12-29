@@ -100,16 +100,19 @@ def replace_localhost_in_flags():
     env.Replace(BUILD_FLAGS=new_flags)
 
 
-# A generated sdkconfig (.pio/sdkconfig.*) keeps its own values over the defaults
-# it was made from, so a changed default would never reach a computer that has
-# built before. When one of its defaults files is newer, it is deleted here and
-# the build makes it again. The tracked files (sdkconfig.production,
-# .development) are used as they are.
+# A generated sdkconfig (sdkconfig.* in .pio, the workspace folder) keeps its own
+# values over the defaults it was made from, so a changed default would never
+# reach a computer that has built before. When one of its defaults files is
+# newer, it is deleted here and the build makes it again. The tracked files
+# (sdkconfig.production, .development) are used as they are.
+# Tested by .github/scripts/test_sdkconfig_security.py.
 def drop_outdated_sdkconfig():
     generated = str(env.GetProjectOption("board_build.esp-idf.sdkconfig_path", ""))
     project = env.subst("$PROJECT_DIR")
-    path = os.path.join(project, generated)
-    if not generated.startswith(".pio/") or not os.path.isfile(path):
+    # The option holds an absolute path, or one from the project folder.
+    path = os.path.realpath(os.path.join(project, generated))
+    folders = (env.subst("$PROJECT_WORKSPACE_DIR"), os.path.join(project, ".pio"))
+    if os.path.dirname(path) not in map(os.path.realpath, folders) or not os.path.isfile(path):
         return
     named = re.search(r'SDKCONFIG_DEFAULTS="([^"]+)"', str(env.GetProjectOption("board_build.cmake_extra_args", "")))
     for name in named.group(1).split(";") if named else ["sdkconfig.defaults"]:
