@@ -100,5 +100,4 @@ signed releases only.
   signatures made by the release script, with keys that exist for one run.
 - `software/firmware/test/test_artifact_install` covers the download.
 - `software/firmware/test/test_version_trial` plays every order of starts,
-  crashes and power cuts of a new version, with either kind of boot loader and
-  with a store that is full.
+  crashes and power cuts of a new version, also with a store that is full.
