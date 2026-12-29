@@ -99,6 +99,7 @@ held_stroke::Carriage carriageReading;
 std::atomic<uint32_t> holdCount{0};
 #if OSSM_HAT_SERIAL_BACKEND
 drive_cap::Controller capController;
+StepperFrame capFrame = StepperFrame::Native;  // of its last tick
 // The servo's own cap (register 0x18), 0 until it was read.
 std::atomic<uint16_t> capOriginal{0};
 // The cap may be lowered: the servo's own value is on record for a restart.
@@ -350,6 +351,7 @@ OSSM_FAST_CODE void watch(void *) {
         in.extending = extending;
         in.limitShare = limitShareNow();
         in.resting = capResting.load();
+        in.otherCap = capFixed.load() != 0 || std::isfinite(pressureReference.load());
         in.original = original;
         FastAccelStepper *pulse = getMotorPulseStepper();
         const uint32_t takenAt = yieldTakenAtMs.load();
@@ -379,7 +381,10 @@ OSSM_FAST_CODE void watch(void *) {
             in.measuredMm = axis * measured.positionMm;
             in.volts = measured.voltageVolts;
         }
-        if (restarting) capController.restart();
+        // The mode's own task sets the frame a moment after the mode has
+        // opened. A position in the last one says nothing in this one.
+        if (restarting || frame != capFrame) capController.restart();
+        capFrame = frame;
         capController.setLagScale(lagScaleNow.load());
         const auto out = capTick(in);
         floorPercentNow = capController.floorPercent();
@@ -422,9 +427,11 @@ OSSM_FAST_CODE void watch(void *) {
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
-        // Play is over and the servo has its own cap again: nothing is
-        // requested until a play mode arms the cap, which may be just now.
-        if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original) {
+        // Play is over and the servo has its own cap again, with no write of
+        // a lower one on its way: nothing is requested until a play mode arms
+        // the cap, which may be just now.
+        if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original &&
+            bus.wanted == original) {
             portENTER_CRITICAL(&mux);
             if (capResting.load()) {
                 capArmed = false;

@@ -69,6 +69,10 @@ extern NimBLEServer* pServer;
 // queue). It tells an app's Stop, speed 0 and then this, from a limit of 0.
 void noteBleStopRequest(uint16_t connection);
 
+// The client that drove is gone, and the menu opens once its drawing has come to
+// rest. Nothing starts by hand until then.
+bool menuIsDue();
+
 // The menu opened: a speed of 0 that paused a mode ends with it. Called from
 // the state machine's actions.
 void noteMenuOpened();
