@@ -58,6 +58,11 @@ extern "C" bool verifyRollbackLater() { return true; }
 // something else stalls). Later re-homes pause and resume MQTT themselves.
 static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
 
+// Stack of the task that watches the button. Whatever a press does runs on
+// it, up to the page or mode it opens. Playing a stored drawing with a double
+// press goes deepest, about 2.9 KB in the emulator.
+static constexpr uint32_t buttonTaskStackBytes = 4096;
+
 static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
         const bool bootHomingPending =
@@ -174,7 +179,7 @@ void __attribute__((weak)) setup() {
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
-        "buttonTask", 4 * configMINIMAL_STACK_SIZE, nullptr,
+        "buttonTask", buttonTaskStackBytes, nullptr,
         configMAX_PRIORITIES - 1, &Tasks::buttonTaskH, 0);
 
     // Communication must remain available while homing and in motor-power
