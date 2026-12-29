@@ -28,7 +28,8 @@ class Commands(trial.Trial):
         text = (out / "serial.log").read_text(errors="replace")
         say(f"== {name}: {result.get('outcome')}, {result.get('tick')} ms of the firmware in {result.get('wall_s')} s; marks {marks(kept)}")
         rows = [line for line in text.splitlines() if line.startswith(("RAD_BENCH_", "RAD_ID")) or "NEW_VERSION" in line or "UPDATE" in line or "abort()" in line or "Guru" in line]
-        for line in rows[:50]:
+        rows += [line for line in (out / "gdb.log").read_text(errors="replace").splitlines() if line.startswith(("[bench]", "[router]"))]
+        for line in rows[:60]:
             say("   ", line[:600])
         if not rows:
             say("    gdb:", "\n", "\n".join((out / "gdb.log").read_text(errors="replace").splitlines()[-40:]))
@@ -55,7 +56,7 @@ class Commands(trial.Trial):
         source = self.out / "source.flash"
         source.write_bytes(flash)
         sc = scenario("join", [{"after": "menu", "do": [{"at": 3000, "join": HOME}]},
-                               {"after": "network joined", "timeout_ms": 60000, "do": [{"at": 500, "bench": "note"}, {"at": 1200, "bench": "identitystack"}, {"at": 1900, "bench": "info"}, {"at": 4000, "end": True}]}])
+                               {"after": "network joined", "timeout_ms": 60000, "do": [{"at": 500, "bench": "note"}, {"at": 1200, "bench": "stack"}, {"at": 1900, "bench": "info"}, {"at": 4000, "end": True}]}])
         result, text, self.joined = self.play("join", self.before, source, sc)
         self.version = self.row(text, "RAD_ID").get("version")
         row = self.noted("join", text, program="a", tried="a", settled=None, step=2, failed=0, crashed=0, state="menu.idle", reset=POWER)
@@ -92,7 +93,7 @@ class Commands(trial.Trial):
         self.noted("early-back", text, 0, program="a", other="b", tried="b", step=4, failed=0, crashed=2, shown=0, homes=0, state="menu.restarted", early=0, reset=PANIC)
         self.noted("early-back", text, 1, step=4, crashed=0, shown=0, homes=0, state="menu.restarted")
         self.expect("early-back", f"the boot loader has given it up: {marks(flash)}", marks(flash).get(SECOND) == GIVEN_UP)
-        steps = [{"after": "says what was undone", "do": [{"at": 2500, "bench": "note"}, {"at": 3500, "bench": "wipe"}, {"at": 4500, "bench": "note"}, {"at": 5500, "end": True}]}]
+        steps = [{"after": "says what was undone", "do": [{"at": 2500, "bench": "note"}, {"at": 3500, "bench": "wipe"}, {"at": 4500, "bench": "note"}, {"at": 5200, "bench": "stack"}, {"at": 6000, "end": True}]}]
         result, text, flash = self.play("early-again", self.before, flash, scenario("early-again", steps, self.TOLD))
         row = self.noted("early-again", text, 0, tried="b", step=4, crashed=0, shown=1, state="update.failed")
         self.expect("early-again", f"it would home: {row.get('homes')}", row.get("homes", 0) >= 1)

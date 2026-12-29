@@ -116,7 +116,20 @@ class Radio:
 
     def bench(self, command):
         """A line of the bench helper, as the console passes it on."""
-        self.console.add("benchLoadCommand", [command.encode() + b"\0"])
+        if command == "stack":
+            self.console.add(self.stack_left)
+            return
+        ours = command.split()[0] in ("note", "crash", "early", "wipe")
+        self.console.add("benchStartsCommand" if ours else "benchLoadCommand", [command.encode() + b"\0"])
+
+    def stack_left(self):
+        """How much of the console task's stack was never used, as FreeRTOS counts it."""
+        for core in (0, 1):
+            task = struct.unpack("<I", world.W.rd(world.addr_of("pxCurrentTCB") + 4 * core, 4))[0]
+            low, name = struct.unpack("<I16s", world.W.rd(task + 48, 20))
+            if name.split(b"\0")[0] == b"serialIdentity":
+                stack = bytes(world.W.rd(low, 3584))
+                print(f"[bench] console stack never used: {len(stack) - len(stack.lstrip(bytes([0xA5])))} of 3584", flush=True)
 
     def join(self, name, password):
         """WiFi.begin(name, password), as the firmware's own setup calls it."""
