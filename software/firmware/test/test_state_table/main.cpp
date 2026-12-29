@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "ossm/state/machine.h"
+#include "wifi_window.h"
 
 namespace fake {
 
@@ -21,6 +22,8 @@ bool preflightSafe = true;
 bool belowStrokeLimit = false;
 bool slipSeenHoming = false;
 bool testAfterHoming = false;
+bool paired = false;        // to a dashboard account
+bool shortlyOffline = false;  // off the network, but for less than a minute
 Menu option = Menu::SimplePenetration;
 
 // What the actions did.
@@ -36,6 +39,7 @@ void reset() {
     homed = slipped = onOwnButton = leaving = false;
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
+    paired = shortlyOffline = false;
     option = Menu::SimplePenetration;
     homings = stops = restarts = testPresses = 0;
     rehomeNotice = homingSaidWhy = false;
@@ -67,6 +71,10 @@ bool ossmTeachLeftCurrent(const TeachLeft &) { return true; }
 bool ossmFindDepthLeaving() { return fake::leaving; }
 bool ossmFindDepthLeftCurrent(const FindDepthLeft &) { return true; }
 bool ossmWithoutHatOffered() { return false; }
+bool ossmSetupNetworkLocked() {
+    return !wifi_window::mayOpenSetup(fake::online || fake::shortlyOffline, fake::paired,
+                                      fake::onOwnButton);
+}
 
 // ---- actions that count here
 void ossmStartHoming() {
@@ -120,6 +128,7 @@ void ossmStartStrokeEngine() {}
 void ossmDrawHelp() {}
 void ossmDrawErrorHelp() {}
 void ossmDrawWiFi() {}
+void ossmDrawWiFiClosed() { fake::page = "setup closed"; }
 void ossmDrawPairingWiFi() {}
 void ossmDrawUpdateWiFi() {}
 void ossmDrawUpdate() {}
@@ -403,6 +412,75 @@ void test_leaving_a_test_without_a_slip_keeps_the_home() {
     }
 }
 
+// Where a press on `option` in the menu leads. `asked`: a menu request of a
+// remote or an app, not only its virtual button.
+std::string pressIn(Menu option, bool ownButton, bool asked = false) {
+    Machine machine;
+    fake::homings = 0;
+    boot(machine);
+    fake::option = option;
+    bleState.remoteMenuAction = asked;
+    if (ownButton) own(machine, ButtonPress{});
+    else machine.process_event(ButtonPress{});
+    bleState.remoteMenuAction = false;
+    return nameOf(machine);
+}
+
+// The setup network has no password: a press from outside opens it only while
+// the OSSM still needs it. The OSSM's own button always does.
+void test_a_press_from_outside_opens_no_setup_network_on_an_ossm_in_use() {
+    for (int flags = 0; flags < 4; ++flags) {
+        fake::reset();
+        fake::online = flags & 1;
+        fake::paired = flags & 2;
+        const bool inUse = fake::online && fake::paired;
+        TEST_ASSERT_EQUAL_STRING(inUse ? "menu.idle" : "wifi.idle",
+                                 pressIn(Menu::WiFiSetup, false).c_str());
+        TEST_ASSERT_EQUAL_STRING("wifi.idle", pressIn(Menu::WiFiSetup, true).c_str());
+    }
+}
+
+// A paired OSSM is off its network for some seconds after every start.
+void test_a_short_break_opens_no_setup_network_from_outside() {
+    const auto press = [](Menu option, bool ownButton) {
+        fake::reset();
+        fake::paired = fake::shortlyOffline = true;
+        return pressIn(option, ownButton);
+    };
+    TEST_ASSERT_EQUAL_STRING("menu.idle", press(Menu::WiFiSetup, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("update.failed", press(Menu::UpdateOSSM, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("pairing.failed", press(Menu::Pairing, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("wifi.idle", press(Menu::WiFiSetup, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("update.wifi.idle", press(Menu::UpdateOSSM, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("pairing.wifi.idle", press(Menu::Pairing, true).c_str());
+}
+
+// Without Wi-Fi a menu request for the update or the pairing says so. It opens
+// no setup network, on a new OSSM either.
+void test_a_menu_request_without_wifi_fails_instead() {
+    TEST_ASSERT_EQUAL_STRING("update.failed", pressIn(Menu::UpdateOSSM, false, true).c_str());
+    fake::reset();
+    TEST_ASSERT_EQUAL_STRING("pairing.failed", pressIn(Menu::Pairing, false, true).c_str());
+}
+
+// The setup network closed by itself: every page that had opened it says so,
+// and one press leads back to the menu.
+void test_a_setup_network_that_closed_by_itself_says_so() {
+    for (const Menu option : {Menu::WiFiSetup, Menu::UpdateOSSM, Menu::Pairing}) {
+        fake::reset();
+        Machine machine;
+        boot(machine);
+        fake::option = option;
+        own(machine, ButtonPress{});
+        machine.process_event(WifiSetupClosed{});
+        TEST_ASSERT_EQUAL_STRING("wifi.closed", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_STRING("setup closed", fake::page.c_str());
+        own(machine, ButtonPress{});
+        TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    }
+}
+
 // Every state there is, new ones included: whatever ends a page (a menu
 // request, which is also what a lost link sends, a held button, a stop) never
 // starts a homing.
@@ -462,6 +540,10 @@ int main(int, char **) {
     RUN_TEST(test_every_way_out_of_the_test_leads_to_that_page);
     RUN_TEST(test_a_stop_and_a_motor_fault_work_on_that_page);
     RUN_TEST(test_leaving_a_test_without_a_slip_keeps_the_home);
+    RUN_TEST(test_a_press_from_outside_opens_no_setup_network_on_an_ossm_in_use);
+    RUN_TEST(test_a_short_break_opens_no_setup_network_from_outside);
+    RUN_TEST(test_a_menu_request_without_wifi_fails_instead);
+    RUN_TEST(test_a_setup_network_that_closed_by_itself_says_so);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);
     RUN_TEST(test_a_held_button_and_a_stop_start_a_homing_from_no_state);
     return UNITY_END();
