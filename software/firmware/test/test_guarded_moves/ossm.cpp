@@ -1,4 +1,5 @@
-// The simulated OSSM of ossm.h.
+// The simulated OSSM of ossm.h. A suite that defines CONFIG_IDF_TARGET_ESP32
+// first gets one whose OSSM HAT has the servo in serial control.
 
 #include <algorithm>
 #include <atomic>
@@ -146,10 +147,12 @@ int32_t StepperQueue::getCurrentPosition() const {
 namespace {
 uint32_t nowMs() { return static_cast<uint32_t>(ticksNow / (TICKS_PER_S / 1000)); }
 
-// Stroke Engine's own task. It has the turn until it sleeps.
+// A task of the firmware, Stroke Engine's own above all. It has the turn until
+// it sleeps.
 class Task {
 public:
     struct Ends {};
+    ~Task() { end(); }
     void start(void (*body)(void *), void *context) {
         wakeAt_ = nowMs() + 1;
         thread_ = std::thread([=] {
@@ -231,6 +234,7 @@ private:
     uint32_t wakeAt_ = 0;
 };
 std::unique_ptr<Task> strokingTask;
+std::unique_ptr<Task> serialTask;  // the axis's, where a HAT controls the servo
 
 // Stroke Engine's task and the play loop run at the same time. Before each of
 // their calls to the axis, and at each lock, the other one can come first: at
@@ -293,21 +297,25 @@ struct portMUX_TYPE {};
 #define portMAX_DELAY 0xffffffffu
 #define portTICK_PERIOD_MS 1
 #define pdMS_TO_TICKS(ms) (static_cast<TickType_t>(ms))
+#define configMAX_PRIORITIES 25
 #define ESP_LOGE(...) ((void)0)
 inline TickType_t xTaskGetTickCount() { return nowMs(); }
 inline void vTaskDelay(TickType_t ticks) {
     if (Task::mine() != nullptr) record.turnEnds(), Task::mine()->sleep(ticks);
     else ossm::runMs(ticks);
 }
-inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
+inline void vTaskDelayUntil(TickType_t *, TickType_t ticks) {
+    if (Task::mine() != nullptr) Task::mine()->sleep(ticks);
+}
 inline void vTaskSuspend(TaskHandle_t) {}
 inline uint32_t ulTaskNotifyTake(BaseType_t, TickType_t) { Task::mine()->waitForNotice(); return 1; }
 inline void xTaskNotifyGive(TaskHandle_t task) { static_cast<Task *>(task)->notify(); }
 inline BaseType_t xTaskCreatePinnedToCore(void (*body)(void *), const char *, uint32_t, void *context, unsigned,
                                           TaskHandle_t *handle, BaseType_t) {
-    strokingTask = std::make_unique<Task>();
-    *handle = strokingTask.get();
-    strokingTask->start(body, context);
+    auto &task = handle == nullptr ? serialTask : strokingTask;
+    task = std::make_unique<Task>();
+    if (handle != nullptr) *handle = task.get();
+    task->start(body, context);
     return pdPASS;
 }
 // Stroke Engine's task keeps its lock while it brakes for the Force Limit. The
@@ -340,6 +348,7 @@ CalibrationState calibration;
 
 namespace {
 uint64_t owner = 1;
+bool homing = false;
 }  // namespace
 
 bool motorSafetyEventCurrent(uint64_t revision) { return revision == owner; }
@@ -348,14 +357,48 @@ MotorSafetyStatus getMotorSafetyStatus() {
     status.controlRevision = owner;
     return status;
 }
-bool motorHomingSessionActive() { return false; }
+bool motorHomingSessionActive() { return homing; }
 bool motorSafetyCanEnableOutputs() { return true; }
 bool runMotorPatternCommand(uint64_t, MotorHomingAction action, void *context) { return action(context); }
 
+#if OSSM_HAT_SERIAL_BACKEND
+// An OSSM HAT that has its servo in serial control. The servo goes to each
+// target that it gets and says every 20 ms where it is.
+namespace {
+constexpr double countsPerTurn = 32768, countsPerMm = countsPerTurn / 40;
+struct {
+    OssmHatPositionStatus control;
+    OssmHatTelemetry reading;
+    double counts = 0;
+    void oneMs() {
+        const double left = control.targetCounts - counts, most = control.maximumSpeedRpm / 60000.0 * countsPerTurn;
+        counts += std::max(-most, std::min(most, left));
+        control.pending = false;
+        control.acknowledgedRequestId = control.queuedRequestId;
+        control.acknowledgedTargetCounts = control.targetCounts;
+        if (nowMs() % 20 != 0) return;
+        reading.positionCounts = static_cast<int32_t>(counts);
+        reading.updatedAtMs = nowMs();
+        reading.continuity = 1;
+        ++reading.sequence;
+    }
+} servo;
+}  // namespace
+OssmHatBusMode getOssmHatBusMode() { return OssmHatBusMode::Master; }
+bool readOssmHatTelemetry(OssmHatTelemetry &out) { return out = servo.reading, out.sequence != 0; }
+OssmHatPositionStatus getOssmHatPositionStatus() { return servo.control; }
+bool queueOssmHatPositionTarget(uint64_t, uint32_t request, int32_t counts, uint16_t, uint16_t, uint32_t) {
+    servo.control.pending = true;
+    servo.control.queuedRequestId = request;
+    servo.control.targetCounts = counts;
+    return true;
+}
+#else
 // No OSSM HAT.
 bool readOssmHatTelemetry(OssmHatTelemetry &) { return false; }
 OssmHatPositionStatus getOssmHatPositionStatus() { return {}; }
 bool queueOssmHatPositionTarget(uint64_t, uint32_t, int32_t, uint16_t, uint16_t, uint32_t) { return false; }
+#endif
 void cancelOssmHatPositionControl() {}
 
 // ------------------------------------------------------------------ the OSSM
@@ -421,9 +464,26 @@ MotionAxis &begin() {
     FastAccelStepper *pulses = pulseEngineUnderTest.stepperConnectToPin(14);
     pulses->setDirectionPin(27);
     pulses->setForwardPlanningTimeInMs(8);  // services/stepper.cpp
+#if OSSM_HAT_SERIAL_BACKEND
+    serialTask.reset();
+    axis.~OssmMotionAxis();
+    new (&axis) OssmMotionAxis;
+    servo = {};
+    servo.control.session = 1;
+    servo.control.prepared = servo.control.enabled = true;
+    servo.control.maximumSpeedRpm = 37;  // services/motorSafety.cpp
+    servo.control.accelerationRpmPerSec = 1500;
+    registerMotorSerialMotionAuthorization([]() -> uint64_t { return 1; }, [](uint64_t) { return true; });
+#endif
     motor = initializeMotorMotion(pulses);
     motor->setSpeedInHz(static_cast<uint32_t>(maxSpeed));
     motor->setAcceleration(static_cast<int32_t>(maxAcceleration));
+#if OSSM_HAT_SERIAL_BACKEND
+    // Homing gives the servo's readings their 0.
+    homing = true;
+    runMs(100);
+    homing = false;
+#endif
     return *motor;
 }
 
@@ -437,12 +497,21 @@ void runMs(double ms) {
             pulseEngineUnderTest.manageSteppers();
         }
         if (ticksNow % (TICKS_PER_S / 1000) != 0) continue;
+#if OSSM_HAT_SERIAL_BACKEND
+        servo.oneMs();
+        serialTask->runIfDue();
+#endif
         if (everyMs) everyMs();
         if (strokingTask != nullptr) strokingTask->runIfDue();
     }
 }
 
+#if OSSM_HAT_SERIAL_BACKEND
+double carriageMm() { return servo.counts / countsPerMm; }
+#else
 double carriageMm() { return carriageSteps / stepsPerMm; }
+#endif
+double brake() { return motor->runningAcceleration() / stepsPerMm; }
 
 namespace {
 constexpr float railMm = 200, keepoutMm = 6;

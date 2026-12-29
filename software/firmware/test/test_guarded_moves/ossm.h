@@ -20,6 +20,8 @@ MotionAxis &begin();
 void runMs(double ms);
 // Where the pulses that really went out have taken the carriage.
 double carriageMm();
+// The brake of the move that runs, in mm/s2.
+double brake();
 // Stroke Engine's strokes between 0 and `mm`: Simple Stroke.
 class Strokes {
 public:
