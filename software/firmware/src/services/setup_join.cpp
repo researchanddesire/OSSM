@@ -9,7 +9,10 @@
 #include <memory>
 #include <new>
 
+#include "ossm/OSSM.h"
+#include "services/communication/remote_request.h"
 #include "services/setup_reply.h"
+#include "services/stepper.h"
 #include "services/wm.h"
 
 static_assert(
@@ -35,6 +38,7 @@ struct Job {
     // only, once `replaced` is set.
     wifi_config_t own{};
     bool replaced = false;
+    bool storeLater = false;
 };
 
 // The network that was saved on the setup page. For that page's task only.
@@ -45,17 +49,31 @@ bool news = false;
 // Whoever sets `trying` has the job to itself, until endJob().
 std::atomic<bool> trying{false};
 std::unique_ptr<Job> job;
+// The OSSM is on the new network and still has to store it (storeAtRest()).
+// `trying` stays set until then.
+std::atomic<bool> unstored{false};
 
 // For other tasks.
 std::atomic<bool> dropped{false};
 // Why the station is not on that network. The Wi-Fi event task sets it.
 std::atomic<uint8_t> lostReason{WifiJoin::kNoReason};
 
+// From here on another task may begin.
+void endTrying() {
+    // Whatever became of the login: what comes next is stored again.
+    esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+    trying = false;
+}
+
 void endJob() {
+    const bool storeLater = job != nullptr && job->storeLater;
     job.reset();
     WiFi.setAutoReconnect(true);
-    // From here on another task may begin.
-    trying = false;
+    if (storeLater) {
+        unstored = true;
+    } else {
+        endTrying();
+    }
 }
 
 void endPageJob() {
@@ -86,6 +104,15 @@ bool login() {
     return esp_wifi_connect() == ESP_OK;
 }
 
+// A flash write holds up both cores, so it must not fall into a stroke or a
+// home.
+bool atRest() {
+    String state;
+    OSSM::writeStateName(state);
+    return !remote_request::isInUse(state.c_str()) &&
+           (stepper == nullptr || !stepper->isRunning());
+}
+
 // The OSSM is on the new network: from now on it is its own.
 bool storeNetwork() {
     wifi_config_t config{};
@@ -100,11 +127,17 @@ bool storeNetwork() {
     return esp_wifi_set_config(WIFI_IF_STA, &config) == ESP_OK;
 }
 
+void storeNetworkOrSay() {
+    if (!storeNetwork()) ESP_LOGE(TAG, "The new Wi-Fi network was not stored");
+}
+
 // False while the driver is still busy with the login that has just ended.
 bool putOwnNetworkBack() {
+    // WiFiManager switches the station off when it opens the setup network,
+    // and the driver takes a network only while the station is on.
     return !job->replaced ||
-           (esp_wifi_set_config(WIFI_IF_STA, &job->own) == ESP_OK &&
-            esp_wifi_set_storage(WIFI_STORAGE_FLASH) == ESP_OK);
+           (WiFi.enableSTA(true) &&
+            esp_wifi_set_config(WIFI_IF_STA, &job->own) == ESP_OK);
 }
 
 // One step of the login. True once it has ended and the OSSM has a network of
@@ -119,8 +152,10 @@ bool step(WifiJoin &join) {
             WiFi.disconnect();
             break;
         case WifiJoin::Act::Keep:
-            if (!storeNetwork()) {
-                ESP_LOGE(TAG, "The new Wi-Fi network was not stored");
+            if (atRest()) {
+                storeNetworkOrSay();
+            } else {
+                job->storeLater = true;
             }
             return true;
         case WifiJoin::Act::GiveUp:
@@ -177,6 +212,7 @@ void begin() {
 }
 
 bool join(const char *name, const char *password) {
+    storeAtRest();
     if (trying.exchange(true)) return false;
     WifiJoin attempt;
     job.reset(new (std::nothrow) Job);
@@ -205,6 +241,7 @@ bool save(const char *name, const char *password) {
     }
     if (name[0] == '\0') return false;
     if (!pageHasJob) {
+        storeAtRest();
         if (trying.exchange(true)) return false;
         pageHasJob = true;
         job.reset(new (std::nothrow) Job);
@@ -219,6 +256,12 @@ bool save(const char *name, const char *password) {
     pageJoin.ask(strlen(job->password), millis());
     news = true;
     return true;
+}
+
+void storeAtRest() {
+    if (!unstored || dropped || !atRest() || !unstored.exchange(false)) return;
+    storeNetworkOrSay();
+    endTrying();
 }
 
 void answerSave() {
@@ -269,7 +312,7 @@ void drop() {
     esp_wifi_set_storage(WIFI_STORAGE_FLASH);
 }
 
-bool running() { return trying || dropped; }
+bool running() { return (trying && !unstored) || dropped; }
 
 const char *network() { return pageJoin.running() ? job->name : ""; }
 

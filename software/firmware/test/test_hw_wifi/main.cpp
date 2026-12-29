@@ -21,7 +21,10 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <nvs.h>
 #include <unity.h>
+
+#include <string>
 
 #include "constants/Config.h"
 #include "constants/Pins.h"
@@ -57,6 +60,37 @@ static bool hasOldCopy() {
     return there;
 }
 
+// Whether the driver's flash holds this anywhere, its list of the last networks
+// included. esp_wifi_get_config() reads its RAM.
+static bool flashHolds(const std::string& text) {
+    constexpr const char* driver = "nvs.net80211";
+    nvs_handle_t flash;
+    if (nvs_open(driver, NVS_READONLY, &flash) != ESP_OK) return false;
+    bool found = false;
+    for (nvs_iterator_t entry = nvs_entry_find(NVS_DEFAULT_PART_NAME, driver,
+                                               NVS_TYPE_BLOB);
+         entry != nullptr; entry = nvs_entry_next(entry)) {
+        nvs_entry_info_t info;
+        nvs_entry_info(entry, &info);
+        size_t length = 0;
+        nvs_get_blob(flash, info.key, nullptr, &length);
+        std::string value(length, '\0');
+        nvs_get_blob(flash, info.key, &value[0], &length);
+        found = found || value.find(text) != std::string::npos;
+    }
+    nvs_close(flash);
+    return found;
+}
+
+static void storeInDriver(const char* name) {
+    wifi_config_t network = {};
+    strlcpy(reinterpret_cast<char*>(network.sta.ssid), name,
+            sizeof(network.sta.ssid));
+    TEST_ASSERT_EQUAL(ESP_OK, esp_wifi_set_storage(WIFI_STORAGE_FLASH));
+    TEST_ASSERT_EQUAL(ESP_OK, esp_wifi_set_config(WIFI_IF_STA, &network));
+    TEST_ASSERT_TRUE(flashHolds(name));
+}
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -82,10 +116,22 @@ void test_the_old_copy_is_removed_at_the_start(void) {
 }
 
 /**
- * Reset Wi-Fi: the driver has no network any more, and there is no copy.
+ * Reset Wi-Fi: the driver has no network any more, neither the one in use nor
+ * an earlier one, and there is no copy.
  */
 void test_reset_leaves_no_network(void) {
+    TEST_ASSERT_TRUE(WiFi.mode(WIFI_STA));
+    storeInDriver("FirstSSID_HW");
+    storeInDriver("SecondSSID_HW");
     forgetWiFi();
+    TEST_ASSERT_FALSE(flashHolds("FirstSSID_HW"));
+    TEST_ASSERT_FALSE(flashHolds("SecondSSID_HW"));
+    if (savedNetwork.sta.ssid[0] != 0) {
+        // The driver ends a name of full length without a zero.
+        const char* own = reinterpret_cast<const char*>(savedNetwork.sta.ssid);
+        TEST_ASSERT_FALSE(flashHolds(
+            std::string(own, strnlen(own, sizeof(savedNetwork.sta.ssid)))));
+    }
     TEST_ASSERT_TRUE(WiFi.mode(WIFI_STA));
     wifi_config_t stored = {};
     TEST_ASSERT_EQUAL(ESP_OK, esp_wifi_get_config(WIFI_IF_STA, &stored));
@@ -206,9 +252,11 @@ void test_wifi_characteristic_initial_value_is_json(void) {
 
 /**
  * Joining a network that is not there fails, and leaves the machine the
- * network it had.
+ * network it had, in the driver's RAM and in its flash.
  */
 void test_a_failed_join_keeps_the_old_network(void) {
+    TEST_ASSERT_TRUE(WiFi.mode(WIFI_STA));
+    storeInDriver("FirstSSID_HW");
     wifi_config_t before = {}, after = {};
     esp_wifi_get_config(WIFI_IF_STA, &before);
     TEST_ASSERT_FALSE(
@@ -219,6 +267,8 @@ void test_a_failed_join_keeps_the_old_network(void) {
                              sizeof(before.sta.ssid));
     TEST_ASSERT_EQUAL_MEMORY(before.sta.password, after.sta.password,
                              sizeof(before.sta.password));
+    TEST_ASSERT_TRUE(flashHolds("FirstSSID_HW"));
+    TEST_ASSERT_FALSE(flashHolds("NONEXISTENT_NETWORK_12345"));
     TEST_ASSERT_FALSE(hasOldCopy());
 }
 

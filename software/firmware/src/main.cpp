@@ -24,6 +24,7 @@
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
+#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
@@ -233,6 +234,7 @@ void __attribute__((weak)) setup() {
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
 #endif
+                setup_join::storeAtRest();
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },

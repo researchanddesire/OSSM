@@ -7,7 +7,8 @@
 // Wi-Fi setup page, or one that comes over Bluetooth. The driver holds the new
 // network in its RAM until the OSSM is on it; until then the flash keeps the
 // OSSM's own one, and that one comes back when the login fails or its page is
-// left. One network at a time.
+// left. One network at a time. While a mode is open or the OSSM homes, storing
+// waits.
 //
 // Only the setup network's task calls these (pages/wifi.cpp), except where it
 // says otherwise.
@@ -17,9 +18,13 @@ namespace setup_join {
 void begin();
 
 // Tries this network and waits for it, 34 seconds at most. True once the OSSM
-// is on it and has stored it. For a network that came over Bluetooth, which
-// has a task of its own (communication/wifi_join.hpp).
+// is on it. For a network that came over Bluetooth, which has a task of its own
+// (communication/wifi_join.hpp).
 bool join(const char *name, const char *password);
+
+// Stores a network that was joined while the OSSM was in use, once it is not
+// any more. Every pass of the button task.
+void storeAtRest();
 
 // Tries this network. Without a name it is the one the form shows, with a new
 // password. False when there is no name to look for, no memory, or a network
