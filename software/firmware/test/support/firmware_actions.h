@@ -66,20 +66,16 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
-void drawWiFiClosed() {}
-void drawWiFiJoin() {}
-void failPairing() {}
-void failPairingOffline() {}
-bool isCurrentPairingWindow(uint32_t) { return true; }
+void drawPairingFailed() {}
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
+void drawRestarted() {}
 void drawLowSupply() {}
 void drawStiffness() {}
 void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
-namespace setup_join { void drop() {} }
 namespace homing {
 void startHoming() {}
 void startSecondHoming(homing_session::Ticket) {}
@@ -180,6 +176,14 @@ bool takeTaughtWindow(int, float &, float &) { return false; }
 }  // namespace teach
 namespace driveGuard {
 void setPlaying(bool) {}
+}
+namespace restAgain {
+void homed() {}
+}
+namespace restartRest {
+bool waitsForPress() { return false; }
+void homed() {}
+void modeStarts() {}
 }
 namespace driveTuning {
 void restore() {}
