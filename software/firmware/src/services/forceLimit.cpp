@@ -66,6 +66,7 @@ std::atomic<float> lagNow{0.0f};
 std::atomic<uint32_t> holdCount{0};
 #if OSSM_HAT_SERIAL_BACKEND
 drive_cap::Controller capController;
+StepperFrame capFrame = StepperFrame::Native;  // of its last tick
 // The servo's own cap (register 0x18), 0 until it was read.
 std::atomic<uint16_t> capOriginal{0};
 // The cap may be lowered: the servo's own value is on record for a restart.
@@ -287,7 +288,10 @@ void watch(void *) {
             in.measuredMm = axis * measured.positionMm;
             in.volts = measured.voltageVolts;
         }
-        if (restarting) capController.restart();
+        // The mode's own task sets the frame a moment after the mode has
+        // opened. A position in the last one says nothing in this one.
+        if (restarting || frame != capFrame) capController.restart();
+        capFrame = frame;
         const auto out = capController.tick(in);
         floorPercentNow = capController.floorPercent();
         supplyVoltsNow = capController.supplyVolts();
