@@ -75,8 +75,8 @@ What a person sees:
 
 | | |
 | --- | --- |
-| After a crash | "OSSM Restarted". The rod stays where it is until somebody clicks the OSSM's own button, also after switching it off and on. |
-| Back on the version before | After a crash it rests in the same way first, at every start until its page is clicked away. "Update Undone", with both versions, comes once the OSSM has homed. The page comes at each start until somebody clicks it away on the OSSM. A remote reads the error `update-undone` in the state. |
+| After a crash | "OSSM Restarted". The rod stays where it is until somebody clicks the OSSM's own button. Once the page has been up for ten seconds, switching the OSSM off and on homes as well: the way out when the button is broken or missing. The next crash brings the page back. |
+| Back on the version before | It rests in the same way first, because nobody asked for that start. "Update Undone", with both versions, comes once the OSSM has homed. A click on the OSSM ends it. Otherwise it comes at the next start again, at three starts in all. A remote or an app that goes back to the menu ends it for that start only. A remote reads the error `update-undone` in the state. |
 | No other version on the OSSM | The new one goes on. |
 
 The dashboard goes on offering the version that was undone. Installing it once
@@ -100,4 +100,5 @@ signed releases only.
   signatures made by the release script, with keys that exist for one run.
 - `software/firmware/test/test_artifact_install` covers the download.
 - `software/firmware/test/test_version_trial` plays every order of starts,
-  crashes and power cuts of a new version, also with a store that is full.
+  crashes and power cuts of a new version, also with a store that is full and
+  with nobody who can press the button.
