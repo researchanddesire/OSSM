@@ -197,6 +197,7 @@ void __attribute__((weak)) setup() {
     if (imageHashesReady()) ossmHealthBoot();
 
     // Initialize state machine after global state is set up
+    bench_restart::begins(bench_restart::Machine);  // BENCH ONLY
     initStateMachine();
 
     // The board, display, and state machine initialized successfully. Confirm
@@ -260,8 +261,11 @@ void __attribute__((weak)) setup() {
             ESP_LOGD("MAIN", "Initializing communication services");
             hashNewImageAfterBootHoming();
             pages::loadStoredPairing();
+            bench_restart::begins(bench_restart::Bluetooth);  // BENCH ONLY
             initNimble();
+            bench_restart::begins(bench_restart::WiFi);  // BENCH ONLY
             initWM();
+            bench_restart::begins(bench_restart::Radios);  // BENCH ONLY
             // The wait for the boot homing run goes to a small task, so this
             // one's stack is free while the machine homes. Held through the
             // wait (it was 24 KB then), it left 23 KB of internal RAM during
@@ -272,6 +276,7 @@ void __attribute__((weak)) setup() {
             if (xTaskCreatePinnedToCore(
                     [](void *) {
                         signInAfterBootHoming();
+                        bench_restart::reportStart(ossmHatDetected());  // BENCH ONLY
                         ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
                                  (unsigned)uxTaskGetStackHighWaterMark(nullptr),
                                  (unsigned)bootWaitStackBytes);

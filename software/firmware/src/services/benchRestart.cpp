@@ -22,8 +22,21 @@ constexpr uint32_t pressMs = 150;
 constexpr uint32_t highestMmS = 25;
 
 std::atomic<uint32_t> downSince{0};  // 0: nobody presses
+std::atomic<uint32_t> began[parts];  // 0: not in this start
 
 }  // namespace
+
+void begins(Part part) {
+    uint32_t never = 0;
+    began[part].compare_exchange_strong(never, millis());
+}
+
+void reportStart(bool hat) {
+    Serial.printf("\nRAD_BENCH_START machine=%lu home=%lu motor=%lu bluetooth=%lu wifi=%lu radios=%lu hat=%d\n",
+                  static_cast<unsigned long>(began[Machine].load()), static_cast<unsigned long>(began[Home].load()),
+                  static_cast<unsigned long>(began[Motor].load()), static_cast<unsigned long>(began[Bluetooth].load()),
+                  static_cast<unsigned long>(began[WiFi].load()), static_cast<unsigned long>(began[Radios].load()), hat ? 1 : 0);
+}
 
 bool consoleCommand(const char *command) {
     if (strcmp(command, "crash") == 0) {
