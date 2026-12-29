@@ -3,10 +3,11 @@
 
 #include "WifiJoin.h"
 
-// Joins the network that a person saves on the Wi-Fi setup page, by the rules
-// of WifiJoin. The driver holds the new network in its RAM until the OSSM is
-// on it; until then the flash keeps the OSSM's own one, and that one comes
-// back when the login fails or its page is left.
+// Joins a new network by the rules of WifiJoin: one that a person saves on the
+// Wi-Fi setup page, or one that comes over Bluetooth. The driver holds the new
+// network in its RAM until the OSSM is on it; until then the flash keeps the
+// OSSM's own one, and that one comes back when the login fails or its page is
+// left. One network at a time.
 //
 // Only the setup network's task calls these (pages/wifi.cpp), except where it
 // says otherwise.
@@ -15,8 +16,14 @@ namespace setup_join {
 // Once, when Wi-Fi starts.
 void begin();
 
+// Tries this network and waits for it, 34 seconds at most. True once the OSSM
+// is on it and has stored it. For a network that came over Bluetooth, which
+// has a task of its own (communication/wifi_join.hpp).
+bool join(const char *name, const char *password);
+
 // Tries this network. Without a name it is the one the form shows, with a new
-// password. False when there is no name to look for, or no memory.
+// password. False when there is no name to look for, no memory, or a network
+// from Bluetooth that is being tried.
 bool save(const char *name, const char *password);
 
 // Answers a browser: Save, and its question how that went.
@@ -31,10 +38,10 @@ bool service();
 void cancel();
 
 // Wi-Fi is being reset with the OSSM's button, on the button's task: from now
-// on nothing is brought back.
+// on nothing is brought back, and nothing new is tried.
 void drop();
 
-// The OSSM is trying a network. For any task.
+// The OSSM is trying a network, or forgetting them all. For any task.
 bool running();
 
 // The network it tries, else empty, and how the last login ended.
