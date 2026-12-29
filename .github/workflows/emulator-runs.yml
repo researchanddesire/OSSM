@@ -111,7 +111,7 @@ jobs:
       - name: Build the firmware, its flash image and the primed image
         env:
           REF_NAME: ${{ github.head_ref || inputs.ref || github.ref_name }}
-        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 2
+        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging-4mb --jobs 2
       # The build (ELF and flash images) passes to the scenario jobs through the
       # cache, never through an artifact: it holds the build's settings.
       - name: Keep the build for the scenario jobs
@@ -171,7 +171,7 @@ jobs:
           flags=()
           if [[ "$TASKS" == "true" ]]; then flags+=(--tasks); fi
           python software/scripts/emulator/ossm_emu.py run \
-            --build "$HOME/.cache/ossm-emulator/builds/${SHA:0:12}-staging" \
+            --build "$HOME/.cache/ossm-emulator/builds/${SHA:0:12}-staging-4mb" \
             --scenario "$SCENARIO" --out emulator-runs --gzip --raw "$RUNNER_TEMP/raw" "${flags[@]}"
       - name: Check the run file (schema, size, no credentials)
         if: ${{ !cancelled() }}
