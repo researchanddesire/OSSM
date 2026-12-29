@@ -49,10 +49,6 @@ uint32_t timesWithoutOwner();
 // once, when the boot homing run has ended.
 void startSignIn();
 
-// What the dashboard has answered while the OSSM was in use is written to flash
-// when it rests. On every pass of the button's task.
-void storeAtRest();
-
 }  // namespace pages
 
 #endif  // OSSM_PAGES_PAIRING_H

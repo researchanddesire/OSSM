@@ -11,7 +11,6 @@
 
 using wifi_window::decide;
 using wifi_window::isSetupPage;
-using wifi_window::JoinAnswer;
 using wifi_window::mayOpenSetup;
 using wifi_window::OfflineWait;
 using wifi_window::refusal;
@@ -180,64 +179,8 @@ void test_the_wait_survives_the_clock() {
     TEST_ASSERT_FALSE(other.offline(false, 1000));
 }
 
-// What an app reads after it has sent a network.
-
-void test_connected_is_the_station_until_a_network_comes() {
-    JoinAnswer answer;
-    TEST_ASSERT_TRUE(answer.connected(true, 0));
-    TEST_ASSERT_FALSE(answer.connected(false, 0));
-}
-
-void test_not_connected_while_the_new_network_is_tried() {
-    JoinAnswer answer;
-    answer.began();
-    // Still on the old network, then on the new one but not stored yet.
-    TEST_ASSERT_FALSE(answer.connected(true, 1000));
-    TEST_ASSERT_FALSE(answer.connected(true, 31000));
-    answer.ended(true, 32000);
-    TEST_ASSERT_TRUE(answer.connected(true, 32000));
-    TEST_ASSERT_FALSE(answer.connected(false, 33000));
-}
-
-void test_the_old_network_is_no_success() {
-    JoinAnswer answer;
-    answer.began();
-    answer.ended(false, 12000);
-    // The app asks for 30 seconds. The OSSM is back on its old network soon.
-    // A question that began just before the end counts too.
-    for (uint32_t at = 11999; at < 72000; at += 500) {
-        TEST_ASSERT_FALSE(answer.connected(true, at));
-    }
-    TEST_ASSERT_TRUE(answer.connected(true, 72000));
-    // And stays so, also when the clock comes round again.
-    TEST_ASSERT_TRUE(answer.connected(true, 12500));
-}
-
-void test_the_next_network_starts_afresh() {
-    JoinAnswer answer;
-    answer.began();
-    answer.ended(false, 12000);
-    answer.began();
-    TEST_ASSERT_FALSE(answer.connected(true, 13000));
-    answer.ended(true, 16000);
-    TEST_ASSERT_TRUE(answer.connected(true, 16000));
-}
-
-void test_the_minute_survives_the_clock() {
-    JoinAnswer answer;
-    answer.began();
-    answer.ended(false, 0xFFFFFF00u);
-    TEST_ASSERT_FALSE(answer.connected(true, 0x100u));
-    TEST_ASSERT_TRUE(answer.connected(true, 0xFFFFFF00u + 60000u));
-}
-
 int main(int argc, char **argv) {
     UNITY_BEGIN();
-    RUN_TEST(test_connected_is_the_station_until_a_network_comes);
-    RUN_TEST(test_not_connected_while_the_new_network_is_tried);
-    RUN_TEST(test_the_old_network_is_no_success);
-    RUN_TEST(test_the_next_network_starts_afresh);
-    RUN_TEST(test_the_minute_survives_the_clock);
     RUN_TEST(test_a_short_break_does_not_open_a_paired_machine);
     RUN_TEST(test_a_restart_does_not_open_a_paired_machine);
     RUN_TEST(test_looking_for_networks_again_and_again_does_not_open_it);

@@ -65,10 +65,7 @@ struct OSSMStateMachine {
 #ifdef AJ_DEVELOPMENT_HARDWARE
             *"idle"_s + done = "menu"_s,
 #else
-            // After a restart that nobody asked for the rod stays where it is:
-            // "menu" shows menu.restarted instead (see there).
-            *"idle"_s + done[restsAfterRestart] = "menu"_s,
-            "idle"_s + done / drawHello = "homing"_s,
+            *"idle"_s + done / drawHello = "homing"_s,
 #endif
 
             "homing"_s / (drawHoming, startHoming) = "homing.forward"_s,
@@ -118,17 +115,6 @@ struct OSSMStateMachine {
             "menu.beltSlipped"_s + buttonPress[pressedOnDevice] / noteRehomeAfterSlip = "homing"_s,
             "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
             "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
-            // The same after a restart that nobody asked for (a crash, a dip in
-            // the supply, a power cut in a mode; services/restartRest.h): only
-            // somebody at the OSSM can see whether the way is clear. Also after
-            // a crash of a version that is new on this OSSM
-            // (services/newVersion.h). The page stands in for the menu until a
-            // home is done.
-            "menu"_s [restsAfterRestart] / (drawRestarted, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.restarted"_s,
-            "menu.restarted"_s + buttonPress[pressedOnDevice] = "homing"_s,
-            "menu.restarted"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
-            "menu.restarted"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
-            "menu"_s [updateUndone] / (showUpdateUndone, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "update.failed"_s,
             "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },
@@ -323,7 +309,7 @@ struct OSSMStateMachine {
             "update.installing"_s + updateFailed / drawUpdateFailed = "update.failed"_s,
             "update.idle"_s + buttonPress = "menu"_s,
             "update.idle"_s + returnToMenu = "menu"_s,
-            "update.failed"_s + buttonPress / readUpdateFailed = "menu"_s,
+            "update.failed"_s + buttonPress = "menu"_s,
             "update.failed"_s + returnToMenu = "menu"_s,
 
             "wifi"_s / drawWiFi = "wifi.idle"_s,

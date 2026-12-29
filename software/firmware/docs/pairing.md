@@ -48,8 +48,6 @@ The sign-in's handshake and the MQTT client do not fit into internal RAM togethe
 - After a failed try, or when it did not fit in time, it tries again, first after a minute, then less and less often up to once an hour.
 - One answer ends it until the next start.
 
-What it brings goes to flash while the OSSM rests (`src/services/flash_rest.h`), because a write holds up both cores: at once, or when the mode that opened meanwhile has ended. Until then it counts from RAM, except a broker login, which is used once it is stored. A new OSSM has to store its secret before it can sign in, so in a mode the sign-in waits for the end of it.
-
 `pages::mayHaveOwner()` decides whether the OSSM sends its play to the dashboard. It does with an owner, before it has ever had an answer, and as long as a code is out: from the moment the dashboard gives it until the dashboard says that somebody has used it, or that nobody can any more. If the page is left, the last question gets no answer or the power goes off, nobody knows, and the OSSM goes on sending, also after a restart. A sign-in that answers "not paired" settles it only for the next start, because the code works until it runs out. What is not sent is missing from the owner's statistics. Each answer that says that nobody owns the OSSM, a new code included, also drops the plays that were counted before it and not sent yet: the next owner never gets them.
 
 ## What it asks the dashboard
@@ -111,6 +109,6 @@ The names and fields that remotes know have not changed: the states `pairing.idl
 | The dashboard's answers | `lib/OSSMLogic/src/pairing_answers.h`, same tests |
 | When the sign-in runs and when MQTT starts | `lib/OSSMLogic/src/sign_in_schedule.h`, tests in `test/test_sign_in_schedule` |
 | When a request is refused | `src/services/communication/remote_request.h`, tests in `test/test_remote_request` |
-| The page, its task, the sign-in | `src/ossm/pages/pairing.cpp`, tests of what it writes to flash and when in `test/test_sign_in_writes` |
+| The page, its task, the sign-in | `src/ossm/pages/pairing.cpp` |
 | The connection that is kept | `src/utils/https_client.hpp`, tests in `test/test_https_client` |
 | The words on the screen | `lib/ui/src/Strings.h`, `lib/ui/src/NetworkErrorText.h`, tests in `test/test_text_page_bounds` |

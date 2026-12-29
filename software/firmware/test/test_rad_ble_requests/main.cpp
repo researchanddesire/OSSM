@@ -145,46 +145,11 @@ void test_only_the_knob_ends_the_page_that_asks_for_it() {
     EXPECT("menu.idle", where());
 }
 
-// The library asks before it renames the OSSM or changes its network, which it
-// does by itself.
-void test_the_name_and_the_network_wait_for_the_end_of_a_mode() {
-    struct {
-        const char *operation, *path;
-    } const writes[] = {{"wifi.configure", ""},
-                        {"wifi.connect", ""},
-                        {"wifi.forget", ""},
-                        {"setting.write", "device.name"},
-                        {"setting.reset", "device.name"}};
-    const auto ask = [](const char *operation, const char *path) -> std::string {
-        const auto answer = authorizeRadBle({1, operation, path, 7, true}, nullptr);
-        return answer.ok ? "ok" : answer.code.c_str();
-    };
-    for (const auto &write : writes) {
-        inTheMenu();
-        EXPECT("ok", ask(write.operation, write.path));
-        stateMachine->set_current_states("strokeEngine.idle"_s);
-        EXPECT("invalid_state", ask(write.operation, write.path));
-        stateMachine->set_current_states("homing.forward"_s);
-        EXPECT("invalid_state", ask(write.operation, write.path));
-        stateMachine->set_current_states("beltTension.idle"_s);
-        EXPECT("invalid_state", ask(write.operation, write.path));
-        EXPECT("ok", ask("setting.read", "device.name"));
-        EXPECT("ok", ask("wifi.scan", ""));
-    }
-    inTheMenu();
-    fake::joining = true;
-    EXPECT("invalid_state", ask("wifi.scan", ""));
-    EXPECT("invalid_state", ask("wifi.configure", ""));
-    EXPECT("ok", ask("setting.write", "device.name"));
-    fake::joining = false;
-}
-
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_leaving_a_drawing_keeps_the_home);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
     RUN_TEST(test_only_the_knob_ends_the_page_that_asks_for_it);
-    RUN_TEST(test_the_name_and_the_network_wait_for_the_end_of_a_mode);
     return UNITY_END();
 }

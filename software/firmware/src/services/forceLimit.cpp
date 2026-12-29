@@ -1056,8 +1056,6 @@ bool consoleCommand(const char *command) {
     return true;
 }
 
-bool consoleBusy() { return streamIntervalMs != 0; }
-
 void consolePoll() {
     if (streamIntervalMs == 0) return;
     const uint32_t now = millis();

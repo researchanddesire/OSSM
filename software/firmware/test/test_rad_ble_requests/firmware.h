@@ -48,7 +48,6 @@ bool drawing = false;  // a drawn pattern plays: its pulses wait in the queue
 bool hot = false;      // the motor has to cool down before the next mode
 bool knobDown = true;
 driveGuard::Stop stop = driveGuard::Stop::None;
-bool joining = false;  // a network is being tried
 }  // namespace fake
 
 NimBLEServer *pServer = nullptr;
@@ -212,9 +211,7 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 
 // services/communication/wifi_join.hpp and services/wm.h
 #include "wifi_window.h"
-wifi_window::Verdict bleWifiWriteVerdict() {
-    return fake::joining ? wifi_window::Verdict::BusyJoining : wifi_window::Verdict::Allow;
-}
+wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
 void restartOfflineWait() {}
 
 #include "ossm/state/network.h"
