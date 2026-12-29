@@ -59,8 +59,8 @@ extern "C" bool verifyRollbackLater() { return true; }
 static constexpr uint32_t bootWaitStackBytes = 6 * configMINIMAL_STACK_SIZE;
 
 // Stack of the task that watches the button. Whatever a press does runs on
-// it, up to the page or mode it opens. Playing a stored drawing with a double
-// press goes deepest, about 2.9 KB in the emulator.
+// it, up to the page or mode it opens; a double press that plays a stored
+// drawing goes deepest.
 static constexpr uint32_t buttonTaskStackBytes = 4096;
 
 static void waitForBootHoming() {
