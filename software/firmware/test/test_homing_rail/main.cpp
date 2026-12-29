@@ -138,6 +138,17 @@ void test_a_home_finds_both_stops_with_a_hat() {
 // The homing task runs above Bluetooth and Wi-Fi on the same core, and every
 // conversion keeps them waiting. With 16 a millisecond the core's idle task did
 // not run for 5 s, and the watchdog said so (Test Rig, 2026-12-23).
+// Until then a dip in the supply is part of switching the OSSM on.
+void test_a_home_says_when_the_rod_may_move() {
+    for (const bool hat : {false, true}) {
+        ossm = {};
+        ossm.hat = hat;
+        goHome();
+        expectHomed();
+        TEST_ASSERT_TRUE_MESSAGE(ossm.stoodUntilThen, hat ? "with a HAT" : "without");
+    }
+}
+
 void test_a_home_leaves_time_for_bluetooth() {
     for (const bool hat : {false, true}) {
         ossm.hat = hat;
@@ -668,7 +679,8 @@ int main(int argc, char **argv) {
         UNITY_BEGIN();
         RUN_TEST(test_a_home_finds_both_stops);
         RUN_TEST(test_a_home_finds_both_stops_with_a_hat);
-        RUN_TEST(test_a_home_leaves_time_for_bluetooth);
+        RUN_TEST(test_a_home_says_when_the_rod_may_move);
+    RUN_TEST(test_a_home_leaves_time_for_bluetooth);
         RUN_TEST(test_a_home_finds_both_stops_on_a_shared_bus);
         RUN_TEST(test_a_home_starts_anywhere_on_the_rail);
         RUN_TEST(test_a_home_after_the_motor_lost_its_supply_in_a_stroke);

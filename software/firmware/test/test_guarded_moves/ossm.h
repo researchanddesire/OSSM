@@ -6,6 +6,7 @@
 // protection allows (services/driveGuard.h) is set by the test.
 
 #include <cstdint>
+#include <vector>
 
 #include "MotionAxis.h"
 
@@ -39,6 +40,8 @@ void warmUp(bool plays, double carriageMmS = maxSpeed / stepsPerMm);
 // The Force Limit's look at the lead limit, every 5 ms. False if there was
 // nothing to do.
 bool lookAtLead();
+// From now on it looks by itself.
+void keepLooking();
 
 // As streaming.cpp hands a point to the axis (planMotion's triangle): on the
 // way it never asks for less than it has asked for before.
@@ -63,6 +66,16 @@ public:
     // on when the carriage stands. Then the first speed after that.
     double stop();
     void start(double speedPercent);
+    // The strokes and the play loop run at the same time, so a stop can come
+    // between any two calls that the strokes make to the axis or to a lock.
+    // Counted from now on, these are the points of all the turns, from one
+    // sleep to the next, in which the strokes change the move within `ms`.
+    std::vector<int> pointsOfChanges(double ms);
+    // Halts the strokes at one of them, until they next have the turn.
+    void haltAt(int point);
+    // Speed 0, and at this point of its own (1, 2...) the halted strokes go on
+    // until they sleep. `strokesFirst` says whether they were halted until then.
+    double stop(int point, bool &strokesFirst);
     // What the play loop does ten times a second while a remote owns the speed.
     void remoteSpeed(double speedPercent);
 };

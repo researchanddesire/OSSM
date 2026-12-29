@@ -5,12 +5,10 @@
 #include <cstring>
 
 // Whether the OSSM homes by itself after a start, or rests until somebody
-// presses its own button (researchanddesire/rad-app#3831).
-//
-// A home goes out to the front end stop, the deepest point the machine can
-// reach, whatever Depth was set. After a restart that nobody asked for, the
-// person may still be in place. No hardware dependencies, so it is tested
-// natively (test_restart_rest).
+// presses its own button (researchanddesire/rad-app#3831). It rests after a
+// restart that nobody asked for: only somebody at the OSSM can see whether the
+// way is clear. No hardware dependencies, so it is tested natively
+// (test_restart_rest).
 namespace restart_rest {
 
 // The numbers of esp_reset_reason_t (services/restartRest.cpp checks them).
@@ -30,7 +28,7 @@ enum Reason : int {
     Jtag = 12,  // a debugger
 };
 
-// After an update over Wi-Fi the OSSM homes at once, as it always did.
+// After an update over Wi-Fi the OSSM homes at once.
 // `true` makes it rest until its button is pressed.
 constexpr bool restsAfterUpdate = false;
 
@@ -39,30 +37,45 @@ struct Start {
     // The last run was cut off while a mode was open, or while it rested and
     // its page had not been up for pageForgetsAfterMs (services/restartRest.h).
     bool modeWasOpen = false;
+    // The last run rested until a restart by software ended it, whoever asked
+    // for that (services/restAgain.h).
+    bool rested = false;
+    // The last run counted as switched on too, and the rod could not move yet.
+    bool beforeItsHome = false;
     // The first start of this image: it came by cable or over Wi-Fi.
     bool newImage = false;
 };
 
-inline bool rests(const Start &start, bool afterUpdate = restsAfterUpdate) {
+// Somebody has switched the OSSM on, or reset it with a tool on the USB cable.
+// A power cut looks the same. A dip in the supply counts when it came before
+// the first home had switched the motor on: the rod has not moved then, and a
+// weak supply may give in to the start of the radios.
+inline bool switchedOn(const Start &start) {
     switch (start.reason) {
-        // Only the firmware itself does this, and only when asked: Restart in
-        // the menu or from a remote, a click on the error page, a new name.
-        // With a new image it is the end of an update over Wi-Fi.
-        case Software:
-            return start.newImage && afterUpdate;
-        // Switched on, or reset by a tool on the USB cable. A power cut looks
-        // the same: only the open mode tells them apart. Somebody who has just
-        // loaded another image by cable is at the machine, not in place.
         case PowerOn:
         case External:
         case Usb:
         case Jtag:
-            return start.modeWasOpen && !start.newImage;
-        // A crash, a watchdog, a dip in the supply, and whatever the chip
-        // can't name.
-        default:
             return true;
+        case Brownout:
+            return start.beforeItsHome;
+        default:
+            return false;
     }
+}
+
+inline bool rests(const Start &start, bool afterUpdate = restsAfterUpdate) {
+    // Only the firmware itself does this, and only when asked: Restart in the
+    // menu or from a remote, a click on the error page, a new name. Nobody has
+    // pressed the button when it was resting. With a new image it is the end
+    // of an update over Wi-Fi.
+    if (start.reason == Software) return start.rested || (start.newImage && afterUpdate);
+    // Only the open mode tells a power cut from switching on. Somebody who has
+    // just loaded another image by cable is at the machine, not in place.
+    if (switchedOn(start)) return start.modeWasOpen && !start.newImage;
+    // A crash, a watchdog, a dip in the supply, and whatever the chip can't
+    // name.
+    return true;
 }
 
 inline bool startsWith(const char *text, const char *prefix) {

@@ -270,6 +270,8 @@ void Mode::touch() {
         }
         vTaskDelay(pdMS_TO_TICKS(5));
     }
+    // Left by now: nothing starts, and the next pass ends the mode.
+    if (leaveAsked.load()) return;
     status_.contactMm = status_.lagMm = status_.measuredMm = status_.targetAtStopMm = NAN;
     status_.contactCause = pressure_hold::ContactCause::None;
     status_.disagree = false;
@@ -738,6 +740,8 @@ bool consoleCommand(const char *command) {
     Serial.println("RAD_FINDDEPTH_ERROR unknown");
     return true;
 }
+
+bool consoleBusy() { return streamIntervalMs != 0; }
 
 void consolePoll() {
     if (streamIntervalMs == 0) return;
