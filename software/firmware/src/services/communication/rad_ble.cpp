@@ -3,6 +3,7 @@
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
+#include <atomic>
 #include <mutex>
 
 #include <Preferences.h>
@@ -905,7 +906,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
-                    "Not available while homing, on the error page or after a belt slip");
+                    "Not available while homing, on the error page or while the OSSM waits for its own button");
             handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
                                        : path == "target.wifi"   ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
@@ -1185,7 +1186,12 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     return result;
 }
 
+std::atomic<bool> updateOverBluetooth{false};
+
+// The library calls it with `starting` false however the update has ended:
+// finished, failed, given up or its app gone.
 radble::Result prepareOta(bool starting, const char*, void*) {
+    updateOverBluetooth = starting;
     if (!starting) return radble::Result::success();
     streaming::cancelDrawnPattern();
     disarmMotorSafety();
@@ -1211,6 +1217,12 @@ void releaseDiagnosticOutputs(void*) {
 }  // namespace
 
 radble::Server radBleServer;
+
+String stateForLegacyCommands() {
+    String name = "update.installing";
+    if (!updateOverBluetooth) OSSM::writeStateName(name);
+    return name;
+}
 
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {
