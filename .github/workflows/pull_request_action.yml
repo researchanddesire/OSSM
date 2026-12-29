@@ -1,12 +1,13 @@
 name: PlatformIO CI
 
 # Bench branch only, never part of a pull request: builds one image for each
-# row (name, commit, environment) and lists the sizes.
+# row (name, commit, environment) and lists the sizes. A row may add lines to
+# sdkconfig.defaults (cfg) and build flags (flags) to try a setting.
 on:
   workflow_dispatch:
     inputs:
       rows:
-        description: JSON list of {name, sha, env}
+        description: JSON list of {name, sha, env, cfg, flags}
         type: string
         required: true
 
@@ -26,6 +27,8 @@ jobs:
     env:
       PIO_ENV: ${{ matrix.row.env }}
       SHA: ${{ matrix.row.sha }}
+      TRY_CFG: ${{ matrix.row.cfg }}
+      TRY_FLAGS: ${{ matrix.row.flags }}
       RELEASE_BUILD_SHA: ${{ matrix.row.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -41,6 +44,8 @@ jobs:
         working-directory: software/firmware
         run: |
           test "$(git rev-parse HEAD)" = "$SHA"
+          if [ -n "$TRY_CFG" ]; then printf '\n%s\n' "$TRY_CFG" >> sdkconfig.defaults; fi
+          export PLATFORMIO_BUILD_FLAGS="-Wl,-Map=firmware.map -Wl,--cref $TRY_FLAGS"
           pio run -e "$PIO_ENV" -t buildprog -j 4 > build.log 2>&1 || { grep -nE "error|Error|undefined|overflow|will not fit" build.log | head -60; tail -40 build.log; exit 1; }
           grep -E "^(RAM|Flash):" build.log
       - name: Sizes
@@ -54,7 +59,10 @@ jobs:
           $t-size -A $b/firmware.elf | tee -a out/size.txt
           $t-nm -S --size-sort -C $b/firmware.elf > out/symbols.txt
           cp $b/firmware.bin $b/bootloader.bin $b/partitions.bin out/
-          cp $b/firmware.map out/ 2>/dev/null || true
+          cp firmware.map out/
+          cp .pio/sdkconfig.$PIO_ENV out/sdkconfig.txt 2>/dev/null || cp sdkconfig.$PIO_ENV out/sdkconfig.txt || true
+          gzip -9 out/firmware.map out/symbols.txt
+          xz -9 -k -c $b/firmware.elf > out/firmware.elf.xz
           printf '%s\n' "$SHA" > out/commit.txt
           (cd out && sha256sum *.bin > sha256.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
