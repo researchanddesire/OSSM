@@ -28,7 +28,6 @@
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/priorityLoan.h"
-#include "services/restartRest.h"
 #include "services/tasks.h"
 #include "soc/gpio_struct.h"
 
@@ -331,10 +330,6 @@ void feedbackTimingObserve(uint32_t, bool, uint32_t) {}
 void feedbackTimingRefused(uint32_t, uint8_t) {}
 void feedbackTimingReportDue() {}
 void priorityLoanLook() {}
-void restartRest::rodMayMove() {
-    if (!rail::ossm.mayMove) rail::ossm.stoodUntilThen = motorOff && !stepper->isRunning();
-    rail::ossm.mayMove = true;
-}
 void logHomeDropped(const char *) {}
 CalibrationState calibration;
 ErrorState errorState;
