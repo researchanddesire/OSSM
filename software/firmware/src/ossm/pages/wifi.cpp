@@ -36,8 +36,14 @@ void logInternalRam(const char *what) {
 }
 
 void serviceSetupPortal(void *) {
+    // Every page that shows the setup network: Wi-Fi Setup, and Pairing and
+    // Update while the OSSM has no Wi-Fi. Leaving it stops the network.
     auto isInCorrectState = []() {
-        return stateMachine->is("wifi"_s) || stateMachine->is("wifi.idle"_s);
+        return stateMachine->is("wifi"_s) || stateMachine->is("wifi.idle"_s) ||
+               stateMachine->is("pairing.wifi"_s) ||
+               stateMachine->is("pairing.wifi.idle"_s) ||
+               stateMachine->is("update.wifi"_s) ||
+               stateMachine->is("update.wifi.idle"_s);
     };
 
     while (isInCorrectState()) {
@@ -84,16 +90,13 @@ void startSetupPortal() {
     }
 }
 
-}  // namespace
-
-void drawWiFi() {
+void drawSetupPage(const ui::TextPage &offlinePage) {
     if (beginPage()) {
         bool isConnected = WiFiClass::status() == WL_CONNECTED;
 
         if (!isConnected) {
             showHeaderIcons = false;
-            ui::drawTextPage(display.getU8g2(),
-                             ui::pages::wifiDisconnectedPage);
+            ui::drawTextPage(display.getU8g2(), offlinePage);
         } else {
             showHeaderIcons = true;
             ui::drawTextPage(display.getU8g2(),
@@ -111,5 +114,13 @@ void drawWiFi() {
         startSetupPortal();
     }
 }
+
+}  // namespace
+
+void drawWiFi() { drawSetupPage(ui::pages::wifiDisconnectedPage); }
+
+void drawPairingWiFi() { drawSetupPage(ui::pages::pairingWifiPage); }
+
+void drawUpdateWiFi() { drawSetupPage(ui::pages::updateWifiPage); }
 
 }  // namespace pages
