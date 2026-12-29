@@ -91,6 +91,30 @@ void test_leaving_a_drawing_keeps_the_home() {
     }
 }
 
+// With no Wi-Fi, Pairing and Update show the setup page under their own name.
+// A drawing gives way to it, and leaving it starts no homing either.
+void test_the_setup_pages_keep_the_home() {
+    struct Page {
+        const char *target, *state;
+    };
+    const Page pages[] = {
+        {"wifi", "wifi.idle"}, {"pairing", "pairing.wifi.idle"}, {"update", "update.wifi.idle"}};
+    for (const Page &page : pages) {
+        for (const char *next : {"menu", "strokeEngine", "streaming"}) {
+            inTheMenu();
+            WiFiClass::online = false;
+            EXPECT("ok", target("streaming"));
+            fake::drawing = true;
+            EXPECT("ok", target(page.target));
+            EXPECT(page.state, where());
+            EXPECT("ok", target(next));
+            EXPECT(std::string(next) + ".idle", where());
+            TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, page.target);
+            TEST_ASSERT_EQUAL_MESSAGE(0, homing::runs, page.target);
+        }
+    }
+}
+
 // The stops that take the home on purpose still do.
 void test_an_emergency_stop_in_a_drawing_drops_the_home() {
     EXPECT("ok", target("streaming"));
@@ -103,6 +127,7 @@ void test_an_emergency_stop_in_a_drawing_drops_the_home() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_leaving_a_drawing_keeps_the_home);
+    RUN_TEST(test_the_setup_pages_keep_the_home);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     return UNITY_END();
 }
