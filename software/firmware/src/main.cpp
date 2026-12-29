@@ -1,5 +1,6 @@
 #include "Arduino.h"
 #include "OneButton.h"
+#include "services/benchRestart.h"  // BENCH ONLY
 #include "components/HeaderBar.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -233,7 +234,8 @@ void __attribute__((weak)) setup() {
             while (true) {
                 waitsForDoubleClick = pageHasDoubleClick();
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
-                button.tick();
+                if (bench_restart::pressed()) button.tick(true);  // BENCH ONLY
+                else button.tick();
                 encoderClick.update(button.isIdle());
                 restartRest::tick();
 #if !OSSM_HAT_SERIAL_BACKEND
