@@ -65,6 +65,18 @@
 
 extern NimBLEServer* pServer;
 
+// A RAD BLE request to stop or for the menu (legacy go:menu is noted by the
+// queue). It tells an app's Stop, speed 0 and then this, from a limit of 0.
+void noteBleStopRequest(uint16_t connection);
+
+// The menu opened: a speed of 0 that paused a mode ends with it. Called from
+// the state machine's actions.
+void noteMenuOpened();
+
+// The speed of a mode that opens (startModeSpeed, ossm/state/ble.h). Called
+// from the state machine's actions.
+void resetSpeedForModeStart();
+
 // A valid legacy command (go:/set:/stream:) or a RAD BLE motion request
 // arrived on `connHandle` (0xffff when the sender is unknown). Motion
 // commands make that link the motion owner and cancel a running disconnect

@@ -104,6 +104,7 @@ Pins for the ESP32 reference board and `OSSM_ALT` are in `src/constants/Pins.h`.
 
 - Never commit credentials or Wi-Fi passwords (developer Wi-Fi: `README.md`)
 - The state machine (`src/ossm/state/machine.h`) is the single source of truth for device behavior
+- An action in `machine.h` never waits while the machine can move: until it returns, a long press, a menu request and the stop after a lost connection wait too. A page of a running mode is opened with `PageTask` (`src/services/pageTask.h`), which asks for its task once; the header bar's task asks again. `test/test_state_machine` runs the real state machine and fails when an action waits
 - Display access must use mutex protection
 - A page draws its whole picture into U8g2's buffer and calls `flushDisplay()` (`src/services/display.cpp`), which draws the header icons on top and sends only the 8x8 tiles that changed. Never call `sendBuffer()`/`updateDisplayArea()` from a page, and never use `clearBuffer()` to clear a region: it ignores the clip window and wipes the whole buffer (that left stale and missing regions on the panel before 2026-12-04)
 - A state-machine action that shows a page calls `claimScreen()` (or `beginPage()`/`endPage()` for a one-shot page); a page task checks `ownsScreen()` under the display mutex before it draws, so a task whose page was replaced cannot draw over the new one
