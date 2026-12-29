@@ -17,7 +17,10 @@ void drawBeltSlipAlert();
 // After leaving a tension test in which the belt slipped: the OSSM has to
 // home, and its own button starts that (machine.h, menu.beltSlipped).
 void drawBeltSlipped();
-// The homing that this page's press starts.
+// After a restart that nobody asked for (services/restartRest.h): the rod
+// rests until the OSSM's own button is pressed (machine.h, menu.restarted).
+void drawRestarted();
+// The homing that the page after a belt slip starts.
 void drawBeltRehoming();
 // Non-blocking: shown in place of the homing page while the board reads
 // its motor supply under boardSupply::lowVolts.

@@ -14,6 +14,7 @@
 #include <freertos/FreeRTOS.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <string>
@@ -559,6 +560,46 @@ void pagePaused() {
     if (onPass) onPass();
 }
 
+// ---------------------------------------------------------------------------
+// The note that a mode is open (services/restartRest.h)
+// ---------------------------------------------------------------------------
+
+// Every entry of the menu that starts a mode, with the knob down and with the
+// page that waits for it: noted once, and before the rod may move. The Drive
+// Tuning Lab and the Ramp Test are in bench builds only.
+void test_every_mode_is_noted_before_it_starts() {
+    forceLimit::hatInstalled = true;
+    for (const bool down : {true, false}) {
+        std::vector<int> started;
+        for (int option = 0; option < Menu::NUM_OPTIONS; ++option) {
+            if (option == Menu::Restart) continue;
+            inTheMenu();
+            modeNotes = 0;
+            notesAtStart.clear();
+            chosen = static_cast<Menu>(option);
+            knobDown = down;
+            happens(ButtonPress{});
+            if (notesAtStart.empty()) {
+                TEST_ASSERT_EQUAL_MESSAGE(0, modeNotes, "noted without a mode");
+                happens(Done{});
+            }
+            if (notesAtStart.empty()) continue;
+            const std::string entry = "menu entry " + std::to_string(option);
+            TEST_ASSERT_EQUAL_MESSAGE(1, notesAtStart.size(), entry.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(1, notesAtStart[0], entry.c_str());
+            TEST_ASSERT_EQUAL_MESSAGE(1, modeNotes, entry.c_str());
+            started.push_back(option);
+        }
+        const std::vector<int> all = {Menu::SimplePenetration, Menu::StrokeEngine, Menu::Streaming,
+                                      Menu::BeltTension, Menu::TensionTestSimple, Menu::WarmUp,
+                                      Menu::PressureHold, Menu::Teach, Menu::FindDepth};
+        TEST_ASSERT_TRUE_MESSAGE(std::is_permutation(all.begin(), all.end(), started.begin(), started.end()),
+                                 "every mode was opened");
+    }
+    knobDown = true;
+    forceLimit::hatInstalled = false;
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_no_memory_for_a_page_holds_nothing_up);
@@ -576,5 +617,6 @@ int main() {
     RUN_TEST(test_a_pause_ends_with_the_mode);
     RUN_TEST(test_a_pause_on_the_pattern_page_ends_too);
     RUN_TEST(test_a_zero_set_in_the_menu_holds_for_the_next_mode);
+    RUN_TEST(test_every_mode_is_noted_before_it_starts);
     return UNITY_END();
 }
