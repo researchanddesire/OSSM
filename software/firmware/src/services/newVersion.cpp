@@ -14,6 +14,7 @@
 #include "ossm/OSSM.h"
 #include "services/communication/remote_request.h"
 #include "services/motorSafety.h"
+#include "services/stepper.h"
 
 namespace newVersion {
 namespace {
@@ -28,6 +29,7 @@ constexpr uint32_t lookEveryMs = 500;
 VersionTrial trial;
 std::atomic<bool> resting{false};
 std::atomic<bool> showsUndone{false};
+std::atomic<bool> countsShown{false};
 
 VersionTrial::Note load() {
     VersionTrial::Note note;
@@ -124,27 +126,44 @@ void settle() {
 
 void tick() {
     static uint32_t lookedAt = 0;
+    static uint32_t pageSince = 0;
+    static bool onPage = false;
     const uint32_t now = millis();
-    if (now < VersionTrial::kSettledMs || now - lookedAt < lookEveryMs || !trial.onTrial()) return;
-    // The home may be what it crashes in.
-    if (resting) return;
+    // Not while it rests: the home may be what it crashes in.
+    const bool settles = now >= VersionTrial::kSettledMs && trial.onTrial() && !resting;
+    if (!settles && !trial.hasCrashed() && !countsShown) return;
+    if (now - lookedAt < lookEveryMs) return;
     lookedAt = now;
     String state;
     OSSM::writeStateName(state);
+    const bool page = remote_request::startsWith(state.c_str(), "menu.restarted");
+    if (page && !onPage) pageSince = now;
+    onPage = page;
     if (remote_request::isInUse(state.c_str())) return;
-    runStoppedMotorStorage([] {
-        settle();
-        return true;
-    });
+    if (settles && runStoppedMotorStorage([] {
+            settle();
+            return true;
+        }))
+        return;
+    // No look at the motor's own feedback: with its power off, or a board that
+    // doesn't answer, the page has to count as seen all the same.
+    if (stepper != nullptr && stepper->isRunning()) return;
+    bool changed = countsShown.exchange(false) && trial.shown();
+    if (!resting || (page && now - pageSince >= VersionTrial::kCrashSeenMs))
+        changed = trial.crashSeen() || changed;
+    if (changed) store();
 }
 
 bool rests() { return resting.load(); }
 void homed() { resting = false; }
 
 const char *undone() { return showsUndone.load() ? trial.undone() : nullptr; }
-void undoneShown() { showsUndone = false; }
+void undoneShown() {
+    showsUndone = false;
+    countsShown = true;
+}
 void undoneRead() {
-    if (trial.told()) store();
+    if (trial.read()) store();
 }
 
 }  // namespace newVersion

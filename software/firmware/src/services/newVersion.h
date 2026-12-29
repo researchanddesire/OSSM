@@ -5,9 +5,10 @@
 // starts that fail bring the version before it back (rules in VersionTrial.h,
 // docs/firmware-updates.md in the repository's root).
 //
-// Nothing is written to flash once a version has settled. A flash write holds
-// up both cores, so the ones before that never fall into a stroke: two come
-// before the home, the rest while the machine is not in use.
+// Nothing is written to flash once a version has settled, and nothing after the
+// page about one that was sent back. A flash write holds up both cores, so the
+// ones before that never fall into a stroke: two come before the home, the rest
+// while the machine is not in use.
 namespace newVersion {
 
 // First thing in setup(). Counts this start, or goes back to the version
@@ -22,18 +23,19 @@ void reached();
 // two minutes, at the next moment the machine is not in use, and after a crash
 // only once it has homed. An update loaded by this version shows it as well.
 void settle();
-// Every pass of the button task.
+// Every pass of the button task. Does all the writing after the start.
 void tick();
 
 // After a crash of a version that has not settled, the rod stays where it is
-// until somebody presses the OSSM's own button (machine.h, menu.restarted).
-// The same in the version that comes back for it, at every start until its page
-// (undone()) is pressed away.
+// until somebody presses the OSSM's own button (machine.h, menu.restarted). So
+// it does in the version that comes back for it. Once that page has been up
+// for ten seconds, switching the OSSM off and on homes: the way out for an OSSM
+// whose button is broken or missing.
 bool rests();
 void homed();
 
-// The version that was sent back, to be shown once per start until somebody
-// has pressed that page away; nullptr when there is none.
+// The version that was sent back, to be shown once per start, in three starts
+// or until somebody has pressed that page away; nullptr when there is none.
 const char *undone();
 void undoneShown();
 void undoneRead();

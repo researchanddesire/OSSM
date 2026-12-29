@@ -27,13 +27,24 @@ const char *nameOf(uint64_t program) {
 enum class End {
     CrashBefore,  // before reached()
     CutBefore,    // the power goes, or somebody resets it
-    CrashAfter,   // between the two points
+    CrashAfter,   // between the two points, in the first ten seconds
     CutAfter,
     RestartAfter,  // somebody asks for it
-    Settles,       // it comes to settled(), then the power goes
+    CrashLate,     // once its page has been up for ten seconds
+    CutLate,
+    Settles,  // it would come to settled(), then the power goes
 };
-constexpr End kEnds[] = {End::CrashBefore, End::CutBefore,    End::CrashAfter,
-                         End::CutAfter,    End::RestartAfter, End::Settles};
+constexpr End kEnds[] = {End::CrashBefore,  End::CutBefore, End::CrashAfter, End::CutAfter,
+                         End::RestartAfter, End::CrashLate, End::CutLate,    End::Settles};
+constexpr int kEndCount = sizeof(kEnds) / sizeof(kEnds[0]);
+
+bool crashes(End end) {
+    return end == End::CrashBefore || end == End::CrashAfter || end == End::CrashLate;
+}
+bool comesThrough(End end) { return end != End::CrashBefore && end != End::CutBefore; }
+bool isLong(End end) {
+    return end == End::CrashLate || end == End::CutLate || end == End::Settles;
+}
 
 // The device's side of services/newVersion.cpp.
 struct Device {
@@ -60,6 +71,8 @@ struct Device {
     int looks = 0;  // at the whole other program
     bool homed = false;
     std::string told;
+    int shows = 0;         // the starts that told it
+    bool pressed = false;  // somebody presses the page after a crash at once
 
     explicit Device(bool goesBack = false) : loaderGoesBack(goesBack) {}
 
@@ -127,10 +140,20 @@ struct Device {
         if (trial.reached()) store(trial);
         if (off) return true;
         mark = Fine;
+        // The page after a crash, and the home that a press on it starts.
         homed = !trial.hasCrashed();
-        if (trial.undone() != nullptr) told = trial.undone();
-        lastCrashed = end == End::CrashAfter;
-        if (end == End::Settles && trial.settled()) store(trial);
+        if ((homed || pressed || isLong(end)) && trial.crashSeen()) store(trial);
+        if (off) return true;
+        homed = homed || pressed;
+        // The page about the other version comes after the home.
+        if (homed && trial.undone() != nullptr) {
+            told = trial.undone();
+            ++shows;
+            if (trial.shown()) store(trial);
+            if (off) return true;
+        }
+        lastCrashed = crashes(end);
+        if (end == End::Settles && homed && trial.settled()) store(trial);
         return true;
     }
 
@@ -138,11 +161,9 @@ struct Device {
     void read() {
         VersionTrial trial(note);
         trial.begin(startOf(false));
-        if (trial.told()) store(trial);
+        if (trial.read()) store(trial);
     }
 };
-
-bool crashes(End end) { return end == End::CrashBefore || end == End::CrashAfter; }
 
 // A device that ran the old version for long.
 Device settledDevice(bool goesBack = false) {
@@ -157,13 +178,28 @@ Device settledDevice(bool goesBack = false) {
 template <typename Play>
 void everyOrder(int length, Play play) {
     int all = 1;
-    for (int i = 0; i < length; ++i) all *= 6;
+    for (int i = 0; i < length; ++i) all *= kEndCount;
     std::vector<End> ends(length);
     for (int number = 0; number < all; ++number) {
         int rest = number;
-        for (int i = 0; i < length; ++i, rest /= 6) ends[i] = kEnds[rest % 6];
+        for (int i = 0; i < length; ++i, rest /= kEndCount) ends[i] = kEnds[rest % kEndCount];
         play(ends);
     }
+}
+
+// Nobody can press: the OSSM has no button, or a broken one. All that somebody
+// can do is to leave the page up for more than ten seconds and switch the
+// device off and on. How often, until it moves by itself again? The new
+// version ends each of its starts with `end`; the old one works.
+int switchedOnUntilItHomes(Device &device, End end) {
+    int times = 0;
+    for (int starts = 0; starts < 20; ++starts) {
+        // After a crash it starts by itself, and so it does to go back.
+        if (!device.lastCrashed) ++times;
+        while (!device.start(device.running() == kNew ? end : End::CutLate)) {}
+        if (device.homed) return times;
+    }
+    return 99;
 }
 
 }  // namespace
@@ -187,7 +223,7 @@ void test_a_good_version_stays_after_three_writes() {
         device.start(End::Settles);
         TEST_ASSERT_EQUAL_INT(3, device.writes);
         TEST_ASSERT_TRUE(device.homed);
-        for (int i = 0; i < 9; ++i) device.start(kEnds[i % 6]);
+        for (int i = 0; i < 9; ++i) device.start(kEnds[i % kEndCount]);
         TEST_ASSERT_EQUAL_UINT64(kNew, device.running());
         TEST_ASSERT_EQUAL_INT(3, device.writes);
         TEST_ASSERT_EQUAL_INT(0, device.looks);
@@ -206,14 +242,16 @@ void test_three_failed_starts_bring_the_old_version_back() {
         TEST_ASSERT_FALSE(device.start(end));
         TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
         TEST_ASSERT_EQUAL_INT(1, device.looks);
-        // It says so until somebody has read it, and stays whatever happens.
+        // It says so once it has homed, and stays whatever happens.
+        TEST_ASSERT_TRUE(device.start(End::CutAfter));
+        TEST_ASSERT_EQUAL(!crashes(end), device.homed);
+        device.pressed = true;
         TEST_ASSERT_TRUE(device.start(End::CutAfter));
         TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
-        TEST_ASSERT_EQUAL(!crashes(end), device.homed);
         device.read();
         const int writes = device.writes;
         for (int i = 0; i < 12; ++i) {
-            TEST_ASSERT_TRUE(device.start(kEnds[i % 6]));
+            TEST_ASSERT_TRUE(device.start(kEnds[i % kEndCount]));
             TEST_ASSERT_EQUAL_STRING("", device.told.c_str());
         }
         TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
@@ -230,11 +268,13 @@ void test_the_boot_loader_may_be_faster() {
         TEST_ASSERT_EQUAL_UINT64(kNew, device.running());
         device.start(End::CutAfter);
         TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
-        TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
         TEST_ASSERT_EQUAL(!crashes(end), device.homed);
+        device.pressed = true;
+        device.start(End::CutAfter);
+        TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
         device.read();
         const int writes = device.writes;
-        for (int i = 0; i < 12; ++i) device.start(kEnds[i % 6]);
+        for (int i = 0; i < 12; ++i) device.start(kEnds[i % kEndCount]);
         TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
         TEST_ASSERT_EQUAL_INT(writes, device.writes);
     }
@@ -270,53 +310,110 @@ void test_only_settling_ends_the_count() {
     device.install(kNew);
     device.start(End::CrashAfter);
     device.start(End::CrashAfter);
+    device.start(End::CutLate);
     device.start(End::Settles);
     for (int i = 0; i < 9; ++i) TEST_ASSERT_TRUE(device.start(End::CrashAfter));
     TEST_ASSERT_EQUAL_UINT64(kNew, device.running());
 }
 
-// The first start moves by itself. After a crash none does, also not after the
-// plug was pulled, until the version has settled.
+// The first start moves by itself. After a crash none does, however often the
+// power goes, until the page about it has been up for ten seconds. The next
+// crash brings the rest back, and no failed start is forgotten.
 void test_after_a_crash_it_does_not_move_by_itself() {
     Device device = settledDevice();
     device.install(kNew);
-    device.start(End::CutBefore);
     device.start(End::CrashAfter);
+    TEST_ASSERT_TRUE(device.homed);
+    for (int i = 0; i < 9; ++i) {
+        device.start(i % 2 ? End::CutAfter : End::RestartAfter);
+        TEST_ASSERT_FALSE(device.homed);
+    }
+    const int writes = device.writes;
+    device.start(End::CutLate);
+    TEST_ASSERT_FALSE(device.homed);
+    // Its first start, the first point, and that the crash was seen.
+    TEST_ASSERT_EQUAL_INT(writes + 3, device.writes);
+    TEST_ASSERT_EQUAL_UINT8(1, device.note.failed);
+    device.start(End::CrashLate);
     TEST_ASSERT_TRUE(device.homed);
     device.start(End::CutAfter);
     TEST_ASSERT_FALSE(device.homed);
+    TEST_ASSERT_EQUAL_UINT8(2, device.note.failed);
+    // Two quiet minutes on the page are no proof: it has not homed.
     device.start(End::Settles);
     TEST_ASSERT_FALSE(device.homed);
+    TEST_ASSERT_EQUAL_UINT64(kOld, device.note.settled);
+    device.start(End::Settles);
+    TEST_ASSERT_TRUE(device.homed);
+    TEST_ASSERT_EQUAL_UINT64(kNew, device.note.settled);
+}
+
+// Whoever presses has seen it, however short the page was up.
+void test_a_press_ends_the_rest_for_the_next_start_too() {
+    Device device = settledDevice();
+    device.install(kNew);
+    device.start(End::CrashAfter);
+    device.pressed = true;
+    device.start(End::CutAfter);
+    device.pressed = false;
     device.start(End::CutAfter);
     TEST_ASSERT_TRUE(device.homed);
 }
 
-// The version that comes back knows of the crash. It does not move by itself
-// until somebody has read what happened, however often the power goes, and
-// writes nothing for that. Its own crashes later do not bring that back.
+// The version that comes back knows of the crash and rests in the same way: at
+// every start until its page has been up for ten seconds. That writes once.
+// A crash of its own rests too, as long as it has news to tell.
 void test_the_version_that_comes_back_does_not_move_by_itself_either() {
     for (const bool goesBack : {false, true}) {
-        for (const End end : {End::CrashBefore, End::CrashAfter}) {
+        for (const End end : {End::CrashBefore, End::CrashAfter, End::CrashLate}) {
             Device device = settledDevice(goesBack);
             device.install(kNew);
             for (int i = 0; device.running() == kNew && i < 5; ++i) device.start(end);
             const bool bySelf = device.looks == 1;
-            TEST_ASSERT_EQUAL(!goesBack || end == End::CrashAfter, bySelf);
+            TEST_ASSERT_EQUAL(!goesBack || end != End::CrashBefore, bySelf);
             device.start(End::CutAfter);
             TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
             const int writes = device.writes;
             for (int i = 0; i < 12; ++i) {
-                if (i > 0) device.start(kEnds[2 + i % 4]);
+                if (i > 0) device.start(i % 2 ? End::CutAfter : End::CrashAfter);
                 TEST_ASSERT_FALSE(device.homed);
-                TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
             }
             TEST_ASSERT_EQUAL_INT(writes, device.writes);
-            device.read();
+            device.start(End::CutLate);
+            TEST_ASSERT_FALSE(device.homed);
             TEST_ASSERT_EQUAL_INT(writes + 1, device.writes);
+            device.start(End::CrashAfter);
+            TEST_ASSERT_TRUE(device.homed);
+            TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
+            device.start(End::CutLate);
+            TEST_ASSERT_FALSE(device.homed);
+            device.read();
             for (int i = 0; i < 12; ++i) {
-                device.start(kEnds[2 + i % 4]);
+                device.start(kEnds[2 + i % (kEndCount - 2)]);
                 TEST_ASSERT_TRUE(device.homed);
+                TEST_ASSERT_EQUAL_STRING("", device.told.c_str());
             }
+        }
+    }
+}
+
+// Where nobody can click it away the page would come at every start.
+void test_it_is_told_in_three_starts_at_most() {
+    for (const End end : {End::CutBefore, End::CrashAfter}) {
+        for (const End then : {End::CutAfter, End::RestartAfter, End::CutLate, End::Settles}) {
+            Device device = settledDevice();
+            device.install(kNew);
+            for (int i = 0; i < 4; ++i) device.start(end);
+            TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
+            if (crashes(end)) device.start(End::CutLate);
+            const int writes = device.writes;
+            for (int i = 0; i < 12; ++i) {
+                device.start(then);
+                TEST_ASSERT_TRUE(device.homed);
+                TEST_ASSERT_EQUAL_STRING(i < 3 ? "1.0.2" : "", device.told.c_str());
+                TEST_ASSERT_EQUAL_INT(writes + (i < 3 ? i + 1 : 3), device.writes);
+            }
+            TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
         }
     }
 }
@@ -348,7 +445,7 @@ void test_a_crash_is_remembered_on_the_way_back() {
         TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
         TEST_ASSERT_FALSE(device.homed);
     }
-    device.start(End::Settles);
+    device.start(End::CutLate);
     device.start(End::CutAfter);
     TEST_ASSERT_TRUE(device.homed);
 }
@@ -377,8 +474,17 @@ void test_without_another_program_it_goes_on_and_looks_only_once() {
     TEST_ASSERT_EQUAL_INT(1, device.looks);
     // Two writes in each of the first three starts, one in the fourth.
     TEST_ASSERT_EQUAL_INT(7, device.writes);
+    // Once the crash was seen it homes, and the next crash rests again.
+    device.start(End::CutLate);
+    device.start(End::CrashAfter);
+    TEST_ASSERT_TRUE(device.homed);
+    device.start(End::CutLate);
+    TEST_ASSERT_FALSE(device.homed);
+    TEST_ASSERT_EQUAL_INT(1, device.looks);
     device.start(End::Settles);
+    TEST_ASSERT_TRUE(device.homed);
     TEST_ASSERT_EQUAL_UINT64(kNew, device.note.settled);
+    device.start(End::CrashAfter);
     device.start(End::CutAfter);
     TEST_ASSERT_TRUE(device.homed);
 }
@@ -392,7 +498,9 @@ void test_going_back_works_as_often_as_somebody_tries_again() {
             device.install(kNew);
             for (int i = 0; i < 3; ++i) TEST_ASSERT_TRUE(device.start(End::CrashAfter));
             TEST_ASSERT_FALSE(device.start(End::CrashAfter));
+            device.pressed = true;
             device.start(End::CutAfter);
+            device.pressed = false;
             TEST_ASSERT_EQUAL_UINT64(kOld, device.running());
             TEST_ASSERT_EQUAL_STRING("1.0.2", device.told.c_str());
         }
@@ -437,13 +545,13 @@ void test_two_versions_that_crash_do_not_take_turns() {
 void test_every_order_of_starts() {
     for (const bool goesBack : {false, true}) {
         for (const bool cutCounts : {false, true}) {
-            everyOrder(7, [&](const std::vector<End> &ends) {
+            everyOrder(6, [&](const std::vector<End> &ends) {
                 Device device = settledDevice(goesBack);
                 device.cutCounts = cutCounts;
                 device.install(kNew);
                 int failed = 0;
                 bool settled = false;
-                bool crashed = false;
+                bool unseen = false;  // a crash
                 bool back = false;
                 for (size_t i = 0; i < ends.size(); ++i) {
                     const End end = ends[i];
@@ -452,24 +560,56 @@ void test_every_order_of_starts() {
                     TEST_ASSERT_EQUAL(goes, !stayed);
                     if (goes) back = true;
                     TEST_ASSERT_EQUAL_UINT64(back ? kOld : kNew, device.running());
-                    if (back) {
-                        if (!goes && end != End::CrashBefore && end != End::CutBefore)
-                            TEST_ASSERT_EQUAL(!crashed, device.homed);
-                        continue;
+                    if (goes) continue;
+                    // Nothing is noted any more once a version has settled,
+                    // or the one that is back has told its news.
+                    const bool noted = back ? device.shows < 3 : !settled;
+                    if (comesThrough(end)) {
+                        TEST_ASSERT_EQUAL(!unseen, device.homed);
+                        if (isLong(end)) unseen = false;
                     }
-                    if (end != End::CrashBefore && end != End::CutBefore) {
-                        TEST_ASSERT_EQUAL(settled || !crashed, device.homed);
-                    }
-                    if (settled) continue;
-                    if (end == End::Settles) settled = true;
+                    if (noted && crashes(end)) unseen = true;
+                    if (back || settled) continue;
+                    if (end == End::Settles && device.homed) settled = true;
                     if (crashes(end) || (cutCounts && end == End::CutBefore)) ++failed;
-                    crashed = crashed || crashes(end);
                     // Its first start is the boot loader's to judge.
-                    if (goesBack && i == 0 && (end == End::CrashBefore || end == End::CutBefore))
-                        back = true;
+                    if (goesBack && i == 0 && !comesThrough(end)) back = true;
                 }
                 TEST_ASSERT_LESS_OR_EQUAL_INT(1, device.looks);
-                TEST_ASSERT_LESS_OR_EQUAL_INT(2 * 7 + 1, device.writes);
+                TEST_ASSERT_LESS_OR_EQUAL_INT(3, device.shows);
+                TEST_ASSERT_LESS_OR_EQUAL_INT(3 * 6 + 1, device.writes);
+            });
+        }
+    }
+}
+
+// Whatever came before, in whatever order: an OSSM on which nobody can press
+// moves by itself again once it was switched off and on twice, with a version
+// that works and with one that crashes at every start until it is sent back.
+// The news of that ends by itself too.
+void test_nobody_ever_presses() {
+    for (const bool goesBack : {false, true}) {
+        for (const End later : {End::CutLate, End::CrashBefore, End::CrashAfter, End::CrashLate}) {
+            everyOrder(5, [&](const std::vector<End> &ends) {
+                Device device = settledDevice(goesBack);
+                device.install(kNew);
+                for (const End end : ends) device.start(end);
+                // One that has settled is not sent back any more.
+                if (device.note.settled == kNew && crashes(later)) return;
+                TEST_ASSERT_LESS_OR_EQUAL_INT(2, switchedOnUntilItHomes(device, later));
+                // And from then on, unless it has crashed again.
+                for (int i = 0; i < 4; ++i) {
+                    if (device.running() == kNew && crashes(later)) {
+                        TEST_ASSERT_LESS_OR_EQUAL_INT(2, switchedOnUntilItHomes(device, later));
+                    } else {
+                        device.lastCrashed = false;
+                        device.start(End::CutAfter);
+                        TEST_ASSERT_TRUE(device.homed);
+                    }
+                }
+                TEST_ASSERT_LESS_OR_EQUAL_INT(3, device.shows);
+                if (crashes(later)) return;
+                TEST_ASSERT_EQUAL_STRING("", device.told.c_str());
             });
         }
     }
@@ -478,7 +618,7 @@ void test_every_order_of_starts() {
 // The power goes at any one of the writes, before or after it is in flash.
 void test_the_power_goes_at_every_write() {
     for (const bool goesBack : {false, true}) {
-        for (int cutAt = 0; cutAt < 8; ++cutAt) {
+        for (int cutAt = 0; cutAt < 12; ++cutAt) {
             for (const bool afterwards : {false, true}) {
                 // A good version stays.
                 Device good = settledDevice(goesBack);
@@ -500,9 +640,17 @@ void test_the_power_goes_at_every_write() {
                     bad.start(bad.running() == kNew ? End::CrashAfter : End::CutAfter);
                 }
                 TEST_ASSERT_EQUAL_UINT64(kOld, bad.running());
+                Device alone = bad;
                 bad.read();
-                for (int i = 0; i < 12; ++i) bad.start(kEnds[i % 6]);
+                for (int i = 0; i < 12; ++i) bad.start(kEnds[i % kEndCount]);
                 TEST_ASSERT_EQUAL_UINT64(kOld, bad.running());
+                // Nobody presses. Cut off at one of its last writes, it rests
+                // or tells once more.
+                TEST_ASSERT_LESS_OR_EQUAL_INT(3, switchedOnUntilItHomes(alone, End::CutLate));
+                for (int i = 0; i < 4; ++i) alone.start(End::CutAfter);
+                TEST_ASSERT_TRUE(alone.homed);
+                TEST_ASSERT_EQUAL_STRING("", alone.told.c_str());
+                TEST_ASSERT_LESS_OR_EQUAL_INT(4, alone.shows);
             }
         }
     }
@@ -605,7 +753,9 @@ int main(int, char **) {
     RUN_TEST(test_a_pulled_plug_after_the_start_does_not_count);
     RUN_TEST(test_only_settling_ends_the_count);
     RUN_TEST(test_after_a_crash_it_does_not_move_by_itself);
+    RUN_TEST(test_a_press_ends_the_rest_for_the_next_start_too);
     RUN_TEST(test_the_version_that_comes_back_does_not_move_by_itself_either);
+    RUN_TEST(test_it_is_told_in_three_starts_at_most);
     RUN_TEST(test_a_crash_is_remembered_on_the_way_back);
     RUN_TEST(test_a_rest_never_lasts_without_its_page);
     RUN_TEST(test_without_another_program_it_goes_on_and_looks_only_once);
@@ -613,6 +763,7 @@ int main(int, char **) {
     RUN_TEST(test_the_old_version_needs_to_know_nothing_of_it);
     RUN_TEST(test_two_versions_that_crash_do_not_take_turns);
     RUN_TEST(test_every_order_of_starts);
+    RUN_TEST(test_nobody_ever_presses);
     RUN_TEST(test_the_power_goes_at_every_write);
     RUN_TEST(test_a_full_store_sends_no_good_version_back);
     RUN_TEST(test_a_device_can_count_crashes_only);

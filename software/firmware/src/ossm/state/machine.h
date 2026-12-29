@@ -119,9 +119,9 @@ struct OSSMStateMachine {
             "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
             "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             // The same after a crash of a version that is new on this OSSM
-            // (services/newVersion.h): it may crash again and again, and none
-            // of its starts moves the rod by itself. The page stands in for
-            // the menu until a home is done.
+            // (services/newVersion.h): it may crash again and again, and no
+            // start that follows a crash moves the rod by itself. The page
+            // stands in for the menu until a home is done.
             "menu"_s [restsAfterRestart] / (drawRestarted, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.restarted"_s,
             "menu.restarted"_s + buttonPress[pressedOnDevice] = "homing"_s,
             "menu.restarted"_s + emergencyStopEvent / (emergencyStop, setNotHomed),

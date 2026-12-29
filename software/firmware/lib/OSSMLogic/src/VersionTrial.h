@@ -28,6 +28,14 @@ class VersionTrial {
   public:
     static constexpr uint8_t kStarts = 3;           // failed ones, then back
     static constexpr uint32_t kSettledMs = 120000;  // from the start
+    // A device that rests after a crash says so on a page. Up for this long,
+    // the page counts as seen: somebody who switches the device off and on
+    // after it wants it to go on. The way out where there is no button, or a
+    // broken one. A power cut before that still finds the rest.
+    static constexpr uint32_t kCrashSeenMs = 10000;
+    // The starts that tell of a version that was sent back. Then it counts as
+    // read, for the same devices.
+    static constexpr uint8_t kShows = 3;
 
     // What outlasts a restart and a power cut. Stored as it is, in one write;
     // all zero when nothing is stored.
@@ -37,8 +45,8 @@ class VersionTrial {
         char name[12] = {};    // its version, to show
         uint8_t step = 0;      // how far its last start came
         uint8_t failed = 0;    // its starts that failed
-        uint8_t crashed = 0;   // one of its starts ended in a crash
-        uint8_t spare = 0;
+        uint8_t crashed = 0;   // a crash that nobody has seen yet
+        uint8_t shown = 0;     // the starts that told it was sent back
     };
     static_assert(sizeof(Note) == 32, "the note is stored as it is");
 
@@ -90,7 +98,13 @@ class VersionTrial {
         const bool crashed = sentBack ? note_.crashed || (last == Step::Started && start.crashed)
                                       : note_.crashed && note_.tried == program_;
         if (program_ == note_.settled) {
-            if (last == Step::None || last == Step::GivenUp) return Act::Nothing;
+            if (last == Step::None) return Act::Nothing;
+            if (last == Step::GivenUp) {
+                // This version's own crash, as long as it has news to tell.
+                if (!sentBack || !start.crashed || note_.crashed) return Act::Nothing;
+                note_.crashed = 1;
+                return Act::Store;
+            }
             if (sentBack) gaveUp();
             else settle();
             note_.crashed = crashed;
@@ -127,18 +141,33 @@ class VersionTrial {
 
     bool onTrial() const { return program_ != 0 && note_.tried == program_ && step() != Step::GivenUp; }
 
-    // This version has crashed since it came, and has not settled, or it is
-    // back after another one crashed, and nobody has read so (told()). A
+    // This version has crashed and has not settled, or it is back after
+    // another one crashed, and nobody has seen that yet (crashSeen()). A
     // device that moves by itself after a start asks first: somebody may
     // still be where the crash left them.
     bool hasCrashed() const { return note_.crashed && (onTrial() || undone() != nullptr); }
 
-    // The version that was sent back, or nullptr. It is told once: told() is
-    // true when the note has changed.
+    // The page about it was up for kCrashSeenMs, or somebody has answered it.
+    // The next start moves by itself again, unless another crash comes before
+    // it. The failed starts stay counted. True when the note has changed.
+    bool crashSeen() {
+        if (!note_.crashed) return false;
+        note_.crashed = 0;
+        return true;
+    }
+
+    // The version that was sent back, or nullptr. shown(): this start has told
+    // it, once per start. read(): somebody has read it, and it is over. Both
+    // are true when the note has changed.
     const char *undone() const { return undone_[0] ? undone_ : nullptr; }
-    bool told() {
+    bool shown() {
+        if (!tells()) return false;
+        if (++note_.shown >= kShows) settle();
+        return true;
+    }
+    bool read() {
         undone_[0] = 0;
-        if (program_ == 0 || program_ != note_.settled || step() != Step::GivenUp) return false;
+        if (!tells()) return false;
         settle();
         return true;
     }
@@ -156,6 +185,11 @@ class VersionTrial {
 
     Step step() const { return static_cast<Step>(note_.step); }
     void step(Step step) { note_.step = static_cast<uint8_t>(step); }
+
+    // The note still has the news of a version that was sent back.
+    bool tells() const {
+        return program_ != 0 && program_ == note_.settled && step() == Step::GivenUp;
+    }
 
     // Nothing is on trial any more.
     void settle() {
