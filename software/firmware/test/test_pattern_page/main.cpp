@@ -12,7 +12,6 @@
 #undef max
 #include <unity.h>
 
-#include <atomic>
 #include <functional>
 #include <optional>
 #include <random>
@@ -23,7 +22,6 @@
 
 #include "app_speed.h"
 #include "encoder_click.h"
-#include "mode_start.h"
 #include "ossm/state/settings.h"
 #include "ui.h"
 
@@ -80,7 +78,6 @@ EncoderClick encoderClick;
 namespace Tasks {
 TaskHandle_t drawPlayControlsTaskH = nullptr;
 TaskHandle_t drawPatternControlsTaskH = nullptr;
-std::atomic<mode_start::State> modeStart{mode_start::State::Ready};
 }  // namespace Tasks
 
 #define OSSM_SOFTWARE_ANALOG_H
@@ -124,7 +121,6 @@ bool hasSavedPattern() { return false; }
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/pattern_controls/pattern_controls.cpp"
 #include "../../src/ossm/play_controls/play_controls.cpp"
-#include "../../src/services/pageTask.cpp"
 
 // ------------------------------------------------------------------ the clock
 

@@ -16,10 +16,7 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
-#include "services/newVersion.h"
-#include "services/restAgain.h"
 #include "services/ossmHatMode.h"
-#include "services/restartRest.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/bluetooth.h"
 #include "ossm/state/guards.h"
@@ -36,7 +33,6 @@
 #include "ossm/state/state.h"
 #include "ossm/stroke_engine/stroke_engine.h"
 #include "services/communication/mqtt.h"
-#include "services/communication/nimble.h"
 #include "services/encoder.h"
 #include "services/driveTuning.h"
 #include "services/stiffness.h"
@@ -108,7 +104,6 @@ void ossmDrawPlayControls() {
 }
 
 void ossmStartStreaming() {
-    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     streaming::startStreaming();
@@ -124,6 +119,12 @@ void ossmDrawPreflight() {
     pages::drawPreflight();
 }
 
+// A mode entered over Bluetooth with the knob out of the speed path starts
+// stopped and under Bluetooth speed, not at whatever the knob is turned to.
+static void startAtBluetoothSpeedZero() {
+    if (bleState.startingUnderBluetoothSpeed) writeBleSpeed(0, true);
+}
+
 // A mode that opens starts its own session: the play page's timer, stroke
 // count and distance, and the values Bluetooth reports, start from zero.
 static void startSessionCounters() {
@@ -135,7 +136,9 @@ static void startSessionCounters() {
 void ossmResetSettingsStrokeEngine() {
     sessionId = uuid();
 
-    resetSpeedForModeStart();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 50;
     settings.depth = 10;
     settings.sensation = 50;
@@ -172,7 +175,6 @@ void ossmNoteModeHoming() {
 bool ossmHasForceLimit() { return forceLimit::available(); }
 
 void ossmStartBeltTension() {
-    restartRest::modeStarts();
     // An alarm of the servo or a hot motor ends the test as it ends play.
     driveGuard::setPlaying(true);
     belt_tension_test::start();
@@ -198,26 +200,12 @@ void ossmDrawBeltSlipped() { pages::drawBeltSlipped(); }
 
 void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
-bool ossmRestsAfterRestart() { return restartRest::waitsForPress() || newVersion::rests(); }
-
-void ossmDrawRestarted() { pages::drawRestarted(); }
-
-bool ossmUpdateUndone() { return newVersion::undone() != nullptr; }
-
-void ossmShowUpdateUndone() {
-    networkStatus.error = "update-undone";
-    pages::drawUpdateFailed();
-    newVersion::undoneShown();
-}
-
-void ossmReadUpdateFailed() {
-    if (ossmPressedOnDevice()) newVersion::undoneRead();
-}
-
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
 
-    resetSpeedForModeStart();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 0;
     settings.depth = 50;
     settings.sensation = 50;
@@ -236,7 +224,9 @@ void ossmResetSettingsSimplePen() {
 void ossmResetSettingsStreaming() {
     sessionId = uuid();
 
-    resetSpeedForModeStart();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     settings.stroke = 50;
     settings.depth = 50;
     settings.sensation = 50;
@@ -316,7 +306,6 @@ void ossmIncrementControlStreaming() {
 };
 
 void ossmStartSimplePenetration() {
-    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     simple_penetration::startSimplePenetration();
@@ -325,7 +314,6 @@ void ossmStartSimplePenetration() {
 }
 
 void ossmStartStrokeEngine() {
-    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     stroke_engine::startStrokeEngine();
@@ -364,14 +352,6 @@ void ossmDrawUpdateWiFi() {
     pages::drawUpdateWiFi();
 }
 
-void ossmDrawWiFiClosed() {
-    pages::drawWiFiClosed();
-}
-
-void ossmDrawWiFiJoin() {
-    pages::drawWiFiJoin();
-}
-
 void ossmDrawUpdate() {
     pages::drawUpdate();
 }
@@ -408,20 +388,11 @@ void ossmDrawPairingSuccess() {
     pages::drawPairingSuccess();
 }
 
-void ossmFailPairing() {
-    pages::failPairing();
-}
-
-void ossmFailPairingOffline() {
-    pages::failPairingOffline();
-}
-
-bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) {
-    return event.paired == paired && pages::isCurrentPairingWindow(event.window);
+void ossmDrawPairingFailed() {
+    pages::drawPairingFailed();
 }
 
 void ossmClearRemoteMenuAction() {
-    noteMenuOpened();
     bleState.remoteMenuAction = false;
     session.warmUp = false;
     // Back in the menu: the last network job's result is no longer current,
@@ -436,11 +407,7 @@ void ossmSetNetworkError(const char *code) {
 
 void ossmSetHomed(const HomingPassDone &event) {
     completeMotorHomingSession(event.ticket);
-    if (!calibration.isHomed) return;
-    belt_tension_test::forgetSlip();
-    restartRest::homed();
-    newVersion::homed();
-    restAgain::homed();
+    if (calibration.isHomed) belt_tension_test::forgetSlip();
 }
 
 void ossmSetNotHomed() {
@@ -460,7 +427,9 @@ void ossmSetNotHomed() {
     calibration.isHomed = false;
 }
 
-void ossmResetWiFi() { forgetWiFi(); }
+void ossmResetWiFi() {
+    wm.resetSettings();
+}
 
 bool ossmWithoutHatOffered() { return pages::withoutHatOffered(); }
 
@@ -482,10 +451,7 @@ void ossmDrawCoolDown() {
     pages::drawHealth(true);
 }
 
-void ossmStartDriveLab() {
-    restartRest::modeStarts();
-    drive_lab::start();
-}
+void ossmStartDriveLab() { drive_lab::start(); }
 
 void ossmDriveLabPress() { drive_lab::press(); }
 
@@ -493,7 +459,9 @@ void ossmDriveLabBack() { drive_lab::back(); }
 
 void ossmResetSettingsPressureHold() {
     sessionId = uuid();
-    resetSpeedForModeStart();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     // Past 5 mm (25 % of 20), steady, half swing. Force Limit off: the hold
     // sets the cap itself.
     settings.depth = 25;
@@ -506,7 +474,6 @@ void ossmResetSettingsPressureHold() {
 }
 
 void ossmStartPressureHold() {
-    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     pressure_hold::start();
@@ -530,9 +497,10 @@ bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event) {
 }
 
 void ossmStartTeach() {
-    restartRest::modeStarts();
     sessionId = uuid();
-    resetSpeedForModeStart();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     // Force Limit off: teach by hand holds the cap at its least itself.
     settings.force = force_limit::offPercent;
     forceLimit::restart();
@@ -555,9 +523,10 @@ bool ossmTeachLeftCurrent(const TeachLeft &event) {
 }
 
 void ossmStartFindDepth() {
-    restartRest::modeStarts();
     sessionId = uuid();
-    resetSpeedForModeStart();
+    settings.speed = 0;
+    settings.speedBLE = std::nullopt;
+    startAtBluetoothSpeedZero();
     // Force Limit off: Find Depth sets the cap itself (Warm Up Mode's).
     settings.force = force_limit::offPercent;
     forceLimit::restart();

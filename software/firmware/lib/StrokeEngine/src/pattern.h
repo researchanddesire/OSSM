@@ -106,9 +106,7 @@ class Pattern {
     //! Calculate the position of the next stroke based on the various
     //! parameters
     /*!
-      @param index index of a stroke. Increments with every new stroke. A
-      setting that arrives on the way asks for the same index once more: that
-      is still the same stroke.
+      @param index index of a stroke. Increments with every new stroke.
       @return Set of motion parameteres like speed, acceleration & position
     */
     virtual motionParameter nextTarget(unsigned int index) {
@@ -150,12 +148,6 @@ class Pattern {
     unsigned int _maxSpeed = 0;
     unsigned int _maxAcceleration = 0;
     unsigned int _stepsPerMM = 0;
-
-    // Strokes play between here and the depth. One that is longer than the
-    // depth is cut off at 0 by StrokeEngine: a pattern that plays a part of
-    // the stroke takes that part of what is left.
-    int _rear() const { return _stroke < _depth ? _depth - _stroke : 0; }
-    int _window() const { return _depth - _rear(); }
 
     /*!
       @brief Start a delay timer which can be polled by calling
@@ -369,10 +361,6 @@ class HalfnHalf : public Pattern {
             // pattern started for the very fist time, so we start gentle with a
             // half move
             _half = true;
-        } else if (index % 2 == 0 && int(index) != _index) {
-            // every second move is half. A setting that arrives on the way
-            // asks for the same index again: that is still the same move.
-            _half = !_half;
         }
 
         // set-up the stroke length
@@ -391,6 +379,8 @@ class HalfnHalf : public Pattern {
             _nextMove.acceleration =
                 int(3.0 * float(_nextMove.speed) / _timeOfOutStroke);
             _nextMove.stroke = _depth - _stroke;
+            // every second move is half
+            _half = !_half;
             // even stroke is moving in
         } else {
             // maximum speed of the trapezoidal motion
@@ -399,7 +389,7 @@ class HalfnHalf : public Pattern {
             // acceleration to meet the profile
             _nextMove.acceleration =
                 int(3.0 * float(_nextMove.speed) / _timeOfInStroke);
-            _nextMove.stroke = _rear() + (_half ? _window() / 2 : _window());
+            _nextMove.stroke = (_depth - _stroke) + stroke;
         }
         _index = index;
         return _nextMove;
@@ -462,18 +452,22 @@ class Deeper : public Pattern {
     }
 
     motionParameter nextTarget(unsigned int index) {
-        // Every stroke in goes one part deeper than the one before, and after
-        // the deepest the ramp begins again. A new sensation changes the size
-        // of the parts to come: the ramp goes on from the depth it has
-        // reached. The same index once more is still the same stroke.
-        if (index % 2 == 0 && int(index) != _index) {
-            const float part = 1.0f / _countStrokesForRamp;
-            _reached = index == 0 || _reached >= 1.0f ? part : _reached + part;
-            if (_reached > 0.99f) _reached = 1.0f;
-        }
-        int amplitude = int(_stroke * _reached);
+        // How many steps is each stroke advancing
+        int slope = _stroke / (_countStrokesForRamp);
+
+        // The pattern recycles so we use modulo to get a cycling index.
+        // Factor 2 because index increments with each full stroke twice
+        // add 1 because modulo = 0 is index = 1
+        int cycleIndex = (index / 2) % _countStrokesForRamp + 1;
+
+        // This might be not smooth, as the insertion depth may jump when
+        // sensation is adjusted.
+
+        // Amplitude is slope * cycleIndex
+        int amplitude = slope * cycleIndex;
 #ifdef DEBUG_PATTERN
-        Serial.println("amplitude: " + String(amplitude));
+        Serial.println("amplitude: " + String(amplitude) +
+                       " cycleIndex: " + String(cycleIndex));
 #endif
 
         // maximum speed of the trapezoidal motion
@@ -488,7 +482,7 @@ class Deeper : public Pattern {
 
             // even stroke is moving in
         } else {
-            _nextMove.stroke = _rear() + int(_window() * _reached);
+            _nextMove.stroke = (_depth - _stroke) + amplitude;
         }
 
         _index = index;
@@ -497,9 +491,6 @@ class Deeper : public Pattern {
 
   protected:
     int _countStrokesForRamp = 2;
-    // The part of the stroke that the last stroke in went. At 1 the next one
-    // begins a ramp.
-    float _reached = 1.0f;
 };
 
 /**************************************************************************/
@@ -532,17 +523,8 @@ class StopNGo : public Pattern {
         // acceleration to meet the profile
         _nextMove.acceleration = int(3.0 * _nextMove.speed / _timeOfStroke);
 
-        // A setting that arrives on the way asks for the running move once
-        // more. The move takes the setting, but it is no new stroke.
-        if (int(index) == _index && _nextMove.skip == false) {
-            _nextMove.stroke = index % 2 ? _depth - _stroke : _depth;
-            return _nextMove;
-        }
-
-        // adds a delay after each series of strokes. A longer delay set in
-        // the middle of a series is for the next pause and stops nothing now.
-        if (_isPausing) _isPausing = _isStillDelayed();
-        if (_isPausing == false) {
+        // adds a delay between each stroke
+        if (_isStillDelayed() == false) {
             // odd stroke is moving out
             if (index % 2) {
                 _nextMove.stroke = _depth - _stroke;
@@ -572,7 +554,6 @@ class StopNGo : public Pattern {
 
                     // start delay after having moved out
                     _startDelay();
-                    _isPausing = true;
                 }
 
                 // even stroke is moving in
@@ -596,7 +577,6 @@ class StopNGo : public Pattern {
     int _strokeSeriesIndex = 1;
     int _strokeIndex = 0;
     bool _countStrokesUp = true;
-    bool _isPausing = false;
 };
 
 /**************************************************************************/
@@ -628,11 +608,6 @@ class Insist : public Pattern {
         _updateStrokeTiming();
     }
 
-    void setDepth(int depth) {
-        _depth = depth;
-        _updateStrokeTiming();
-    }
-
     void setStroke(int stroke) {
         _stroke = stroke;
         _updateStrokeTiming();
@@ -656,11 +631,11 @@ class Insist : public Pattern {
         } else {
             // odd stroke is moving out
             if (index % 2) {
-                _nextMove.stroke = _rear();
+                _nextMove.stroke = _depth - _stroke;
 
                 // even stroke is moving in
             } else {
-                _nextMove.stroke = _rear() + _realStroke;
+                _nextMove.stroke = (_depth - _stroke) + _realStroke;
             }
         }
 
@@ -679,13 +654,11 @@ class Insist : public Pattern {
         // maximum speed of the longest trapezoidal motion (full stroke)
         _speed = int(1.5 * _stroke / _timeOfStroke);
 
-        // Acceleration to hold 1/3 profile with fractional strokes. At either
-        // end of the sensation no stroke is left to divide by: the move that
-        // still leads there is made like a full stroke.
-        const float fraction = _strokeFraction > 0 ? _strokeFraction : 1.0f;
-        _acceleration = int(3.0 * _speed / (_timeOfStroke * fraction));
+        // Acceleration to hold 1/3 profile with fractional strokes
+        _acceleration =
+            int(3.0 * _nextMove.speed / (_timeOfStroke * _strokeFraction));
 
         // Calculate fractional stroke length
-        _realStroke = int((float)_window() * _strokeFraction);
+        _realStroke = int((float)_stroke * _strokeFraction);
     }
 };

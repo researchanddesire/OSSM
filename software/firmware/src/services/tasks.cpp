@@ -15,22 +15,18 @@ namespace Tasks {
     TaskHandle_t runHomingTaskH = nullptr;
     TaskHandle_t runSimplePenetrationTaskH = nullptr;
     TaskHandle_t runStrokeEngineTaskH = nullptr;
-
-    std::atomic<mode_start::State> modeStart{mode_start::State::Ready};
 }
 
 bool Tasks::startOperation(TaskFunction_t task, const char *name,
                            uint32_t stackSize, TaskHandle_t *handle, void *context,
                            BaseType_t core, UBaseType_t priority) {
-    if (mode_start::start(
-            startAttempts,
-            [&] {
-                return xTaskCreatePinnedToCore(task, name, stackSize, context,
-                                               priority, handle, core) == pdPASS;
-            },
-            [] { vTaskDelay(pdMS_TO_TICKS(startPauseMs)); },
-            [](mode_start::State state) { modeStart = state; }))
-        return true;
+    for (int attempt = 0; attempt < 20; attempt++) {
+        if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(250));
+        if (xTaskCreatePinnedToCore(task, name, stackSize, context,
+                                    priority, handle, core) == pdPASS) {
+            return true;
+        }
+    }
     ESP_LOGE("Tasks", "Could not create %s: internal free=%u largest=%u", name,
              static_cast<unsigned>(heap_caps_get_free_size(
                  MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),

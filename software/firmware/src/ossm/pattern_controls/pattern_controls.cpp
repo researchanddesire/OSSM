@@ -14,7 +14,6 @@
 #include "ossm/state/state.h"
 #include "services/display.h"
 #include "services/displayStats.h"
-#include "services/pageTask.h"
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
@@ -37,7 +36,7 @@ static constexpr int numberOfPatterns =
     sizeof(ui::strings::strokeEngineNames) / sizeof(ui::strings::strokeEngineNames[0]);
 
 static void drawPatternControlsTask(void *pvParameters) {
-    const uint32_t screen = static_cast<PageTask *>(pvParameters)->screen();
+    const uint32_t screen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pvParameters));
     const TaskHandle_t screenTask = xTaskGetCurrentTaskHandle();
     auto isInCorrectState = [screenTask]() {
         return screenTask == Tasks::drawPatternControlsTaskH &&
@@ -58,7 +57,6 @@ static void drawPatternControlsTask(void *pvParameters) {
     encoder.setEncoderValue(nextPattern * 3);
 
     showHeaderIcons = true;
-    PageSpeed pageSpeed(screen);
     knob_filter::TurnDetector knobTurn;
     knobTurn.reset(settings.speedKnob, millis());
     float requestedSpeed = settings.speed;
@@ -89,7 +87,7 @@ static void drawPatternControlsTask(void *pvParameters) {
                                           ::wasLastSpeedCommandFromBLE());
 
         // 1, or 0 while a force ceiling is set and cannot be measured.
-        const float speed = pageSpeed.use(requestedSpeed, speedKnob) * forceLimit::speedScale();
+        const float speed = requestedSpeed * forceLimit::speedScale();
         // The pattern page does not show the speed: no redraw for it.
         if (speed != settings.speed) settings.speed = speed;
 
@@ -154,11 +152,11 @@ static void drawPatternControlsTask(void *pvParameters) {
     vTaskDelete(nullptr);
 };
 
-static PageTask page(drawPatternControlsTask, "drawPatternControlsTask",
-                     3 * configMINIMAL_STACK_SIZE, &Tasks::drawPatternControlsTaskH, tskNO_AFFINITY);
-
-void drawPatternControls() { page.open(); }
-
-void askForPageAgain() { page.askAgain(); }
+void drawPatternControls() {
+    int stackSize = 3 * configMINIMAL_STACK_SIZE;
+    const uintptr_t screen = claimScreen();
+    xTaskCreate(drawPatternControlsTask, "drawPatternControlsTask", stackSize,
+                reinterpret_cast<void *>(screen), 1, &Tasks::drawPatternControlsTaskH);
+}
 
 }  // namespace pattern_controls

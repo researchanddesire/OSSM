@@ -7,13 +7,7 @@
 #include "drive_cap_logic.h"
 #include "force_limit_logic.h"
 #include "held_stroke_logic.h"
-#include "nearer_end_logic.h"
 #include "pattern.h"
-
-namespace {
-// From a stop until the carriage stands.
-constexpr uint32_t longestStopMs = 200;
-}  // namespace
 
 #ifdef DEBUG_TALKATIVE
 namespace {
@@ -35,23 +29,6 @@ bool StrokeEngine::bindMotionOwner(uint64_t revision, motion_owner::Validator va
     _applyUpdate = false;
     portEXIT_CRITICAL(&_motionOwnerMux);
     return validator == nullptr || validator(revision);
-}
-
-bool StrokeEngine::prepare() {
-    if (_taskStrokingHandle != NULL) return true;
-    // It used 1,144 B of stack over every pattern (Test Rig, 2026-12-12).
-    if (xTaskCreatePinnedToCore(
-            this->_strokingImpl,   // Function that should be called
-            "Stroking",            // Name of the task (for debugging)
-            2304,                  // Stack size (bytes)
-            this,                  // Pass reference to this class instance
-            24,                    // Pretty high task priority
-            &_taskStrokingHandle,  // Task handle
-            1                      // Pin to application core
-            ) == pdPASS) return true;
-    ESP_LOGE("StrokeEngine", "Could not create the stroking task");
-    _taskStrokingHandle = NULL;
-    return false;
 }
 
 motion_owner::Ticket StrokeEngine::_ownerSnapshot() {
@@ -366,14 +343,30 @@ bool StrokeEngine::_startPattern(motion_owner::Ticket owner) {
 #endif
 
         if (!_ownerCurrent(owner)) return false;
-        if (!prepare()) {
-            // Stay ready so the next start can try again.
-            _state = READY;
-            return false;
+        if (_taskStrokingHandle == NULL) {
+            // Create Stroke Task. It used 1,144 B of stack over every pattern
+            // (Test Rig, 2026-12-12); internal RAM is fragmented, so a smaller
+            // block is likelier to be found.
+            if (xTaskCreatePinnedToCore(
+                    this->_strokingImpl,   // Function that should be called
+                    "Stroking",            // Name of the task (for debugging)
+                    2304,                  // Stack size (bytes)
+                    this,                  // Pass reference to this class instance
+                    24,                    // Pretty high task priority
+                    &_taskStrokingHandle,  // Task handle
+                    1                      // Pin to application core
+                    ) != pdPASS) {
+                // Stay ready so the next start can try again.
+                ESP_LOGE("StrokeEngine", "Could not create the stroking task");
+                _taskStrokingHandle = NULL;
+                _state = READY;
+                return false;
+            }
+        } else {
+            // Notifications preserve activation even if it arrives just
+            // before the old iteration starts waiting (no lost resume).
+            xTaskNotifyGive(_taskStrokingHandle);
         }
-        // Notifications preserve activation even if it arrives just before
-        // the old iteration starts waiting (no lost resume).
-        xTaskNotifyGive(_taskStrokingHandle);
 
 #ifdef DEBUG_TALKATIVE
         Serial.println("Started motion task");
@@ -411,25 +404,11 @@ void StrokeEngine::_stopMotion(motion_owner::Ticket owner) {
         if (!bound) return;
 
         // Stop _servo motor as fast as legally allowed
-        uint32_t strokesAcceleration = 0;
-        uint32_t brakes = _servo->getAcceleration();
         if (owner.validator == nullptr) {
             _servo->setAcceleration(_maxStepAcceleration);
             _servo->applySpeedAcceleration();
             _servo->stopMove();
         } else {
-            // The stroke's own brake, or a harder one to stand in time. The
-            // drive guard softens that one as it does a stroke's.
-            const uint32_t own = _servo->runningAcceleration();
-            const uint32_t brake = force_limit::brakeAcceleration(
-                _servo->runningSpeedInMilliHz() / 1000, own, longestStopMs,
-                static_cast<uint32_t>(_maxStepAcceleration));
-            if (brake > own) {
-                strokesAcceleration = brakes;
-                brakes = brake;
-                _servo->setAcceleration(static_cast<int32_t>(brake));
-                _servo->applySpeedAcceleration();
-            }
             _servo->stopMoveForOwner(owner.revision, owner.validator);
         }
 
@@ -442,17 +421,6 @@ void StrokeEngine::_stopMotion(motion_owner::Ticket owner) {
             if (!_ownerCurrent(owner) ||
                 (_outputGuard != nullptr && !_outputGuard())) break;
             vTaskDelay(pdMS_TO_TICKS(1));
-            // A move that was on its way to the axis when the strokes were
-            // stopped may bring a softer brake and take the stop back.
-            if (_servo->getAcceleration() < brakes) {
-                _servo->setAcceleration(static_cast<int32_t>(brakes));
-                _servo->applySpeedAcceleration();
-            }
-            _servo->stopMoveForOwner(owner.revision, owner.validator);
-        }
-        // The brake was for this stop, not for the next stroke.
-        if (strokesAcceleration > 0 && _ownerCurrent(owner)) {
-            _servo->setAcceleration(static_cast<int32_t>(strokesAcceleration));
         }
 
         // Send telemetry data
@@ -592,25 +560,8 @@ void StrokeEngine::_stroking() {
     int strokeSpeed = 0;
     int strokeAcceleration = 0;
     float strokePeak = 0;  // the top speed it reaches
-    // The Depth at the last look, and whether the stroke in progress is on its
-    // way to a stand past a smaller one.
-    int32_t lastDepth = 0;
-    bool cutShort = false;
     const auto ticksOf = [](float seconds) {
         return seconds > 0 ? pdMS_TO_TICKS(static_cast<uint32_t>(seconds * 1000.0f + 0.5f)) : TickType_t{0};
-    };
-    // The stroke in progress has changed. It goes on from the speed it has:
-    // what is left of it takes about as long as from its cruise speed.
-    const auto changed = [&](int32_t end, int speed, int acceleration) {
-        strokeEnd = end;
-        strokeSpeed = speed;
-        strokeAcceleration = acceleration;
-        strokePeak = held_stroke::peakSpeed(
-            static_cast<float>(strokeEnd - strokeStart), static_cast<float>(speed),
-            static_cast<float>(acceleration));
-        strokeEndsAt = xTaskGetTickCount() + ticksOf(held_stroke::cruisingSeconds(
-            static_cast<float>(strokeEnd - _servo->getCurrentPosition()),
-            static_cast<float>(speed), static_cast<float>(acceleration)));
     };
     // A pattern's move as the motor will run it (_applyMotionProfile clips
     // the same way).
@@ -644,43 +595,6 @@ void StrokeEngine::_stroking() {
                        xTaskGetTickCount() - start < pdMS_TO_TICKS(400);
             });
     };
-    // A smaller Depth counts for the stroke in progress too: that ends there,
-    // or, if it is too late for that, as soon as a stop would end it.
-    const auto endAtDepth = [&](const motion_owner::Ticket &owner) {
-        if (afterYield.pending && afterYield.waiting) {
-            // Held: it follows what gives way no further than there, and past
-            // it the stroke is over.
-            if (afterYield.end <= _depth) return;
-            afterYield.end = _depth;
-            const TickType_t now = xTaskGetTickCount();
-            if (_servo->getCurrentPosition() >= _depth && static_cast<int32_t>(afterYield.turnAt - now) > 0)
-                afterYield.turnAt = now;
-            return;
-        }
-        if (!_servo->isRunning()) return;
-        const MotionAxis::Brake brake = _servo->runningBrake();
-        const bool out = brake.steps > 1 || strokeEnd > brake.from;
-        if (!out || (strokeEnd <= _depth && brake.from + brake.steps <= _depth)) return;
-        const uint32_t own = _servo->runningAcceleration();
-        const uint32_t hardest = force_limit::brakeAcceleration(
-            _servo->runningSpeedInMilliHz() / 1000, own, longestStopMs, static_cast<uint32_t>(_maxStepAcceleration));
-        if (!_mayMove(owner)) return;
-        auto end = nearer_end::endAt(_depth, brake.from, brake.steps, own, hardest);
-        _servo->setAcceleration(static_cast<int32_t>(end.acceleration));
-        if (!end.pastLimit && _servo->runningAcceleration() < end.acceleration) {
-            // The drive guard has softened that brake: it would end past it.
-            end = nearer_end::endAt(brake.from, brake.from, brake.steps, own, hardest);
-            _servo->setAcceleration(static_cast<int32_t>(end.acceleration));
-        }
-        if (end.pastLimit) {
-            _servo->applySpeedAcceleration();
-            _servo->stopMoveForOwner(owner.revision, owner.validator);
-            cutShort = true;
-        } else {
-            _moveTo(end.at, owner);
-        }
-        changed(end.at, strokeSpeed, static_cast<int>(end.acceleration));
-    };
 
     while (1) {  // infinite loop
         const auto owner = _ownerSnapshot();
@@ -713,7 +627,6 @@ void StrokeEngine::_stroking() {
             afterYield.pending = false;
             afterYield.active = false;
             afterYield.waiting = false;
-            cutShort = false;
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue; // Resume always captures a fresh activation snapshot.
         }
@@ -765,14 +678,6 @@ void StrokeEngine::_stroking() {
                         hold(true, strokeEnd, strokeEndsAt);
                     }
                 }
-            }
-            if (_depth < lastDepth) endAtDepth(owner);
-            lastDepth = _depth;
-            if (cutShort) {
-                // Whatever else has changed counts from the next stroke, which
-                // starts where this one comes to a stand.
-                _applyUpdate = false;
-                cutShort = _servo->isRunning();
             }
             if (afterYield.pending && afterYield.waiting) {
                 // A setting changed while held: the stroke that follows asks
@@ -844,10 +749,8 @@ void StrokeEngine::_stroking() {
                         held_stroke::scaled(currentMotion.acceleration, afterYield.scale.accelerationScale);
                 }
 
-                // Increase deceleration if required to avoid crash. A move
-                // from rest has nothing to brake: it starts as gently as the
-                // pattern asks for, whatever was played before.
-                if (_servo->isRunning() && _servo->getAcceleration() > currentMotion.acceleration) {
+                // Increase deceleration if required to avoid crash
+                if (_servo->getAcceleration() > currentMotion.acceleration) {
 #ifdef DEBUG_CLIPPING
                     Serial.print("Crash avoidance! Set Acceleration from " +
                                  String(currentMotion.acceleration));
@@ -864,8 +767,18 @@ void StrokeEngine::_stroking() {
                      currentMotion.acceleration != strokeAcceleration)) {
                     // A remote that owns the speed has the stroke applied
                     // again ten times a second; only one that changes the
-                    // move changes when it ends.
-                    changed(end, currentMotion.speed, currentMotion.acceleration);
+                    // move changes when it ends. The move then goes on from
+                    // the speed it has: what is left of it takes about as
+                    // long as from its cruise speed.
+                    strokeEnd = end;
+                    strokeSpeed = currentMotion.speed;
+                    strokeAcceleration = currentMotion.acceleration;
+                    strokePeak = held_stroke::peakSpeed(
+                        static_cast<float>(strokeEnd - strokeStart), static_cast<float>(currentMotion.speed),
+                        static_cast<float>(currentMotion.acceleration));
+                    strokeEndsAt = xTaskGetTickCount() + ticksOf(held_stroke::cruisingSeconds(
+                        static_cast<float>(strokeEnd - _servo->getCurrentPosition()),
+                        static_cast<float>(currentMotion.speed), static_cast<float>(currentMotion.acceleration)));
                 }
 
                 // clear update flag
@@ -927,7 +840,6 @@ void StrokeEngine::_stroking() {
                         afterYield.soft = false;
                     }
                     strokeStart = here;
-                    cutShort = false;
                     slowed.reset();
                     // Apply new trapezoidal motion profile to _servo
                     _applyMotionProfile(&currentMotion, owner);

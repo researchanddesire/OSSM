@@ -101,17 +101,13 @@ jobs:
         with:
           path: ~/.cache/ossm-emulator/tools
           key: emulator-tools-${{ runner.os }}-${{ hashFiles('software/scripts/emulator/setup.sh') }}
-      - name: Install PlatformIO
-        # The same hash-pinned release as every other workflow.
-        run: >-
-          python -m pip install --require-hashes --only-binary :all:
-          -r .github/requirements/platformio.txt
+      - run: python -m pip install platformio==6.2.0
       - name: Install QEMU and the Xtensa GDB
         run: bash software/scripts/emulator/setup.sh
       - name: Build the firmware, its flash image and the primed image
         env:
           REF_NAME: ${{ github.head_ref || inputs.ref || github.ref_name }}
-        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging-4mb --jobs 2
+        run: python software/scripts/emulator/ossm_emu.py build --source firmware-source --ref-name "$REF_NAME" --env staging --jobs 2
       # The build (ELF and flash images) passes to the scenario jobs through the
       # cache, never through an artifact: it holds the build's settings.
       - name: Keep the build for the scenario jobs
@@ -171,16 +167,14 @@ jobs:
           flags=()
           if [[ "$TASKS" == "true" ]]; then flags+=(--tasks); fi
           python software/scripts/emulator/ossm_emu.py run \
-            --build "$HOME/.cache/ossm-emulator/builds/${SHA:0:12}-staging-4mb" \
+            --build "$HOME/.cache/ossm-emulator/builds/${SHA:0:12}-staging" \
             --scenario "$SCENARIO" --out emulator-runs --gzip --raw "$RUNNER_TEMP/raw" "${flags[@]}"
       - name: Check the run file (schema, size, no credentials)
         if: ${{ !cancelled() }}
         run: python software/scripts/emulator/ossm_emu.py check emulator-runs --firmware-dir firmware-source
       - name: Show the end of the driver's log
         if: ${{ failure() }}
-        run: |
-          cat "$RUNNER_TEMP/raw/stall.txt" 2>/dev/null || true
-          tail -n 60 "$RUNNER_TEMP/raw/gdb.log" || true
+        run: tail -n 60 "$RUNNER_TEMP/raw/gdb.log" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:

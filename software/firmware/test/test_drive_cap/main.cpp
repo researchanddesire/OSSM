@@ -917,9 +917,11 @@ void test_when_play_ends_right_at_a_contact_the_cap_stays() {
         for (const uint32_t brakeMs : {0u, 20u, 60u}) {
             int contacts = 0;
             for (int at = -60; at <= 120; at += 5) {
+                const float playMs = 30.0f / speed * 1000 + at;
+                if (playMs <= 0) continue;  // before the stroke began
                 Bench bench;
                 bench.obstacle = 30.0f;
-                bench.run(speed, 30.0f / speed * 1000 + at);
+                bench.run(speed, playMs);
                 bench.resting = true;
                 bench.highestCap = 0;
                 for (uint32_t t = 0; t < brakeMs; t += 5) bench.step(speed * (brakeMs - t) / brakeMs);

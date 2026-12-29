@@ -9,6 +9,8 @@
 // ----------------------------------- what the loop asks of the firmware
 
 #define ESP_LOGD(...) ((void)0)
+#define configMINIMAL_STACK_SIZE 768
+#define tskIDLE_PRIORITY 0
 using TaskFunction_t = void (*)(void *);
 inline void vTaskDelete(TaskHandle_t) {}
 inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
@@ -19,7 +21,8 @@ inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
 enum class StepperFrame { Native, StrokeEngine } stepperFrame = StepperFrame::Native;
 MotionAxis *stepper = nullptr;
 void stepperTranslateFrame(StepperFrame) {}
-#define Stroker (*ossm::engine)
+namespace simulated = ossm;
+#define Stroker (*simulated::engine)
 
 // utils/StrokeEngineHelper.h
 #define STROKE_ENGINE_HELPER_H
@@ -30,20 +33,29 @@ float calculateSensation(float percent) { return percent * 2 - 100; }
 
 // services/tasks.h: the loop's task runs until its session ends.
 #define OSSM_SOFTWARE_TASKS_H
-#include "mode_start.h"
 namespace Tasks {
 TaskHandle_t runStrokeEngineTaskH = nullptr;
-mode_start::State modeStart = mode_start::State::Ready;
+constexpr BaseType_t operationTaskCore = 1;
 bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *, void *context) {
     task(context);
     return true;
 }
 }  // namespace Tasks
 
-// ossm/OSSM.h, ossm/session_reporter.h
+// Nobody listens to its states: services/communication/mqtt.h, ossm/OSSM.h,
+// ossm/pages/pairing.h.
+#define LOCKBOX_MQTT_H
 #define OSSM_SOFTWARE_OSSM_H
-#include "ossm/session_reporter.h"
-void session_reporter::count(uint64_t) {}
+constexpr bool mqttConnected = false;
+constexpr int mqttClient = 0;
+#include "constants/UserConfig.h"
+float UserConfig::mqttPublishFrequencyHz = 30;
+int esp_mqtt_client_publish(int, const char *, const char *, int, int, bool) { return 0; }
+String mqttTopic() { return ""; }
+struct {
+    String getCurrentState(bool) { return ""; }
+} silentReports, *ossm_ = &silentReports;
+namespace pages { bool isOssmPaired() { return false; } }
 
 // ossm/state
 #define OSSM_STATE_STATE_H
@@ -77,7 +89,10 @@ MotorSafetyStatus getMotorSafetyStatus() {
 
 // ------------------------------------------------------------ the real loop
 
+#define xTaskCreatePinnedToCore(...) pdPASS  // the task that reports
+#define ossm ossm_
 #include "../../src/ossm/stroke_engine/stroke_engine.cpp"
+#undef ossm
 
 namespace ossm {
 namespace {
