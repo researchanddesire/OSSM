@@ -44,6 +44,8 @@ bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *,
 #define OSSM_SOFTWARE_OSSM_H
 constexpr bool mqttConnected = false;
 constexpr int mqttClient = 0;
+#include "constants/UserConfig.h"
+float UserConfig::mqttPublishFrequencyHz = 30;
 int esp_mqtt_client_publish(int, const char *, const char *, int, int, bool) { return 0; }
 String mqttTopic() { return ""; }
 struct {
