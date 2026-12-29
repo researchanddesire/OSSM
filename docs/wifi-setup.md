@@ -71,14 +71,16 @@ network there in the meantime.
 | --- | --- |
 | `set:wifi:` and `9;` | `fail:wifi:locked`, `fail:wifi:busy_motion` while it plays, or `fail:wifi:busy` while it tries another network |
 | RAD BLE `wifi.configure`, `wifi.connect`, `wifi.forget`, `target.set` on `target.wifi` | `unauthorized`, or `invalid_state` while it plays or tries a network |
+| The first three while the OSSM homes or measures its belt, and a new `device.name` while it is in use at all | `invalid_state` |
+| RAD BLE `wifi.scan` while the OSSM tries a network | `invalid_state` |
 
 A remote's press or menu request opens the setup network under the same rule. The
 OSSM's own button always opens it. When a remote may not, Wi-Fi Setup stays
 closed (`guard_rejected` for `input.emit`), and Pairing and Update show their
 page for a missing Wi-Fi.
 
-Looking for networks (`wifi.scan`) and reading the connection (`wifi.status`)
-are always answered. Holding the button on the Wi-Fi page forgets the network
+Reading the connection (`wifi.status`) is always answered, and so is looking for
+networks (`wifi.scan`) at any other time. Holding the button on the Wi-Fi page forgets the network
 and the driver's list of the last ones, and only the OSSM's own button does that.
 
 ## Tests
