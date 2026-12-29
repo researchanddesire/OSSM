@@ -60,7 +60,7 @@ inline bool rests(const Start &start, bool afterUpdate = restsAfterUpdate) {
         // A crash, a watchdog, a dip in the supply, and whatever the chip
         // can't name.
         default:
-            return true;
+            return false;
     }
 }
 
