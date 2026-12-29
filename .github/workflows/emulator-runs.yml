@@ -10,6 +10,7 @@ on:
       new: { description: New version, type: string, required: true }
       early: { description: New version with a crash early in its start, type: string, required: true }
       late: { description: New version with a crash after its start, type: string, required: true }
+      mode: { description: New version with a crash in a mode, type: string, required: true }
       only: { description: One part of the trial, type: string, default: '' }
 
 permissions:
@@ -23,7 +24,7 @@ jobs:
     strategy:
       matrix:
         env: [production, production-4mb]
-        name: [old, base, new, early, late]
+        name: [old, base, new, early, late, mode]
     steps:
       - name: Look for a build of this commit
         id: have
@@ -67,18 +68,16 @@ jobs:
           key: starts-build-${{ inputs[matrix.name] }}-${{ matrix.env }}
 
   starts:
-    name: First starts (${{ matrix.env }}, boot loader of ${{ matrix.loader }})
+    name: First starts (${{ matrix.env }}, boot loader of ${{ matrix.loader }}${{ matrix.part && format(', {0}', matrix.part) }})
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { env: production, loader: old }
-          - { env: production, loader: new }
-          - { env: production-4mb, loader: old }
-          - { env: production-4mb, loader: new }
+        env: [production, production-4mb]
+        loader: [old, new]
+        part: ['', mode]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -96,12 +95,15 @@ jobs:
         with: { path: ~/.cache/ossm-emulator/builds, key: "starts-build-${{ inputs.early }}-${{ matrix.env }}", fail-on-cache-miss: true }
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with: { path: ~/.cache/ossm-emulator/builds, key: "starts-build-${{ inputs.late }}-${{ matrix.env }}", fail-on-cache-miss: true }
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with: { path: ~/.cache/ossm-emulator/builds, key: "starts-build-${{ inputs.mode }}-${{ matrix.env }}", fail-on-cache-miss: true }
       - name: Install QEMU and the Xtensa GDB
         run: bash software/scripts/emulator/setup.sh
       - name: Start, crash and start again
+        if: ${{ !inputs.only || matrix.part }}
         env:
           ENVIRONMENT: ${{ matrix.env }}
           LOADER: ${{ matrix.loader }}
-          ONLY: ${{ inputs.only }}
-          BUILDS: old=${{ inputs.old }} base=${{ inputs.base }} new=${{ inputs.new }} early=${{ inputs.early }} late=${{ inputs.late }}
+          ONLY: ${{ inputs.only || matrix.part }}
+          BUILDS: old=${{ inputs.old }} base=${{ inputs.base }} new=${{ inputs.new }} early=${{ inputs.early }} late=${{ inputs.late }} mode=${{ inputs.mode }}
         run: python -u software/scripts/emulator/starts.py "$HOME/.cache/ossm-emulator/builds" "$ENVIRONMENT" "$LOADER" "$RUNNER_TEMP/starts" $BUILDS

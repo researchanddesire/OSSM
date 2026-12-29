@@ -8,9 +8,11 @@ The first starts of a new version in the emulator, one after the other, each on 
   new     the new version
   early   the new version with a crash before its first point
   late    the new version with a crash 14 s after the start
+  mode    the new version with a crash 8 s after somebody has started a mode
 
 Every start is done by the boot loader of the build <loader of>. A restart ends a run, so the next one starts from the power on. After a
-crash the firmware's question why it restarted is answered with "a crash" (esp_reset_reason), as the chip would.
+crash the firmware's question why it restarted is answered with "a crash" (esp_reset_reason), as the chip would. After a restart that a
+remote asked for out of a rest it is answered with "by software", and the word in memory (restAgain) is there, which no run hands on.
 """
 import hashlib
 import json
@@ -34,7 +36,7 @@ LOADER = slice(0x1000, 0x8000)
 UNSET, NEW, TRIED, GOOD, GIVEN_UP = 0xFFFFFFFF, 0, 1, 2, 4
 STARTED, REACHED, ALONE, BACK = 1, 2, 3, 4      # VersionTrial::Step
 CRASHED, SENT_BACK = 1, 2                       # what the note says nobody has seen yet
-PANIC = 4                                       # ESP_RST_PANIC
+BY_SOFTWARE, PANIC = 3, 4                       # ESP_RST_SW, ESP_RST_PANIC
 MILESTONES = [
     {"symbol": "newVersion::begin", "label": "looks at its trial"},
     {"symbol": "initBoard", "label": "sets the board up"},
@@ -166,7 +168,7 @@ class Starts:
         data[at:at + 0x1000] = record(number, NEW)
         return bytes(data)
 
-    def start(self, name, build, data, steps, crashed=False, limit=60000):
+    def start(self, name, build, data, steps, crashed=False, asked=False, limit=60000):
         """One start of `data`, which should bring up `build`. Returns a dictionary with what was seen, and the flash afterwards."""
         out, kept, path = self.out / name, self.out / f"{name}.flash", self.out / f"{name}.in"
         path.write_bytes(data)
@@ -175,9 +177,11 @@ class Starts:
         session = emulator.Session(emulator.find_tools(), str(path), info["elf"], str(out), scenario=sc, end_tick=limit, wall_s=2400, keep_flash=str(kept))
         if crashed:
             session.config["stubs"].append(["esp_reset_reason", PANIC])
+        if asked:
+            session.config["stubs"] += [["esp_reset_reason", BY_SOFTWARE], ["restAgain::rested", 1]]
         result = session.start().wait()
         text = (out / "serial.log").read_text(errors="replace")
-        events, times, moved, first = [], {}, None, None
+        events, times, moved, first, at, last = [], {}, None, None, None, None
         for line in (out / "world.jsonl").read_text().splitlines() if (out / "world.jsonl").exists() else []:
             row = json.loads(line)
             if row["k"] == "e":
@@ -187,9 +191,12 @@ class Starts:
                 first = row["x"] if first is None else first
                 if moved is None and row["x"] != first:
                     moved = row["t"]
+                if at is not None and row["x"] != at:
+                    last = row["t"]
+                at = row["x"]
         after = kept.read_bytes()
         found = re.findall(r'RAD_ID \{.*?"build":"([0-9a-f]{8,40})', text)
-        seen = {"outcome": result.get("outcome"), "finished": result.get("finished") is True, "moved": moved, "times": times, "data": after, "text": text,
+        seen = {"outcome": result.get("outcome"), "finished": result.get("finished") is True, "moved": moved, "last": last, "times": times, "data": after, "text": text,
                 "right": all(info["sha"].startswith(b) for b in found), "said": bool(found), "note": note(after),
                 "marks": [mark(after, 0), mark(after, 1)]}
         shown = {k: v for k, v in (seen["note"] or {}).items() if k not in ("settled", "tried")}
@@ -226,12 +233,12 @@ class Starts:
         self.expect(name, f"`{build}` runs and crashes", seen["right"] and seen["outcome"] == "firmware panic")
         return seen
 
-    def goes(self, name, build, data, slot):
+    def goes(self, name, build, data, slot, crashed=True, failed=3):
         """`build` has failed three times: this start brings the other program, in `slot`, back."""
-        seen = self.start(name, build, data, [], crashed=True)
+        seen = self.start(name, build, data, [], crashed=crashed)
         self.expect(name, "it goes back before anything else", seen["outcome"] == "restarted by itself" and seen["moved"] is None and "first point" not in seen["times"])
         self.expect(name, f"the other slot starts next, marked as good: {seen['marks']}", seen["marks"][slot] == GOOD and self.next(seen["data"]) == slot)
-        self.noted(name, seen, tried=build, step=BACK, failed=3)
+        self.noted(name, seen, tried=build, step=BACK, failed=failed)
         return seen
 
     @staticmethod
@@ -300,6 +307,7 @@ class Starts:
             seen = self.runs(f"plug-{way}1", "late", data, [{"after": "rests", "do": [{"at": wait, "end": True}]}], crashed=True)
             self.expect(f"plug-{way}1", "it rests and does not move", seen["moved"] is None and "rests" in seen["times"])
             self.noted(f"plug-{way}1", seen, tried="late", step=REACHED, failed=1, crashed=int(way == "soon"))
+            before = seen["data"]
             if way == "soon":
                 seen = self.runs(f"plug-{way}2", "late", seen["data"], [{"after": "rests", "do": [{"at": 1500, "end": True}]}])
                 self.expect(f"plug-{way}2", "switched on, it rests again", seen["moved"] is None and "rests" in seen["times"])
@@ -307,6 +315,10 @@ class Starts:
                 seen = self.crashes(f"plug-{way}2", "late", seen["data"])
                 self.expect(f"plug-{way}2", f"switched on, it homes by itself, at {seen['moved']} ms", seen["moved"] is not None and "rests" not in seen["times"])
             self.noted(f"plug-{way}2", seen, step=REACHED, failed=1)
+            if way == "long":       # its page was up for longer than ten seconds, and a remote asks for a restart
+                seen = self.runs("asked", "late", before, [{"after": "rests", "do": [{"at": 4000, "end": True}]}], asked=True)
+                self.expect("asked", "after a restart by software it rests again and does not move", seen["moved"] is None and "rests" in seen["times"])
+                self.noted("asked", seen, tried="late", step=REACHED, failed=1, crashed=1)
 
     def only_unpressed(self, data):
         """The same way there as in stays() and late(), and nothing else."""
@@ -371,8 +383,47 @@ class Starts:
             self.noted(f"cut-{turn}", seen, tried="new", step=REACHED, failed=0, crashed=0)
             data = seen["data"]
 
+    def mode(self, data):
+        """The version on the board is updated to one that crashes in a mode, three times. After each crash the rod stays where it is, and
+        the version before comes back when somebody switches the OSSM on."""
+        press = [{"after": "rests", "do": [{"at": 1500, "press": 120, "retry_until": "homing pass 1"}]}]
+        plays = [{"after": "menu", "do": [{"at": 1500, "press": 120, "retry_until": "simple penetration"}]},
+                 {"after": "simple penetration", "do": [{"at": 1000, "encoder_ramp": {"steps": 30, "each": 4, "every_ms": 50}},
+                                                        {"at": 2700, "knob_ramp": {"to": 50, "ms": 800}}]}]
+        seen = {"data": self.install(data, "mode", 1)}
+        for turn in (1, 2, 3):
+            name = f"mode-{turn}"
+            seen = self.crashes(name, "mode", seen["data"], (press if turn > 1 else []) + plays, crashed=turn > 1, limit=90000)
+            times, moved, last = seen["times"], seen["moved"], seen["last"]
+            if turn == 1:
+                self.expect(name, f"its first start homes by itself, at {moved} ms", moved is not None and "rests" not in times)
+            else:
+                self.expect(name, f"after the crash it rests and moves only after the press, at {moved} ms", "rests" in times and (moved or 0) > times["rests"] + 1000)
+            self.expect(name, f"it crashes while the rod plays, last seen moving at {last} ms", (last or 0) > times.get("simple penetration", 1 << 30) + 4000)
+            self.noted(name, seen, settled=None, tried="mode", step=REACHED, failed=turn - 1, crashed=0)
+        third = seen["data"]
+        for way, wait in (("soon", 4000), ("long", 12000)):
+            name = f"mode-{way}"
+            seen = self.runs(f"{name}1", "mode", third, [{"after": "rests", "do": [{"at": wait, "end": True}]}], crashed=True)
+            self.expect(f"{name}1", "after the third crash it stays, rests and does not move", seen["moved"] is None and "rests" in seen["times"])
+            self.noted(f"{name}1", seen, settled=None, tried="mode", step=REACHED, failed=3, crashed=int(way == "soon"))
+            if way == "soon":
+                seen = self.runs(f"{name}2", "mode", seen["data"], [{"after": "rests", "do": [{"at": 4000, "end": True}]}])
+                self.expect(f"{name}2", "the plug slipped: it rests once more", seen["moved"] is None and "rests" in seen["times"])
+                self.noted(f"{name}2", seen, step=REACHED, failed=4, crashed=1)
+            else:
+                again = self.runs(f"{name}2", "mode", seen["data"], [{"after": "rests", "do": [{"at": 4000, "end": True}]}], asked=True)
+                self.expect(f"{name}2", "after a restart by software it stays and rests again", again["moved"] is None and "rests" in again["times"])
+                self.noted(f"{name}2", again, step=REACHED, failed=3, crashed=1)
+            seen = self.goes(f"{name}3", "mode", seen["data"], 0, crashed=False, failed=4 if way == "soon" else 3)
+            self.noted(f"{name}3", seen, settled=None, crashed=0)
+            for turn in ("4", "5") if way == "long" else ("4",):
+                seen = self.runs(f"{name}{turn}", "old", seen["data"])
+                self.expect(f"{name}{turn}", f"the version before is back and stays: {seen['marks']}", self.next(seen["data"]) == 0)
+        self.expect(f"{name}{turn}", "the stored drawing is still there", stored(seen["data"]).get(("drawnPattern", "slot4_0")) == storage.drawing())
+
     def early(self, data):
-        """It never gets to its first point. The old version is the one to come back to."""
+        """It never gets to its first point. The old version is the one to come back to, but not right after a crash."""
         before = stored(data)
         seen = self.crashes("early-1", "early", self.install(data, "early", 1))
         self.noted("early-1", seen, tried="early", step=STARTED, failed=0)
@@ -382,14 +433,18 @@ class Starts:
             self.noted("early-2", seen, step=STARTED, failed=1)
             seen = self.crashes("early-3", "early", seen["data"], crashed=True)
             self.noted("early-3", seen, step=STARTED, failed=2)
-            seen = self.goes("early-4", "early", seen["data"], 0)
-        for turn in ("5", "6"):
+            seen = self.crashes("early-4", "early", seen["data"], crashed=True)
+            self.noted("early-4", seen, step=STARTED, failed=3, crashed=1)
+            seen = self.crashes("early-5", "early", seen["data"])
+            self.noted("early-5", seen, step=STARTED, failed=4, crashed=1)
+            seen = self.goes("early-6", "early", seen["data"], 0, crashed=False, failed=4)
+        for turn in ("7", "8"):
             seen = self.runs(f"early-{turn}", "old", seen["data"])
-        self.expect("early-6", f"the old version stays: {seen['marks']}", self.next(seen["data"]) == 0)
+        self.expect("early-8", f"the old version stays: {seen['marks']}", self.next(seen["data"]) == 0)
         after = stored(seen["data"])
         changed = sorted(name for name in before if after.get(name) != before[name])
         say("   settings of the old version:", len(before), "changed since:", changed, "new:", sorted(name for name in after if name not in before))
-        self.expect("early-6", "the stored drawing is still there", after.get(("drawnPattern", "slot4_0")) == storage.drawing())
+        self.expect("early-8", "the stored drawing is still there", after.get(("drawnPattern", "slot4_0")) == storage.drawing())
 
     def guard(self, work, *args):
         try:
@@ -408,8 +463,9 @@ class Starts:
 
     def all(self):
         seen = self.runs("old", "old", self.flash)
-        if os.environ.get("ONLY") == "unpressed":
-            self.guard(self.only_unpressed, seen["data"])
+        only = os.environ.get("ONLY")
+        if only:
+            self.guard({"unpressed": self.only_unpressed, "mode": self.mode, "early": self.early}[only], seen["data"])
             say("ALL OK" if not self.problems else "PROBLEMS:\n  " + "\n  ".join(self.problems))
             return bool(self.problems)
         parts = [threading.Thread(target=self.guard, args=args) for args in ((self.stays, seen["data"]), (self.cuts, seen["data"]), (self.early, seen["data"]), (self.time,))]
