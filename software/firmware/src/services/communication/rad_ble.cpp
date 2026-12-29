@@ -3,7 +3,6 @@
 #include "nimble.h"
 #include "leased_speed.h"
 #include "pattern_modifier_upload.h"
-#include <atomic>
 #include <mutex>
 
 #include <Preferences.h>
@@ -37,9 +36,6 @@
 #include "services/board.h"
 #include "services/communication/remote_request.h"
 #include "services/communication/nimble.h"
-#include "services/communication/wifi_access.h"
-#include "services/communication/wifi_join.hpp"
-#include "services/direct_ota_policy.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
@@ -66,11 +62,6 @@ constexpr uint16_t R = radble::RESOURCE_READABLE |
 constexpr uint16_t RW = R | radble::RESOURCE_WRITABLE |
                         radble::RESOURCE_LEASE_REQUIRED;
 constexpr uint16_t RWS = RW | radble::RESOURCE_SAFETY_CRITICAL;
-// The emergency stop: every connected client may send it, with or without the
-// control lease (RadBLE's README, "Stopping without the lease"). A speed of
-// zero is the other stop; motion.speed keeps the flag for every other speed.
-constexpr uint16_t RWStop = R | radble::RESOURCE_WRITABLE |
-                            radble::RESOURCE_SAFETY_CRITICAL;
 constexpr uint16_t RS = R | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWST = RWS | radble::RESOURCE_STREAMABLE;
@@ -152,6 +143,8 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"metric", "setting.displayMetric", "setting", "bool", "", RW, ""},
     {"home_position", "setting.afterHomingPosition", "setting", "float", "mm",
      RW, "{\"min\":0,\"max\":100}"},
+    {"mqtt_rate", "setting.mqttPublishFrequency", "setting", "float", "Hz",
+     RW, "{\"min\":1,\"max\":100}"},
     {"device_name", "device.name", "setting", "string", "", RWP,
      "{\"maxBytes\":24,\"emptyResets\":true}"},
     {"firmware_provenance", "device.firmwareProvenance", "setting", "object",
@@ -182,7 +175,7 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"help", "target.help", "target", "event", "", RW, ""},
     {"restart", "target.restart", "target", "event", "", RW, ""},
     {"home", "target.home", "target", "event", "", RWS, ""},
-    {"emergency", "target.emergencyStop", "target", "event", "", RWStop, ""},
+    {"emergency", "target.emergencyStop", "target", "event", "", RWS, ""},
     {"return_to_menu", "event.returnToMenu", "event", "event", "", RW,
      ""},
     {"done", "event.done", "event", "event", "", RW, ""},
@@ -306,6 +299,8 @@ radble::Result settingValue(const String& path) {
         document["value"] = UserConfig::displayMetric;
     else if (path == "setting.afterHomingPosition")
         document["value"] = UserConfig::afterHomingPositionMm.load();
+    else if (path == "setting.mqttPublishFrequency")
+        document["value"] = UserConfig::mqttPublishFrequencyHz;
     else if (path == "device.name") {
         Preferences preferences;
         preferences.begin("UserConfig", true);
@@ -732,6 +727,17 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             UserConfig::afterHomingPositionMm.store(value);
             return settingValue(path);
         }
+        if (path == "setting.mqttPublishFrequency") {
+            if (!args["value"].is<float>())
+                return radble::Result::failure("invalid_value",
+                                               "A numeric MQTT frequency is required");
+            const float value = args["value"] | 0.0f;
+            if (value < 1.0f || value > 100.0f)
+                return radble::Result::failure("invalid_value",
+                                               "MQTT frequency must be 1..100 Hz");
+            UserConfig::mqttPublishFrequencyHz = value;
+            return settingValue(path);
+        }
         switch (motion_link::dispatchLeasedSpeed(path.c_str(), args["value"],
                     radBleServer.currentRequestConnection(), setLeasedBleSpeed)) {
             case motion_link::SpeedWrite::Applied: return settingValue(path);
@@ -895,23 +901,16 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = selectMenuTarget(Menu::WarmUp);
             }
-        } else if (path == "target.pairing") {
-            if (!remote_request::menuActionAllowed(stateName, false))
-                return radble::Result::failure(
-                    "invalid_state",
-                    "Not available while homing, on the error page or after a belt slip");
-            // Success as well when the page has a code already.
-            if (ossm->requestPairing() == pairing_session::OpenAction::RefuseBusy)
-                return radble::Result::failure("busy", "Not while the OSSM plays or updates");
-            handled = true;
-        } else if (path == "target.wifi" || path == "target.update" || path == "target.help") {
+        } else if (path == "target.pairing" || path == "target.wifi" ||
+                   path == "target.update" || path == "target.help") {
             // Opening a menu page leaves the current one, which would
             // cancel a homing run.
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
                     "Not available while homing, on the error page or after a belt slip");
-            handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
+            handled = selectMenuTarget(path == "target.pairing"  ? Menu::Pairing
+                                       : path == "target.wifi"   ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
@@ -1157,15 +1156,10 @@ constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 // give back about 8 KB. The app and the Radar send one request at a time.
 constexpr uint8_t kRadBleQueueDepth = 8;
 
-// Only development builds take an image over Bluetooth
-// (services/direct_ota_policy.h). They install only signed releases (RAD BLE
-// 2), and only of this hardware: V2 (16 MB) and V1 (4 MB) are published
-// separately. The track is named too, so a release build that ever offers the
-// channel cannot be moved to the other track over Bluetooth. OSSM ALT has no
-// published releases yet.
-constexpr radble::ChannelMask kDirectOtaChannels =
-    direct_ota::offeredOnTrack(FIRMWARE_TRACK) ? radble::CHANNEL_APPLICATION_OTA
-                                               : 0;
+// Direct OTA installs only signed releases (RAD BLE 2), and only of this
+// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
+// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
+// no published releases yet.
 #if defined(OSSM_ALT)
 constexpr const char* kOtaHardwareVariant = "alt";
 #elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
@@ -1194,12 +1188,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     return result;
 }
 
-std::atomic<bool> updateOverBluetooth{false};
-
-// The library calls it with `starting` false however the update has ended:
-// finished, failed, given up or its app gone.
 radble::Result prepareOta(bool starting, const char*, void*) {
-    updateOverBluetooth = starting;
     if (!starting) return radble::Result::success();
     streaming::cancelDrawnPattern();
     disarmMotorSafety();
@@ -1216,20 +1205,6 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     return radble::Result::success();
 }
 
-// Asked before every operation that needs the control lease, the ones the
-// library runs itself included.
-radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
-    if (wifi_access::changesNetwork(request.operation, request.path)) {
-        const auto verdict = bleWifiWriteVerdict();
-        if (verdict != wifi_window::Verdict::Allow) {
-            const auto refusal = wifi_access::refusal(verdict);
-            return radble::Result::failure(refusal.code, refusal.message);
-        }
-    }
-    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
-    return radble::Result::success();
-}
-
 void releaseDiagnosticOutputs(void*) {
     streaming::cancelRemoteDrawnPattern();
     discardModifierUpload();
@@ -1237,8 +1212,6 @@ void releaseDiagnosticOutputs(void*) {
 }
 
 }  // namespace
-
-bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
 
 radble::Server radBleServer;
 
@@ -1256,7 +1229,8 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_ANALOG | radble::CAP_MOTION |
                         radble::CAP_CONNECTIVITY | radble::CAP_INDICATOR |
                         radble::CAP_SENSOR_STREAM,
-        .channels = radble::CHANNEL_SENSOR_STREAM | kDirectOtaChannels,
+        .channels = radble::CHANNEL_SENSOR_STREAM |
+                    radble::CHANNEL_APPLICATION_OTA,
         .resources = RESOURCES.data(),
         .resourceCount = RESOURCES.size(),
         .callbacks = {
@@ -1271,10 +1245,7 @@ bool initRadBle(NimBLEServer* server) {
                                        : ossm->getCurrentState();
             },
             .otaVerifyHandler = nullptr,
-            .authorizeHandler = authorizeRadBle,
-            .leaseStopHandler = [](uint16_t connection, void*) {
-                stopForExpiredLease(connection);
-            },
+            .authorizeHandler = nullptr,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,

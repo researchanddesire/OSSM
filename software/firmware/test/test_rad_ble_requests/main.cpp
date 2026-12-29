@@ -83,10 +83,12 @@ void dropTheLink() {
 
 // One turn of the loop that looks after the links and the older commands.
 void bleLoopTurn() {
+    endsAtItsWait = true;
     try {
         nimbleLoop(pServer);
     } catch (const TurnOver &) {
     }
+    endsAtItsWait = false;
 }
 
 }  // namespace
@@ -133,33 +135,24 @@ void test_leaving_a_drawing_keeps_the_home() {
     }
 }
 
-// The client that drives is gone. A drawing brakes along its path first, one that
-// was started on the OSSM itself too, and the menu opens after that.
+// The link of the client that drives drops. A drawing brakes along its path
+// first, one that was started on the OSSM itself too, and the menu opens after
+// that.
 void test_a_lost_client_ends_a_drawing_along_its_path() {
-    struct Way {
-        const char *name;
-        void (*lose)();
-    };
-    const Way ways[] = {
-        {"the link drops", dropTheLink},
-        {"its lease runs out", [] { stopForExpiredLease(client); }},
-    };
-    for (const Way &way : ways) {
-        for (const bool own : {false, true}) {
-            const std::string what = std::string(way.name) + (own ? ", the OSSM's own drawing" : ", its drawing");
-            inTheMenu();
-            EXPECT("ok", target("streaming"));
-            fake::drawing = true;
-            fake::ownDrawing = own;
-            way.lose();
-            TEST_ASSERT_TRUE_MESSAGE(fake::braking, what.c_str());
-            bleLoopTurn();
-            TEST_ASSERT_EQUAL_STRING_MESSAGE("streaming.idle", where().c_str(), what.c_str());
-            streaming::cancelDrawnPattern();  // the brake is over
-            bleLoopTurn();
-            TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.idle", where().c_str(), what.c_str());
-            TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, what.c_str());
-        }
+    for (const bool own : {false, true}) {
+        const char *what = own ? "the OSSM's own drawing" : "the client's drawing";
+        inTheMenu();
+        EXPECT("ok", target("streaming"));
+        fake::drawing = true;
+        fake::ownDrawing = own;
+        dropTheLink();
+        TEST_ASSERT_TRUE_MESSAGE(fake::braking, what);
+        bleLoopTurn();
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("streaming.idle", where().c_str(), what);
+        streaming::cancelDrawnPattern();  // the brake is over
+        bleLoopTurn();
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.idle", where().c_str(), what);
+        TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, what);
     }
 }
 
