@@ -16,8 +16,10 @@
  *                         __sprint_r, __ssrefill_r, _sungetc_r, _sfread_r, the three tables
  *                                          the shared parts, as the library has them
  *
- * What is printed and read stays the same. Everything below that the library has too is taken
- * from its source (newlib/libc/stdio: vfprintf.c, vfscanf.c, local.h, fvwrite.h, at
+ * What is printed and read stays the same. One function that nothing here calls reads
+ * differently: siscanf now takes a whole number of more than 39 digits in one piece, where the
+ * library's own splits it. Everything below that the library has too is taken from its source
+ * (newlib/libc/stdio: vfprintf.c, vfscanf.c, local.h, fvwrite.h, at
  * https://github.com/espressif/newlib-esp32/tree/esp-2021r2-patch5), with its copyright
  * notices.
  */
