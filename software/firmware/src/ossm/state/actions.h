@@ -35,9 +35,6 @@ void ossmDrawBeltSlipped();
 void ossmNoteRehomeAfterSlip();
 bool ossmRestsAfterRestart();
 void ossmDrawRestarted();
-bool ossmUpdateUndone();
-void ossmShowUpdateUndone();
-void ossmReadUpdateFailed();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -49,8 +46,6 @@ void ossmDrawErrorHelp();
 void ossmDrawWiFi();
 void ossmDrawPairingWiFi();
 void ossmDrawUpdateWiFi();
-void ossmDrawWiFiClosed();
-void ossmDrawWiFiJoin();
 void ossmDrawUpdate();
 void ossmDrawNoUpdate();
 void ossmDrawUpdating();
@@ -63,8 +58,7 @@ void ossmSetHomed(const HomingPassDone &event);
 void ossmSetNotHomed();
 void ossmCheckPairing();
 void ossmDrawPairingSuccess();
-void ossmFailPairing();
-void ossmFailPairingOffline();
+void ossmDrawPairingFailed();
 void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
@@ -144,10 +138,6 @@ namespace actions {
     // Nobody asked for the last restart, and no home has been done since.
     constexpr auto restsAfterRestart = []() { return ossmRestsAfterRestart(); };
     constexpr auto drawRestarted = []() { ossmDrawRestarted(); };
-    // The last update was sent back, and this start has not said so yet.
-    constexpr auto updateUndone = []() { return ossmUpdateUndone(); };
-    constexpr auto showUpdateUndone = []() { ossmShowUpdateUndone(); };
-    constexpr auto readUpdateFailed = []() { ossmReadUpdateFailed(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 
@@ -180,8 +170,6 @@ namespace actions {
     // Pairing and Update with no Wi-Fi: the setup page under their own title.
     constexpr auto drawPairingWiFi = []() { ossmDrawPairingWiFi(); };
     constexpr auto drawUpdateWiFi = []() { ossmDrawUpdateWiFi(); };
-    constexpr auto drawWiFiClosed = []() { ossmDrawWiFiClosed(); };
-    constexpr auto drawWiFiJoin = []() { ossmDrawWiFiJoin(); };
 
     constexpr auto drawUpdate = []() { ossmDrawUpdate(); };
 
@@ -210,10 +198,7 @@ namespace actions {
 
     constexpr auto drawPairingSuccess = []() { ossmDrawPairingSuccess(); };
 
-    // Why the pairing window ended without an owner: on the screen and over
-    // Bluetooth. Offline is the same page when there was no Wi-Fi to try with.
-    constexpr auto failPairing = []() { ossmFailPairing(); };
-    constexpr auto failPairingOffline = []() { ossmFailPairingOffline(); };
+    constexpr auto drawPairingFailed = []() { ossmDrawPairingFailed(); };
 
     // A BLE-triggered menu action is finished once we are back in the menu.
     constexpr auto clearRemoteMenuAction = []() { ossmClearRemoteMenuAction(); };

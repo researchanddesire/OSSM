@@ -42,7 +42,7 @@ RTC_NOINIT_ATTR uint32_t sinceSwitchedOn;
 
 std::atomic<bool> resting{false};
 // What flash holds.
-std::atomic<bool> inFlash{false};
+std::atomic<bool> noted{false};
 // One writer at a time: a mode that starts while the last one is being
 // forgotten is noted again.
 std::mutex noteMutex;
@@ -74,7 +74,7 @@ bool readNote() {
 // rests. Forgetting erases the entry: that needs no free space, as another
 // value would, so a full storage can't keep an OSSM without a button at rest.
 void note(bool rests) {
-    if (inFlash.load() == rests) return;
+    if (noted.load() == rests) return;
     nvs_handle_t handle;
     bool written = nvs_open(storageNamespace, NVS_READWRITE, &handle) == ESP_OK;
     if (written) {
@@ -83,7 +83,7 @@ void note(bool rests) {
                   nvs_commit(handle) == ESP_OK;
         nvs_close(handle);
     }
-    if (written) inFlash = rests;
+    if (written) noted = rests;
     else ESP_LOGW(tag, "Could not note that the next start %s", rests ? "rests" : "homes");
 }
 
@@ -97,10 +97,10 @@ const char *stateName() {
 
 bool begin(bool imageKnown) {
     std::lock_guard<std::mutex> lock(noteMutex);
-    inFlash = readNote();
+    noted = readNote();
     restart_rest::Start start;
     start.reason = resetReason();
-    start.modeWasOpen = inFlash.load();
+    start.modeWasOpen = noted.load();
     start.rested = restAgain::rested();
     start.beforeItsHome = sinceSwitchedOn == rodIsStill;
     start.newImage = !imageKnown;
@@ -122,8 +122,6 @@ bool begin(bool imageKnown) {
     return rests;
 }
 
-bool noted() { return readNote(); }
-
 void rodMayMove() { sinceSwitchedOn = 0; }
 
 bool waitsForPress() { return resting.load(); }
@@ -139,7 +137,7 @@ void tick() {
     static uint32_t lookedAt = 0;
     static uint32_t pageSince = 0;
     static bool onPage = false;
-    if (!inFlash.load()) return;
+    if (!noted.load()) return;
     const uint32_t now = millis();
     if (now - lookedAt < lookEveryMs) return;
     lookedAt = now;

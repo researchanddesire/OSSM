@@ -242,7 +242,7 @@ def upload_file(url: str, content: bytes, content_type: str) -> None:
             raise RuntimeError(f"signed upload returned HTTP {response.status}")
 
 
-def verify_public_object(url: str, sha256: str, size_bytes: int) -> bytes:
+def verify_public_object(url: str, sha256: str, size_bytes: int) -> None:
     last_error: Exception | None = None
     for attempt in range(5):
         try:
@@ -252,33 +252,11 @@ def verify_public_object(url: str, sha256: str, size_bytes: int) -> bytes:
                 raise RuntimeError(f"size mismatch for {url}")
             if hashlib.sha256(content).hexdigest() != sha256:
                 raise RuntimeError(f"SHA-256 mismatch for {url}")
-            return content
+            return
         except (OSError, RuntimeError, urllib.error.URLError) as error:
             last_error = error
             time.sleep(2**attempt)
     raise RuntimeError(f"public object verification failed: {last_error}")
-
-
-def store_artifacts(signed: dict[str, Any], artifacts: list[Artifact]) -> None:
-    """Send the files the control plane does not hold yet and check them all.
-
-    A release that broke off halfway can be published again. Files that are
-    already stored are only checked. The provenance is signed anew each time,
-    so the one that was stored first stays the release's provenance.
-    """
-    by_name = {artifact.filename: artifact for artifact in artifacts}
-    for upload in signed["uploads"]:
-        artifact = by_name[upload["filename"]]
-        sha256, size_bytes = artifact.sha256, artifact.size_bytes
-        if upload.get("alreadyExists", False):
-            if artifact.role == "provenance":
-                sha256, size_bytes = upload["sha256"], upload["sizeBytes"]
-        else:
-            content_type = "application/json" if artifact.path.suffix == ".json" else "application/octet-stream"
-            upload_file(upload["signedUrl"], artifact.content, content_type)
-        stored = verify_public_object(upload["publicUrl"], sha256, size_bytes)
-        if artifact.role == "provenance":
-            artifact.path.write_bytes(stored)
 
 
 def validation_payload(release_id: str, layer: str, status: str, args: argparse.Namespace) -> dict[str, Any]:
@@ -336,29 +314,18 @@ def select_release_artifacts(
         raise RuntimeError(
             "exactly one non-installable web-installer artifact is required"
         )
-    # The signature names one file. An OSSM refuses an offer with a second one.
-    if len(installable) != 1:
-        raise RuntimeError("only the signed application may be installable")
+    if any(
+        artifact.role not in {"application", "filesystem"}
+        for artifact in installable
+    ):
+        raise RuntimeError("only application and filesystem may be installable")
     return installable, sorted(
         [*installable, *web_installers], key=lambda artifact: artifact.install_order
     )
 
 
-# An OSSM loads a release from these two storages only (isHttpsArtifactUrl).
-def require_release_address(track: str, device_type: str, url: str) -> None:
-    release_folder = (
-        f"https://{PROJECT_REFS[track]}.supabase.co"
-        f"/storage/v1/object/public/{device_type}-firmware/releases/"
-    )
-    if not url.startswith(release_folder):
-        raise RuntimeError("the release would not be in the release storage")
-
-
 def upload_request_payload(
-    args: argparse.Namespace,
-    version: str,
-    artifacts: list[Artifact],
-    provenance_token: str,
+    args: argparse.Namespace, version: str, artifacts: list[Artifact]
 ) -> dict[str, Any]:
     return {
         "track": args.track,
@@ -369,7 +336,6 @@ def upload_request_payload(
         "kind": args.kind,
         "storageProjectRef": PROJECT_REFS[args.track],
         "bucketId": f"{args.device_type}-firmware",
-        "provenance": provenance_token,
         "artifacts": [
             {
                 "role": artifact.role,
@@ -479,9 +445,7 @@ def publish(args: argparse.Namespace) -> str:
         release_artifacts, manifest_artifact, provenance_artifact
     )
     all_artifacts = [*args.artifact, *generated]
-    upload_request = upload_request_payload(
-        args, version, all_artifacts, provenance_token
-    )
+    upload_request = upload_request_payload(args, version, all_artifacts)
     base_url = os.environ.get("FIRMWARE_CONTROL_PLANE_BASE_URL", CONTROL_PLANE).rstrip("/")
     upload_base_url = os.environ.get(
         "FIRMWARE_UPLOAD_BASE_URL",
@@ -496,7 +460,6 @@ def publish(args: argparse.Namespace) -> str:
         if not requires_legacy_production_envelope(args.track, error):
             raise
         legacy_production_envelope = True
-        upload_request.pop("provenance")
         print(
             "Production control plane has no provenance artifact role; "
             "retrying with its legacy release envelope.",
@@ -510,10 +473,12 @@ def publish(args: argparse.Namespace) -> str:
         signed = request_json(
             f"{upload_base_url}/api/internal/firmware/v1/uploads", token, upload_request
         )
+    by_name = {artifact.filename: artifact for artifact in all_artifacts}
     for upload in signed["uploads"]:
-        require_release_address(args.track, args.device_type, upload["publicUrl"])
-    store_artifacts(signed, all_artifacts)
-    provenance_token = json.loads(provenance_artifact.content)["provenance"]
+        artifact = by_name[upload["filename"]]
+        content_type = "application/json" if artifact.path.suffix == ".json" else "application/octet-stream"
+        upload_file(upload["signedUrl"], artifact.content, content_type)
+        verify_public_object(upload["publicUrl"], artifact.sha256, artifact.size_bytes)
 
     uploads_by_name = {upload["filename"]: upload for upload in signed["uploads"]}
     published_release_artifacts = [
@@ -550,11 +515,6 @@ def publish(args: argparse.Namespace) -> str:
         release_request.pop("provenance")
     published = request_json(f"{base_url}/api/internal/firmware/v1/releases", token, release_request)
     release_id = published["releaseId"]
-    if published.get("lifecycle") == "failed":
-        raise RuntimeError(
-            f"release {release_id} is already marked as failed; "
-            "release this code again under a new version"
-        )
     try:
         for layer in ("build", "unit", "integration"):
             request_json(
