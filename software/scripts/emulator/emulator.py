@@ -210,8 +210,8 @@ class Session:
             raise EmulatorError(f"QEMU exited at once; see {self.out}/qemu.log")
 
     def cut_power(self, asked):
-        """The scenario's power cut: this QEMU ends in the middle of what it
-        does, and a new one starts from the flash it left. The driver waits
+        """The scenario's power cut, or the restart after its crash: this QEMU
+        ends, and a new one starts from the flash it left. The driver waits
         until the file is gone (world.power_cycle)."""
         self._kill(self.qemu)
         self.power_on()

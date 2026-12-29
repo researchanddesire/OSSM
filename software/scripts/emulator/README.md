@@ -228,12 +228,15 @@ milliseconds after the milestone.
   (percent), `knob_ramp`, `press` (held milliseconds; 120 is a click, 1300 a long press), `button`
   (`"down"`, `"up"`), `end`. `"times": 2` (with `gap_ms`, 150 by default) makes a press a double
   press. `retry_until` repeats a click or double press the firmware did not take, up to four times.
-- `"crash": true` sends the task that feeds the stepper into `abort()`: the firmware's own panic
-  handler runs and the processor restarts. `"unplug": true` is a power cut: QEMU ends there and a
-  new one starts from the flash it left. The run goes on after either of them on the same timeline; the time the
-  restart itself takes is not on it. `"still": 12000` fails the run if the rod gets a step pulse in
-  that many milliseconds. Record such a run without `--tasks`: blocks from before the restart would
-  count as still in use.
+- `"unplug": true` is a power cut: QEMU ends there and a new one starts from the flash it left.
+  `"crash": true` sends the task that feeds the stepper into `abort()`: the firmware's own panic
+  handler runs to its end, and then a new QEMU starts here too, in which `esp_reset_reason()` answers
+  `ESP_RST_PANIC`. This plays what the firmware does after a crash. **It does not play the processor's
+  own reset,** in which ESP-IDF's start-up hangs in QEMU's timer interrupt: that reset, the reason the
+  chip gives for it and memory that keeps its content need a real OSSM. The run goes on after either
+  of them on the same timeline; the time the restart itself takes is not on it. `"still": 12000` fails
+  the run if the rod gets a step pulse in that many milliseconds. Record such a run without `--tasks`:
+  blocks from before the restart would count as still in use.
 - Give every page change its own step. The firmware does not take every scripted click (one of two
   hosted runs missed the double press): a step that waits for the page's milestone, with
   `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens
