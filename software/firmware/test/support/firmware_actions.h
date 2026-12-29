@@ -79,7 +79,7 @@ void drawStiffness() {}
 void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
-namespace setup_join { void drop() {} }
+void forgetWiFi() {}
 namespace homing {
 void startHoming() {}
 void startSecondHoming(homing_session::Ticket) {}
@@ -121,9 +121,6 @@ struct {
     void setEncoderValue(long) {}
     long readEncoder() { return 0; }
 } encoder;
-struct {
-    void resetSettings() {}
-} wm;
 struct {
     void restart() {}
 } fakeEsp;
