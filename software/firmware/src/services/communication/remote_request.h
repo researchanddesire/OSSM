@@ -45,6 +45,12 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "rampTest");
 }
 
+/// The page that asks to turn the speed knob down before a mode starts. The
+/// knob ends it; nothing that a remote sends stands for the knob.
+inline bool waitsForKnob(const std::string &state) {
+    return isPlayMode(state) && state.find(".preflight") != std::string::npos;
+}
+
 /// The machine is in use: it homes, it is in a mode or in the belt test, it
 /// holds the carriage for a setting, or it is writing an update.
 inline bool isInUse(const std::string &state) {

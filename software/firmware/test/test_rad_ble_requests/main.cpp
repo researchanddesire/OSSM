@@ -1,0 +1,155 @@
+// What the OSSM does with a request over RAD BLE in the state it is in.
+
+#include "firmware.h"
+
+#include <unity.h>
+
+namespace {
+
+constexpr float railSteps = 8000;
+
+// A request as the server hands it to the firmware; "ok" or the answer's code.
+std::string send(const std::string &operation, const std::string &path, const std::string &args = "{}") {
+    JsonDocument request;
+    deserializeJson(request, R"({"op":")" + operation + R"(","path":")" + path + R"(","args":)" + args + "}");
+    const auto answer = handleCommand(request.as<JsonObjectConst>(), nullptr);
+    return answer.ok ? "ok" : answer.code.c_str();
+}
+std::string target(const char *name) { return send("target.set", std::string("target.") + name); }
+
+std::string where() {
+    String name;
+    OSSM::writeStateName(name);
+    return name.c_str();
+}
+#define EXPECT(expected, actual) TEST_ASSERT_EQUAL_STRING(std::string(expected).c_str(), (actual).c_str())
+
+// A homed OSSM with nothing on.
+void inTheMenu() {
+    static std::optional<Machine> machine;
+    static OSSM commands;
+    machine.emplace();
+    stateMachine = &*machine;
+    ossm = &commands;
+    calibration = {};
+    calibration.isHomed = true;
+    calibration.measuredStrokeSteps = railSteps;
+    settings = {};
+    bleState = {};
+    menuState.currentOption = Menu::SimplePenetration;
+    USE_SPEED_KNOB_AS_LIMIT = true;
+    WiFiClass::online = true;
+    fake::drawing = fake::hot = false;
+    fake::knobDown = true;
+    fake::stop = driveGuard::Stop::None;
+    homing::runs = 0;
+    // motorMotion.cpp: the pulses that wait in the queue go with the stop, and
+    // the OSSM no longer knows where the carriage is.
+    whenTheMotorStops = [] {
+        if (fake::drawing) calibration.isHomed = false;
+        fake::drawing = false;
+    };
+    machine->set_current_states("menu.idle"_s);
+}
+
+}  // namespace
+
+void setUp() {
+    ArduinoFakeReset();
+    fakeit::When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+    inTheMenu();
+}
+void tearDown() {}
+
+void test_leaving_a_drawing_keeps_the_home() {
+    struct Way {
+        const char *name;
+        std::function<void()> leave;
+    };
+    const Way ways[] = {
+        {"target.menu", [] { target("menu"); }},
+        {"event.returnToMenu", [] { send("event.emit", "event.returnToMenu"); }},
+        {"target.wifi", [] { target("wifi"); }},
+        {"target.update", [] { target("update"); }},
+        {"target.help", [] { target("help"); }},
+        {"target.strokeEngine", [] { target("strokeEngine"); }},
+        {"an update over Wi-Fi", [] { send("ota.start", "", R"({"transport":"wifi"})"); }},
+        {"go:update", [] { ossm->ble_click("go:update"); }},
+        {"the motor is too hot", [] {
+             fake::stop = driveGuard::Stop::CoolDown;
+             pages::endPlayForDriveGuard();
+         }},
+    };
+    for (const Way &way : ways) {
+        inTheMenu();
+        EXPECT("ok", target("streaming"));
+        EXPECT("streaming.idle", where());
+        fake::drawing = true;
+        way.leave();
+        TEST_ASSERT_TRUE_MESSAGE(where().rfind("streaming", 0) != 0, way.name);
+        TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, way.name);
+        // The next mode starts without a homing.
+        stateMachine->set_current_states("menu.idle"_s);
+        EXPECT("ok", target("simplePenetration"));
+        EXPECT("simplePenetration.idle", where());
+        TEST_ASSERT_EQUAL_MESSAGE(0, homing::runs, way.name);
+    }
+}
+
+// The stops that take the home on purpose still do.
+void test_an_emergency_stop_in_a_drawing_drops_the_home() {
+    EXPECT("ok", target("streaming"));
+    fake::drawing = true;
+    EXPECT("ok", target("emergencyStop"));
+    EXPECT("menu.idle", where());
+    TEST_ASSERT_FALSE(calibration.isHomed);
+}
+
+// A motor that is too hot takes no mode, as for the older commands: play would
+// end again at once.
+void test_no_mode_starts_while_the_motor_cools_down() {
+    forceLimit::hatInstalled = true;
+    for (const char *mode : {"simplePenetration", "strokeEngine", "streaming", "warmUp"}) {
+        inTheMenu();
+        fake::hot = true;
+        EXPECT("invalid_state", target(mode));
+        EXPECT("menu.idle", where());
+        // The page that says so stays up as well.
+        stateMachine->set_current_states("coolDown.idle"_s);
+        EXPECT("invalid_state", target(mode));
+        EXPECT("coolDown.idle", where());
+        EXPECT("ok", target("menu"));
+        fake::hot = false;
+        EXPECT("ok", target(mode));
+        TEST_ASSERT_TRUE_MESSAGE(remote_request::isPlayMode(where()), mode);
+    }
+    forceLimit::hatInstalled = false;
+}
+
+// With the knob up a mode waits on the page that asks to turn it down, and
+// only the knob ends that page (pages/preflight.cpp).
+void test_only_the_knob_ends_the_page_that_asks_for_it() {
+    for (const char *mode : {"simplePenetration", "strokeEngine", "streaming"}) {
+        inTheMenu();
+        fake::knobDown = false;
+        EXPECT("ok", target(mode));
+        EXPECT(std::string(mode) + ".preflight", where());
+        EXPECT("invalid_state", send("event.emit", "event.done"));
+        EXPECT(std::string(mode) + ".preflight", where());
+        stateMachine->process_event(Done{});
+        EXPECT(std::string(mode) + ".idle", where());
+    }
+    // The other pages that end with this event still do.
+    stateMachine->set_current_states("wifi.idle"_s);
+    EXPECT("ok", send("event.emit", "event.done"));
+    EXPECT("menu.idle", where());
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_leaving_a_drawing_keeps_the_home);
+    RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
+    RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
+    RUN_TEST(test_only_the_knob_ends_the_page_that_asks_for_it);
+    return UNITY_END();
+}

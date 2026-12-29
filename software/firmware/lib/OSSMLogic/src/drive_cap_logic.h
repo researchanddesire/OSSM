@@ -440,6 +440,7 @@ class PressDetector {
 
     void reset() {
         pressing_ = false;
+        free_ = false;
         over_ = 0;
         lag_ = 0;
         haveSample_ = false;
@@ -457,6 +458,7 @@ class PressDetector {
         lastSequence_ = sequence;
         if (!std::isfinite(lagMm) || !std::isfinite(commandedMmS) || !std::isfinite(measuredMmS)) {
             over_ = 0;
+            free_ = false;
             return pressing_;
         }
         lag_ = lagMm;
@@ -464,6 +466,7 @@ class PressDetector {
             if (lagMm < tuning_.releaseLagMm) {
                 pressing_ = false;
                 over_ = 0;
+                free_ = true;
             }
             return pressing_;
         }
@@ -472,7 +475,8 @@ class PressDetector {
         const float stalled = tuning_.stalledMmS > tuning_.stalledShareOfSpeed * speed
                                   ? tuning_.stalledMmS : tuning_.stalledShareOfSpeed * speed;
         const bool catchingUp = std::isfinite(gainMmS2) && gainMmS2 > tuning_.catchingUpMmS2;
-        if (behind && measuredMmS < stalled && !catchingUp) {
+        free_ = !(behind && measuredMmS < stalled && !catchingUp);
+        if (!free_) {
             if (over_ < UINT8_MAX) ++over_;
             if (over_ >= tuning_.samples) {
                 pressing_ = true;
@@ -485,6 +489,9 @@ class PressDetector {
     }
 
     bool pressing() const { return pressing_; }
+    // The last reading showed a free carriage. After a reset nothing is known:
+    // then it is neither this nor pressing.
+    bool free() const { return free_; }
     float lagMm() const { return lag_; }
     // The stored move has reached the bound: stop feeding steps and wait.
     bool holdDue() const { return pressing_ && lag_ > tuning_.holdLagMm; }
@@ -493,6 +500,7 @@ class PressDetector {
   private:
     PressTuning tuning_;
     bool pressing_ = false;
+    bool free_ = false;
     bool haveSample_ = false;
     uint8_t over_ = 0;
     uint32_t lastSequence_ = 0;
@@ -822,14 +830,21 @@ class Controller {
     }
     float lagScale() const { return lagScale_; }
 
-    // The counter changed frame or a new session began: forget the motion.
+    // The counter cannot be read: forget the motion, and what is known of the
+    // carriage.
     void reset() {
+        restart();
+        press_.reset();
+    }
+
+    // A new session began, perhaps in another frame: forget the motion. A
+    // carriage that is held stays held until a reading shows that it is free.
+    void restart() {
         envelope_.reset();
         floor_.reset();
         rampAccel_ = 0;
         history_.reset();
         supply_.reset();
-        press_.reset();
         retract_.reset();
         haveSample_ = false;
         haveMeasured_ = false;
@@ -955,9 +970,10 @@ class Controller {
         out.measuredMmS = haveMeasuredSpeed_ ? measuredMmS_ : NAN;
         out.gainMmS2 = haveMeasuredSpeed_ ? measuredGain_ : NAN;
         out.sequence = lastSequence_;
-        // With the limit switched off the servo gets its own cap back, but not
-        // while the carriage is held: the stored move would go in at full
-        // force. The cap then stays until the command has come back to it.
+        // With the limit switched off the servo gets its own cap back once a
+        // reading has shown that the carriage is free: into something that
+        // holds it, the stored move would go in at full force. Until then the
+        // cap stays.
         const bool off = in.resting || !std::isfinite(in.limitShare) || in.limitShare >= 1;
         // What the pattern needs now: its top speed, and while a ramped move
         // is in progress the acceleration of its ramps.
@@ -967,7 +983,7 @@ class Controller {
             if (ramped > needed) needed = ramped;
         }
         const float floorPercent = floor_.update(needed, pressing, in.nowMs);
-        if (in.original != 0 && !(off && pressing)) {
+        if (in.original != 0 && !(off && !press_.free())) {
             out.cap = select(model_, off ? NAN : in.limitShare, in.original, supply_.stepped(), retracting,
                              floorPercent);
             // A cap that has to come down because the carriage met something,
