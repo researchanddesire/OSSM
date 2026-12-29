@@ -122,8 +122,8 @@ inline void forAlarm(uint16_t alarm, char *text, std::size_t size) {
     constexpr uint16_t overVoltage = 0x15;
     std::snprintf(text, size,
                   alarm == overVoltage
-                      ? "The motor's power went too high. Restart, then play slower or with a bigger "
-                        "power supply. Code A%02X"
+                      ? "The motor's power went too high. Turn it off and on, then play slower or use a "
+                        "bigger supply. Code A%02X"
                       : "The motor stopped with an alarm. Turn its power off and on, then restart. Code A%02X",
                   static_cast<unsigned>(alarm));
 }

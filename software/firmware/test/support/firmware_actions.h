@@ -41,6 +41,7 @@
 #define OSSM_STROKE_ENGINE_STROKE_ENGINE_H
 #define LOCKBOX_MQTT_H
 #define OSSM_NIMBLE_H
+#define OSSM_SERVICES_NEW_VERSION_H
 #define OSSM_SOFTWARE_ENCODER_H
 #define SOFTWARE_STEPPER_H
 #define OSSM_WM_H
@@ -81,6 +82,13 @@ void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
 void forgetWiFi() {}
+namespace newVersion {
+bool rests() { return false; }
+void homed() {}
+const char *undone() { return nullptr; }
+void undoneShown() {}
+void undoneRead() {}
+}  // namespace newVersion
 namespace homing {
 void startHoming() {}
 void startSecondHoming(homing_session::Ticket) {}
