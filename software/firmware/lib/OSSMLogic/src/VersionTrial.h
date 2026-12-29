@@ -45,7 +45,7 @@ class VersionTrial {
         char name[12] = {};    // its version, to show
         uint8_t step = 0;      // how far its last start came
         uint8_t failed = 0;    // its starts that failed
-        uint8_t crashed = 0;   // a crash that nobody has seen yet
+        uint8_t crashed = 0;   // kCrash, kWayBack: what nobody has seen yet
         uint8_t shown = 0;     // the starts that told it was sent back
     };
     static_assert(sizeof(Note) == 32, "the note is stored as it is");
@@ -79,7 +79,7 @@ class VersionTrial {
         const Step last = step();
         if (onTrial()) {
             if (last == Step::Alone && (!start.crashed || note_.crashed)) return Act::Nothing;
-            if (start.crashed) note_.crashed = 1;
+            if (start.crashed) note_.crashed = kCrash;
             if (last == Step::Alone) return Act::Store;
             const bool failed = start.crashed || (start.cutCounts && last == Step::Started);
             if (failed && note_.failed < kStarts) ++note_.failed;
@@ -93,16 +93,16 @@ class VersionTrial {
                               start.other != program_ &&
                               (last == Step::Started || last == Step::GivenUp);
         if (sentBack) copy(undone_, note_.name);
-        // Its crash outlasts it (hasCrashed()), also when the power went while
-        // it was being sent back and it starts once more.
-        const bool crashed = sentBack ? note_.crashed || (last == Step::Started && start.crashed)
-                                      : note_.crashed && note_.tried == program_;
+        // That outlasts it (hasCrashed()), also when the power went while it
+        // was being sent back and it starts once more.
+        const uint8_t crashed = sentBack ? note_.crashed | kWayBack
+                                         : note_.tried == program_ ? note_.crashed : 0;
         if (program_ == note_.settled) {
             if (last == Step::None) return Act::Nothing;
             if (last == Step::GivenUp) {
                 // This version's own crash, as long as it has news to tell.
                 if (!sentBack || !start.crashed || note_.crashed) return Act::Nothing;
-                note_.crashed = 1;
+                note_.crashed = kCrash;
                 return Act::Store;
             }
             if (sentBack) gaveUp();
@@ -123,8 +123,14 @@ class VersionTrial {
     // After Act::GoBack: the other program can run and starts next, or there
     // is none, and this one goes on without another look. Store the note
     // before the programs are switched.
-    void gaveUp() { step(Step::GivenUp); }
-    void stays() { step(Step::Alone); }
+    void gaveUp() {
+        note_.crashed |= kWayBack;
+        step(Step::GivenUp);
+    }
+    void stays() {
+        note_.crashed &= kCrash;
+        step(Step::Alone);
+    }
 
     // The two points. True when the note has changed.
     bool reached() {
@@ -141,10 +147,10 @@ class VersionTrial {
 
     bool onTrial() const { return program_ != 0 && note_.tried == program_ && step() != Step::GivenUp; }
 
-    // This version has crashed and has not settled, or it is back after
-    // another one crashed, and nobody has seen that yet (crashSeen()). A
-    // device that moves by itself after a start asks first: somebody may
-    // still be where the crash left them.
+    // This version has crashed and has not settled, or it is back for another
+    // one that failed, and nobody has seen that yet (crashSeen()). A device
+    // that moves by itself after a start asks first: nobody asked for this
+    // start, and somebody may still be where the last run left them.
     bool hasCrashed() const { return note_.crashed && (onTrial() || undone() != nullptr); }
 
     // The page about it was up for kCrashSeenMs, or somebody has answered it.
@@ -182,6 +188,9 @@ class VersionTrial {
         Alone,    // there is nothing to go back to
         GivenUp,
     };
+
+    static constexpr uint8_t kCrash = 1;
+    static constexpr uint8_t kWayBack = 2;
 
     Step step() const { return static_cast<Step>(note_.step); }
     void step(Step step) { note_.step = static_cast<uint8_t>(step); }

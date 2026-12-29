@@ -28,9 +28,9 @@ void tick();
 
 // After a crash of a version that has not settled, the rod stays where it is
 // until somebody presses the OSSM's own button (machine.h, menu.restarted). So
-// it does in the version that comes back for it. Once that page has been up
-// for ten seconds, switching the OSSM off and on homes: the way out for an OSSM
-// whose button is broken or missing.
+// it does when a version comes back. Once that page has been up for ten
+// seconds, switching the OSSM off and on homes: the way out for an OSSM whose
+// button is broken or missing.
 bool rests();
 void homed();
 
