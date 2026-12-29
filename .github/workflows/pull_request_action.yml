@@ -45,7 +45,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SHA"
           if [ -n "$TRY_CFG" ]; then printf '\n%s\n' "$TRY_CFG" >> sdkconfig.defaults; fi
-          export PLATFORMIO_BUILD_FLAGS="-Wl,-Map=firmware.map -Wl,--cref $TRY_FLAGS"
+          export PLATFORMIO_BUILD_FLAGS="-Wl,-Map=$PWD/image.map -Wl,--cref $TRY_FLAGS"
           pio run -e "$PIO_ENV" -t buildprog -j 4 > build.log 2>&1 || { grep -nE "error|Error|undefined|overflow|will not fit" build.log | head -60; tail -40 build.log; exit 1; }
           grep -E "^(RAM|Flash):" build.log
       - name: Sizes
@@ -59,9 +59,12 @@ jobs:
           $t-size -A $b/firmware.elf | tee -a out/size.txt
           $t-nm -S --size-sort -C $b/firmware.elf > out/symbols.txt
           cp $b/firmware.bin $b/bootloader.bin $b/partitions.bin out/
-          cp firmware.map out/
+          find . -name '*.map' -size +100k | head
+          m=$(find . -name '*.map' -size +100k | head -1); [ -z "$m" ] || gzip -9 -c "$m" > out/firmware.map.gz
           cp .pio/sdkconfig.$PIO_ENV out/sdkconfig.txt 2>/dev/null || cp sdkconfig.$PIO_ENV out/sdkconfig.txt || true
-          gzip -9 out/firmware.map out/symbols.txt
+          gzip -9 out/symbols.txt
+          ls -la .pio sdkconfig*
+          grep -E 'ASSERTION|TLS_SERVER|TLS_CLIENT|IPV6=|NANO|LOG_DEFAULT_LEVEL=' .pio/sdkconfig.* sdkconfig.* || true
           xz -9 -k -c $b/firmware.elf > out/firmware.elf.xz
           printf '%s\n' "$SHA" > out/commit.txt
           (cd out && sha256sum *.bin > sha256.txt)
