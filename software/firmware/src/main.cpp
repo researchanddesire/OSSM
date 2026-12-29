@@ -235,6 +235,7 @@ void __attribute__((weak)) setup() {
                 priorityLoanLook();
 #endif
                 setup_join::storeAtRest();
+                pages::storeAtRest();
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },

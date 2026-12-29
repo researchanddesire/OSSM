@@ -8,6 +8,7 @@
 #include <esp_timer.h>
 
 #include <atomic>
+#include <mutex>
 
 #include "FirmwareProvenance.h"
 #include "NetworkErrorText.h"
@@ -29,6 +30,7 @@
 #include "services/deviceIdentity.h"
 #include "services/display.h"
 #include "services/feedbackTiming.h"
+#include "services/flash_rest.h"
 #include "services/motorSafety.h"
 #include "services/radHil.h"
 #include "sign_in_schedule.h"
@@ -86,6 +88,37 @@ bool mayHaveOwner() { return ownerMemory.mayHaveOwner(); }
 
 uint32_t timesWithoutOwner() { return ownerMemory.timesFree(); }
 
+// What NVS should hold of it. An answer can come while the OSSM is in a mode:
+// the page has been left for one, or a sign-in was on its way when it began.
+struct ToStore {
+    bool paired = false;
+    bool codeOut = false;
+    uint8_t reportSeconds = 0;
+};
+static std::mutex storeLock;
+static ToStore toStore;                    // storeLock
+static std::atomic<bool> unstored{false};  // something waits, the broker's login included
+
+static void storePairing() {
+    std::lock_guard<std::mutex> lock(storeLock);
+    Preferences prefs;
+    if (!prefs.begin("pairing", false)) return;
+    if (!prefs.isKey("paired") || prefs.getBool("paired", false) != toStore.paired) {
+        prefs.putBool("paired", toStore.paired);
+    }
+    if (prefs.getBool("codeOut", false) != toStore.codeOut) prefs.putBool("codeOut", toStore.codeOut);
+    if (prefs.getUChar("reportSeconds", 0) != toStore.reportSeconds) {
+        prefs.putUChar("reportSeconds", toStore.reportSeconds);
+    }
+    prefs.end();
+}
+
+void storeAtRest() {
+    if (!unstored || !restsForFlash() || !unstored.exchange(false)) return;
+    storeOfferedLogin();
+    storePairing();
+}
+
 // `codeOut`: a code can be used that the next start has to know of. A sign-in
 // that answers "not paired" settles an older one for the next start: by then it
 // has run out.
@@ -94,23 +127,20 @@ static void rememberOwner(bool paired, bool codeOut = false) {
     networkStatus.isPaired = paired;
     // The dashboard forgot what the slots hold when the last owner unpaired.
     if (newOwner) patternSyncSlotsChanged();
-    Preferences prefs;
-    if (!prefs.begin("pairing", false)) return;
-    if (!prefs.isKey("paired") || prefs.getBool("paired", false) != paired) {
-        prefs.putBool("paired", paired);
+    {
+        std::lock_guard<std::mutex> lock(storeLock);
+        toStore.paired = paired;
+        toStore.codeOut = codeOut;
     }
-    if (prefs.getBool("codeOut", false) != codeOut) prefs.putBool("codeOut", codeOut);
-    prefs.end();
+    unstored = true;
 }
 
 // Seconds between two session reports, as the dashboard last answered
 // (session_reporter::setSeconds). Kept across restarts for the same reason.
 static void rememberReportSeconds(uint8_t seconds) {
     session_reporter::setSeconds(seconds);
-    Preferences prefs;
-    if (!prefs.begin("pairing", false)) return;
-    if (prefs.getUChar("reportSeconds", 0) != seconds) prefs.putUChar("reportSeconds", seconds);
-    prefs.end();
+    std::lock_guard<std::mutex> lock(storeLock);
+    toStore.reportSeconds = seconds;
 }
 
 // The dashboard has given this OSSM a code, or says that nobody has used it and
@@ -118,6 +148,7 @@ static void rememberReportSeconds(uint8_t seconds) {
 static void rememberCode(bool out) {
     ownerMemory.codeIsOut(out);
     rememberOwner(false, out);
+    storeAtRest();
 }
 
 void loadStoredPairing() {
@@ -128,8 +159,9 @@ void loadStoredPairing() {
     const bool known = prefs.isKey("paired");
     const bool paired = known && prefs.getBool("paired", false);
     const bool codeOut = known && prefs.getBool("codeOut", false);
-    session_reporter::setSeconds(prefs.getUChar("reportSeconds", 0));
+    const uint8_t reportSeconds = prefs.getUChar("reportSeconds", 0);
     prefs.end();
+    rememberReportSeconds(reportSeconds);
     if (!known || !ownerMemory.restore(paired, codeOut)) return;
     ESP_LOGW("PAIRING", "The dashboard's last answer: %s%s", paired ? "paired" : "not paired",
              codeOut ? ", a code was still out" : "");
@@ -404,6 +436,7 @@ class WindowRun {
     void learnOwner(JsonVariantConst answer) {
         takeBrokerLogin(answer);
         rememberOwner(true);
+        storeAtRest();
         pageAnswered = true;
     }
 
@@ -707,8 +740,10 @@ static bool signIn() {
         const auto answer = pairing_answers::signIn(body.as<JsonVariantConst>());
         if (!answer.understood) return false;
         takeBrokerLogin(body.as<JsonVariantConst>());
-        rememberOwner(answer.isPaired);
         rememberReportSeconds(body["sessionReportSeconds"] | uint8_t{0});
+        rememberOwner(answer.isPaired);
+        // Before MQTT starts, which uses the login.
+        storeAtRest();
     }
     return sign_in_schedule::isAnswer(reply.status);
 }
@@ -744,7 +779,9 @@ static void lookForSignIn(void *) {
                            : streaming::drawnPatternBusy() ? "a drawn pattern"
                            : bluetoothUpdateRunning()     ? "an update over Bluetooth"
                            : mqttStartingUp()             ? "MQTT's handshake"
-                                                          : nullptr;
+                           // Its own secret goes to flash before it is ever sent.
+                           : deviceSecretToMake() && !restsForFlash() ? "the end of a mode"
+                                                                      : nullptr;
     sign_in_schedule::Look look;
     look.nowMs = millis();
     look.wifiUp = WiFi.status() == WL_CONNECTED;

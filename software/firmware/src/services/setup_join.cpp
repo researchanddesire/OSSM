@@ -9,10 +9,8 @@
 #include <memory>
 #include <new>
 
-#include "ossm/OSSM.h"
-#include "services/communication/remote_request.h"
+#include "services/flash_rest.h"
 #include "services/setup_reply.h"
-#include "services/stepper.h"
 #include "services/wm.h"
 
 static_assert(
@@ -104,15 +102,6 @@ bool login() {
     return esp_wifi_connect() == ESP_OK;
 }
 
-// A flash write holds up both cores, so it must not fall into a stroke or a
-// home.
-bool atRest() {
-    String state;
-    OSSM::writeStateName(state);
-    return !remote_request::isInUse(state.c_str()) &&
-           (stepper == nullptr || !stepper->isRunning());
-}
-
 // The OSSM is on the new network: from now on it is its own.
 bool storeNetwork() {
     wifi_config_t config{};
@@ -152,7 +141,7 @@ bool step(WifiJoin &join) {
             WiFi.disconnect();
             break;
         case WifiJoin::Act::Keep:
-            if (atRest()) {
+            if (restsForFlash()) {
                 storeNetworkOrSay();
             } else {
                 job->storeLater = true;
@@ -259,7 +248,7 @@ bool save(const char *name, const char *password) {
 }
 
 void storeAtRest() {
-    if (!unstored || dropped || !atRest() || !unstored.exchange(false)) return;
+    if (!unstored || dropped || !restsForFlash() || !unstored.exchange(false)) return;
     storeNetworkOrSay();
     endTrying();
 }
