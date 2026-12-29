@@ -70,7 +70,8 @@ struct NimBLEDevice {
     static void setMTU(uint16_t) {}
     static void setSecurityAuth(bool, bool, bool) {}
 };
-inline int ble_gap_conn_find(uint16_t, void *) { return 0; }
+inline bool linkIsGone = false;
+inline int ble_gap_conn_find(uint16_t, void *) { return linkIsGone ? 7 : 0; }
 namespace NIMBLE_PROPERTY {
 enum : uint32_t { READ = 0x0002, WRITE_NR = 0x0004, WRITE = 0x0008, NOTIFY = 0x0010, INDICATE = 0x0020,
                   READ_ENC = 0x0200, READ_AUTHEN = 0x0400, WRITE_ENC = 0x1000, WRITE_AUTHEN = 0x2000 };
