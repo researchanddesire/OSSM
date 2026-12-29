@@ -9,6 +9,7 @@
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
+#include "services/bench_cpu.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/stiffness.h"
@@ -26,6 +27,9 @@
 #include "services/communication/ble_pairing.h"
 #endif
 #include "services/ossmHealth.h"
+#include "services/serialKnob.h"
+#include "services/benchMemory.h"
+#include "services/benchRestart.h"
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include "services/telemetryStream.h"
@@ -370,8 +374,12 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (serial_knob::consoleCommand(command)) {}  // BENCH ONLY
+            else if (bench_memory::consoleCommand(command)) {}  // BENCH ONLY
+            else if (bench_restart::consoleCommand(command)) {}  // BENCH ONLY
             else if (telemetryStream::command(command)) {}
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
+            else if (benchCpuCommand(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
             else if (strcmp(command, "stiffness") == 0) announceStiffness();
@@ -436,6 +444,8 @@ void console(void*) {
         teach::consolePoll();
         find_depth::consolePoll();
         registerScan::consolePoll();
+        serial_knob::consolePoll();  // BENCH ONLY
+        bench_memory::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         telemetryStream::poll();
         announceHatPresenceChange(hatPresence);
