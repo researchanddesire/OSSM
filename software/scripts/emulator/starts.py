@@ -32,6 +32,7 @@ RECORDS = (0xE000, 0xF000)
 LOADER = slice(0x1000, 0x8000)
 UNSET, NEW, TRIED, GOOD, GIVEN_UP = 0xFFFFFFFF, 0, 1, 2, 4
 STARTED, REACHED, ALONE, BACK = 1, 2, 3, 4      # VersionTrial::Step
+CRASHED, SENT_BACK = 1, 2                       # what the note says nobody has seen yet
 PANIC = 4                                       # ESP_RST_PANIC
 MILESTONES = [
     {"symbol": "newVersion::begin", "label": "looks at its trial"},
@@ -277,7 +278,7 @@ class Starts:
         self.noted(f"late-{turn}3", seen, failed=2)
         # The third failed start is this one; without a crash's reason it would not count.
         seen = self.goes(f"late-{turn}4", "late", seen["data"], 1)
-        self.noted(f"late-{turn}4", seen, crashed=1)
+        self.noted(f"late-{turn}4", seen, crashed=CRASHED | SENT_BACK)
         if turn == "a":  # nobody presses anything here
             seen = self.back(f"late-{turn}5", seen["data"], "late", "the plug is pulled while it rests")
             seen = self.back(f"late-{turn}6", seen["data"], "late", "the page is up for ten seconds")
@@ -337,7 +338,7 @@ class Starts:
                         (moved or 0) > times["rests"] + 1000 and times.get("says what was undone", 0) > moved)
         if until:
             pressed = until.startswith("nobody")
-            self.noted(name, seen, settled="new", tried=tried, step=BACK, crashed=int(until.startswith("the plug")), shown=int(pressed))
+            self.noted(name, seen, settled="new", tried=tried, step=BACK, crashed=CRASHED | SENT_BACK if until.startswith("the plug") else 0, shown=int(pressed))
         else:
             self.noted(name, seen, settled="new", tried=None, step=0, crashed=0)
         return seen
