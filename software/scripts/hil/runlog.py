@@ -16,6 +16,8 @@ from contextlib import contextmanager
 import threading
 import time
 
+from public import public, public_error
+
 # passed and failed are verdicts. warning is reported and does not fail the
 # run. skipped was never started, because an earlier step failed.
 STATUSES = ('running', 'passed', 'failed', 'warning', 'skipped')
@@ -29,7 +31,8 @@ DETAIL_CHARS = 300
 
 
 def _text(value, limit=DETAIL_CHARS):
-    text = ' '.join(str(value).split())
+    # Shown in the pull request comment and written on the video.
+    text = public(' '.join(str(value).split()))
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
@@ -98,7 +101,7 @@ class RunLog:
         try:
             yield
         except BaseException as error:
-            self.end(key, 'failed', str(error) or type(error).__name__)
+            self.end(key, 'failed', public_error(error) or type(error).__name__)
             raise
         self.end(key, 'passed', detail() if callable(detail) else (detail or ''))
 

@@ -19,6 +19,8 @@ from pathlib import Path
 import threading
 import time
 
+from public import public, public_error
+
 MAX_STATUS_AGE_S = 5.0
 MIN_RATE_HZ = 30.0
 MAX_SAMPLE_AGE_MS = 500.0
@@ -235,7 +237,7 @@ class GuardWatch:
         try:
             self.record['after'] = read_status(self.path)
         except (OSError, ValueError, KeyError) as error:
-            self.record['after'] = dict(error=str(error))
+            self.record['after'] = dict(error=public_error(error))
         self.output.mkdir(parents=True, exist_ok=True)
-        (self.output / 'rs485-guard.json').write_text(json.dumps(self.record, indent=2, default=str) + '\n',
-                                                      encoding='utf-8')
+        (self.output / 'rs485-guard.json').write_text(
+            public(json.dumps(self.record, indent=2, default=str)) + '\n', encoding='utf-8')

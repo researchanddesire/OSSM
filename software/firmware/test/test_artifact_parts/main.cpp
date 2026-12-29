@@ -63,6 +63,15 @@ void test_the_part_is_as_large_as_the_memory_allows() {
     TEST_ASSERT_EQUAL_UINT32(0, sizeFor(0, LARGEST));
 }
 
+void test_a_longer_answer_never_needs_more_than_one_piece() {
+    TEST_ASSERT_EQUAL_UINT32(10093, blockFor(8192));
+    TEST_ASSERT_EQUAL_UINT32(16749, blockFor(16384));
+    TEST_ASSERT_EQUAL_UINT32(16749, blockFor(32768));
+    TEST_ASSERT_EQUAL_UINT32(16384, sizeFor(16749, 16384));
+    TEST_ASSERT_EQUAL_UINT32(8192, sizeFor(16748, 16384));
+    TEST_ASSERT_EQUAL_UINT32(4096, sizeFor(10092, 16384));
+}
+
 void test_the_part_is_no_larger_than_its_limit() {
     TEST_ASSERT_EQUAL_UINT32(2048, sizeFor(40000, 2048));
     TEST_ASSERT_EQUAL_UINT32(1024, sizeFor(40000, SMALLEST));
@@ -123,6 +132,15 @@ void test_two_breaks_close_together_halve_the_limit_once() {
     TEST_ASSERT_EQUAL_UINT32(2048, limit.size());
     limit.arrived();
     TEST_ASSERT_EQUAL_UINT32(LARGEST, limit.size());
+}
+
+void test_a_larger_limit_comes_back_to_its_own_size() {
+    PartLimit limit(16384);
+    TEST_ASSERT_EQUAL_UINT32(16384, limit.size());
+    limit.brokeOff(false);
+    TEST_ASSERT_EQUAL_UINT32(8192, limit.size());
+    for (int part = 0; part < 100; ++part) limit.arrived();
+    TEST_ASSERT_EQUAL_UINT32(16384, limit.size());
 }
 
 // --- Answers -----------------------------------------------------------------
@@ -191,6 +209,22 @@ void test_a_release_loads_over_one_connection_with_6_kb_in_one_block() {
     TEST_ASSERT_TRUE(storage.largestBlock <= blockFor(LARGEST));
 }
 
+// The Trainer has more memory, and its round trips take longer.
+void test_larger_parts_need_fewer_requests() {
+    Storage storage(RELEASE);
+    storage.memory = 16749;
+    Flash flash;
+    const Result result = load(storage, RELEASE, flash, 16384);
+    assertComplete(storage, flash, result);
+    TEST_ASSERT_EQUAL_INT(1, storage.connections);
+    TEST_ASSERT_EQUAL_UINT32(0, result.failures);
+    // The first 1 KB, then 16 KB each.
+    TEST_ASSERT_EQUAL_UINT32(135, result.requests);
+    TEST_ASSERT_EQUAL_UINT32(1024, storage.asked[0].length());
+    TEST_ASSERT_EQUAL_UINT32(16384, storage.asked[1].length());
+    TEST_ASSERT_EQUAL_UINT32(16749, storage.largestBlock);
+}
+
 // How an OSSM loads its updates up to 1.0.81: the same storage and the same
 // memory, but the whole image in one answer.
 void test_in_one_answer_the_same_image_breaks_off_in_the_same_memory() {
@@ -247,6 +281,29 @@ void test_parts_get_smaller_with_the_memory_and_larger_again() {
     TEST_ASSERT_EQUAL_UINT32(2048, storage.asked[10].length());
     TEST_ASSERT_EQUAL_UINT32(1024, storage.asked[20].length());
     TEST_ASSERT_EQUAL_UINT32(4096, storage.asked[30].length());
+}
+
+void test_larger_parts_follow_the_memory_too() {
+    Storage storage(400000);
+    storage.memory = 32768;
+    Flash flash;
+    const auto write = [&](unsigned char *data, std::size_t size) {
+        flash(data, size);
+        // Each time between two parts: 1 KB and 9 of 16 KB, then 10 of 8 KB,
+        // then 10 of 4 KB.
+        if (flash.bytes.size() == 148480) storage.memory = 16748;
+        if (flash.bytes.size() == 230400) storage.memory = 6000;
+        if (flash.bytes.size() == 271360) storage.memory = 32768;
+        return true;
+    };
+    const Result result = load(storage, 400000, write, 16384);
+    assertComplete(storage, flash, result);
+    TEST_ASSERT_EQUAL_INT(1, storage.connections);
+    TEST_ASSERT_EQUAL_UINT32(0, result.failures);
+    TEST_ASSERT_EQUAL_UINT32(16384, storage.asked[9].length());
+    TEST_ASSERT_EQUAL_UINT32(8192, storage.asked[10].length());
+    TEST_ASSERT_EQUAL_UINT32(4096, storage.asked[20].length());
+    TEST_ASSERT_EQUAL_UINT32(16384, storage.asked[30].length());
 }
 
 void test_too_little_memory_is_waited_for() {
@@ -556,21 +613,25 @@ void test_flash_that_takes_no_more_ends_the_download_at_once() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_the_part_is_as_large_as_the_memory_allows);
+    RUN_TEST(test_a_longer_answer_never_needs_more_than_one_piece);
     RUN_TEST(test_the_part_is_no_larger_than_its_limit);
     RUN_TEST(test_ranges_follow_each_other);
     RUN_TEST(test_the_last_range_ends_with_the_image);
     RUN_TEST(test_a_break_with_enough_memory_changes_nothing);
     RUN_TEST(test_short_memory_halves_the_limit_and_good_parts_raise_it_again);
     RUN_TEST(test_two_breaks_close_together_halve_the_limit_once);
+    RUN_TEST(test_a_larger_limit_comes_back_to_its_own_size);
     RUN_TEST(test_a_part_counts_only_with_the_range_and_the_size_asked_for);
     RUN_TEST(test_the_whole_image_counts_only_in_place_of_the_first_part);
     RUN_TEST(test_names_of_headers_come_in_any_case);
     RUN_TEST(test_what_may_pass_is_asked_for_again);
     RUN_TEST(test_a_release_loads_over_one_connection_with_6_kb_in_one_block);
+    RUN_TEST(test_larger_parts_need_fewer_requests);
     RUN_TEST(test_in_one_answer_the_same_image_breaks_off_in_the_same_memory);
     RUN_TEST(test_a_server_that_ignores_ranges_still_sends_the_whole_image);
     RUN_TEST(test_images_of_any_size_end_with_their_last_byte);
     RUN_TEST(test_parts_get_smaller_with_the_memory_and_larger_again);
+    RUN_TEST(test_larger_parts_follow_the_memory_too);
     RUN_TEST(test_too_little_memory_is_waited_for);
     RUN_TEST(test_memory_that_stays_too_small_ends_the_download);
     RUN_TEST(test_an_answer_that_the_memory_could_not_hold_makes_parts_smaller);

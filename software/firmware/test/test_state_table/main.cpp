@@ -9,6 +9,7 @@
 #include "ossm/state/machine.h"
 #include "restart_rest_logic.h"
 #include "services/communication/remote_request.h"
+#include "wifi_window.h"
 
 namespace fake {
 
@@ -16,6 +17,7 @@ namespace fake {
 bool homed = false;
 bool slipped = false;       // the belt, in a tension test, and no home since
 bool resting = false;       // after a restart that nobody asked for
+bool undone = false;        // the last update was sent back, and nobody was told
 bool onOwnButton = false;   // the event comes from the OSSM's own button
 bool faultCurrent = true;
 bool leaving = false;       // a mode's task is on its way out
@@ -24,6 +26,8 @@ bool preflightSafe = true;
 bool belowStrokeLimit = false;
 bool slipSeenHoming = false;
 bool testAfterHoming = false;
+bool paired = false;        // to a dashboard account
+bool shortlyOffline = false;  // off the network, but for less than a minute
 Menu option = Menu::SimplePenetration;
 
 // What the actions did.
@@ -31,16 +35,18 @@ int homings = 0;
 int stops = 0;
 int restarts = 0;
 int testPresses = 0;
+int updatesRead = 0;
 bool rehomeNotice = false;
 bool homingSaidWhy = false;  // the homing page named the slipped belt
 std::string page;
 
 void reset() {
-    homed = slipped = resting = onOwnButton = leaving = false;
+    homed = slipped = resting = undone = onOwnButton = leaving = false;
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
+    paired = shortlyOffline = false;
     option = Menu::SimplePenetration;
-    homings = stops = restarts = testPresses = 0;
+    homings = stops = restarts = testPresses = updatesRead = 0;
     rehomeNotice = homingSaidWhy = false;
     page.clear();
     online = false;
@@ -64,6 +70,7 @@ bool ossmBeltSlipSeen() { return fake::slipSeenHoming; }
 bool ossmBeltTensionAfterHoming() { return fake::testAfterHoming; }
 bool ossmBeltTensionSlipped() { return fake::slipped; }
 bool ossmRestsAfterRestart() { return fake::resting; }
+bool ossmUpdateUndone() { return fake::undone; }
 bool ossmPressureHoldLeaving() { return fake::leaving; }
 bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &) { return true; }
 bool ossmTeachLeaving() { return fake::leaving; }
@@ -71,6 +78,10 @@ bool ossmTeachLeftCurrent(const TeachLeft &) { return true; }
 bool ossmFindDepthLeaving() { return fake::leaving; }
 bool ossmFindDepthLeftCurrent(const FindDepthLeft &) { return true; }
 bool ossmWithoutHatOffered() { return false; }
+bool ossmSetupNetworkLocked() {
+    return !wifi_window::mayOpenSetup(fake::online || fake::shortlyOffline, fake::paired,
+                                      fake::onOwnButton);
+}
 
 // ---- actions that count here
 void ossmStartHoming() {
@@ -96,6 +107,11 @@ void ossmDrawHoming() {
 void ossmDrawMenu() { fake::page = "menu"; }
 void ossmDrawBeltSlipped() { fake::page = "belt slipped"; }
 void ossmDrawRestarted() { fake::page = "restarted"; }
+void ossmShowUpdateUndone() {
+    fake::page = "update undone";
+    fake::undone = false;
+}
+void ossmReadUpdateFailed() { ++fake::updatesRead; }
 void ossmStartBeltTension() {
     fake::page = "belt test";
     fake::slipped = false;
@@ -126,6 +142,7 @@ void ossmStartStrokeEngine() {}
 void ossmDrawHelp() {}
 void ossmDrawErrorHelp() {}
 void ossmDrawWiFi() {}
+void ossmDrawWiFiClosed() { fake::page = "setup closed"; }
 void ossmDrawPairingWiFi() {}
 void ossmDrawUpdateWiFi() {}
 void ossmDrawUpdate() {}
@@ -138,7 +155,9 @@ void ossmDrawUpdateAvailable() {}
 void ossmDrawError() {}
 void ossmCheckPairing() {}
 void ossmDrawPairingSuccess() {}
-void ossmDrawPairingFailed() {}
+void ossmFailPairing() {}
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) { return event.paired == paired; }
+void ossmFailPairingOffline() {}
 void ossmClearRemoteMenuAction() {}
 void ossmSetNetworkError(const char *) {}
 void ossmResetWiFi() {}
@@ -409,6 +428,75 @@ void test_leaving_a_test_without_a_slip_keeps_the_home() {
     }
 }
 
+// Where a press on `option` in the menu leads. `asked`: a menu request of a
+// remote or an app, not only its virtual button.
+std::string pressIn(Menu option, bool ownButton, bool asked = false) {
+    Machine machine;
+    fake::homings = 0;
+    boot(machine);
+    fake::option = option;
+    bleState.remoteMenuAction = asked;
+    if (ownButton) own(machine, ButtonPress{});
+    else machine.process_event(ButtonPress{});
+    bleState.remoteMenuAction = false;
+    return nameOf(machine);
+}
+
+// The setup network has no password: a press from outside opens it only while
+// the OSSM still needs it. The OSSM's own button always does.
+void test_a_press_from_outside_opens_no_setup_network_on_an_ossm_in_use() {
+    for (int flags = 0; flags < 4; ++flags) {
+        fake::reset();
+        fake::online = flags & 1;
+        fake::paired = flags & 2;
+        const bool inUse = fake::online && fake::paired;
+        TEST_ASSERT_EQUAL_STRING(inUse ? "menu.idle" : "wifi.idle",
+                                 pressIn(Menu::WiFiSetup, false).c_str());
+        TEST_ASSERT_EQUAL_STRING("wifi.idle", pressIn(Menu::WiFiSetup, true).c_str());
+    }
+}
+
+// A paired OSSM is off its network for some seconds after every start.
+void test_a_short_break_opens_no_setup_network_from_outside() {
+    const auto press = [](Menu option, bool ownButton) {
+        fake::reset();
+        fake::paired = fake::shortlyOffline = true;
+        return pressIn(option, ownButton);
+    };
+    TEST_ASSERT_EQUAL_STRING("menu.idle", press(Menu::WiFiSetup, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("update.failed", press(Menu::UpdateOSSM, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("pairing.failed", press(Menu::Pairing, false).c_str());
+    TEST_ASSERT_EQUAL_STRING("wifi.idle", press(Menu::WiFiSetup, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("update.wifi.idle", press(Menu::UpdateOSSM, true).c_str());
+    TEST_ASSERT_EQUAL_STRING("pairing.wifi.idle", press(Menu::Pairing, true).c_str());
+}
+
+// Without Wi-Fi a menu request for the update or the pairing says so. It opens
+// no setup network, on a new OSSM either.
+void test_a_menu_request_without_wifi_fails_instead() {
+    TEST_ASSERT_EQUAL_STRING("update.failed", pressIn(Menu::UpdateOSSM, false, true).c_str());
+    fake::reset();
+    TEST_ASSERT_EQUAL_STRING("pairing.failed", pressIn(Menu::Pairing, false, true).c_str());
+}
+
+// The setup network closed by itself: every page that had opened it says so,
+// and one press leads back to the menu.
+void test_a_setup_network_that_closed_by_itself_says_so() {
+    for (const Menu option : {Menu::WiFiSetup, Menu::UpdateOSSM, Menu::Pairing}) {
+        fake::reset();
+        Machine machine;
+        boot(machine);
+        fake::option = option;
+        own(machine, ButtonPress{});
+        machine.process_event(WifiSetupClosed{});
+        TEST_ASSERT_EQUAL_STRING("wifi.closed", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_STRING("setup closed", fake::page.c_str());
+        own(machine, ButtonPress{});
+        TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    }
+}
+
 // ---- after a restart that nobody asked for
 
 void restartUnasked(Machine &machine) {
@@ -528,6 +616,41 @@ void test_an_open_mode_is_forgotten_only_when_it_is_over() {
     TEST_ASSERT_FALSE(restart_rest::modeIsOver("driveLab.idle"));
 }
 
+// An update that was sent back is told when the menu comes for the first time.
+// A remote's request leaves that page like any other, and the next menu is the
+// menu.
+void test_an_update_that_was_undone_is_told_once() {
+    for (const bool ownButton : {true, false}) {
+        fake::reset();
+        Machine machine;
+        fake::undone = true;
+        machine.process_event(Done{});
+        TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
+        machine.process_event(HomingPassDone{{}, 1});
+        machine.process_event(HomingPassDone{{}, 2});
+        TEST_ASSERT_EQUAL_STRING("update.failed", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_STRING("update undone", fake::page.c_str());
+        TEST_ASSERT_TRUE(fake::homed);
+        if (ownButton) own(machine, ButtonPress{});
+        else machine.process_event(ReturnToMenu{});
+        TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
+        TEST_ASSERT_EQUAL_INT(ownButton ? 1 : 0, fake::updatesRead);
+        TEST_ASSERT_EQUAL_INT(1, fake::homings);
+    }
+}
+
+// The page about the rod comes first: its press homes.
+void test_the_rest_comes_before_the_news() {
+    Machine machine;
+    fake::undone = true;
+    restartUnasked(machine);
+    expectResting(machine, "the start");
+    own(machine, ButtonPress{});
+    machine.process_event(HomingPassDone{{}, 1});
+    machine.process_event(HomingPassDone{{}, 2});
+    TEST_ASSERT_EQUAL_STRING("update undone", fake::page.c_str());
+}
+
 // Every state there is, new ones included: whatever ends a page (a menu
 // request, which is also what a lost link sends, a held button, a stop) never
 // starts a homing.
@@ -535,7 +658,7 @@ int statesTried = 0;
 
 template <typename State, typename Event>
 void endWith(Event end) {
-    for (int flags = 0; flags < 64; ++flags) {
+    for (int flags = 0; flags < 128; ++flags) {
         fake::reset();
         fake::homed = flags & 1;
         fake::slipped = flags & 2;
@@ -543,6 +666,7 @@ void endWith(Event end) {
         fake::slipSeenHoming = flags & 8;
         fake::testAfterHoming = flags & 16;
         fake::resting = flags & 32;
+        fake::undone = flags & 64;
         Machine machine;
         machine.set_current_states(sml::state<State>);
         // Some states only pass on to the next one: a mode that isn't homed
@@ -588,12 +712,18 @@ int main(int, char **) {
     RUN_TEST(test_every_way_out_of_the_test_leads_to_that_page);
     RUN_TEST(test_a_stop_and_a_motor_fault_work_on_that_page);
     RUN_TEST(test_leaving_a_test_without_a_slip_keeps_the_home);
+    RUN_TEST(test_a_press_from_outside_opens_no_setup_network_on_an_ossm_in_use);
+    RUN_TEST(test_a_short_break_opens_no_setup_network_from_outside);
+    RUN_TEST(test_a_menu_request_without_wifi_fails_instead);
+    RUN_TEST(test_a_setup_network_that_closed_by_itself_says_so);
     RUN_TEST(test_the_rod_rests_after_a_restart_that_nobody_asked_for);
     RUN_TEST(test_nothing_from_outside_ends_the_rest_after_a_restart);
     RUN_TEST(test_the_own_button_ends_the_rest_and_the_next_menu_is_the_menu);
     RUN_TEST(test_a_stopped_homing_comes_back_to_the_rest);
     RUN_TEST(test_a_reviewed_motor_fault_comes_back_to_the_rest);
     RUN_TEST(test_an_open_mode_is_forgotten_only_when_it_is_over);
+    RUN_TEST(test_an_update_that_was_undone_is_told_once);
+    RUN_TEST(test_the_rest_comes_before_the_news);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);
     RUN_TEST(test_a_held_button_and_a_stop_start_a_homing_from_no_state);
     return UNITY_END();

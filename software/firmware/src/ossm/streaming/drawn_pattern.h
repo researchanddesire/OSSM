@@ -39,7 +39,7 @@ PatternStart startOwnedDrawnPattern(const char *hex, size_t length, uint32_t per
 bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
-bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
+bool applyLeasedBleSensation(const motion_link::Owner &link, uint16_t connection, uint8_t value);
 // Immediate end: mode exit, legacy streaming, OTA and storage paths.
 void cancelDrawnPattern();
 // An ordinary user Stop (BLE pattern.stop, wired double-click). Moving
