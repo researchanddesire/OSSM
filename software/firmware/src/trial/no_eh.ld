@@ -1,1 +1,1 @@
-SECTIONS { /DISCARD/ : { *(.eh_frame) } } INSERT BEFORE .flash.rodata;
+SECTIONS { /DISCARD/ : { *(.eh_frame) } } INSERT BEFORE .dram0.data;
