@@ -255,8 +255,11 @@ class Starts:
         seen = self.runs("new-2", "new", seen["data"])
         self.expect("new-2", "its note stays as it is", stored(seen["data"]).get(("newVersion", "trial")) == before.get(("newVersion", "trial")))
         self.took("settled", seen)
+        beside = threading.Thread(target=self.guard, args=(self.early_after, seen["data"]))
+        beside.start()
         for turn in ("a", "b"):
             seen = self.late(turn, seen["data"])
+        beside.join()
 
     def late(self, turn, data):
         press = [{"after": "rests", "do": [{"at": 1500, "press": 120, "retry_until": "homing pass 1"}]}]
@@ -271,16 +274,46 @@ class Starts:
         self.noted(f"late-{turn}3", seen, failed=2)
         # The third failed start is this one; without a crash's reason it would not count.
         seen = self.goes(f"late-{turn}4", "late", seen["data"], 1)
-        seen = self.runs(f"late-{turn}5", "new", seen["data"], [{"after": "says what was undone", "do": [{"at": 1500, "end": True}]}])
-        self.expect(f"late-{turn}5", f"the version before homes by itself, at {seen['moved']} ms, and says it", seen["moved"] is not None)
-        self.noted(f"late-{turn}5", seen, settled="new", tried="late", name="1.0.86", step=BACK)
-        if turn == "b":
-            return seen
-        seen = self.runs(f"late-{turn}6", "new", seen["data"], [{"after": "says what was undone", "do": [{"at": 1500, "press": 120, "retry_until": "menu"}]}] + self.MENU)
-        self.noted(f"late-{turn}6", seen, settled="new", tried=None, step=0)
-        seen = self.runs(f"late-{turn}7", "new", seen["data"])
-        self.expect(f"late-{turn}7", "read once, it says nothing more", "says what was undone" not in seen["times"])
+        if turn == "a":
+            seen = self.back(f"late-{turn}5", seen["data"], "late", "the plug is pulled while it rests")
+            seen = self.back(f"late-{turn}6", seen["data"], "late", "nobody reads it")
+        seen = self.back(f"late-{turn}7", seen["data"], "late")
+        seen = self.runs(f"late-{turn}8", "new", seen["data"])
+        self.expect(f"late-{turn}8", f"read once, it says nothing more and homes by itself, at {seen['moved']} ms",
+                    seen["moved"] is not None and not {"rests", "says what was undone"} & set(seen["times"]))
         return seen
+
+    def back(self, name, data, tried, until="", **more):
+        """`new` is back for `tried`, which crashed: it rests, homes after a press on the OSSM, and then says what was undone."""
+        press = [{"after": "rests", "do": [{"at": 1500, "press": 120, "retry_until": "homing pass 1"}]}]
+        steps = {"the plug is pulled while it rests": [{"after": "rests", "do": [{"at": 4000, "end": True}]}],
+                 "nobody reads it": press + [{"after": "says what was undone", "do": [{"at": 1500, "end": True}]}],
+                 "": press + [{"after": "says what was undone", "do": [{"at": 1500, "press": 120, "retry_until": "menu"}]}] + self.MENU}[until]
+        seen = self.runs(name, "new", data, steps, **more)
+        times, moved = seen["times"], seen["moved"]
+        if "rests" not in times:
+            self.expect(name, f"it rests, but it moved at {moved} ms", False)
+        elif until.startswith("the plug"):
+            self.expect(name, "it rests and does not move", moved is None and "says what was undone" not in times)
+        else:
+            self.expect(name, f"it rests, homes after the press, at {moved} ms, and then says what was undone",
+                        (moved or 0) > times["rests"] + 1000 and times.get("says what was undone", 0) > moved)
+        if until:
+            self.noted(name, seen, settled="new", tried=tried, step=BACK, crashed=1)
+        else:
+            self.noted(name, seen, settled="new", tried=None, step=0, crashed=0)
+        return seen
+
+    def early_after(self, data):
+        """The same crash as in early(), with a version to come back to that knows the trial."""
+        seen = self.crashes("after-1", "early", self.install(data, "early", 0))
+        if seen["marks"][0] != TRIED:
+            seen = self.crashes("after-2", "early", seen["data"], crashed=True)
+            seen = self.crashes("after-3", "early", seen["data"], crashed=True)
+            seen = self.goes("after-4", "early", seen["data"], 1)
+            return self.back("after-5", seen["data"], "early")
+        # The boot loader brings it back, so the crash is this start's own reason.
+        return self.back("after-5", seen["data"], "early", crashed=True)
 
     def cuts(self, data):
         """The plug, pulled after each start."""
