@@ -909,6 +909,35 @@ void test_when_play_ends_a_held_carriage_keeps_its_cap_until_it_is_free() {
     TEST_ASSERT_EQUAL_UINT16(560, bench.last.cap);
 }
 
+// Play ends just before or after the carriage has met something, at once or with
+// a brake that runs on for a while. Readings come 14 ms late, and the last ones
+// still show a free carriage.
+void test_when_play_ends_right_at_a_contact_the_cap_stays() {
+    for (const float speed : {50.0f, 200.0f, 600.0f}) {
+        for (const uint32_t brakeMs : {0u, 20u, 60u}) {
+            int contacts = 0;
+            for (int at = -60; at <= 120; at += 5) {
+                const float playMs = 30.0f / speed * 1000 + at;
+                if (playMs <= 0) continue;  // before the stroke began
+                Bench bench;
+                bench.obstacle = 30.0f;
+                bench.run(speed, playMs);
+                bench.resting = true;
+                bench.highestCap = 0;
+                for (uint32_t t = 0; t < brakeMs; t += 5) bench.step(speed * (brakeMs - t) / brakeMs);
+                bench.run(0.0f, 1000);
+                if (bench.commanded - bench.obstacle >= 0.75f) {
+                    ++contacts;
+                    TEST_ASSERT_TRUE(bench.highestCap < 560);
+                } else {
+                    TEST_ASSERT_EQUAL_UINT16(560, bench.last.cap);
+                }
+            }
+            TEST_ASSERT_TRUE(contacts > 10);
+        }
+    }
+}
+
 void test_without_readings_nothing_is_held_and_nothing_is_raised() {
     Bench bench;
     bench.obstacle = 10.0f;
@@ -1020,6 +1049,7 @@ int main() {
     RUN_TEST(test_switching_the_limit_off_does_not_raise_the_cap_on_a_held_carriage);
     RUN_TEST(test_when_play_ends_a_free_carriage_gets_the_drives_own_cap_back);
     RUN_TEST(test_when_play_ends_a_held_carriage_keeps_its_cap_until_it_is_free);
+    RUN_TEST(test_when_play_ends_right_at_a_contact_the_cap_stays);
     RUN_TEST(test_without_readings_nothing_is_held_and_nothing_is_raised);
     RUN_TEST(test_a_command_that_runs_on_is_told_to_wait_again_and_again);
     RUN_TEST(test_the_counter_changing_frame_forgets_the_motion);

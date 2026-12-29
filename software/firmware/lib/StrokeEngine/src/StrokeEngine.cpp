@@ -45,6 +45,21 @@ bool StrokeEngine::_ownerCurrent(motion_owner::Ticket owner) {
     return bound && motion_owner::authorized(owner);
 }
 
+bool StrokeEngine::_mayMove(motion_owner::Ticket owner) {
+    portENTER_CRITICAL(&_motionOwnerMux);
+    const bool plays = _state == PATTERN;
+    portEXIT_CRITICAL(&_motionOwnerMux);
+    return plays && _ownerCurrent(owner);
+}
+
+void StrokeEngine::_moveTo(int32_t position, motion_owner::Ticket owner) {
+    if (!_mayMove(owner)) return;
+    _servo->moveToForOwner(position, owner.revision, owner.validator);
+    // A stop that came between these two lines may have found the carriage at
+    // a stand and be over by now: the move ends here.
+    if (!_mayMove(owner)) _servo->stopMoveForOwner(owner.revision, owner.validator);
+}
+
 // static pointer to engine and _servo
 void StrokeEngine::begin(machineGeometry *physics, motorProperties *motor,
                          FastAccelStepper *servo) {
@@ -686,10 +701,10 @@ void StrokeEngine::_stroking() {
                     if (_servo->isRunning()) brake(owner);
                     const auto back = unwindFrom();
                     afterYield.unwindTarget = back.target;
-                    if (back.steps > 0 && _ownerCurrent(owner)) {
+                    if (back.steps > 0 && _mayMove(owner)) {
                         _servo->setSpeedInHz(back.speed);
                         _servo->setAcceleration(static_cast<int32_t>(back.acceleration));
-                        _servo->moveToForOwner(back.target, owner.revision, owner.validator);
+                        _moveTo(back.target, owner);
                     }
                 } else if (afterYield.unwound && left > 0 && _servo->isRunning()) {
                     // The carriage will be short of where the move was
@@ -698,9 +713,9 @@ void StrokeEngine::_stroking() {
                     const int32_t target = held_stroke::unwindRetarget(
                         _servo->getCurrentPosition(), afterYield.unwindTarget, carriage,
                         static_cast<float>(left) * portTICK_PERIOD_MS / 1000.0f, stepsPerMm, held);
-                    if (target != afterYield.unwindTarget && _ownerCurrent(owner)) {
+                    if (target != afterYield.unwindTarget && _mayMove(owner)) {
                         afterYield.unwindTarget = target;
-                        _servo->moveToForOwner(target, owner.revision, owner.validator);
+                        _moveTo(target, owner);
                     }
                 } else if (!afterYield.unwound) {
                     // Still on its way out: if what holds the carriage gives
@@ -710,10 +725,10 @@ void StrokeEngine::_stroking() {
                     const int32_t target =
                         held_stroke::followTarget(here, carriage, afterYield.end, stepsPerMm, held);
                     if (target != here && afterYield.speed > 0 && afterYield.acceleration > 0 &&
-                        _ownerCurrent(owner)) {
+                        _mayMove(owner)) {
                         _servo->setSpeedInHz(static_cast<uint32_t>(afterYield.speed));
                         _servo->setAcceleration(afterYield.acceleration);
-                        _servo->moveToForOwner(target, owner.revision, owner.validator);
+                        _moveTo(target, owner);
                     }
                 }
                 if (afterYield.unwound && left <= 0 && !_servo->isRunning()) afterYield.waiting = false;
@@ -934,10 +949,10 @@ void StrokeEngine::_applyMotionProfile(motionParameter *motion, motion_owner::Ti
         int pos = constrain((motion->stroke), _minStep, _maxStep);
 
         // write values to _servo
+        if (!_mayMove(owner)) return;
         _servo->setSpeedInHz(motion->speed);
         _servo->setAcceleration(motion->acceleration);
-        if (!_ownerCurrent(owner)) return;
-        _servo->moveToForOwner(pos, owner.revision, owner.validator);
+        _moveTo(pos, owner);
 
         // Compile speed telemetry data
         speed = float(motion->speed / _motor->stepsPerMillimeter);

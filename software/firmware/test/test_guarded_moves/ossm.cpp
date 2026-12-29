@@ -188,6 +188,15 @@ public:
         handBack();
     }
     void notify() { notified_ = true; }
+    // Somebody else comes first now. The task is due again at once.
+    void interrupt() {
+        interrupted_ = true;
+        handBack();
+    }
+    bool interrupted() const { return interrupted_; }
+    void goOn() {
+        if (interrupted_) giveTurn();
+    }
     static Task *&mine() {
         thread_local Task *task = nullptr;
         return task;
@@ -196,6 +205,7 @@ public:
 private:
     void giveTurn() {
         std::unique_lock<std::mutex> lock(mutex_);
+        interrupted_ = false;
         turn_ = true;
         changed_.notify_all();
         changed_.wait(lock, [this] { return !turn_; });
@@ -217,14 +227,48 @@ private:
     std::mutex mutex_;
     std::condition_variable changed_;
     bool turn_ = false, ended_ = false, over_ = false;
-    bool waits_ = false, notified_ = false;
+    bool waits_ = false, notified_ = false, interrupted_ = false;
     uint32_t wakeAt_ = 0;
 };
 std::unique_ptr<Task> strokingTask;
 
+// Stroke Engine's task and the play loop run at the same time. Before each of
+// their calls to the axis, and at each lock, the other one can come first: at
+// this one of these points from now on (0: at none).
+int strokesPoint = 0, stopsPoint = 0;
+bool strokesCameFirst = false;
+// The points of the turns, from one sleep to the next, in which the strokes
+// change the move that runs.
+struct {
+    bool on = false, changes = false;
+    int point = 0;
+    std::vector<int> turn, found;
+    void next(bool change) {
+        turn.push_back(++point);
+        changes = changes || change;
+    }
+    void turnEnds() {
+        if (changes) found.insert(found.end(), turn.begin(), turn.end());
+        turn.clear();
+        changes = false;
+    }
+} record;
+void switchPoint(bool changesTheMove = false) {
+    if (Task::mine() != nullptr) {
+        if (record.on) record.next(changesTheMove);
+        if (strokesPoint > 0 && --strokesPoint == 0) Task::mine()->interrupt();
+    } else if (stopsPoint > 0 && --stopsPoint == 0) {
+        strokesCameFirst = strokingTask->interrupted();
+        strokingTask->goOn();
+    }
+}
+
 // ArduinoFake wants a mock for each of these.
 uint32_t simulatedMillis() { return nowMs(); }
 void simulatedDelayUs(uint32_t) {}
+long arduinoMap(long x, long inMin, long inMax, long outMin, long outMax) {
+    return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+}
 struct SilentSerial {
     template <class Value> void println(const Value &) {}
     template <class... Values> void printf(const char *, const Values &...) {}
@@ -241,8 +285,8 @@ using TaskHandle_t = void *;
 using SemaphoreHandle_t = void *;
 struct portMUX_TYPE {};
 #define portMUX_INITIALIZER_UNLOCKED {}
-#define portENTER_CRITICAL(mux) ((void)(mux))
-#define portEXIT_CRITICAL(mux) ((void)(mux))
+#define portENTER_CRITICAL(mux) (switchPoint(), (void)(mux))
+#define portEXIT_CRITICAL(mux) ((void)(mux), switchPoint())
 #define pdTRUE 1
 #define pdPASS 1
 #define portMAX_DELAY 0xffffffffu
@@ -251,7 +295,7 @@ struct portMUX_TYPE {};
 #define ESP_LOGE(...) ((void)0)
 inline TickType_t xTaskGetTickCount() { return nowMs(); }
 inline void vTaskDelay(TickType_t ticks) {
-    if (Task::mine() != nullptr) Task::mine()->sleep(ticks);
+    if (Task::mine() != nullptr) record.turnEnds(), Task::mine()->sleep(ticks);
     else ossm::runMs(ticks);
 }
 inline void vTaskSuspend(TaskHandle_t) {}
@@ -264,16 +308,30 @@ inline BaseType_t xTaskCreatePinnedToCore(void (*body)(void *), const char *, ui
     strokingTask->start(body, context);
     return pdPASS;
 }
-// One task has the turn at a time, and none sleeps while it holds one of these
-// but Stroke Engine's own.
-inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new int; }
-inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
-inline void xSemaphoreGive(SemaphoreHandle_t) {}
+// Stroke Engine's task keeps its lock while it brakes for the Force Limit. The
+// play loop waits for it then, and the time goes on.
+bool playLoopWaits = false;
+inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new bool(false); }
+inline BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t) {
+    switchPoint();
+    bool &taken = *static_cast<bool *>(semaphore);
+    if (taken && Task::mine() != nullptr) return 0;
+    playLoopWaits = taken;
+    while (taken) ossm::runMs(1);
+    playLoopWaits = false;
+    return taken = true, pdTRUE;
+}
+inline void xSemaphoreGive(SemaphoreHandle_t semaphore) {
+    *static_cast<bool *>(semaphore) = false;
+    switchPoint();
+}
 
 // ---------------------------------------------------------- the real firmware
 
 #include "../../src/services/motorMotion.cpp"
+#define map arduinoMap
 #include "../../lib/StrokeEngine/src/StrokeEngine.cpp"
+#undef map
 // A release image has no lead limit (hat_features.h). Of the session, the
 // limit only asks whether Warm Up Mode plays.
 #define FIRMWARE_TRACK "staging"
@@ -316,6 +374,7 @@ namespace {
 FastAccelStepperEngine pulseEngineUnderTest;
 MotionAxis *motor = nullptr;
 uint64_t nextFill = 0;
+uint64_t sessionEnds = 0;  // 0: it goes on
 // The carriage behind its pulses, and its last reading.
 double freeMmS = 0, heldAtMm = 0;
 uint32_t heldAtMs = 0;
@@ -323,14 +382,64 @@ struct {
     uint32_t sequence, atMs;
     float mm, lagMm;
 } reading;
+std::unique_ptr<StrokeEngine> engine;
+uint64_t strokesOwner = 0;
+bool looks = false;
+std::function<void()> everyMs;  // what a person does meanwhile
+
+// The axis as Stroke Engine has it, with a point before whatever changes a move.
+class SteppedAxis final : public MotionAxis {
+public:
+    void setDirectionPin(uint8_t pin, bool high) override { motor->setDirectionPin(pin, high); }
+    bool directionPinHighCountsUp() override { return motor->directionPinHighCountsUp(); }
+    void setEnablePin(uint8_t pin, bool low) override { motor->setEnablePin(pin, low); }
+    void setAutoEnable(bool enabled) override { motor->setAutoEnable(enabled); }
+    bool enableOutputs() override { return motor->enableOutputs(); }
+    bool disableOutputs() override { return motor->disableOutputs(); }
+    int8_t setSpeedInHz(uint32_t speed) override { return switchPoint(true), motor->setSpeedInHz(speed); }
+    int8_t setAcceleration(int32_t value) override { return switchPoint(true), motor->setAcceleration(value); }
+    int8_t setBrakeAcceleration(int32_t value) override { return switchPoint(true), motor->setBrakeAcceleration(value); }
+    uint32_t getAcceleration() override { return motor->getAcceleration(); }
+    uint32_t getSpeedInMilliHz() override { return motor->getSpeedInMilliHz(); }
+    uint32_t runningAcceleration() override { return motor->runningAcceleration(); }
+    uint32_t runningSpeedInMilliHz() override { return motor->runningSpeedInMilliHz(); }
+    Brake runningBrake() override { return motor->runningBrake(); }
+    void applySpeedAcceleration() override { switchPoint(true), motor->applySpeedAcceleration(); }
+    int8_t moveTo(int32_t position, bool blocking) override { return switchPoint(true), motor->moveTo(position, blocking); }
+    int8_t moveToForOwner(int32_t position, uint64_t revision, bool (*validator)(uint64_t), bool blocking) override {
+        return switchPoint(true), motor->moveToForOwner(position, revision, validator, blocking);
+    }
+    int8_t move(int32_t delta, bool blocking) override { return switchPoint(true), motor->move(delta, blocking); }
+    bool isRunning() override { return switchPoint(), motor->isRunning(); }
+    int32_t getCurrentPosition() override { return motor->getCurrentPosition(); }
+    void setCurrentPosition(int32_t position) override { motor->setCurrentPosition(position); }
+    void stopMove() override { switchPoint(true), motor->stopMove(); }
+    void stopMoveForOwner(uint64_t revision, bool (*validator)(uint64_t)) override {
+        switchPoint(true), motor->stopMoveForOwner(revision, validator);
+    }
+    void forceStop() override { switchPoint(true), motor->forceStop(); }
+    void forceStopAndNewPosition(int32_t position) override { switchPoint(true), motor->forceStopAndNewPosition(position); }
+} steppedAxis;
+
+void endStrokes() {
+    everyMs = nullptr;
+    playLoopWaits = false;
+    strokesPoint = stopsPoint = 0;
+    record = {};
+    if (strokingTask != nullptr) strokingTask->end();
+    strokingTask.reset();
+    engine.reset();
+}
 }  // namespace
 
 MotionAxis &begin() {
-    ticksNow = nextFill = 0;
+    endStrokes();  // of a test that failed on the way
+    ticksNow = nextFill = sessionEnds = 0;
     carriageSteps = 0;
     heldAtMm = heldAtMs = 0;
     reading = {};
     warmUp(false);
+    looks = false;
     protect(1);
     pulseEngineUnderTest = {};
     pulseEngineUnderTest.init();
@@ -348,21 +457,32 @@ void runMs(double ms) {
     while (ticksNow < until) {
         ticksNow += TICKS_PER_S / 100000;  // 10 us
         fas_queue[0].advance();
+        if (sessionEnds != 0 && ticksNow >= sessionEnds) {
+            sessionEnds = 0;
+            ++owner;
+            motor->forceStop();
+        }
         if (ticksNow >= nextFill) {
             nextFill += TICKS_PER_S / 1000 * DELAY_MS_BASE;
             pulseEngineUnderTest.manageSteppers();
         }
-        if (strokingTask != nullptr && ticksNow % (TICKS_PER_S / 1000) == 0) strokingTask->runIfDue();
+        if (looks && ticksNow % (TICKS_PER_S / 200) == 0) lookAtLead();
+        if (ticksNow % (TICKS_PER_S / 1000) != 0) continue;
+        if (everyMs) everyMs();
+        if (strokingTask != nullptr) strokingTask->runIfDue();
     }
 }
 
 double carriageMm() { return carriageSteps / stepsPerMm; }
+double brake() { return motor->runningAcceleration() / stepsPerMm; }
 
 void protect(float newShare, double ceilingMmS) {
     share = newShare;
     ceilingHz = static_cast<uint32_t>(ceilingMmS * stepsPerMm);
     ++generation;
 }
+
+void endSessionIn(double ms) { sessionEnds = ticksNow + 1 + static_cast<uint64_t>(ms * (TICKS_PER_S / 1000)); }
 
 int slowedMoves() { return slowed; }
 
@@ -372,6 +492,8 @@ void warmUp(bool plays, double carriageMmS) {
     session.warmUp = plays;
     freeMmS = carriageMmS;
 }
+
+void keepLooking() { looks = true; }
 
 bool lookAtLead() {
     const uint32_t now = nowMs();
@@ -396,32 +518,110 @@ void streamTo(double mm, double timeMs) {
 }
 
 namespace {
-machineGeometry geometry{200.0f, 6.0f};
+constexpr float railMm = 200, keepoutMm = 6;
+machineGeometry geometry{railMm, keepoutMm};
 motorProperties motorLimits{};
-std::unique_ptr<StrokeEngine> engine;
+
+const char *const patternNames[patterns] = {"Simple Stroke", "Teasing Pounding", "Robo Stroke", "Half'n'Half",
+                                           "Deeper",        "Stop'n'Go",        "Insist"};
+
+Pattern *patternAt(int pattern) {
+    const char *name = patternNames[pattern];
+    switch (pattern) {
+        case 1: return new TeasingPounding(name);
+        case 2: return new RoboStroke(name);
+        case 3: return new HalfnHalf(name);
+        case 4: return new Deeper(name);
+        case 5: return new StopNGo(name);
+        case 6: return new Insist(name);
+        default: return new SimpleStroke(name);
+    }
+}
+
+// The Force Limit's part of the play loop (services/forceLimit.h): the
+// carriage stays at the body while the command goes on.
+double bodyMm = 1e9;
+bool held = false;
+bool takeYield() {
+    const double lead = carriageMm() - bodyMm;
+    const bool meets = !held && lead > 1;
+    if (meets || lead <= 0) held = meets;
+    return meets;
+}
+bool yieldWaits() { return true; }
+held_stroke::Carriage heldCarriage() {
+    const double lead = std::max(0.0, carriageMm() - bodyMm);
+    held_stroke::Carriage carriage;
+    carriage.known = true;
+    carriage.pressing = lead > 0;
+    carriage.steps = static_cast<float>((carriageMm() - lead) * stepsPerMm);
+    return carriage;
+}
 }  // namespace
 
-Strokes::Strokes(double mm, double speedPercent) {
+const char *patternName(int pattern) { return patternNames[pattern]; }
+
+Strokes::Strokes(double mm, double speedPercent, int pattern) {
     motorLimits.maxSpeed = static_cast<float>(maxSpeed / stepsPerMm);
     motorLimits.maxAcceleration = static_cast<float>(maxAcceleration / stepsPerMm);
     motorLimits.stepsPerMillimeter = static_cast<float>(stepsPerMm);
+    bodyMm = 1e9;
+    held = false;
     engine = std::make_unique<StrokeEngine>();
-    engine->bindMotionOwner(owner, motorSafetyEventCurrent);
-    engine->begin(&geometry, &motorLimits, motor);
+    strokesOwner = owner;
+    engine->bindMotionOwner(strokesOwner, motorSafetyEventCurrent);
+    engine->begin(&geometry, &motorLimits, &steppedAxis);
     engine->thisIsHome(5.0f, false);
     engine->setStroke(static_cast<float>(mm), false);
     engine->setDepth(static_cast<float>(mm), false);
     engine->setSpeed(static_cast<float>(speedPercent), false);
-    engine->setPattern(new SimpleStroke("Simple Stroke"), false);
-    engine->startPatternForOwner(owner);
+    engine->setPattern(patternAt(pattern), false);
+    engine->startPatternForOwner(strokesOwner);
 }
 
-Strokes::~Strokes() {
-    if (strokingTask != nullptr) strokingTask->end();
-    strokingTask.reset();
-    engine.reset();
+void Strokes::body(double mm) {
+    bodyMm = mm;
+    engine->setStrokeYield(takeYield, yieldWaits, heldCarriage);
 }
+
+void Strokes::depth(double mm) { engine->setDepth(static_cast<float>(mm), false); }
+void Strokes::stroke(double mm) { engine->setStroke(static_cast<float>(mm), true); }
+
+Strokes::~Strokes() { endStrokes(); }
 
 void Strokes::remoteSpeed(double speedPercent) { engine->setSpeed(static_cast<float>(speedPercent), true); }
+
+double Strokes::stop() {
+    const uint32_t from = nowMs();
+    engine->stopMotionForOwner(strokesOwner);
+    return nowMs() - from;
+}
+
+std::vector<int> Strokes::pointsOfChanges(double ms) {
+    record = {};
+    record.on = true;
+    runMs(ms);
+    record.on = false;
+    return record.found;
+}
+
+void Strokes::haltAt(int point) {
+    strokesPoint = point;
+    while (!strokingTask->interrupted()) runMs(1);
+}
+
+double Strokes::stop(int point, bool &strokesFirst) {
+    stopsPoint = point;
+    strokesCameFirst = false;
+    const double ms = stop();
+    stopsPoint = 0;
+    strokesFirst = strokesCameFirst;
+    return ms;
+}
+
+void Strokes::start(double speedPercent) {
+    engine->startPatternForOwner(strokesOwner);
+    remoteSpeed(speedPercent);
+}
 
 }  // namespace ossm
