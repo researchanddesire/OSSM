@@ -21,6 +21,7 @@
 #include "ossm/pages/update.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
+#include "services/bench_load.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
 #include "services/newVersion.h"
@@ -157,6 +158,10 @@ void refuseUpdate(const firmware::UpdateRefusal refusal,
 void runCheck() {
     // First, before any return: it owns the MQTT pause ossmStartUpdate took.
     TlsSession tls("update-check");
+    struct BenchHere {
+        BenchHere() { benchCheckBegin(); }
+        ~BenchHere() { benchCheckEnd(); }
+    } benchHere;
     networkStatus.clearError();
     networkStatus.clearUpdate();
     offer.reset();
@@ -191,13 +196,20 @@ void runCheck() {
         }
         return;
     }
+    benchCheckHalf();
     letIdleRun();
     firmware::provenance::observeCurrent(report, decision);
     letIdleRun();
     // Before anything is downloaded: only a release signed by Research +
     // Desire for exactly this offer and this board goes on.
-    const firmware::UpdateRefusal refusal = firmware::provenance::stageUpdate(
+    firmware::UpdateRefusal refusal = firmware::provenance::stageUpdate(
         report, decision, boardVariant(report), found->applicationSha256);
+    // Bench only: `real` loads a file that lies in this OSSM's own flash, and
+    // nothing from the network.
+    if (bench::fileAt != 0 && refusal == firmware::UpdateRefusal::MISSING_PROVENANCE) {
+        refusal = firmware::UpdateRefusal::NONE;
+        found->applicationSha256 = decision.artifacts[0].sha256;
+    }
 
     ESP_LOGW(UPDATE_TAG,
              "Resolver assigned track=%s shouldUpdate=%s target=%s next=%s reason=%s",
@@ -236,8 +248,10 @@ static_assert(
 // rules as the check. Reboots on success.
 void runInstall() {
     // First, before any return: it owns the MQTT pause ossmStartInstall took.
-    TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL,
+    if (bench::floorBytes == 0) bench::floorBytes = OSSM_TLS_MIN_FREE_INSTALL;
+    TlsSession tls("update-install", true, bench::floorBytes,
                    OSSM_TLS_MIN_LARGEST_INSTALL);
+    const BenchUntilHere benchUntilHere;
     networkStatus.clearError();
     // Taken away from the page: from here on nothing can exchange it.
     const std::unique_ptr<SignedOffer> chosen = std::move(offer);
@@ -263,9 +277,9 @@ void runInstall() {
     }
 
     // This version could do all that. It is the one to come back to.
-    newVersion::settle();
-    ESP_LOGW(UPDATE_TAG, "Verified firmware installed; restarting");
-    esp_restart();
+    if (bench::fileAt != 0) newVersion::settle();
+    benchPassed();
+    benchRestarts();
 }
 
 void endUpdateTask() {
@@ -282,7 +296,12 @@ void updateTask(void *pvParameters) {
 void installTask(void *pvParameters) {
     // The check that offered the release ends right after its answer.
     while (updateTaskRuns.exchange(true)) vTaskDelay(pdMS_TO_TICKS(10));
+    if (offer != nullptr) benchBegin(offer->decision);
     runInstall();
+    if (benchEnd()) {
+        networkStatus.error = "bench-loaded";
+        stateMachine->process_event(UpdateFailed{});
+    }
     endUpdateTask();
 }
 
@@ -325,7 +344,7 @@ void ossmStartUpdate() {
 }
 
 void ossmStartInstall() {
-    disarmMotorSafety();
+    if (bench::fileAt != 0) disarmMotorSafety();
     pauseMqttForTls();
     // A whole load used 6,328 bytes of it (Test Rig, 2026-12-24). What the
     // stack doesn't take is there for the connection.

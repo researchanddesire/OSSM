@@ -9,6 +9,7 @@
 
 #include <Arduino.h>
 #include <Update.h>
+#include "bench_update.h"
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
@@ -62,17 +63,18 @@ inline bool postCheck(const char *apiBaseUrl, const DeviceReport &report,
                                    report.firmwareHash.c_str());
 
     bool success = false;
-    if (esp_http_client_open(client, body.size()) != ESP_OK ||
-        esp_http_client_write(client, body.data(), body.size()) !=
-            static_cast<int>(body.size())) {
+    if (!bench::offline &&
+        (esp_http_client_open(client, body.size()) != ESP_OK ||
+         esp_http_client_write(client, body.data(), body.size()) !=
+             static_cast<int>(body.size()))) {
         error = "firmware check request failed";
     } else {
-        esp_http_client_fetch_headers(client);
-        const int status = esp_http_client_get_status_code(client);
+        if (!bench::offline) esp_http_client_fetch_headers(client);
+        const int status = bench::offline ? 200 : esp_http_client_get_status_code(client);
         String response;
         char buffer[512];
         int read = 0;
-        while ((read = esp_http_client_read(client, buffer, sizeof(buffer))) > 0) {
+        while (!bench::offline && (read = esp_http_client_read(client, buffer, sizeof(buffer))) > 0) {
             if (response.length() + read > 32768) {
                 error = "firmware response is too large";
                 response.clear();
@@ -80,6 +82,7 @@ inline bool postCheck(const char *apiBaseUrl, const DeviceReport &report,
             }
             response.concat(buffer, read);
         }
+        bench::answer(response);
         if (status != 200) {
             error = "firmware check returned HTTP " + String(status);
         } else if (!response.isEmpty()) {
@@ -143,7 +146,10 @@ class ArtifactConnection {
     ArtifactConnection(const ArtifactConnection &) = delete;
     ArtifactConnection &operator=(const ArtifactConnection &) = delete;
 
-    bool isOpen() const { return client_ != nullptr && !lastAnswer_; }
+    bool isOpen() const {
+        if (bench::fileAt != 0) return fileNext_ != UINT32_MAX;
+        return client_ != nullptr && !lastAnswer_;
+    }
 
     bool mayOpen() const {
         return heap_caps_get_free_size(MEMORY) >= FREE_TO_OPEN &&
@@ -153,15 +159,26 @@ class ArtifactConnection {
     std::size_t room() const {
         const std::size_t free = heap_caps_get_free_size(MEMORY);
         const std::size_t largest = heap_caps_get_largest_free_block(MEMORY);
-        return std::min(largest, free > KEEP_FREE ? free - KEEP_FREE : 0);
+        const std::size_t keep = bench::keep(KEEP_FREE);
+        return bench::thrown.room(std::min(largest, free > keep ? free - keep : 0));
     }
 
     parts::Answer ask(const parts::Range &range) {
         parts::Answer answer;
+        if (bench::fileAt != 0) {
+            fileNext_ = range.first;
+            snprintf(contentRange_, sizeof(contentRange_), "bytes %lu-%lu/%lu",
+                     static_cast<unsigned long>(range.first), static_cast<unsigned long>(range.last),
+                     static_cast<unsigned long>(bench::fileSize));
+            answer.status = 206;
+            answer.length = range.length();
+            answer.contentRange = contentRange_;
+            return answer;
+        }
         std::optional<IdleBreaks> breaks;
         if (!isOpen()) {
             close();
-            breaks.emplace();
+            if (bench::rests) breaks.emplace();
             client_ = esp_http_client_init(&config_);
             if (client_ == nullptr) return answer;
             esp_http_client_set_header(client_, "Accept-Encoding", "identity");
@@ -189,12 +206,18 @@ class ArtifactConnection {
     }
 
     int read(unsigned char *bytes, std::size_t size) {
+        if (bench::fileAt != 0) {
+            const int got = bench::readFile(fileNext_, bytes, size);
+            fileNext_ += got > 0 ? got : 0;
+            return got;
+        }
         return esp_http_client_read(client_, reinterpret_cast<char *>(bytes),
                                     size);
     }
 
     void close() {
         lastAnswer_ = false;
+        fileNext_ = UINT32_MAX;
         if (client_ == nullptr) return;
         esp_http_client_close(client_);
         esp_http_client_cleanup(client_);
@@ -237,6 +260,7 @@ class ArtifactConnection {
     esp_http_client_handle_t client_ = nullptr;
     char contentRange_[48] = "";
     bool lastAnswer_ = false;  // the server closes after this one
+    std::uint32_t fileNext_ = UINT32_MAX;
     const std::uint32_t started_ = now();
 };
 
@@ -255,7 +279,7 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                 // Not before the first answer is right. The connection is open
                 // by then: it needs the memory more than Update's buffer does.
                 if (total == 0 &&
-                    !Update.begin(artifact.sizeBytes, updateCommand)) {
+                    !bench::thrown.begin(artifact.sizeBytes, updateCommand)) {
                     // It names every reason but one: no block for its buffer.
                     error = Update.hasError()
                                 ? "update partition rejected artifact"
@@ -263,7 +287,7 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                     return false;
                 }
                 if (total + read > artifact.sizeBytes ||
-                    Update.write(buffer, read) != read) {
+                    bench::thrown.write(buffer, read) != read) {
                     error = "artifact write failed";
                     return false;
                 }
@@ -287,15 +311,15 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
                                                    : parts::INCOMPLETE) +
                     " (HTTP " + String(result.status) + ")";
         }
-        Update.abort();
+        bench::thrown.abort();
         return false;
     }
     if (sha256Hex(digest) != artifact.sha256) {
         error = "artifact SHA-256 mismatch";
-        Update.abort();
+        bench::thrown.abort();
         return false;
     }
-    if (!Update.end(true)) {
+    if (!bench::thrown.end(true)) {
         error = "artifact finalization failed";
         return false;
     }

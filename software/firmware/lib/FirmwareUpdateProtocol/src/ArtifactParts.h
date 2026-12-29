@@ -29,7 +29,7 @@ namespace firmware::parts {
 // The size of a part, and what a short memory brings it down to. A firmware
 // with more memory may begin with larger ones, because every part costs a
 // round trip.
-constexpr std::uint32_t LARGEST = 4096;
+inline std::uint32_t LARGEST = 4096;  // bench only: `part` changes it
 constexpr std::uint32_t SMALLEST = 1024;
 
 // So many parts in a row have to arrive before the next may be larger again.

@@ -10,6 +10,7 @@
 #include "ossm/pages/pairing.h"
 #include "ossm/state/state.h"
 #include "press_pair.h"
+#include "services/bench_starts.h"
 #include "services/board.h"
 #include "services/radHil.h"
 #include "services/communication/mqtt.h"
@@ -197,6 +198,7 @@ void __attribute__((weak)) setup() {
     // through: a new version has come this far. It is confirmed now and not
     // later, because the state machine starts the boot homing run, and a flash
     // write holds up the core that sends its steps.
+    benchEarly();
     newVersion::reached();
     ossmConfirmRunningImage();
 
