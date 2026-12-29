@@ -8,9 +8,7 @@
 // The chip names a crash, a watchdog and a dip in the supply. A power cut
 // looks like switching on, so an open mode is noted in flash: once when the
 // mode starts, before the rod moves, and once after it has ended and the rod
-// rests. A start that rests is noted in the same place, before anything moves:
-// a power cut right after a crash doesn't hide it. A flash write holds up both
-// cores and must never fall into a stroke.
+// rests. A flash write holds up both cores and must never fall into a stroke.
 namespace restartRest {
 
 // Once at start-up, before the state machine starts. `imageKnown` is false on
@@ -24,8 +22,7 @@ void homed();
 // A mode is about to start; the rod is still at rest.
 void modeStarts();
 
-// Every pass of the button task: forgets the mode once it is over, and either
-// once the page has been up for ten seconds.
+// Every pass of the button task: forgets the mode once it is over.
 void tick();
 
 }  // namespace restartRest

@@ -168,11 +168,6 @@ namespace ui {
         static const char updateRefusedTitle[] PROGMEM = "Update Refused";
         static const char updateRefusedBody[] PROGMEM =
             "Nothing was changed.\nTry again later or\nask R+D for help.";
-        // A new version that kept crashing, or that the boot loader sent back.
-        // With both versions; each has up to 11 characters.
-        static const char updateUndoneTitle[] PROGMEM = "Update Undone";
-        static const char updateUndoneBody[] PROGMEM = "%s had a problem.\n%s is back.";
-        constexpr int updateUndoneSize = 56;
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";

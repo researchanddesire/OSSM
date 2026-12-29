@@ -36,8 +36,7 @@ constexpr bool restsAfterUpdate = false;
 
 struct Start {
     int reason = Unknown;
-    // The last run was cut off while a mode was open, or while it rested and
-    // its page had not been up for pageForgetsAfterMs (services/restartRest.h).
+    // The last run was cut off while a mode was open (services/restartRest.h).
     bool modeWasOpen = false;
     // The first start of this image: it came by cable or over Wi-Fi.
     bool newImage = false;
@@ -81,7 +80,7 @@ inline bool modeIsOver(const char *state) {
     return true;
 }
 
-// How long the page is up before the rest is forgotten. A plug that
+// How long the page is up before the open mode is forgotten. A plug that
 // slips twice within this time still finds it. After it, switching the OSSM
 // off and on homes: the way out for an OSSM whose button is broken or missing.
 constexpr uint32_t pageForgetsAfterMs = 10000;

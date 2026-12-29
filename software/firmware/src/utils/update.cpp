@@ -23,7 +23,6 @@
 #include "ossm/state/state.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
-#include "services/newVersion.h"
 #include "utils/firmware_md5.h"
 #include "utils/tls_session.hpp"
 
@@ -262,8 +261,6 @@ void runInstall() {
         return;
     }
 
-    // This version could do all that. It is the one to come back to.
-    newVersion::settle();
     ESP_LOGW(UPDATE_TAG, "Verified firmware installed; restarting");
     esp_restart();
 }

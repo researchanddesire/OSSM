@@ -27,7 +27,7 @@ namespace {
 
 constexpr const char *TAG = "WM";
 
-// Lives until the OSSM is on the network, or has its own one back.
+// Lives from Save until the OSSM is on the network, or has its own one back.
 struct Job {
     char name[sizeof(wifi_sta_config_t::ssid) + 1] = {};
     char password[sizeof(wifi_sta_config_t::password) + 1] = {};
@@ -37,35 +37,20 @@ struct Job {
     bool replaced = false;
 };
 
-// The network that was saved on the setup page. For that page's task only.
-WifiJoin pageJoin;
-bool pageHasJob = false;
+WifiJoin join;
+std::unique_ptr<Job> job;
 bool news = false;
 
-// Whoever sets `trying` has the job to itself, until endJob().
-std::atomic<bool> trying{false};
-std::unique_ptr<Job> job;
-
 // For other tasks.
+std::atomic<bool> trying{false};
 std::atomic<bool> dropped{false};
 // Why the station is not on that network. The Wi-Fi event task sets it.
 std::atomic<uint8_t> lostReason{WifiJoin::kNoReason};
 
 void endJob() {
     job.reset();
-    WiFi.setAutoReconnect(true);
-    // From here on another task may begin.
     trying = false;
-}
-
-void endPageJob() {
-    pageHasJob = false;
-    endJob();
-}
-
-void setJob(const char *name, const char *password) {
-    strlcpy(job->name, name, sizeof(job->name));
-    strlcpy(job->password, password, sizeof(job->password));
+    WiFi.setAutoReconnect(true);
 }
 
 // False when the driver takes no login now.
@@ -107,44 +92,12 @@ bool putOwnNetworkBack() {
             esp_wifi_set_storage(WIFI_STORAGE_FLASH) == ESP_OK);
 }
 
-// One step of the login. True once it has ended and the OSSM has a network of
-// its own again, the new one or the one from before.
-bool step(WifiJoin &join) {
-    switch (join.next(WiFi.status() == WL_CONNECTED,
-                      lostReason.exchange(WifiJoin::kNoReason), millis())) {
-        case WifiJoin::Act::Begin:
-            if (!login()) lostReason = WIFI_REASON_UNSPECIFIED;
-            break;
-        case WifiJoin::Act::Leave:
-            WiFi.disconnect();
-            break;
-        case WifiJoin::Act::Keep:
-            if (!storeNetwork()) {
-                ESP_LOGE(TAG, "The new Wi-Fi network was not stored");
-            }
-            return true;
-        case WifiJoin::Act::GiveUp:
-            ESP_LOGW(TAG, "Could not join the new Wi-Fi network (%d)",
-                     static_cast<int>(join.outcome()));
-            if (job->replaced) WiFi.disconnect();
-            break;
-        case WifiJoin::Act::Nothing:
-            break;
-    }
-    return !join.running() && putOwnNetworkBack();
-}
-
 setup_portal::Reply reply(bool nothingToJoin) {
-    if (pageJoin.running()) {
+    if (join.running()) {
         return {"Connecting", "This can take half a minute.", job->name};
     }
-    if (trying && !pageHasJob) {
-        return {"Please Wait",
-                "The OSSM is trying a network that came over Bluetooth. Save "
-                "yours again in half a minute."};
-    }
     if (!nothingToJoin) {
-        switch (pageJoin.outcome()) {
+        switch (join.outcome()) {
             case WifiJoin::Outcome::None:
                 break;
             case WifiJoin::Outcome::Joined:
@@ -176,24 +129,6 @@ void begin() {
         ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 }
 
-bool join(const char *name, const char *password) {
-    if (trying.exchange(true)) return false;
-    WifiJoin attempt;
-    job.reset(new (std::nothrow) Job);
-    if (job != nullptr) {
-        setJob(name, password);
-        attempt.ask(strlen(password), millis());
-        // The driver may stay busy for a moment with a login that has failed.
-        int waits = 0;
-        while (!dropped && !step(attempt) &&
-               (attempt.running() || ++waits < 40)) {
-            vTaskDelay(pdMS_TO_TICKS(50));
-        }
-    }
-    endJob();
-    return attempt.outcome() == WifiJoin::Outcome::Joined;
-}
-
 bool save(const char *name, const char *password) {
     wifi_config_t saved{};
     if (name[0] == '\0' && password[0] != '\0' &&
@@ -204,19 +139,14 @@ bool save(const char *name, const char *password) {
         name = reinterpret_cast<const char *>(saved.sta.ssid);
     }
     if (name[0] == '\0') return false;
-    if (!pageHasJob) {
-        if (trying.exchange(true)) return false;
-        pageHasJob = true;
-        job.reset(new (std::nothrow) Job);
-        if (job == nullptr) {
-            endPageJob();
-            return false;
-        }
-    }
+    if (job == nullptr) job.reset(new (std::nothrow) Job);
+    if (job == nullptr) return false;
+    trying = true;
     // Another network than a moment ago: that login ends.
-    if (pageJoin.running() && job->replaced) WiFi.disconnect();
-    setJob(name, password);
-    pageJoin.ask(strlen(job->password), millis());
+    if (join.running() && job->replaced) WiFi.disconnect();
+    strlcpy(job->name, name, sizeof(job->name));
+    strlcpy(job->password, password, sizeof(job->password));
+    join.ask(strlen(job->password), millis());
     news = true;
     return true;
 }
@@ -233,15 +163,31 @@ void answerSave() {
 }
 
 bool service() {
-    if (pageHasJob && !dropped) {
-        const bool tried = pageJoin.running();
-        const bool ended = step(pageJoin);
-        // Once it is on the network, the page closes.
-        if (tried && !pageJoin.running() &&
-            pageJoin.outcome() != WifiJoin::Outcome::Joined) {
-            news = true;
+    if (job != nullptr && !dropped) {
+        switch (join.next(WiFi.status() == WL_CONNECTED,
+                          lostReason.exchange(WifiJoin::kNoReason), millis())) {
+            case WifiJoin::Act::Begin:
+                if (!login()) lostReason = WIFI_REASON_UNSPECIFIED;
+                break;
+            case WifiJoin::Act::Leave:
+                WiFi.disconnect();
+                break;
+            case WifiJoin::Act::Keep:
+                if (!storeNetwork()) {
+                    ESP_LOGE(TAG, "The new Wi-Fi network was not stored");
+                }
+                endJob();
+                return false;
+            case WifiJoin::Act::GiveUp:
+                ESP_LOGW(TAG, "Could not join the new Wi-Fi network (%d)",
+                         static_cast<int>(join.outcome()));
+                if (job->replaced) WiFi.disconnect();
+                news = true;
+                break;
+            case WifiJoin::Act::Nothing:
+                break;
         }
-        if (ended) endPageJob();
+        if (!join.running() && putOwnNetworkBack()) endJob();
     }
     const bool told = news;
     news = false;
@@ -249,9 +195,9 @@ bool service() {
 }
 
 void cancel() {
-    pageJoin.cancel();
+    join.cancel();
     news = false;
-    if (!pageHasJob) return;
+    if (job == nullptr) return;
     if (job->replaced && !dropped) {
         WiFi.disconnect();
         int waits = 0;
@@ -259,20 +205,20 @@ void cancel() {
             vTaskDelay(pdMS_TO_TICKS(50));
         }
     }
-    endPageJob();
+    endJob();
 }
 
 void drop() {
     dropped = true;
-    // The task that tries a network may be in the middle of a step.
+    // The setup network's task may be in the middle of a step.
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_wifi_set_storage(WIFI_STORAGE_FLASH);
 }
 
-bool running() { return trying || dropped; }
+bool running() { return trying; }
 
-const char *network() { return pageJoin.running() ? job->name : ""; }
+const char *network() { return join.running() ? job->name : ""; }
 
-WifiJoin::Outcome outcome() { return pageJoin.outcome(); }
+WifiJoin::Outcome outcome() { return join.outcome(); }
 
 }  // namespace setup_join
