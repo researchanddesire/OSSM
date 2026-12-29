@@ -17,6 +17,7 @@
 #include <Arduino.h>
 
 #include <functional>
+#include <vector>
 
 #include "constants/Menu.h"
 #include "ossm/Events.h"
@@ -83,6 +84,12 @@ void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
 namespace setup_join { void drop() {} }
+// services/restartRest.cpp notes in flash that a mode is open. How often it was
+// told so, and how often by the time each mode started.
+int modeNotes = 0;
+std::vector<int> notesAtStart;
+void modeBegins() { notesAtStart.push_back(modeNotes); }
+
 namespace homing {
 int runs = 0;
 void startHoming() { ++runs; }
@@ -96,13 +103,13 @@ void drawMenu();
 void noteModeHoming(int, bool) {}
 }  // namespace menu
 namespace simple_penetration {
-void startSimplePenetration() {}
+void startSimplePenetration() { modeBegins(); }
 }
 namespace streaming {
-void startStreaming() {}
+void startStreaming() { modeBegins(); }
 }
 namespace stroke_engine {
-void startStrokeEngine() {}
+void startStrokeEngine() { modeBegins(); }
 }
 namespace forceLimit {
 bool hatInstalled = false;
@@ -148,7 +155,7 @@ void noteMenuOpened();
 // The features of a drive on RS-485 and of an OSSM HAT.
 namespace belt_tension_test {
 void select(bool) {}
-void start() {}
+void start() { modeBegins(); }
 void press() {}
 void setResumeAfterHoming(bool) {}
 bool resumeAfterHoming() { return false; }
@@ -158,12 +165,12 @@ void noteRehomeAfterSlip() {}
 bool takeRehomeNotice() { return false; }
 }  // namespace belt_tension_test
 namespace drive_lab {
-void start() {}
+void start() { modeBegins(); }
 void press() {}
 void back() {}
 }  // namespace drive_lab
 namespace find_depth {
-void start() {}
+void start() { modeBegins(); }
 void press() {}
 void forget() {}
 void leave() {}
@@ -171,7 +178,7 @@ bool leaving() { return false; }
 bool takeDepthPercent(auto_depth::Target, float, float &) { return false; }
 }  // namespace find_depth
 namespace pressure_hold {
-void start() {}
+void start() { modeBegins(); }
 void press() {}
 void release() {}
 void leave(bool) {}
@@ -179,7 +186,7 @@ void slack() {}
 bool leaving() { return false; }
 }  // namespace pressure_hold
 namespace teach {
-void start() {}
+void start() { modeBegins(); }
 void press() {}
 void again() {}
 void leave(bool) {}
@@ -195,7 +202,7 @@ void homed() {}
 namespace restartRest {
 bool waitsForPress() { return false; }
 void homed() {}
-void modeStarts() {}
+void modeStarts() { ++modeNotes; }
 }
 namespace driveTuning {
 void restore() {}
