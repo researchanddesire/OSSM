@@ -217,6 +217,14 @@ void ossmDrawWiFi() {
     pages::drawWiFi();
 }
 
+void ossmDrawPairingWiFi() {
+    pages::drawPairingWiFi();
+}
+
+void ossmDrawUpdateWiFi() {
+    pages::drawUpdateWiFi();
+}
+
 void ossmDrawUpdate() {
     pages::drawUpdate();
 }
