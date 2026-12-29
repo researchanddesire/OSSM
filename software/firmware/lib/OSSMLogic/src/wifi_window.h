@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -21,7 +20,7 @@ enum class Verdict {
     Allow,         // save the credentials and connect
     LockedOnline,  // online and paired, no setup page on the screen
     BusyMotion,    // a play mode runs
-    BusyJoining,   // a network is being tried, from the setup page or Bluetooth
+    BusyJoining,   // the setup page tries a network that was saved there
 };
 
 // A paired machine counts as without Wi-Fi only after this long without it. It
@@ -56,41 +55,6 @@ class OfflineWait {
     std::uint32_t sinceMs_ = 0;
     bool begun_ = false;
     bool offline_ = false;
-};
-
-// What a client reads for "connected" after it has sent a network. The app asks
-// for half a minute and takes the first yes for a success. That has to be the
-// network it sent: while the OSSM still tries it, and for a minute after it
-// could not join, the answer is no, although the OSSM may be on its old one.
-//
-// The connect task tells it how the login goes, the Bluetooth host task asks.
-class JoinAnswer {
-  public:
-    static constexpr std::uint32_t HOLD_MS = 60000;
-
-    void began() { state_ = State::Trying; }
-
-    void ended(bool joined, std::uint32_t nowMs) {
-        failedAtMs_ = nowMs;
-        state_ = joined ? State::Plain : State::Failed;
-    }
-
-    bool connected(bool stationConnected, std::uint32_t nowMs) {
-        State failed = State::Failed;
-        // A second more on both sides: the question may have taken its time a
-        // moment before the login ended.
-        if (failed == state_ && nowMs + 1000 - failedAtMs_ >= HOLD_MS + 1000) {
-            // Unless the next login began this moment.
-            state_.compare_exchange_strong(failed, State::Plain);
-        }
-        return stationConnected && state_ == State::Plain;
-    }
-
-  private:
-    enum class State : std::uint8_t { Plain, Trying, Failed };
-
-    std::atomic<State> state_{State::Plain};
-    std::atomic<std::uint32_t> failedAtMs_{0};
 };
 
 // online is the opposite of OfflineWait::offline(). isPaired is the dashboard's

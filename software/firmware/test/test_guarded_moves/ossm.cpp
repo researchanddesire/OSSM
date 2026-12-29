@@ -225,9 +225,6 @@ std::unique_ptr<Task> strokingTask;
 // ArduinoFake wants a mock for each of these.
 uint32_t simulatedMillis() { return nowMs(); }
 void simulatedDelayUs(uint32_t) {}
-long arduinoMap(long x, long inMin, long inMax, long outMin, long outMax) {
-    return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
-}
 struct SilentSerial {
     template <class Value> void println(const Value &) {}
     template <class... Values> void printf(const char *, const Values &...) {}
@@ -276,9 +273,7 @@ inline void xSemaphoreGive(SemaphoreHandle_t) {}
 // ---------------------------------------------------------- the real firmware
 
 #include "../../src/services/motorMotion.cpp"
-#define map arduinoMap
 #include "../../lib/StrokeEngine/src/StrokeEngine.cpp"
-#undef map
 // A release image has no lead limit (hat_features.h). Of the session, the
 // limit only asks whether Warm Up Mode plays.
 #define FIRMWARE_TRACK "staging"
@@ -321,7 +316,6 @@ namespace {
 FastAccelStepperEngine pulseEngineUnderTest;
 MotionAxis *motor = nullptr;
 uint64_t nextFill = 0;
-uint64_t sessionEnds = 0;  // 0: it goes on
 // The carriage behind its pulses, and its last reading.
 double freeMmS = 0, heldAtMm = 0;
 uint32_t heldAtMs = 0;
@@ -329,19 +323,10 @@ struct {
     uint32_t sequence, atMs;
     float mm, lagMm;
 } reading;
-std::unique_ptr<StrokeEngine> engine;
-uint64_t strokesOwner = 0;
-
-void endStrokes() {
-    if (strokingTask != nullptr) strokingTask->end();
-    strokingTask.reset();
-    engine.reset();
-}
 }  // namespace
 
 MotionAxis &begin() {
-    endStrokes();  // of a test that failed on the way
-    ticksNow = nextFill = sessionEnds = 0;
+    ticksNow = nextFill = 0;
     carriageSteps = 0;
     heldAtMm = heldAtMs = 0;
     reading = {};
@@ -363,11 +348,6 @@ void runMs(double ms) {
     while (ticksNow < until) {
         ticksNow += TICKS_PER_S / 100000;  // 10 us
         fas_queue[0].advance();
-        if (sessionEnds != 0 && ticksNow >= sessionEnds) {
-            sessionEnds = 0;
-            ++owner;
-            motor->forceStop();
-        }
         if (ticksNow >= nextFill) {
             nextFill += TICKS_PER_S / 1000 * DELAY_MS_BASE;
             pulseEngineUnderTest.manageSteppers();
@@ -383,8 +363,6 @@ void protect(float newShare, double ceilingMmS) {
     ceilingHz = static_cast<uint32_t>(ceilingMmS * stepsPerMm);
     ++generation;
 }
-
-void endSessionIn(double ms) { sessionEnds = ticksNow + 1 + static_cast<uint64_t>(ms * (TICKS_PER_S / 1000)); }
 
 int slowedMoves() { return slowed; }
 
@@ -418,88 +396,32 @@ void streamTo(double mm, double timeMs) {
 }
 
 namespace {
-constexpr float railMm = 200, keepoutMm = 6;
-machineGeometry geometry{railMm, keepoutMm};
+machineGeometry geometry{200.0f, 6.0f};
 motorProperties motorLimits{};
-
-const char *const patternNames[patterns] = {"Simple Stroke", "Teasing Pounding", "Robo Stroke", "Half'n'Half",
-                                           "Deeper",        "Stop'n'Go",        "Insist"};
-
-Pattern *patternAt(int pattern) {
-    const char *name = patternNames[pattern];
-    switch (pattern) {
-        case 1: return new TeasingPounding(name);
-        case 2: return new RoboStroke(name);
-        case 3: return new HalfnHalf(name);
-        case 4: return new Deeper(name);
-        case 5: return new StopNGo(name);
-        case 6: return new Insist(name);
-        default: return new SimpleStroke(name);
-    }
-}
-
-// The Force Limit's part of the play loop (services/forceLimit.h): the
-// carriage stays at the body while the command goes on.
-double bodyMm = 1e9;
-bool held = false;
-bool takeYield() {
-    const double lead = carriageMm() - bodyMm;
-    const bool meets = !held && lead > 1;
-    if (meets || lead <= 0) held = meets;
-    return meets;
-}
-bool yieldWaits() { return true; }
-held_stroke::Carriage heldCarriage() {
-    const double lead = std::max(0.0, carriageMm() - bodyMm);
-    held_stroke::Carriage carriage;
-    carriage.known = true;
-    carriage.pressing = lead > 0;
-    carriage.steps = static_cast<float>((carriageMm() - lead) * stepsPerMm);
-    return carriage;
-}
+std::unique_ptr<StrokeEngine> engine;
 }  // namespace
 
-const char *patternName(int pattern) { return patternNames[pattern]; }
-
-Strokes::Strokes(double mm, double speedPercent, int pattern) {
+Strokes::Strokes(double mm, double speedPercent) {
     motorLimits.maxSpeed = static_cast<float>(maxSpeed / stepsPerMm);
     motorLimits.maxAcceleration = static_cast<float>(maxAcceleration / stepsPerMm);
     motorLimits.stepsPerMillimeter = static_cast<float>(stepsPerMm);
-    bodyMm = 1e9;
-    held = false;
     engine = std::make_unique<StrokeEngine>();
-    strokesOwner = owner;
-    engine->bindMotionOwner(strokesOwner, motorSafetyEventCurrent);
+    engine->bindMotionOwner(owner, motorSafetyEventCurrent);
     engine->begin(&geometry, &motorLimits, motor);
     engine->thisIsHome(5.0f, false);
     engine->setStroke(static_cast<float>(mm), false);
     engine->setDepth(static_cast<float>(mm), false);
     engine->setSpeed(static_cast<float>(speedPercent), false);
-    engine->setPattern(patternAt(pattern), false);
-    engine->startPatternForOwner(strokesOwner);
+    engine->setPattern(new SimpleStroke("Simple Stroke"), false);
+    engine->startPatternForOwner(owner);
 }
 
-void Strokes::body(double mm) {
-    bodyMm = mm;
-    engine->setStrokeYield(takeYield, yieldWaits, heldCarriage);
+Strokes::~Strokes() {
+    if (strokingTask != nullptr) strokingTask->end();
+    strokingTask.reset();
+    engine.reset();
 }
-
-void Strokes::depth(double mm) { engine->setDepth(static_cast<float>(mm), false); }
-void Strokes::stroke(double mm) { engine->setStroke(static_cast<float>(mm), true); }
-
-Strokes::~Strokes() { endStrokes(); }
 
 void Strokes::remoteSpeed(double speedPercent) { engine->setSpeed(static_cast<float>(speedPercent), true); }
-
-double Strokes::stop() {
-    const uint32_t from = nowMs();
-    engine->stopMotionForOwner(strokesOwner);
-    return nowMs() - from;
-}
-
-void Strokes::start(double speedPercent) {
-    engine->startPatternForOwner(strokesOwner);
-    remoteSpeed(speedPercent);
-}
 
 }  // namespace ossm

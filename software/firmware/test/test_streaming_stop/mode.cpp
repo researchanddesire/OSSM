@@ -130,8 +130,6 @@ void Streaming::send(int position, int timeMs) {
                      true);
 }
 void Streaming::speed(double percent) { settings.speed = static_cast<float>(percent); }
-void Streaming::depth(double percent) { settings.depth = static_cast<float>(percent); }
-void Streaming::stroke(double percent) { settings.stroke = static_cast<float>(percent); }
 void Streaming::sensation(double percent) { settings.sensation = static_cast<float>(percent); }
 
 double outMm() { return -carriageMm(); }
