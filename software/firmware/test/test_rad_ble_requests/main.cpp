@@ -39,7 +39,7 @@ void inTheMenu() {
     menuState.currentOption = Menu::SimplePenetration;
     USE_SPEED_KNOB_AS_LIMIT = true;
     WiFiClass::online = true;
-    fake::drawing = fake::hot = false;
+    fake::drawing = fake::ownDrawing = fake::braking = fake::hot = false;
     fake::knobDown = true;
     fake::stop = driveGuard::Stop::None;
     homing::runs = 0;
@@ -50,6 +50,19 @@ void inTheMenu() {
         fake::drawing = false;
     };
     machine->set_current_states("menu.idle"_s);
+    static NimBLEServer server;
+    server.connected = 1;
+    pServer = &server;
+    static NimBLECharacteristic state;
+    pStateCharacteristic = &state;
+}
+
+// One turn of the loop that looks after the links and the older commands.
+void bleLoopTurn() {
+    try {
+        nimbleLoop(pServer);
+    } catch (const TurnOver &) {
+    }
 }
 
 }  // namespace
@@ -93,6 +106,41 @@ void test_leaving_a_drawing_keeps_the_home() {
         EXPECT("ok", target("simplePenetration"));
         EXPECT("simplePenetration.idle", where());
         TEST_ASSERT_EQUAL_MESSAGE(0, homing::runs, way.name);
+    }
+}
+
+// The client that drives is gone. A drawing brakes along its path first, one that
+// was started on the OSSM itself too, and the menu opens after that.
+void test_a_lost_client_ends_a_drawing_along_its_path() {
+    constexpr uint16_t client = 3;
+    struct Way {
+        const char *name;
+        void (*lose)();
+    };
+    const Way ways[] = {
+        {"the link drops", [] {
+             NimBLEConnInfo link{client};
+             pServer->connected = 0;
+             static_cast<NimBLEServerCallbacks &>(serverCallbacks).onDisconnect(pServer, link, 0);
+         }},
+        {"its lease runs out", [] { stopForExpiredLease(client); }},
+    };
+    for (const Way &way : ways) {
+        for (const bool own : {false, true}) {
+            const std::string what = std::string(way.name) + (own ? ", the OSSM's own drawing" : ", its drawing");
+            inTheMenu();
+            EXPECT("ok", target("streaming"));
+            fake::drawing = true;
+            fake::ownDrawing = own;
+            way.lose();
+            TEST_ASSERT_TRUE_MESSAGE(fake::braking, what.c_str());
+            bleLoopTurn();
+            TEST_ASSERT_EQUAL_STRING_MESSAGE("streaming.idle", where().c_str(), what.c_str());
+            streaming::cancelDrawnPattern();  // the brake is over
+            bleLoopTurn();
+            TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.idle", where().c_str(), what.c_str());
+            TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, what.c_str());
+        }
     }
 }
 
@@ -148,6 +196,7 @@ void test_only_the_knob_ends_the_page_that_asks_for_it() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_leaving_a_drawing_keeps_the_home);
+    RUN_TEST(test_a_lost_client_ends_a_drawing_along_its_path);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
     RUN_TEST(test_only_the_knob_ends_the_page_that_asks_for_it);
