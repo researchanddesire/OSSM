@@ -246,6 +246,7 @@ void __attribute__((weak)) setup() {
                 button.tick();
                 encoderClick.update(button.isIdle());
                 newVersion::tick();
+                if (millis() > 14000) abort();  // bench only
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
