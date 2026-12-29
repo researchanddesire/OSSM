@@ -7,6 +7,7 @@
 namespace {
 
 constexpr float railSteps = 8000;
+constexpr uint16_t client = 3;
 
 // A request as the server hands it to the firmware; "ok" or the answer's code.
 std::string send(const std::string &operation, const std::string &path, const std::string &args = "{}") {
@@ -41,6 +42,7 @@ void inTheMenu() {
     WiFiClass::online = true;
     fake::drawing = fake::ownDrawing = fake::braking = fake::hot = false;
     fake::knobDown = true;
+    linkIsGone = false;
     fake::stop = driveGuard::Stop::None;
     homing::runs = 0;
     // motorMotion.cpp: the pulses that wait in the queue go with the stop, and
@@ -55,6 +57,28 @@ void inTheMenu() {
     pServer = &server;
     static NimBLECharacteristic state;
     pStateCharacteristic = &state;
+}
+
+// A drawing that is saved on the OSSM, and the double press that starts it
+// (main.cpp).
+void saveADrawing() {
+    static constexpr char samples[] = "00081b335a8ee4ffffc4a75d3c3c1603";
+    streaming::SavedPattern wave;
+    TEST_ASSERT_TRUE(streaming::makeSavedPattern(wave, samples, sizeof(samples) - 1, 1800));
+    bool written = false;
+    streaming::storePatternInMenu({wave, written, 0, "Wave", 4});
+    TEST_ASSERT_TRUE(written);
+}
+void pressTwice() {
+    if (where() == "streaming.idle") streaming::toggleWiredPattern();
+}
+
+// The last link drops, and with it the client that drives.
+void dropTheLink() {
+    NimBLEConnInfo link{client};
+    linkIsGone = true;
+    pServer->connected = 0;
+    static_cast<NimBLEServerCallbacks &>(serverCallbacks).onDisconnect(pServer, link, 0);
 }
 
 // One turn of the loop that looks after the links and the older commands.
@@ -112,17 +136,12 @@ void test_leaving_a_drawing_keeps_the_home() {
 // The client that drives is gone. A drawing brakes along its path first, one that
 // was started on the OSSM itself too, and the menu opens after that.
 void test_a_lost_client_ends_a_drawing_along_its_path() {
-    constexpr uint16_t client = 3;
     struct Way {
         const char *name;
         void (*lose)();
     };
     const Way ways[] = {
-        {"the link drops", [] {
-             NimBLEConnInfo link{client};
-             pServer->connected = 0;
-             static_cast<NimBLEServerCallbacks &>(serverCallbacks).onDisconnect(pServer, link, 0);
-         }},
+        {"the link drops", dropTheLink},
         {"its lease runs out", [] { stopForExpiredLease(client); }},
     };
     for (const Way &way : ways) {
@@ -142,6 +161,48 @@ void test_a_lost_client_ends_a_drawing_along_its_path() {
             TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, what.c_str());
         }
     }
+}
+
+// The menu opens a moment after that brake. A press in between starts nothing.
+void test_nothing_starts_by_hand_before_the_menu_of_a_lost_client() {
+    saveADrawing();
+    EXPECT("ok", target("streaming"));
+    pressTwice();
+    TEST_ASSERT_TRUE(fake::drawing);
+    dropTheLink();
+    pressTwice();
+    streaming::cancelDrawnPattern();  // the brake is over
+    pressTwice();
+    TEST_ASSERT_FALSE(fake::drawing);
+    bleLoopTurn();
+    EXPECT("menu.idle", where());
+    // From there the OSSM's drawing starts by hand as ever.
+    EXPECT("ok", target("streaming"));
+    pressTwice();
+    TEST_ASSERT_TRUE(fake::drawing);
+}
+
+// The page that has ended the drawing meanwhile stays.
+void test_the_menu_of_a_lost_client_closes_no_other_page() {
+    EXPECT("ok", target("streaming"));
+    fake::drawing = true;
+    dropTheLink();
+    fake::stop = driveGuard::Stop::CoolDown;
+    pages::endPlayForDriveGuard();
+    EXPECT("coolDown.idle", where());
+    bleLoopTurn();
+    EXPECT("coolDown.idle", where());
+}
+
+// What the lost client still had under way takes no motion over.
+void test_the_menu_opens_after_a_late_request_of_a_lost_client() {
+    EXPECT("ok", target("streaming"));
+    fake::drawing = true;
+    dropTheLink();
+    noteBleMotionCommand(client, "set:speed:40");
+    streaming::cancelDrawnPattern();  // the brake is over
+    bleLoopTurn();
+    EXPECT("menu.idle", where());
 }
 
 // The stops that take the home on purpose still do.
@@ -223,6 +284,9 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_leaving_a_drawing_keeps_the_home);
     RUN_TEST(test_a_lost_client_ends_a_drawing_along_its_path);
+    RUN_TEST(test_nothing_starts_by_hand_before_the_menu_of_a_lost_client);
+    RUN_TEST(test_the_menu_of_a_lost_client_closes_no_other_page);
+    RUN_TEST(test_the_menu_opens_after_a_late_request_of_a_lost_client);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
     RUN_TEST(test_stroke_engine_and_warm_up_open_from_each_other);
