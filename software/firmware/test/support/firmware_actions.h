@@ -66,7 +66,11 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
-void drawPairingFailed() {}
+void drawWiFiClosed() {}
+void drawWiFiJoin() {}
+void failPairing() {}
+void failPairingOffline() {}
+bool isCurrentPairingWindow(uint32_t) { return true; }
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
@@ -76,6 +80,7 @@ void drawStiffness() {}
 void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
+void forgetWiFi() {}
 namespace homing {
 void startHoming() {}
 void startSecondHoming(homing_session::Ticket) {}
@@ -117,9 +122,6 @@ struct {
     void setEncoderValue(long) {}
     long readEncoder() { return 0; }
 } encoder;
-struct {
-    void resetSettings() {}
-} wm;
 struct {
     void restart() {}
 } fakeEsp;

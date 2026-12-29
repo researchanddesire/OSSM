@@ -190,7 +190,7 @@ class Session:
         with open(os.path.join(self.work, "efuse.bin"), "wb") as f:
             f.write(blank_efuse())
         with open(os.path.join(self.work, "config.json"), "w") as f:
-            json.dump(self.config, f)
+            json.dump(dict(self.config, flash=os.path.join(self.work, "flash.bin")), f)
         self.power_on()
         env = dict(os.environ, OSSM_EMU_CONFIG=os.path.join(self.work, "config.json"))
         self.gdb = subprocess.Popen([self.tools["gdb"], "-q", "-batch", "-nx", "-x",

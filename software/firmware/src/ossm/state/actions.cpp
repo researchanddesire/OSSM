@@ -350,6 +350,14 @@ void ossmDrawUpdateWiFi() {
     pages::drawUpdateWiFi();
 }
 
+void ossmDrawWiFiClosed() {
+    pages::drawWiFiClosed();
+}
+
+void ossmDrawWiFiJoin() {
+    pages::drawWiFiJoin();
+}
+
 void ossmDrawUpdate() {
     pages::drawUpdate();
 }
@@ -386,8 +394,16 @@ void ossmDrawPairingSuccess() {
     pages::drawPairingSuccess();
 }
 
-void ossmDrawPairingFailed() {
-    pages::drawPairingFailed();
+void ossmFailPairing() {
+    pages::failPairing();
+}
+
+void ossmFailPairingOffline() {
+    pages::failPairingOffline();
+}
+
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) {
+    return event.paired == paired && pages::isCurrentPairingWindow(event.window);
 }
 
 void ossmClearRemoteMenuAction() {
@@ -428,9 +444,7 @@ void ossmSetNotHomed() {
     calibration.isHomed = false;
 }
 
-void ossmResetWiFi() {
-    wm.resetSettings();
-}
+void ossmResetWiFi() { forgetWiFi(); }
 
 bool ossmWithoutHatOffered() { return pages::withoutHatOffered(); }
 
