@@ -197,7 +197,7 @@ void __attribute__((weak)) setup() {
     // through: a new version has come this far. It is confirmed now and not
     // later, because the state machine starts the boot homing run, and a flash
     // write holds up the core that sends its steps.
-    newVersion::reached();
+    abort();  // bench only
     ossmConfirmRunningImage();
 
     // Initialize state machine after global state is set up
