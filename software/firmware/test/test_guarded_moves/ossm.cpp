@@ -308,11 +308,23 @@ inline BaseType_t xTaskCreatePinnedToCore(void (*body)(void *), const char *, ui
     strokingTask->start(body, context);
     return pdPASS;
 }
-// One task has the turn at a time, and none sleeps while it holds one of these
-// but Stroke Engine's own.
-inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new int; }
-inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { switchPoint(); return pdTRUE; }
-inline void xSemaphoreGive(SemaphoreHandle_t) { switchPoint(); }
+// Stroke Engine's task keeps its lock while it brakes for the Force Limit. The
+// play loop waits for it then, and the time goes on.
+bool playLoopWaits = false;
+inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new bool(false); }
+inline BaseType_t xSemaphoreTake(SemaphoreHandle_t semaphore, TickType_t) {
+    switchPoint();
+    bool &taken = *static_cast<bool *>(semaphore);
+    if (taken && Task::mine() != nullptr) return 0;
+    playLoopWaits = taken;
+    while (taken) ossm::runMs(1);
+    playLoopWaits = false;
+    return taken = true, pdTRUE;
+}
+inline void xSemaphoreGive(SemaphoreHandle_t semaphore) {
+    *static_cast<bool *>(semaphore) = false;
+    switchPoint();
+}
 
 // ---------------------------------------------------------- the real firmware
 
@@ -373,6 +385,7 @@ struct {
 std::unique_ptr<StrokeEngine> engine;
 uint64_t strokesOwner = 0;
 bool looks = false;
+std::function<void()> everyMs;  // what a person does meanwhile
 
 // The axis as Stroke Engine has it, with a point before whatever changes a move.
 class SteppedAxis final : public MotionAxis {
@@ -409,6 +422,8 @@ public:
 } steppedAxis;
 
 void endStrokes() {
+    everyMs = nullptr;
+    playLoopWaits = false;
     strokesPoint = stopsPoint = 0;
     record = {};
     if (strokingTask != nullptr) strokingTask->end();
@@ -452,7 +467,9 @@ void runMs(double ms) {
             pulseEngineUnderTest.manageSteppers();
         }
         if (looks && ticksNow % (TICKS_PER_S / 200) == 0) lookAtLead();
-        if (strokingTask != nullptr && ticksNow % (TICKS_PER_S / 1000) == 0) strokingTask->runIfDue();
+        if (ticksNow % (TICKS_PER_S / 1000) != 0) continue;
+        if (everyMs) everyMs();
+        if (strokingTask != nullptr) strokingTask->runIfDue();
     }
 }
 
