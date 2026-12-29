@@ -20,39 +20,46 @@ everything is as usual.
 | --- | --- |
 | Switched on | Homes at once |
 | Switched on after a power cut in the middle of a mode | Rests |
+| Switched on after a power cut in the first ten seconds of the page | Rests again |
 | A crash, a watchdog, a dip in the supply, or a reason the chip can't name | Rests, whatever ran before |
 | Restart in the menu, from a remote or an app; a click on the error page | Homes at once |
 | The end of an update over Wi-Fi | Homes at once (`restsAfterUpdate` in `restart_rest_logic.h`) |
 | The first start of an image loaded by cable | Homes at once |
 
 The rule is `restart_rest::rests` (`lib/OSSMLogic/src/restart_rest_logic.h`,
-native test `test_restart_rest`). An OSSM that crashes again and again ends on
+native tests `test_restart_rest` and `test_rest_after_restart`). An OSSM that crashes again and again ends on
 the page each time and never homes in between.
 
 ## A power cut looks like switching on
 
-The chip reports both as the same reset. So the OSSM notes in flash that a mode
-is open (`src/services/restartRest.cpp`, NVS `restartRest`/`modeOpen`):
+The chip reports both as the same reset, and it names a crash only to the start
+right after it. So the OSSM notes in flash that the next start has to rest
+(`src/services/restartRest.cpp`, NVS `restartRest`/`modeOpen`):
 
 - **Written once when a mode starts**, before the rod moves.
+- **Written once when a start rests**, before anything moves: a power cut right
+  after a crash doesn't hide the crash. Several crashes in a row write once.
 - **Removed once the mode is over** and the rod rests: back in the menu, on the
   error page, on the page about the hot motor. A flash write holds up both
   cores, so it must never fall into a stroke. An emergency stop doesn't remove
   it itself; the button task does, on its next look.
 - Not removed by a homing: a home that a mode asked for belongs to the mode.
 
-That is two small writes for each session, and NVS spreads them over its pages.
-A write that fails is logged, and the OSSM then behaves as it did before.
+That is two small writes for each session or crash, and NVS spreads them over
+its pages. A write that fails is logged. A start after a crash rests all the
+same, only a power cut isn't recognised then. Removing erases the entry, which
+needs no free space, so a full storage can't keep the OSSM on the page.
 
 Somebody who switches the OSSM off while a mode is still open, at speed 0, gets
 the page at the next start. It costs one click, never more.
 
 ## An OSSM whose button is broken or missing
 
-Once the page has been up for ten seconds, the open mode is forgotten.
-Switching the OSSM off and on again then homes at once. A plug that slips twice
-within the ten seconds still finds the page. A restart from a remote or an app
-homes too: a person asked for it.
+Once the page has been up for ten seconds, the rest is forgotten. Switching the
+OSSM off and on again then homes at once. A plug that slips twice within the
+ten seconds still finds the page. A restart from a remote or an app homes too: a
+person asked for it. Keep it so that nothing here can only be ended by a press
+(`test_nobody_ever_presses`).
 
 ## What a remote or an app can do on the page
 
