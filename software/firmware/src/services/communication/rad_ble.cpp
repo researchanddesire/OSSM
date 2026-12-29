@@ -220,9 +220,16 @@ radble::Result ownButtonFirst() {
                                    "Look at the OSSM's screen, then press its right knob");
 }
 
+// A drawing ends by its own stop first, which keeps the home. Not from an
+// action of the state table: this waits for the drawing's lock.
+bool returnToMenu() {
+    streaming::cancelDrawnPattern();
+    return stateMachine->process_event(ReturnToMenu{});
+}
+
 bool returnToMenuSafely() {
     if (currentStateName().startsWith("menu")) return true;
-    return stateMachine->process_event(ReturnToMenu{}) &&
+    return returnToMenu() &&
            currentStateName().startsWith("menu");
 }
 
@@ -251,7 +258,7 @@ void requestRestartTask(void*) {
 void requestNetworkOtaTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(500));
     if (stateMachine != nullptr) {
-        stateMachine->process_event(ReturnToMenu{});
+        returnToMenu();
         vTaskDelay(pdMS_TO_TICKS(20));
         // The state was checked when the request arrived, half a second ago.
         // A press means "open the update page" only in the menu.
@@ -804,7 +811,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                 return radble::Result::failure("invalid_value",
                                                "Unknown button event");
         } else if (operation == "event.emit" && path == "event.returnToMenu")
-            handled = stateMachine->process_event(ReturnToMenu{});
+            handled = returnToMenu();
         else if (operation == "event.emit" && path == "event.done")
             handled = stateMachine->process_event(Done{});
         else if (operation == "event.emit" && path == "event.error")

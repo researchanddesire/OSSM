@@ -89,8 +89,6 @@ static void startSimplePenetrationTask(void *pvParameters) {
         // zero, even when speedKnobAsLimit is disabled.
         bool isSpeedZero = simple_pen_logic::isInDeadZone(
             speedPercent, Config::Advanced::commandDeadZonePercentage);
-        const int32_t stepsLeft = targetPosition - stepper->getCurrentPosition();
-        bool isAtTarget = stepsLeft == 0;
 
         // If the speed is zero, then stop the stepper and wait for the next
         if (isSpeedZero) {
@@ -105,21 +103,42 @@ static void startSimplePenetrationTask(void *pvParameters) {
             continue;
         }
 
-        // Go on after a stop.
+        // A smaller Stroke counts at once, a larger one from the next stroke.
+        const int32_t lastTarget = targetPosition;
+        if (!holding) {
+            targetPosition = simple_pen_logic::targetOnTheWay(
+                targetPosition, calibration.isForward, settings.stroke,
+                calibration.measuredStrokeSteps);
+        }
+
+        const int32_t stepsLeft = targetPosition - stepper->getCurrentPosition();
+        const bool isAtTarget = simple_pen_logic::isStrokeOver(stepsLeft, calibration.isForward);
+        // The pulses that are on their way already go past the end: from here
+        // the carriage only brakes. Seen from the carriage alone it would be
+        // too late, and the way back planned at the speed of this stroke.
+        const bool isEndBehind =
+            calibration.isForward && targetPosition > stepper->runningBrake().from;
         if (stopped) {
+            // Go on after a stop.
             sendStroke(speed, acceleration);
             stopped = false;
+        } else if (isEndBehind) {
+            // The way back begins below, at the speed that is set.
+            stepper->stopMoveForOwner(safetyRevision, motorSafetyEventCurrent);
+        } else if (targetPosition != lastTarget) {
+            sendStroke(strokeSpeed, strokeAcceleration);
         }
 
         // Past the force ceiling on the way out: this stroke ends here.
         // Brake, then let the loop turn around as if the stroke had reached
         // its end, and retract at the speed that is set.
-        if (forceLimit::takeYield() && !isAtTarget) {
+        if (forceLimit::takeYield()) {
             const bool waits = forceLimit::yieldWaits();
             forceLimit::endStroke(safetyRevision, motorSafetyEventCurrent);
             if (!isInCorrectState()) break;
             const int32_t here = stepper->getCurrentPosition();
-            if (waits) {
+            // Only for what was left of the way out.
+            if (waits && targetPosition < here) {
                 holding = true;
                 holdFromMs = millis();
                 holdForMs = drive_cap::holdMilliseconds(
@@ -127,6 +146,8 @@ static void startSimplePenetrationTask(void *pvParameters) {
                     static_cast<float>(speed), static_cast<float>(acceleration));
             }
             targetPosition = here;
+            // It may be on its way back already, and goes on with that.
+            calibration.isForward = true;
             continue;
         }
         if (holding) {

@@ -36,10 +36,10 @@ jobs:
           private-key: ${{ secrets.RAD_VERSION_CONTROL_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          # Push the merge (it can carry workflow changes) or open a sync PR.
+          # Push the merge or open a sync PR. The app has no workflows permission,
+          # and GitHub refuses the whole token when a job asks for one.
           permission-contents: write
           permission-pull-requests: write
-          permission-workflows: write
 
       # Trusted refs only: main and staging, never a PR head.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

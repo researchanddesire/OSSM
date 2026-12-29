@@ -58,7 +58,7 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     // Running from boot.
     {"radHil", 5120},                                    // observerStack, radHil.cpp (RAD_HIL_BROKER_ONLY)
     {"serialIdentity", rad_perf_tasks::serialIdentity},  // serialIdentity.cpp
-    {"buttonTask", 4 * configMINIMAL_STACK_SIZE},        // main.cpp
+    {"buttonTask", 4096},                                // buttonTaskStackBytes, main.cpp
     {"headerBar", 4 * configMINIMAL_STACK_SIZE},         // components/HeaderBar.cpp
     {"nimbleLoop", 5 * configMINIMAL_STACK_SIZE},        // communication/nimble.cpp
     {"rad-ble-v1", 12288},       // radble::DEFAULT_TASK_STACK_BYTES; rad_ble.cpp asks for the default
