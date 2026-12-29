@@ -1,5 +1,5 @@
 static __attribute__((noinline)) void known0() {
-    T("t\255\011@|\255\011@t\256\011@ASSERT_WARN(%d %d), in %s at line %d", -41, -42, "text3", -44);
+    T("@\272\011@H\272\011@@\273\011@ASSERT_WARN(%d %d), in %s at line %d", -41, -42, "text3", -44);
     T("ASSERT_PARAM(%d %d), in %s at line %d\012", -41, -42, "text3", -44);
     T("Warn f:%s l:%d p:%d %d\012", "text1", -42, -43, -44);
     T("ASSERT_ERR(%s), in %s at line %d\012", "text1", "text2", -43);
@@ -23,7 +23,11 @@ static __attribute__((noinline)) void known0() {
     T("[%u] CO: create arbit mem mux error!\012", 41u);
     T("E (%u) %s: invalid frequency\012", 41u, "text2");
     T("E (%u) %s: unsupported frequency configuration\012", 41u, "text2");
-    T("@i2c_master_reset %d\012", -41);
+    T("%s failed: esp_err_t 0x%x", "text1", 42u);
+    T(" (%s)", "text1");
+    T(" at 0x%08x\012", 41u);
+    T("file: \042%s\042 line %d\012func: %s\012expression: %s\012", "text1", -42, "text3", "text4");
+    T("A!@$A!@>A!@YA!@i2c_master_reset %d\012", -41);
     T("index: %d value: 0x%x 0x%x 0x%x %d %d %d %d\012", -41, 42u, 43u, 44u, -45, -46, -47, -48);
     T("max_gain: %d\012", -41);
     T("total_pwr=%ld, min=%ld, max=%ld, rftx=0x%x, att=%d, dc_i=%d, dc_q=%d\012", -70001L, -70002L, -70003L, 44u, -45, -46, -47);
@@ -55,12 +59,12 @@ static __attribute__((noinline)) void known0() {
     T("i2c_bias %02d: 0x%x\012", -41, 42u);
     T("i2c_bbpll %02d: 0x%x\012", -41, 42u);
     T("i2c_txrf %02d: 0x%x\012", -41, 42u);
+}
+static __attribute__((noinline)) void known1() {
     T("i2c_bbtop %02d: 0x%x\012", -41, 42u);
     T("i2c_rfpll %02d: 0x%x\012", -41, 42u);
     T("i2c_rfpll_sdm %02d: 0x%x\012", -41, 42u);
     T("i2c_dig_reg %02d: 0x%x\012", -41, 42u);
-}
-static __attribute__((noinline)) void known1() {
     T("i2c_ulp %02d: 0x%x\012", -41, 42u);
     T("i2c_perif %02d: 0x%x\012", -41, 42u);
     T("CHIP_ID: 0x%x, 0x%x\012\012", 41u, 42u);
@@ -117,12 +121,12 @@ static __attribute__((noinline)) void known1() {
     T("fail to post timer, type=%d", -41);
     T("timeout when WiFi un-init, type=%d", -41);
     T("timeout but fail to get lock, type=%d", -41);
+}
+static __attribute__((noinline)) void known2() {
     T("CCMP replay detected: A1=%02x:%02x:%02x:%02x:%02x:%02x A2=%02x:%02x:%02x:%02x:%02x:%02x PN=%llu, RSC=%llu seq=%u", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 123456789013ULL, 123456789014ULL, 55u);
     T("CCMP mgmt frame from %02x:%02x:%02x:%02x:%02x:%02x used non-zero reserved bit", 41u, 42u, 43u, 44u, 45u, 46u);
     T("Expected CCMP frame from %02x:%02x:%02x:%02x:%02x:%02x did not have ExtIV bit set to 1", 41u, 42u, 43u, 44u, 45u, 46u);
     T("ebuf_free: invalid type=%d", -41);
-}
-static __attribute__((noinline)) void known2() {
     T("esf_buf_alloc: invalid type=%d", -41);
     T("esf_buf_alloc_dynamic: invalid type=%d", -41);
     T("set vif: invalid index=%d", -41);
@@ -179,12 +183,12 @@ static __attribute__((noinline)) void known2() {
     T("tx ht2040 coex frame: hdr=%d len=%d chan_num=%d", -41, -42, -43);
     T("Init max length of beacon: %d/%d", -41, -42);
     T("Init tx cache buffer num: %d", -41);
+}
+static __attribute__((noinline)) void known3() {
     T("Init dynamic tx buffer num: %d", -41);
     T("Init static tx buffer num: %d", -41);
     T("Init management short buffer num: %d", -41);
     T("Init dynamic rx mgmt buffer num: %d", -41);
-}
-static __attribute__((noinline)) void known3() {
     T("Init static rx mgmt buffer num: %d", -41);
     T("Init data frame dynamic rx buffer num: %d", -41);
     T("int: state=%d i=%d", -41, -42);
@@ -241,26 +245,40 @@ static __attribute__((noinline)) void known3() {
     T("Next TBTT incorrect! last beacon:%u, offset:%u, next beacon:%u, beacon interval:%u, dtim period:%u, dtim count:%u, listen interval:%u, now:%u", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u);
     T("Next TBTT incorrect! next beacon:%llu, beacon interval:%u, now:%llu", 12345678901ULL, 42u, 12345678903ULL);
     T("pp task q full: s=%d p=%x\012", -41, 42u);
+}
+static __attribute__((noinline)) void known4() {
     T("lmac if%d stop, discard packet", -41);
     T("rcUpdatePhyMode: lowestRateIdx:%d, rateIdx:%d", -41, -42);
     T("rcUpdatePhyMode: phytype:%d, rs_nrate:%d, rssi:%d", -41, -42, -43);
     T("rx control blocks=%d", -41);
-}
-static __attribute__((noinline)) void known4() {
     T("rx mgmt blocks=%d", -41);
     T("<antenna>invalid antenna:%d, eb:%p, tx_desc:%p", -41, reinterpret_cast<void *>(0x3ffb0002), reinterpret_cast<void *>(0x3ffb0003));
+    T("[%6u][I][%s:%u] %s(): [%s] Header bar task started\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Failed to acquire display mutex\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Initializing header bar task\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Failed to create header bar task\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Header bar task created successfully\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][D][%s:%u] %s(): [%s] %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] %s -> %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
+    T("[%6u][D][%s:%u] %s(): [%s] Initializing communication services\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Boot wait task did not start; waiting here\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Communication start task: stack left=%u of %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][W][%s:%u] %s(): [%s] Boot wait task: stack left=%u of %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("[%6u][D][%s:%u] %s(): [%s] %s: %s, %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7", "text8");
     T("[%6u][W][%s:%u] %s(): [%s] Starting OSSM; reset reason %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][I][%s:%u] %s(): [%s] LED initialized for BLE and machine status indication\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Command not well formed: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Invalid value: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Stream command not well formed: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Invalid stream position: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Invalid stream time: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] BLE menu action %d refused in %s\015\012", 41u, "text2", 43u, "text4", "text5", -46, "text7");
     T("[%6u][W][%s:%u] %s(): [%s] BLE menu action %d refused: not in a menu\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][W][%s:%u] %s(): [%s] Pairing request refused in %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] BLE mode request %d refused: motor cooling down\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("RAD_DRIVE_GUARD_REFUSED mode=%d\012", -41);
     T("[%6u][W][%s:%u] %s(): [%s] BLE mode request %d ignored in %s\015\012", 41u, "text2", 43u, "text4", "text5", -46, "text7");
+    T("[%6u][D][%s:%u] %s(): [%s] COMMAND: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][W][%s:%u] %s(): [%s] Menu request during %s: homing continues\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][E][%s:%u] %s(): [%s] Motor guard: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("BOARD_SUPPLY test stop shown as power lost volts=%.1f was=\042%s\042\012", 12.3456, "text2");
@@ -289,10 +307,28 @@ static __attribute__((noinline)) void known4() {
     T("BELT_SCAN end run=%d outcome=%s contactMm=%.2f slipAtMm=%.2f hatSkipAtMm=%.2f steps=%d peakRise=%.2f peakEstA~=%.2f peakAtMm=%.2f ms=%lu\012", -41, "text2", 32.3456, 42.3456, 52.3456, -46, 72.3456, 82.3456, 92.3456, 3000000010UL);
     T("BELT_SCAN stop run=%d why=slip slipAtMm=%.2f oldShiftMm=%.2f newShiftMm=%.2f\012", -41, 22.3456, 32.3456, 42.3456);
     T("BELT_SCAN slip was power loss run=%d volts=%.1f\012", -41, 22.3456);
+}
+static __attribute__((noinline)) void known5() {
     T("BELT_SCAN result run=%d outcome=%s tension=%d peakRise=%.2f peakEstA~=%.2f fullRise=%.2f turnsBefore=%.3f totalTurns=%.3f\012", -41, "text2", -43, 42.3456, 52.3456, 62.3456, 72.3456, 82.3456);
     T("Peak ~%.2fA", 12.3456);
     T("BELT_SCAN error \042%s\042\012", "text1");
-    T("Q\322C\077\303I@\077\307I@\077\313I@\077FINDDEPTH,move,refused=%d,to=%.2f\012", -41, 22.3456);
+    T("[%6u][W][%s:%u] %s(): [%s] 0x%02X = %u not accepted\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("DRIVELAB,set,%s,0x%02X,%u,own=%u\012", "text1", 42u, 43u, 44u);
+    T("DRIVELAB,stroke,%lu,%s,%.0f,%u,%u,%u,%u,%.2f,%.2f,%.0f\012", 3000000001UL, "text2", 32.3456, 44u, 45u, 46u, 47u, 82.3456, 92.3456, 102.3456);
+    T("ALARM %u knob->0", 41u);
+    T("LAG %.0fmm knob->0", 12.3456);
+    T("%.1fA knob->0", 12.3456);
+    T("DRIVELAB,stopped,lag=%.2f,amps=%.2f,alarm=%u,%u,%u,%u,%u\012", 12.3456, 22.3456, 43u, 44u, 45u, 46u, 47u);
+    T("[%6u][W][%s:%u] %s(): [%s] Stopped and put the drive back: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("v%2.0f%% pk%4.1fmm %3.1fA", 12.3456, 32.3456, 42.3456);
+    T("%s %4u %2u%%%c own%2u%%", "text1", 42u, 43u, 'f', 46u);
+    T("%s %5u off%c", "text1", 42u, 'd');
+    T("%s %5u %3u%%%c", "text1", 42u, 43u, 'f');
+    T("L%+5.1f F%+5.1f %4.2fA", 12.3456, 22.3456, 32.3456);
+    T("DRIVELAB,session,stroke=%.1f,near=%.1f,far=%.1f,own05=%u,own07=%u,own06=%u,own18=%u\012", 12.3456, 22.3456, 32.3456, 44u, 45u, 46u, 47u);
+    T("[%6u][E][%s:%u] %s(): [%s] The drive's own values were not confirmed back; homing tries again\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][E][%s:%u] %s(): [%s] No memory for the lab\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("FINDDEPTH,move,refused=%d,to=%.2f\012", -41, 22.3456);
     T("Found %.0fmm", 12.3456);
     T("Stopped: %s", "text1");
     T(">Margin %4.0f mm", 12.3456);
@@ -302,19 +338,22 @@ static __attribute__((noinline)) void known4() {
     T("FINDDEPTH,retracted,to=%.2f,now=%.2f\012", 12.3456, 22.3456);
     T("FINDDEPTH,abort,reason=%s,at=%.2f\012", "text1", 22.3456);
     T("\300@RAD_FINDDEPTH {\042running\042:%s,\042phase\042:\042%s\042,\042lastAbort\042:\042%s\042,\042contactCause\042:\042%s\042,\042capPercent\042:%.1f,\042railMm\042:%.1f,\042marginMm\042:%.0f,\042targetAtStopMm\042:%.2f,\042lagMm\042:%.2f,\042lagFresh\042:%s,\042measuredMm\042:%.2f,\042contactMm\042:%.2f,\042disagree\042:%s,\042contactForce\042:%.0f,\042contactLagMm\042:%.2f,\042approachMs\042:%u,\042found\042:%s,\042foundContactMm\042:%.2f,\042depthMm\042:%.2f,\042strokeEngineDepth\042:%.0f,\042streamingDepth\042:%.0f,\042touches\042:%u,\042contacts\042:%u,\042repeatLeft\042:%u,\042repeatN\042:%u,\042repeatMeanMm\042:%.2f,\042repeatRangeMm\042:%.2f,\042repeatSdMm\042:%.2f}\012", "text1", "text2", "text3", "text4", 52.3456, 62.3456, 72.3456, 82.3456, 92.3456, "text10", 112.3456, 122.3456, "text13", 142.3456, 152.3456, 56u, "text17", 182.3456, 192.3456, 202.3456, 212.3456, 62u, 63u, 64u, 65u, 262.3456, 272.3456, 282.3456);
-    T("stream %u", 41u);
-    T("FINDDEPTH_STREAM %u\012", 41u);
     T("FINDDEPTH,%u,%s,%.2f,%.2f,%.2f,%d,%d,%.1f\012", 41u, "text2", 32.3456, 42.3456, 52.3456, -46, -47, 82.3456);
     T("FINDDEPTH,session,rail=%.1f,cap=%.1f,own=%.1f\012", 12.3456, 22.3456, 32.3456);
     T("FINDDEPTH,unavailable,bus=%d,measured=%d\012", -41, -42);
-}
-static __attribute__((noinline)) void known5() {
     T("FINDDEPTH,approach,from=%.2f,to=%.2f,mmS=%.1f,cap=%.1f,stiffness=%d,lagScale=%.2f\012", 12.3456, 22.3456, 32.3456, 42.3456, -45, 62.3456);
     T("FINDDEPTH,contact,cause=%s,commanded=%.2f,lag=%.2f,force=%d,speed=%.1f,allow=%.2f,ms=%u\012", "text1", 22.3456, 32.3456, -44, 52.3456, 62.3456, 47u);
     T("FINDDEPTH,confirm,target=%.2f,stopAt=%.2f,lag=%.2f,fresh=%d,measured=%.2f,byError=%.2f,disagree=%d,contact=%.2f\012", 12.3456, 22.3456, 32.3456, -44, 52.3456, 62.3456, -47, 82.3456);
     T("FINDDEPTH,found,contact=%.2f,margin=%.0f,depth=%.2f,se=%.0f,stream=%.0f,rail=%.1f\012", 12.3456, 22.3456, 32.3456, 42.3456, 52.3456, 62.3456);
     T("FINDDEPTH,repeat,n=%u,mean=%.2f,range=%.2f,sd=%.2f,left=%u\012", 41u, 22.3456, 32.3456, 42.3456, 45u);
     T("[%6u][E][%s:%u] %s(): [%s] No memory for the mode\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("stream %u", 41u);
+    T("FINDDEPTH_STREAM %u\012", 41u);
+    T("RAD_FINDDEPTH_ENTER %s\012", "text1");
+    T("margin %f", 12.3456);
+    T("repeat %u", 41u);
+    T("RAD_FINDDEPTH_REPEAT %u\012", 41u);
+    T("set %19s %f", "text1", 22.3456);
     T("HOMING_CONTACT pass=%u touch=%u/%u why=%s by=%s cmdMm=%.2f stopMm=%.2f board=%.2f amps=%.2f freeBoard=%.2f freeAmps=%.2f restBoard=%.2f\012", 41u, 42u, 43u, "text4", "text5", 62.3456, 72.3456, 82.3456, 92.3456, 102.3456, 112.3456, 122.3456);
     T("HOMING_SLIP pass=%u why=drops fromMm=%.2f peak=%.2f\012", 41u, 22.3456, 32.3456);
     T("HOMING_REST pass=%u aboveRest=%.2f freeBelow=%.2f\012", 41u, 22.3456, 32.3456);
@@ -330,6 +369,8 @@ static __attribute__((noinline)) void known5() {
     T("[%6u][E][%s:%u] %s(): [%s] Could not prepare homing network resources.\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Motor did not become stationary before homing setup.\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Pass %u: motor was pressing at rest (%.2f A, its target %.2f mm past the carriage); now %.2f A with the target moved %.2f mm.\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 72.3456, 82.3456, 92.3456, 102.3456);
+}
+static __attribute__((noinline)) void known6() {
     T("[%6u][E][%s:%u] %s(): [%s] Pass %u: motor still pressing at rest (%.2f A and %.2f mm at first, %.2f A and %.2f mm now, target moved %.2f mm).\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 72.3456, 82.3456, 92.3456, 102.3456, 112.3456);
     T("[%6u][E][%s:%u] %s(): [%s] Pass %u: the servo reads a supply of %.1f V at rest and needs %.0f V.\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 72.3456, 82.3456);
     T("[%6u][W][%s:%u] %s(): [%s] The last home was stopped on its way to a stop, so this one went back %.2f mm first. Board at rest: %.2f %%, before that %.2f %%.\015\012", 41u, "text2", 43u, "text4", "text5", 62.3456, 72.3456, 92.3456);
@@ -339,6 +380,7 @@ static __attribute__((noinline)) void known5() {
     T("%c%c %s", 'b', 'c', "text3");
     T("%d paired", -41);
     T("%06lu", 3000000001UL);
+    T("[%6u][I][%s:%u] %s(): [%s] Forget page: stack left=%u of %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][E][%s:%u] %s(): [%s] Could not create %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("\377\377\377\377BOARD_SUPPLY error shown as power lost volts=%.1f was=\042%s\042\012", 12.3456, "text2");
     T("The motor stopped answering. Turn it off and on, or go on without the force limit. %s", "text1");
@@ -356,21 +398,20 @@ static __attribute__((noinline)) void known5() {
     T("[%6u][W][%s:%u] %s(): [%s] Sign-in waits for %s: internal free=%u largest=%u, needs %u for its task and %u more\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 47u, 48u, 49u, 50u);
     T("[%6u][W][%s:%u] %s(): [%s] Could not create the sign-in task: internal free=%u largest=%u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][W][%s:%u] %s(): [%s] mqtt pause released (internal free=%u largest=%u)\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
-    T("[%6u][E][%s:%u] %s(): [%s] Could not create the pairing task: internal free=%u largest=%u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][W][%s:%u] %s(): [%s] %s: internal free=%u largest=%u (need largest %u%s%s) -> %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 47u, 48u, 49u, "text10", "text11", "text12");
     T("[%6u][W][%s:%u] %s(): [%s] %s: done, internal free=%u lowest ever=%u (started with %u)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 47u, 48u, 49u);
     T("[%6u][W][%s:%u] %s(): [%s] The dashboard's last answer: %s%s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
     T("[%6u][W][%s:%u] %s(): [%s] No room for a handshake: internal free=%u largest=%u, needs %u and %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u, 48u, 49u);
-    T("[%6u][W][%s:%u] %s(): [%s] Pairing window %u: %s %s\015\012", 41u, "text2", 43u, "text4", "text5", 46u, "text7", "text8");
     T("%u:%02u", 41u, 42u);
+    T("[%6u][E][%s:%u] %s(): [%s] Could not create the pairing task: internal free=%u largest=%u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("[%6u][W][%s:%u] %s(): [%s] Pairing window %u: %s %s\015\012", 41u, "text2", 43u, "text4", "text5", 46u, "text7", "text8");
     T(";%s;%s;%u", "text1", "text2", 43u);
     T("%s: __pos (which is %zu) > this->size() (which is %zu)", "text1", 42u, 43u);
     T("[%6u][W][%s:%u] %s(): [%s] Pairing window %u: HTTP %d %s\015\012", 41u, "text2", 43u, "text4", "text5", 46u, -47, "text8");
     T("[%6u][W][%s:%u] %s(): [%s] Sign-in: HTTP %d %s\015\012", 41u, "text2", 43u, "text4", "text5", -46, "text7");
     T("[%6u][W][%s:%u] %s(): [%s] Sign-in task: stack left=%u of %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("[%6u][I][%s:%u] %s(): [%s] Is it paired: HTTP %d %s\015\012", 41u, "text2", 43u, "text4", "text5", -46, "text7");
     T("[%6u][W][%s:%u] %s(): [%s] Pairing task: stack left=%u of %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
-}
-static __attribute__((noinline)) void known6() {
     T("This OSSM is linked\012to an account.\012ID %s", "text1");
     T("%s left", "text1");
     T("STIFFNESS,preview,percent=%d\012", -41);
@@ -379,17 +420,19 @@ static __attribute__((noinline)) void known6() {
     T("Spd 05 %5u/%u", 41u, 42u);
     T("Int 06 %5u/%u", 41u, 42u);
     T("[%6u][W][%s:%u] %s(): [%s] %s: internal free=%u largest=%u\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 47u, 48u);
+    T("[%6u][I][%s:%u] %s(): [%s] OSSM Setup closed: nobody used it\015\012", 41u, "text2", 43u, "text4", "text5");
     T("Force limit: %d%%", -41);
     T("PRESSURE,move,refused=%d,to=%.2f\012", -41, 22.3456);
     T("PRESSURE,approach,from=%.2f,to=%.2f,mmS=%.1f,cap=%.1f\012", 12.3456, 22.3456, 32.3456, 42.3456);
     T("PRESSURE,retract,reason=%s,from=%.2f,to=%.2f\012", "text1", 22.3456, 32.3456);
     T("RAD_PRESSURE {\042running\042:%s,\042phase\042:\042%s\042,\042lastRetract\042:\042%s\042,\042contactCause\042:\042%s\042,\042keeper\042:\042%s\042,\042pressure\042:%.0f,\042pastMm\042:%.1f,\042motion\042:\042%s\042,\042hz\042:%.2f,\042swing\042:%.0f,\042capPercent\042:%.1f,\042capRegister\042:%u,\042capKnown\042:%u,\042capInForce\042:%s,\042contactMm\042:%.2f,\042targetMm\042:%.2f,\042commandedMm\042:%.2f,\042measuredMm\042:%.2f,\042lagMm\042:%.2f,\042force\042:%d,\042earlyForce\042:%d,\042halved\042:%s,\042relief\042:%s,\042holdMs\042:%u,\042rewrites\042:%u,\042reliefs\042:%u,\042approaches\042:%u,\042contacts\042:%u}\012", "text1", "text2", "text3", "text4", "text5", 62.3456, 72.3456, "text8", 92.3456, 102.3456, 112.3456, 52u, 53u, "text14", 152.3456, 162.3456, 172.3456, 182.3456, 192.3456, -60, -61, "text22", "text23", 64u, 65u, 66u, 67u, 68u);
-    T("PRESSURE_STREAM %u\012", 41u);
     T("PRESSURE,%u,%s,%.0f,%.1f,%u,%u,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%s,%d,%u\012", 41u, "text2", 32.3456, 42.3456, 45u, 46u, -47, 82.3456, 92.3456, 102.3456, 112.3456, 122.3456, "text13", -54, 55u);
     T("PRESSURE,session,stroke=%.1f,own18=%u,keeper=%s\012", 12.3456, 42u, "text3");
     T("PRESSURE,unavailable,bus=%d,measured=%d\012", -41, -42);
     T("PRESSURE,telemetryLost,available=%d,ageMs=%ld\012", -41, -70002L);
     T("PRESSURE,contact,cause=%s,at=%.2f,lag=%.2f,force=%d,speed=%.1f,commanded=%.2f,hold=%.2f\012", "text1", 22.3456, 32.3456, -44, 52.3456, 62.3456, 72.3456);
+}
+static __attribute__((noinline)) void known7() {
     T("PRESSURE,noContact,at=%.2f\012", 12.3456);
     T("PRESSURE,holding,target=%.2f,contact=%.2f\012", 12.3456, 22.3456);
     T("PRESSURE,falseContact,at=%.2f,hold=%.2f,lag=%.2f,force=%d,resume=%u\012", 12.3456, 22.3456, 32.3456, -44, 45u);
@@ -403,39 +446,71 @@ static __attribute__((noinline)) void known6() {
     T("%cMotion steady", 'b');
     T("%cMotion %s %.1fHz", 'b', "text2", 32.3456);
     T("%cSwing  %3.0f%%", 'b', 22.3456);
+    T("PRESSURE_STREAM %u\012", 41u);
+    T("RAD_PRESSURE_ENTER %s\012", "text1");
+    T("knob %f", 12.3456);
+    T("past %f", 12.3456);
+    T("motion %f", 12.3456);
+    T("swing %f", 12.3456);
+    T("keeper %19s", "text1");
     T("[%6u][E][%s:%u] %s(): [%s] Could not create the task that reports the session\015\012", 41u, "text2", 43u, "text4", "text5");
     T(",\042ageMs\042:%lu,\042counts\042:{\042ageMs\042:%lu,\042playingMs\042:%lu", 3000000001UL, 3000000002UL, 3000000003UL);
     T(",\042strokes\042:%lu,\042pathMm\042:%lu.%02u,\042topSpeed\042:%u}", 3000000001UL, 3000000002UL, 43u, 44u);
     T("%s[%lu,%s%lu.%02lu,%u,%u,%u,%u,%u]", "text1", 3000000002UL, "text3", 3000000004UL, 3000000005UL, 46u, 47u, 48u, 49u, 50u);
+    T("RAD_STALL_ERROR %s\012", "text1");
+    T("RAD_STALL_START,caps=%d,holdMs=%lu,own18=%u,stopMm=%.2f\012", -41, 3000000002UL, 43u, 42.3456);
+    T("RAD_STALL_ERROR cap %d%% %s\012", -41, "text3");
+    T("RAD_STALL_ERROR cap %d%% no contact\012", -41);
+    T("RAD_STALL_ERROR cap %d%% past the stop (%.2f mm): stopped\012", -41, 32.3456);
+    T("RAD_STALL,%d,%lu,%.4f,%.2f,%.2f,%.1f,%ld,%.2f,%.2f\012", -41, 3000000002UL, 32.3456, 42.3456, 52.3456, 62.3456, -70007L, 82.3456, 92.3456);
+    T("RAD_STALL_SUMMARY,cap=%d,n=%d,supplyA=%.4f,duty=%.2f,volts=%.2f,lagMm=%.2f,aOverDuty=%.3f\012", -41, -42, 32.3456, 42.3456, 52.3456, 62.3456, 72.3456);
+    T("RAD_STALL_DONE,own18Back=%d%s\012", -41, "text2");
     T("%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u, 56u);
     T("stop/long press/home/fault in %s", "text1");
     T("[%6u][W][%s:%u] %s(): [%s] Home dropped: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("HOME,dropped,ms=%lu,why=%s\012", 3000000001UL, "text2");
+    T("[%6u][D][%s:%u] %s(): [%s] Lagency Compensation - Lag: %d, Buffer: %d/%d\015\012", 41u, "text2", 43u, "text4", "text5", -46, -47, -48);
+    T("[%6u][I][%s:%u] %s(): [%s] P(%d): %ld -> %ld = %ld, T: %.3f, S: %lu, A: %lu, Q: %zu\015\012", 41u, "text2", 43u, "text4", "text5", -46, -70007L, -70008L, -70009L, 102.3456, 3000000011UL, 3000000012UL, 53u);
+    T("[%6u][D][%s:%u] %s(): [%s] change stroke: %f %f\015\012", 41u, "text2", 43u, "text4", "text5", 62.3456, 72.3456);
+    T("[%6u][D][%s:%u] %s(): [%s] change depth: %f %f\015\012", 41u, "text2", 43u, "text4", "text5", 62.3456, 72.3456);
+    T("[%6u][D][%s:%u] %s(): [%s] change sensation: %f %f\015\012", 41u, "text2", 43u, "text4", "text5", 62.3456, 72.3456);
+    T("[%6u][D][%s:%u] %s(): [%s] change pattern: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T(">%s", "text1");
     T("REC %4.1fs %s", 12.3456, "text2");
     T("At %5.1f mm", 12.3456);
     T("%.1fs %3.0f-%3.0fmm", 12.3456, 22.3456, 32.3456);
     T("Fit %.1fmm%s", 12.3456, "text2");
     T("RAD_TEACH {\042running\042:%s,\042phase\042:\042%s\042,\042method\042:\042%s\042,\042enableOff\042:%s,\042gainsSoft\042:%s,\042capKnown\042:%u,\042capInForce\042:%s,\042stopCause\042:\042%s\042,\042outcome\042:\042%s\042,\042recordedMs\042:%u,\042ticks\042:%u,\042outOfRange\042:%u,\042measuredMm\042:%.2f,\042commandedMm\042:%.2f,\042lagMm\042:%.2f,\042seenMm\042:[%.2f,%.2f],\042follows\042:%u,\042needsRehome\042:%s,\042fe\042:%ld,\042feKnown\042:%s,\042periodMs\042:%u,\042loMm\042:%.2f,\042hiMm\042:%.2f,\042depth\042:%.1f,\042stroke\042:%.1f,\042rmsMm\042:%.2f,\042maxMm\042:%.2f,\042peakMmS\042:%.0f,\042speedHint\042:%.0f,\042savedSlot\042:%d,\042saveFailed\042:%s}\012", "text1", "text2", "text3", "text4", "text5", 46u, "text7", "text8", "text9", 50u, 51u, 52u, 132.3456, 142.3456, 152.3456, 162.3456, 172.3456, 58u, "text19", -70020L, "text21", 62u, 232.3456, 242.3456, 252.3456, 262.3456, 272.3456, 282.3456, 292.3456, 302.3456, -71, "text32");
+    T("TEACH,%u,%s,%u,%.2f,%.2f,%.2f,%u,%u,%u,%d,%d\012", 41u, "text2", 43u, 42.3456, 52.3456, 62.3456, 47u, 48u, 49u, -50, -51);
     T("TEACH_STREAM %u\012", 41u);
     T("RAD_TEACH_PATTERN {\042periodMs\042:%u,\042samples16\042:\042%s\042,\042loMm\042:%.2f,\042hiMm\042:%.2f}\012", 41u, "text2", 32.3456, 42.3456);
-    T("TEACH,%u,%s,%u,%.2f,%.2f,%.2f,%u,%u,%u,%d,%d\012", 41u, "text2", 43u, 42.3456, 52.3456, 62.3456, 47u, 48u, 49u, -50, -51);
+    T("RAD_TEACH_ENTER %s\012", "text1");
+    T("RAD_TEACH_PRESS %s\012", "text1");
+    T("RAD_TEACH_PLAY %s\012", "text1");
+    T("synth %f %f %f %f", 12.3456, 22.3456, 32.3456, 42.3456);
     T("TEACH,review,outcome=%s,periodMs=%u,lo=%.2f,hi=%.2f,depth=%.1f,stroke=%.1f,rms=%.2f,max=%.2f,peakMmS=%.0f,speedHint=%.0f\012", "text1", 42u, 32.3456, 42.3456, 52.3456, 62.3456, 72.3456, 82.3456, 92.3456, 102.3456);
     T("TEACH,enable,%s,before=%.2f,after=%.2f\012", "text1", 22.3456, 32.3456);
     T("TEACH,stopped,cause=%s,ms=%u,ticks=%u,outOfRange=%u,follows=%u,commanded=%.2f,measured=%.2f,fe=%ld,feKnown=%d,continuity=%d,rehome=%d,seen=%.2f..%.2f\012", "text1", 42u, 43u, 44u, 45u, 62.3456, 72.3456, -70008L, -49, -50, -51, 122.3456, 132.3456);
     T("%s %d", "text1", -42);
     T("TEACH,save,%s,slot=%d,name=%s,selected=%d\012", "text1", -42, "text3", -44);
+}
+static __attribute__((noinline)) void known8() {
     T("TEACH,session,stroke=%.1f,own18=%u,at=%.2f\012", 12.3456, 42u, 32.3456);
     T("TEACH,unavailable,bus=%d,measured=%d\012", -41, -42);
     T("TEACH,synth,lo=%.1f,hi=%.1f,hz=%.2f,s=%.1f,ticks=%u\012", 12.3456, 22.3456, 32.3456, 42.3456, 45u);
     T("TEACH,arm,refused,cap not confirmed,cap18=%u\012", 41u);
     T("TEACH,gains,%s,07=%u,05=%u,06=%u\012", "text1", 42u, 43u, 44u);
     T("TEACH,recording,method=%s,enableOff=%d,gainsSoft=%d,cap18=%u\012", "text1", -42, -43, 44u);
-}
-static __attribute__((noinline)) void known7() {
     T("BOARD_SUPPLY low volts=%.1f limit=%.0f: plug in the DC supply or use a USB-C PD adapter\012", 12.3456, 22.3456);
     T("BOARD_SUPPLY %s volts=%.1f\012", "text1", 22.3456);
+    T("\012%s_SCREEN_BEGIN %lu %d %d %08lx\012", "text1", 3000000002UL, -43, -44, 3000000005UL);
+    T("%s_SCREEN_ROW %lu %d ", "text1", 3000000002UL, -43);
+    T("%03x%04x", 41u, 42u);
+    T("%s_SCREEN_END %lu\012", "text1", 3000000002UL);
+    T("\012%s_SCREEN_ERROR %s\012", "text1", "text2");
+    T("@RAD_BLE_PASSKEY %06lu\012", 3000000001UL);
     T("[%6u][W][%s:%u] %s(): [%s] Lent priority taken back %u times while connecting (up to %u)\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("[%6u][D][%s:%u] %s(): [%s] Disconnected from MQTT broker\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] MQTT client did not stop for a pause; the next pause tries again\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Reconnect deferred while a drawn pattern plays\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Broker refused %s (CONNACK %d)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", -47);
@@ -445,6 +520,7 @@ static __attribute__((noinline)) void known7() {
     T("[%6u][W][%s:%u] %s(): [%s] MQTT client now signs in with %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] MQTT started: internal free=%u largest=%u lowest ever=%u, central %s\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u, 48u, "text9");
     T("[%6u][W][%s:%u] %s(): [%s] MQTT task did not start (internal free=%u largest=%u); retry in %u ms\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u, 48u);
+    T("[%6u][D][%s:%u] %s(): [%s] Initializing MQTT\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] MQTT client could not be created (internal free=%u largest=%u)\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][W][%s:%u] %s(): [%s] MQTT client signs in with %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] MQTT client %s (init task stack left=%u)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 47u);
@@ -453,51 +529,82 @@ static __attribute__((noinline)) void known7() {
     T("[%6u][W][%s:%u] %s(): [%s] MQTT init task did not start; retry in %u ms\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
     T("[%6u][W][%s:%u] %s(): [%s] MQTT restart task did not start; retry in %u ms\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
     T("[%6u][E][%s:%u] %s(): [%s] MQTT service: no timer, one attempt now\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][D][%s:%u] %s(): [%s] Connected to MQTT broker\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] MQTT connected: internal free=%u lowest ever=%u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][W][%s:%u] %s(): [%s] MQTT session signed in with %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] WiFi connected\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] WiFi connection failed\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] WiFi connect already in progress\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Could not create wifiConnect: internal free=%u largest=%u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("[%6u][D][%s:%u] %s(): [%s] MTU changed to: %d for connection: %s\015\012", 41u, "text2", 43u, "text4", "text5", -46, "text7");
+    T("[%6u][I][%s:%u] %s(): [%s] Client connected: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Connection count: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][D][%s:%u] %s(): [%s] Speed knob config read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Latency compensation config read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] WiFi status read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Advertising as: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[RAD BLE] device name changed old=\042%s\042 new=\042%s\042 source=legacy\012", "text1", "text2");
+    T("[%6u][I][%s:%u] %s(): [%s] Rename write: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Name read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] GPIO write invalid format: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] GPIO write out of range index: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][W][%s:%u] %s(): [%s] GPIO write to RS-485 pin refused: index %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][D][%s:%u] %s(): [%s] Pattern description read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Pattern description requested: index=%d, validIndex=%d, description=%s\015\012", 41u, "text2", 43u, "text4", "text5", -46, -47, "text8");
+    T("[%6u][I][%s:%u] %s(): [%s] WiFi configuration received\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Invalid WiFi command format\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] WiFi configuration refused: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+}
+static __attribute__((noinline)) void known9() {
     T("[%6u][W][%s:%u] %s(): [%s] Missing pipe delimiter in WiFi command\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Invalid SSID length: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][W][%s:%u] %s(): [%s] Invalid password length: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][I][%s:%u] %s(): [%s] Setting WiFi credentials - SSID: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Latency compensation config write: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Invalid latency compensation config value: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Speed knob config write: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Invalid speed knob config value: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] FTS read: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] No link and not advertising: start %u %s (loop stack left=%u)\015\012", 41u, "text2", 43u, "text4", "text5", 46u, "text7", 48u);
+    T("[%6u][D][%s:%u] %s(): [%s] State changed to: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] RAD BLE command queue is full\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][D][%s:%u] %s(): [%s] Invalid command: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Command queue full; dropped %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Command queue full; dropped a pairing request\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Unknown pairing command\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] WiFi provisioning refused: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Invalid format \342\200\224 missing separator\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] WiFi provisioning: ssid='%s'\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] The client that drove motion is gone (%d stay); stopping\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][I][%s:%u] %s(): [%s] Client disconnected: %s, reason: %d\015\012", 41u, "text2", 43u, "text4", "text5", "text6", -47);
+    T("[%6u][I][%s:%u] %s(): [%s] No connections remaining, restarting advertising\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] FTS write - Position byte %u above 180, dropped\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
+    T("[%6u][I][%s:%u] %s(): [%s] FTS Command - Position: %d, Time: %d ms\015\012", 41u, "text2", 43u, "text4", "text5", -46, -47);
     T("[%6u][W][%s:%u] %s(): [%s] FTS write - Invalid data length: %d bytes\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][E][%s:%u] %s(): [%s] Universal RAD BLE service failed to initialize\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] The broker does not hand this OSSM patterns from the dashboard\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Message for slot %d ignored: %d bytes\015\012", 41u, "text2", 43u, "text4", "text5", -46, -47);
     T("[%6u][W][%s:%u] %s(): [%s] Pattern from the dashboard for slot %d, version %lu: %s%s%s\015\012", 41u, "text2", 43u, "text4", "text5", -46, 3000000007UL, "text8", "text9", "text10");
+    T("[%6u][I][%s:%u] %s(): [%s] Pattern sync idle (task stack left=%u)\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
     T("[RAD BLE][OSSM] applied %s\012", "text1");
     T("[RAD BLE][OSSM] input %s %s\012", "text1", "text2");
     T("[RAD BLE][OSSM] target %s\012", "text1");
     T("[RAD BLE][OSSM] encoder=%d\012", -41);
     T("[RAD BLE][OSSM] indicator rgb(%d,%d,%d)\012", -41, -42, -43);
+    T("[RAD BLE][OSSM] server task stack headroom %u of %u bytes\012", 41u, 42u);
     T("[%6u][E][%s:%u] %s(): [%s] Identity storage could not be opened\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Identity: secret %s, broker login %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
     T("[%6u][W][%s:%u] %s(): [%s] Device secret created\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Device secret could not be stored; signing in without one\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Sign-in answer's broker login is not in the expected form; kept the one held\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Broker login could not be stored; kept the one held\015\012", 41u, "text2", 43u, "text4", "text5");
-}
-static __attribute__((noinline)) void known8() {
     T("[%6u][W][%s:%u] %s(): [%s] Broker login %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] Initializing display...\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Failed to create display mutex\015\012", 41u, "text2", 43u, "text4", "text5");
-    T("@\350\352!@\330\352!@\340\352!@\042%s\042:%.4g%s", "text1", 22.3456, "text3");
+    T("[%6u][I][%s:%u] %s(): [%s] Display initialization complete.\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("@hv#@Xv#@`v#@DISPLAY_RATE loop=%lu draw=%lu tiles=%lu draw_us_avg=%lu draw_us_max=%lu gap_ms_max=%lu i2c=%lu\012", 3000000001UL, 3000000002UL, 3000000003UL, 3000000004UL, 3000000005UL, 3000000006UL, 3000000007UL);
+    T("\042%s\042:%.4g%s", "text1", 22.3456, "text3");
     T("\042%s\042:null%s", "text1", "text2");
     T("\224ARAD_DRIVE_ALARM code=0x%02X id=%s\012", 41u, "text2");
     T("RAD_DRIVE_GUARD_STOP tempC=%.1f\012", 12.3456);
@@ -510,6 +617,8 @@ static __attribute__((noinline)) void known8() {
     T("[%6u][E][%s:%u] %s(): [%s] Could not create the drive guard timer\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Could not start the drive guard timer\015\012", 41u, "text2", 43u, "text4", "text5");
     T("RAD_DRIVE_GUARD {\042available\042:%s,\042playing\042:%s,\042simulated\042:%s,", "text1", "text2", "text3");
+}
+static __attribute__((noinline)) void known10() {
     T("\042notice\042:\042%s\042,\042thermal\042:\042%s\042,\042header\042:\042%s\042,", "text1", "text2", "text3");
     T("\042alarm\042:%u,\042alarmId\042:\042%s\042,\042alarms\042:%lu,", 41u, "text2", 3000000003UL);
     T("\042speedShare\042:%.3f,\042capPercent\042:%d,\042supplyTopMmS\042:%.0f,\042ceilingMmS\042:%.0f,\042maxMmS\042:%.0f,\042ceilingHz\042:%lu,\042accelShare\042:%.3f,\042lowSupply\042:%s,", 12.3456, -42, 32.3456, 42.3456, 52.3456, 3000000006UL, 72.3456, "text8");
@@ -517,14 +626,20 @@ static __attribute__((noinline)) void known8() {
     T("\042samples\042:%lu},", 3000000001UL);
     T("\042config\042:{\042warn\042:%.1f,\042derate\042:%.1f,\042full\042:%.1f,\042stop\042:%.1f,\042resume\042:%.1f,\042minspeed\042:%.2f,\042mincap\042:%d,\042reach\042:%.2f,\042soften\042:%.1f,\042softfull\042:%.1f,\042minaccel\042:%.2f,\042low\042:%.1f}}\012", 12.3456, 22.3456, 32.3456, 42.3456, 52.3456, 62.3456, -47, 82.3456, 92.3456, 102.3456, 112.3456, 122.3456);
     T("DRIVE_GUARD_STREAM %u\012", 41u);
+    T("sim temp %f", 12.3456);
+    T("sim volts %f", 12.3456);
+    T("sim alarm %i", -41);
+    T("set %11s %f", "text1", 22.3456);
     T("DRIVE_GUARD,%lu,%d,%.1f,%s,%.2f,%.2f,%u,%.0f,%.0f,%.2f,%d,%s,%d\012", 3000000001UL, -42, 32.3456, "text4", 52.3456, 62.3456, 47u, 82.3456, 92.3456, 102.3456, -51, "text12", -53);
     T("[%6u][W][%s:%u] %s(): [%s] A tuning session was cut short by a restart: the drive's own values go back\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] The drive's own values cannot be put back on this bus\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] The drive's own values could not be confirmed back\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] The NVS record could not be cleared; the next boot puts the same values back\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] The drive has its own values back\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Another tuning session is open\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] No full read of the drive's registers: no tuning session\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] 0x%02X reads %u: not one to tune from, left alone\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("[%6u][I][%s:%u] %s(): [%s] Drive's own 0x%02X = %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
     T("[%6u][E][%s:%u] %s(): [%s] The drive's own values could not be stored: no tuning session\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] The NVS record could not be cleared\015\012", 41u, "text2", 43u, "text4", "text5");
     T("{\042finding\042:\042%s\042,\042open\042:%s,\042from\042:%lu,\042detected\042:%lu,\042ended\042:%lu", "text1", "text2", 3000000003UL, 3000000004UL, 3000000005UL);
@@ -553,28 +668,56 @@ static __attribute__((noinline)) void known8() {
     T("\042engagements\042:%lu,", 3000000001UL);
     T("\042turnExcuseMs\042:%lu,", 3000000001UL);
     T("\042graceMs\042:%lu},", 3000000001UL);
-    T("LEAD_STREAM %u\012", 41u);
+    T("\042sim\042:{\042capPercent\042:%.1f,", 12.3456);
+    T("\042holdMs\042:%lu,\042engaged\042:%s}}\012", 3000000001UL, "text2");
     T("LEAD,%lu,%lu,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.2f,%.1f,%.2f\012", 3000000001UL, 3000000002UL, -43, 42.3456, 52.3456, 62.3456, 72.3456, 82.3456, 92.3456, 102.3456, 112.3456, 122.3456);
+    T("LEAD_STREAM %u\012", 41u);
+    T("play %f", 12.3456);
+    T("RAD_LEAD_PLAY %s\012", "text1");
+    T("window %f %f", 12.3456, 22.3456);
+    T("speed %f", 12.3456);
+    T("RAD_LEAD_WINDOW %.1f %.1f\012", 12.3456, 22.3456);
+    T("RAD_LEAD_SPEED %.1f\012", 12.3456);
+    T("sim %f %f %u", 12.3456, 22.3456, 43u);
 }
-static __attribute__((noinline)) void known9() {
+static __attribute__((noinline)) void known11() {
+    T("%7s %f", "text1", 22.3456);
+    T("[%6u][I][%s:%u] %s(): [%s] Initializing RGB LED on pin %d...\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][I][%s:%u] %s(): [%s] RGB LED initialization complete.\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][D][%s:%u] %s(): [%s] LED status: ERROR (Red)\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][D][%s:%u] %s(): [%s] BLE LED status: DISCONNECTED (Off)\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] BLE status changed to: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][I][%s:%u] %s(): [%s] Advertising timeout reached, switching to dimmed pulsing\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Homing status changed: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][E][%s:%u] %s(): [%s] Pulses were still planned 10 ms after a stop\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][E][%s:%u] %s(): [%s] The mode may not use the motor: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("RAD_GUARD fault=%u reason=%s; pulses stopped and ENA high, motor power remains connected\012", 41u, "text2");
     T("RAD_GUARD_RX tripAt=%u pollAt=%u byteAt=%u publishAt=%u bytesSinceSample=%u crcSinceSample=%u\012", 41u, 42u, 43u, 44u, 45u, 46u);
-    T("[%6u][E][%s:%u] %s(): [%s] The mode may not use the motor: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][E][%s:%u] %s(): [%s] UART2 RS485 setup failed\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] No HAT found %lu ms into the search%s\015\012", 41u, "text2", 43u, "text4", "text5", 3000000006UL, "text7");
     T("[%6u][W][%s:%u] %s(): [%s] HAT off (serial setting): RS485 unused; send hat auto to restore\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Cannot create HAT reader task\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Register 0x%02X is not a setting; not written\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
     T("[%6u][E][%s:%u] %s(): [%s] External/ambiguous RS485 master during a register write; receive only\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Discovering AIM telemetry on TX=%d RX=%d DE=%d%s\015\012", 41u, "text2", 43u, "text4", "text5", -46, -47, -48, "text9");
     T("[%6u][W][%s:%u] %s(): [%s] Drive in %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][I][%s:%u] %s(): [%s] External RS485 master detected; receive only until reboot\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] HAT AIM telemetry detected at %lu baud (%s), %lu ms into the search%s\015\012", 41u, "text2", 43u, "text4", "text5", 3000000006UL, "text7", 3000000008UL, "text9");
+    T("[%6u][D][%s:%u] %s(): [%s] Drive tuning: 0x%02X <- %u%s %s\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u, "text8", "text9");
     T("RAD_HAT {\042mode\042:\042off\042,\042applies\042:\042next_boot_only\042,\042why\042:\042%s\042}\012", "text1");
     T("\012OSSM_HEALTH {\042event\042:\042boot\042,\042boot_id\042:%lu,\042uptime_ms\042:%llu,\042build_sha\042:\042%s\042,\042track\042:\042%s\042,\042variant\042:\042%s\042,\042device_id\042:\042%s\042,\042image_sha256\042:\042%s\042,\042reset_reason\042:%d,\042hat_mode\042:\042%s\042,\042factory_id\042:\042%s\042}\012", 3000000001UL, 12345678902ULL, "text3", "text4", "text5", "text6", "text7", -48, "text9", "text10");
     T("%d.%d.%d.%d", -41, -42, -43, -44);
     T("\012OSSM_HEALTH {\042event\042:\042wifi_connected\042,\042boot_id\042:%lu,\042uptime_ms\042:%llu,\042ip\042:\042%s\042}\012", 3000000001UL, 12345678902ULL, "text3");
     T("\012OSSM_HEALTH {\042event\042:\042mqtt_connected\042,\042boot_id\042:%lu,\042uptime_ms\042:%llu,\042broker\042:\042%s\042}\012", 3000000001UL, 12345678902ULL, "text3");
     T("\012OSSM_HEALTH {\042event\042:\042heartbeat\042,\042boot_id\042:%lu,\042uptime_ms\042:%llu,\042main_menu\042:%s,\042menu_age_ms\042:%lu,\042hat\042:%s,\042homed\042:%s}\012", 3000000001UL, 12345678902ULL, "text3", 3000000004UL, "text5", "text6");
+    T("RAD_REG_DONE,answered=%lu\012", 3000000001UL);
+    T("RAD_REG_START,0x%04lX,0x%04lX\012", 3000000001UL, 3000000002UL);
+    T("RAD_REGW,%lu,0x%04X,%.3f,%.2f,%.1f", 3000000001UL, 42u, 32.3456, 42.3456, 52.3456);
+    T(",%d", -41);
+    T("RAD_REGW_MISS,%s\012", "text1");
+    T("RAD_REG,0x%04X,%u,%d,0x%04X\012", 41u, 42u, -43, 44u);
+    T("RAD_REG_BLOCK,0x%04lX,%s,exception=%u\012", 3000000001UL, "text2", 43u);
+    T("RAD_REG_NONE,0x%04lX,%s,exception=%u\012", 3000000001UL, "text2", 43u);
     T("RAD_PATTERN_WORK %lu %lu %lu %lu %lu\012", 3000000001UL, 3000000002UL, 3000000003UL, 3000000004UL, 3000000005UL);
     T("RAD_PATTERN_SCHED %u %u %u %u %u %u %u %u %u\012", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u, 49u);
     T("RAD_PATTERN_PAUSE %u %u %u %u\012", 41u, 42u, 43u, 44u);
@@ -584,6 +727,7 @@ static __attribute__((noinline)) void known9() {
     T("RAD_PATTERN_GAP %u %u %u %u %u %u %u %u %u %u %u %u %u\012", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 53u);
     T("RAD_PATTERN_RETRY %u %u %d %u %u\012", 41u, 42u, -43, 44u, 45u);
     T("RAD_HEAP %u %u %u %u %u %u %u\012", 41u, 42u, 43u, 44u, 45u, 46u, 47u);
+    T("RAD_STIFFNESS {\042percent\042:%d,\042available\042:%s,\042playing\042:%s,\042session\042:%s,\042pending\042:%s,\042waitingForRest\042:%s,\042failed\042:%s,\042own\042:[%u,%u,%u],\042applied\042:[%u,%u,%u],\042target\042:[%u,%u,%u],\042lagScale\042:%.2f,\042changes\042:%lu,\042failures\042:%lu}\012", -41, "text2", "text3", "text4", "text5", "text6", "text7", 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u, 56u, 172.3456, 3000000018UL, 3000000019UL);
     T("\012%s %s\012RAD_ID {\042schema\042:1,\042product\042:\042%s\042,\042model\042:\042%s\042,\042version\042:\042%s\042,\042track\042:\042%s\042,\042build\042:\042%s\042,\042device_id\042:\042%s\042,\042target_flash_bytes\042:%lu,\042target_psram_bytes\042:%lu,\042flash_bytes\042:%lu,\042psram_bytes\042:%lu,\042factory_id\042:\042%s\042}\012", "text1", "text2", "text3", "text4", "text5", "text6", "text7", "text8", 3000000009UL, 3000000010UL, 3000000011UL, 3000000012UL, "text13");
     T("OSSM HAT: installed (%lu baud, %s)\012", 3000000001UL, "text2");
     T("%02X%02X%02X%02X%02X%02X", 41u, 42u, 43u, 44u, 45u, 46u);
@@ -596,12 +740,14 @@ static __attribute__((noinline)) void known9() {
     T("RAD_PATTERN_FEEL %lu %lu %lld %lld %lld %lld %lu\012", 3000000001UL, 3000000002UL, -12345678903LL, -12345678904LL, -12345678905LL, -12345678906LL, 3000000007UL);
     T("RAD_ID_STACK %lu %lu\012", 3000000001UL, 3000000002UL);
     T("RAD_DRIVE_CONFIG %lu %s\012", 3000000001UL, "text2");
-    T("RAD_STIFFNESS {\042percent\042:%d,\042available\042:%s,\042playing\042:%s,\042session\042:%s,\042pending\042:%s,\042waitingForRest\042:%s,\042failed\042:%s,\042own\042:[%u,%u,%u],\042applied\042:[%u,%u,%u],\042target\042:[%u,%u,%u],\042lagScale\042:%.2f,\042changes\042:%lu,\042failures\042:%lu}\012", -41, "text2", "text3", "text4", "text5", "text6", "text7", 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u, 56u, 172.3456, 3000000018UL, 3000000019UL);
     T("RAD_HAT {\042mode\042:\042%s\042,\042applies\042:\042next_boot\042}\012", "text1");
+}
+static __attribute__((noinline)) void known12() {
     T("RAD_HAT {\042mode\042:\042%s\042,\042applies\042:\042next_boot\042,\042error\042:\042%s\042}\012", "text1", "text2");
     T("[%6u][E][%s:%u] %s(): [%s] The new Wi-Fi network was not stored\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Could not join the new Wi-Fi network (%d)\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][E][%s:%u] %s(): [%s] No task for the Stiffness setting: it is not applied\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][W][%s:%u] %s(): [%s] The Stiffness setting could not be stored\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] No tuning session; trying again in %u ms\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
     T("[%6u][E][%s:%u] %s(): [%s] The drive's own gains (0x07=%u 0x05=%u 0x06=%u) are not ones to scale from\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u, 48u);
     T("STIFFNESS,session,own07=%u,own05=%u,own06=%u\012", 41u, 42u, 43u);
@@ -616,22 +762,27 @@ static __attribute__((noinline)) void known9() {
     T("STIFFNESS,restored,own07=%u,own05=%u,own06=%u\012", 41u, 42u, 43u);
     T("STIFFNESS,stack,free=%u\012", 41u);
     T("E (%u) %s: Could not create %s: internal free=%u largest=%u\012", 41u, "text2", "text3", 44u, 45u);
+    T(">%s:%lu:%.*f\012", "text1", 3000000002UL, 5, 32.3456);
+    T("TELEPLOT on every %lu ms\012", 3000000001UL);
     T("[%6u][W][%s:%u] %s(): [%s] Wi-Fi was not being retried: asked to connect again (task stack left=%u)\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
-}
-static __attribute__((noinline)) void known10() {
     T("[%6u][E][%s:%u] %s(): [%s] Failed to open preferences for writing\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] WiFi credentials saved to NVS\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] WiFi initialization complete, status: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][E][%s:%u] %s(): [%s] Failed to open preferences for reading\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] No SSID found in NVS\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("[%6u][I][%s:%u] %s(): [%s] Attempting to connect to WiFi: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
+    T("[%6u][D][%s:%u] %s(): [%s] Connecting... attempt %d/20\015\012", 41u, "text2", 43u, "text4", "text5", -46);
+    T("[%6u][I][%s:%u] %s(): [%s] Connected to WiFi. IP: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Failed to connect to WiFi. Status: %d\015\012", 41u, "text2", 43u, "text4", "text5", -46);
     T("[%6u][W][%s:%u] %s(): [%s] Sketch MD5 from store: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): [%s] Sketch MD5 cached: %s (hashed in %lu ms)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 3000000007UL);
     T("[%6u][W][%s:%u] %s(): [%s] Confirmed pending OTA application\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): [%s] Failed to confirm pending OTA application: %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
-    T("[%6u][E][%s:%u] %s(): [%s] Firmware update failed (%s): %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
     T("bytes=%lu-%lu", 3000000001UL, 3000000002UL);
     T("bytes %lu-%lu/%lu", 3000000001UL, 3000000002UL, 3000000003UL);
     T("[%6u][W][%s:%u] %s(): [%s] %s at byte %lu (HTTP %d), trying again in %lu ms\015\012", 41u, "text2", 43u, "text4", "text5", "text6", 3000000007UL, -48, 3000000009UL);
     T("[%6u][W][%s:%u] %s(): [%s] %lu of %lu bytes in %lu requests, %lu failed\015\012", 41u, "text2", 43u, "text4", "text5", 3000000006UL, 3000000007UL, 3000000008UL, 3000000009UL);
+    T("[%6u][E][%s:%u] %s(): [%s] Firmware update failed (%s): %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
     T("[%6u][W][%s:%u] %s(): [%s] Verified firmware installed; restarting\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][W][%s:%u] %s(): [%s] Update check started: %s %s (%s)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7", "text8");
     T("[%6u][W][%s:%u] %s(): [%s] Resolver assigned track=%s shouldUpdate=%s target=%s next=%s reason=%s\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7", "text8", "text9", "text10");
@@ -652,6 +803,8 @@ static __attribute__((noinline)) void known10() {
     T("E (%u) %s: NVS operation failed while persisting CCCD\012", 41u, "text2");
     T("E (%u) %s: NVS delete operation failed for CCCD\012", 41u, "text2");
     T("E (%u) %s: NVS operation failed while persisting CSFC\012", 41u, "text2");
+}
+static __attribute__((noinline)) void known13() {
     T("E (%u) %s: NVS delete operation failed for CSFC\012", 41u, "text2");
     T("E (%u) %s: NVS operation failed while persisting EAD\012", 41u, "text2");
     T("E (%u) %s: NVS delete operation failed for Local IRK\012", 41u, "text2");
@@ -679,8 +832,6 @@ static __attribute__((noinline)) void known10() {
     T("W (%u) %s: Timer not stopped\012", 41u, "text2");
     T("W (%u) %s: Timer not deleted\012", 41u, "text2");
     T("[%6u][E][%s:%u] %s(): nvs_flash_init_partition failed: %s\015\012", 41u, "text2", 43u, "text4", "text5");
-}
-static __attribute__((noinline)) void known11() {
     T("[%6u][E][%s:%u] %s(): nvs_open failed: %s\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): nvs_erase_key fail: %s %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][E][%s:%u] %s(): nvs_commit fail: %s %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
@@ -691,6 +842,7 @@ static __attribute__((noinline)) void known11() {
     T("[%6u][E][%s:%u] %s(): not enough space in value: %u < %u\015\012", 41u, "text2", 43u, "text4", 45u, 46u);
     T("[%6u][E][%s:%u] %s(): nvs_get_str fail: %s %s\015\012", 41u, "text2", 43u, "text4", "text5", "text6");
     T("[%6u][W][%s:%u] %s(): already running\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][D][%s:%u] %s(): OTA Partition: %s\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): bad command %u\015\012", 41u, "text2", 43u, "text4", 45u);
     T("[%6u][E][%s:%u] %s(): too large %u > %u\015\012", 41u, "text2", 43u, "text4", 45u, 46u);
     T("[%6u][E][%s:%u] %s(): malloc failed\015\012", 41u, "text2", 43u, "text4");
@@ -713,6 +865,8 @@ static __attribute__((noinline)) void known11() {
     T("[%6u][E][%s:%u] %s(): Network Event Group Create Failed!\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): Network Event Queue Create Failed!\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): esp_event_loop_create_default failed!\015\012", 41u, "text2", 43u, "text4");
+}
+static __attribute__((noinline)) void known14() {
     T("[%6u][E][%s:%u] %s(): Network Event Task Start Failed!\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): event_handler_instance_register for WIFI_EVENT Failed!\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): event_handler_instance_register for IP_EVENT Failed!\015\012", 41u, "text2", 43u, "text4");
@@ -741,12 +895,15 @@ static __attribute__((noinline)) void known11() {
     T("[%6u][W][%s:%u] %s(): DHCP Lease out of range - Changing DHCP leasing start to %s\015\012", 41u, "text2", 43u, "text4", "text5");
     T("[%6u][E][%s:%u] %s(): The AP IP address (%s) can't be within the DHCP range (%s -- %s)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
     T("[%6u][E][%s:%u] %s(): The GatewayP address (%s) can't be within the DHCP range (%s -- %s)\015\012", 41u, "text2", 43u, "text4", "text5", "text6", "text7");
-}
-static __attribute__((noinline)) void known12() {
     T("[%6u][E][%s:%u] %s(): DHCPS Set Lease Failed! 0x%04x\015\012", 41u, "text2", 43u, "text4", 45u);
     T("[%6u][E][%s:%u] %s(): DHCPS Start Failed! 0x%04x\015\012", 41u, "text2", 43u, "text4", 45u);
+    T("[%6u][D][%s:%u] %s(): Arduino Event: %d - %s\015\012", 41u, "text2", 43u, "text4", -45, "text6");
     T("[%6u][E][%s:%u] %s(): esp_wifi_set_ps failed\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][W][%s:%u] %s(): Reason: %u - %s\015\012", 41u, "text2", 43u, "text4", 45u, "text6");
+    T("[%6u][D][%s:%u] %s(): WiFi Reconnect Running\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][D][%s:%u] %s(): WiFi AutoReconnect Running\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][D][%s:%u] %s(): STA IP: %u.%u.%u.%u, MASK: %u.%u.%u.%u, GW: %u.%u.%u.%u\015\012", 41u, "text2", 43u, "text4", 45u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u, 56u);
+    T("[%6u][D][%s:%u] %s(): ETH IP: %u.%u.%u.%u, MASK: %u.%u.%u.%u, GW: %u.%u.%u.%u\015\012", 41u, "text2", 43u, "text4", 45u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u, 56u);
     T("[%6u][E][%s:%u] %s(): STA Status Group Create Failed!\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): STA enable failed!\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): SSID too long or missing!\015\012", 41u, "text2", 43u, "text4");
@@ -770,6 +927,8 @@ static __attribute__((noinline)) void known12() {
     T("[RAD BLE] link security conn=%u encrypted=%u authenticated=%u bonded=%u key=%u\012", 41u, 42u, 43u, 44u, 45u);
     T("[RAD BLE] could not remove the unauthenticated bond conn=%u\012", 41u);
     T("[RAD BLE] paired conn=%u pairings=%d\012", 41u, -42);
+}
+static __attribute__((noinline)) void known15() {
     T("[RAD BLE] dropping conn=%u: not paired after %lu s\012", 41u, 3000000002UL);
     T("[RAD BLE] terminal id=%lu stage=%s ok=%u code=%s\012", 3000000001UL, "text2", 43u, "text4");
     T("[RAD BLE] refused conn=%u op=%s code=%s\012", 41u, "text2", "text3");
@@ -803,9 +962,20 @@ static __attribute__((noinline)) void known12() {
     T("[%6u][E][%s:%u] %s(): request handler not found\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): request handler failed to handle request\015\012", 41u, "text2", 43u, "text4");
     T("[MEM] free: %5u | max: %5u | frag: %3u%% \012", 41u, 42u, 43u);
-}
-static __attribute__((noinline)) void known13() {
     T("<div role='img' aria-label='{r}%' title='{r}%' class='q q-{q} {i} {h}'></div>", -41, 'c');
+    T("[%6u][E][%s:%u] %s(): NULL TX buffer pointer\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): NULL RX buffer pointer\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): no Default SDA Pin for Second Peripheral\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): no Default SCL Pin for Second Peripheral\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): xSemaphoreCreateMutex failed\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): could not acquire lock\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): bus already initialized. change pins only when not.\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): Can't allocate memory for I2C_%d rxBuffer\015\012", 41u, "text2", 43u, "text4", -45);
+    T("[%6u][E][%s:%u] %s(): Can't allocate memory for I2C_%d txBuffer\015\012", 41u, "text2", 43u, "text4", -45);
+    T("[%6u][E][%s:%u] %s(): Bus already started in Slave Mode.\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][W][%s:%u] %s(): Bus already started in Master Mode.\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): Bus is in Slave Mode\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): Unfinished Repeated Start transaction! Expected requestFrom, not beginTransmission! Clearing...\015\012", 41u, "text2", 43u, "text4");
     T("%s: %d%%", "text1", -42);
     T("E (%u) %s: QR text does not fit QR version %u\012", 41u, "text2", 43u);
     T("# %d", -41);
@@ -819,6 +989,8 @@ static __attribute__((noinline)) void known13() {
     T("E (%u) %s: %s: message is too big, insufficient buffer size\012", 41u, "text2", "text3");
     T("E (%u) %s: %s(%d): %s\012", 41u, "text2", "text3", -44, "text5");
     T("E (%u) %s: Writing failed: errno=%d\012", 41u, "text2", -43);
+}
+static __attribute__((noinline)) void known16() {
     T("E (%u) %s: Writing didn't complete in specified timeout: errno=%d\012", 41u, "text2", -43);
     T("E (%u) %s: Error to resend data \012", 41u, "text2");
     T("E (%u) %s: Failed to remove queued qos0 message from the outbox\012", 41u, "text2");
@@ -865,8 +1037,6 @@ static __attribute__((noinline)) void known13() {
     T("W (%u) %s: SSL related configs set, but the transport protocol is a non-SSL scheme, transport = %d\012", 41u, "text2", -43);
     T("W (%u) %s: Transport config set, but overridden by scheme from URI: transport = %d, uri scheme = %s\012", 41u, "text2", -43, "text4");
     T("E (%u) %s: Client has started\012", 41u, "text2");
-}
-static __attribute__((noinline)) void known14() {
     T("E (%u) %s: Error create mqtt task\012", 41u, "text2");
     T("E (%u) %s: Client cannot be stopped from MQTT task\012", 41u, "text2");
     T("W (%u) %s: Client asked to stop, but was not started\012", 41u, "text2");
@@ -881,6 +1051,8 @@ static __attribute__((noinline)) void known14() {
     T("E (%u) %s: Failed to get count of scanned APs\012", 41u, "text2");
     T("E (%u) %s: Failed to allocate memory for AP list\012", 41u, "text2");
     T("E (%u) %s: Failed to get scanned AP records\012", 41u, "text2");
+}
+static __attribute__((noinline)) void known17() {
     T("E (%u) %s: Failed to start scan\012", 41u, "text2");
     T("I (%u) %s: STA Start\012", 41u, "text2");
     T("I (%u) %s: STA Got IP\012", 41u, "text2");
@@ -896,6 +1068,13 @@ static __attribute__((noinline)) void known14() {
     T("[%6u][E][%s:%u] %s(): GPIO%u: %s: ADC2 not initialized yet.\015\012", 41u, "text2", 43u, "text4", 45u, "text6");
     T("[%6u][E][%s:%u] %s(): GPIO%u: %s: ADC2 is in use by Wi-Fi. Please see https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/adc.html#adc-limitations for more info\015\012", 41u, "text2", 43u, "text4", 45u, "text6");
     T("[%6u][E][%s:%u] %s(): GPIO%u: %s\015\012", 41u, "text2", 43u, "text4", 45u, "text6");
+    T("[%6u][D][%s:%u] %s(): eFuse Two Point: Supported\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][D][%s:%u] %s(): eFuse Vref: Supported\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][D][%s:%u] %s(): Vref to GPIO%u: %u\015\012", 41u, "text2", 43u, "text4", 45u, 46u);
+    T("[%6u][I][%s:%u] %s(): ADC%u: Characterized using Two Point Value: %u\012\015\012", 41u, "text2", 43u, "text4", 45u, 46u);
+    T("[%6u][I][%s:%u] %s(): ADC%u: Characterized using eFuse Vref: %u\012\015\012", 41u, "text2", 43u, "text4", 45u, 46u);
+    T("[%6u][I][%s:%u] %s(): ADC%u: Characterized using Vref to GPIO%u: %u\012\015\012", 41u, "text2", 43u, "text4", 45u, 46u, 47u);
+    T("[%6u][I][%s:%u] %s(): ADC%u: Characterized using Default Vref: %u\012\015\012", 41u, "text2", 43u, "text4", 45u, 46u);
     T("[%6u][E][%s:%u] %s(): Callback Object Malloc Failed\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): duplicate func=%8p arg=%8p\015\012", 41u, "text2", 43u, "text4", reinterpret_cast<void *>(0x3ffb0005), reinterpret_cast<void *>(0x3ffb0006));
     T("[%6u][E][%s:%u] %s(): not found func=%8p arg=%8p\015\012", 41u, "text2", 43u, "text4", reinterpret_cast<void *>(0x3ffb0005), reinterpret_cast<void *>(0x3ffb0006));
@@ -903,9 +1082,18 @@ static __attribute__((noinline)) void known14() {
     T("[%6u][E][%s:%u] %s(): Bad frequency: %u MHz! Options are: 240, 160, 80, %u, %u and %u MHz\015\012", 41u, "text2", 43u, "text4", 45u, 46u, 47u, 48u);
     T("[%6u][E][%s:%u] %s(): Can not switch to 240 MHz! Chip CPU frequency rated for 160MHz.\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): CPU clock could not be set to %u MHz\015\012", 41u, "text2", 43u, "text4", 45u);
+    T("[%6u][D][%s:%u] %s(): %s: %u / %u = %u Mhz, APB: %u Hz\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u, 48u, 49u);
     T("[%6u][E][%s:%u] %s(): Invalid pin selected\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): GPIO config failed\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): GPIO ISR Service Failed To Start\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): bus is already initialized\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][I][%s:%u] %s(): Initialising I2C Master: sda=%d scl=%d freq=%d\015\012", 41u, "text2", 43u, "text4", -45, -46, -47);
+    T("[%6u][E][%s:%u] %s(): i2c_param_config failed\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): i2c_driver_install failed\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): bus is not initialized\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): rx_ring_buf_full\015\012", 41u, "text2", 43u, "text4");
+    T("[%6u][E][%s:%u] %s(): Invalid port num: %u\015\012", 41u, "text2", 43u, "text4", 45u);
+    T("[%6u][E][%s:%u] %s(): Lock is not initialized! Did you call i2c_slave_init()\077\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): Failed to add loop task to WDT\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): OTA verification failed! Start rollback to the previous version ...\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): Failed to format the broken NVS partition!\015\012", 41u, "text2", 43u, "text4");
@@ -925,13 +1113,12 @@ static __attribute__((noinline)) void known14() {
     T("[%6u][E][%s:%u] %s(): UART%d changing stop bits failed.\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][E][%s:%u] %s(): UART%d changing RX pin failed.\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][E][%s:%u] %s(): UART%d changing TX pin failed.\015\012", 41u, "text2", 43u, "text4", -45);
+}
+static __attribute__((noinline)) void known18() {
     T("[%6u][E][%s:%u] %s(): Partition could not be found\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): Could not read buffer from flash\015\012", 41u, "text2", 43u, "text4");
-}
-static __attribute__((noinline)) void known15() {
     T("[%6u][W][%s:%u] %s(): UART%d FIFO Overflow. Consider adding Hardware Flow Control to your Application.\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][W][%s:%u] %s(): UART%d Buffer Full. Consider increasing your buffer size of your Application.\015\012", 41u, "text2", 43u, "text4", -45);
-    T("[%6u][E][%s:%u] %s(): xSemaphoreCreateMutex failed\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s():  -- UART%d Event Task not Created!\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][W][%s:%u] %s(): OnReceive is set to Timeout only, thus FIFO Full is now 120 bytes.\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): Serial number is invalid, please use a number from 0 to %u\015\012", 41u, "text2", 43u, "text4", 45u);
@@ -945,11 +1132,14 @@ static __attribute__((noinline)) void known15() {
     T("[%6u][E][%s:%u] %s(): No enought memory for the operation.\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][W][%s:%u] %s(): String.Replace() Insufficient space to replace string\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): fail on fd %d, errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
+    T("[%6u][D][%s:%u] %s(): Disconnected: RES: %d, ERR: %d\015\012", 41u, "text2", 43u, "text4", -45, -46);
+    T("[%6u][I][%s:%u] %s(): Unexpected: RES: %d, ERR: %d\015\012", 41u, "text2", 43u, "text4", -45, -46);
     T("[%6u][E][%s:%u] %s(): Not enough memory to allocate buffer\015\012", 41u, "text2", 43u, "text4");
     T("[%6u][E][%s:%u] %s(): fail on %d, errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
     T("[%6u][E][%s:%u] %s(): socket: %d\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][E][%s:%u] %s(): connect on fd %d, errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
     T("[%6u][E][%s:%u] %s(): select on fd %d, errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
+    T("[%6u][I][%s:%u] %s(): select returned due to timeout %d ms for fd %d\015\012", 41u, "text2", 43u, "text4", -45, -46);
     T("[%6u][E][%s:%u] %s(): getsockopt on fd %d, errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
     T("[%6u][E][%s:%u] %s(): socket error on fd %d, errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
     T("[%6u][E][%s:%u] %s(): Setsockopt 'SO_SNDTIMEO'' on fd %d failed. errno: %d, \042%s\042\015\012", 41u, "text2", 43u, "text4", -45, -46, "text7");
@@ -962,25 +1152,6 @@ static __attribute__((noinline)) void known15() {
     T("[%6u][E][%s:%u] %s(): could not set socket option: %d\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][E][%s:%u] %s(): could not bind socket: %d\015\012", 41u, "text2", 43u, "text4", -45);
     T("[%6u][E][%s:%u] %s(): could not join igmp: %d\015\012", 41u, "text2", 43u, "text4", -45);
-    T("[%6u][E][%s:%u] %s(): NULL TX buffer pointer\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): NULL RX buffer pointer\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): no Default SDA Pin for Second Peripheral\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): no Default SCL Pin for Second Peripheral\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): could not acquire lock\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): bus already initialized. change pins only when not.\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): Can't allocate memory for I2C_%d rxBuffer\015\012", 41u, "text2", 43u, "text4", -45);
-    T("[%6u][E][%s:%u] %s(): Can't allocate memory for I2C_%d txBuffer\015\012", 41u, "text2", 43u, "text4", -45);
-    T("[%6u][E][%s:%u] %s(): Bus already started in Slave Mode.\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][W][%s:%u] %s(): Bus already started in Master Mode.\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): Bus is in Slave Mode\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): Unfinished Repeated Start transaction! Expected requestFrom, not beginTransmission! Clearing...\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): bus is already initialized\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): i2c_param_config failed\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): i2c_driver_install failed\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): bus is not initialized\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): rx_ring_buf_full\015\012", 41u, "text2", 43u, "text4");
-    T("[%6u][E][%s:%u] %s(): Invalid port num: %u\015\012", 41u, "text2", 43u, "text4", 45u);
-    T("[%6u][E][%s:%u] %s(): Lock is not initialized! Did you call i2c_slave_init()\077\015\012", 41u, "text2", 43u, "text4");
     T("E (%u) %s: not found otadata\012", 41u, "text2");
     T("E (%u) %s: mmap otadata filed. Err=0x%8x\012", 41u, "text2", 43u);
     T("E (%u) %s: write data is invalid\012", 41u, "text2");
@@ -989,8 +1160,6 @@ static __attribute__((noinline)) void known15() {
     T("E (%u) %s: Rollback is not possible, do not have any suitable apps in slots\012", 41u, "text2");
     T("I (%u) %s: Rollback to previously worked partition. Restart.\012", 41u, "text2");
     T("E (%u) %s: Running firmware is factory\012", 41u, "text2");
-}
-static __attribute__((noinline)) void known16() {
     T("E (%u) %s: Running app has not confirmed state (ESP_OTA_IMG_PENDING_VERIFY)\012", 41u, "text2");
     T("E (%u) %s: mismatch chip ID, expected %d, found %d\012", 41u, "text2", -43, -44);
     T("E (%u) %s: Image requires chip rev >= v%d.%d, but chip is v%d.%d\012", 41u, "text2", -43, -44, -45, -46);
@@ -1006,6 +1175,8 @@ static __attribute__((noinline)) void known16() {
     T("E (%u) %s: Segment %d load address 0x%08x, doesn't match data 0x%08x\012", 41u, "text2", -43, 44u, 45u);
     T("I (%u) %s: segment %d: paddr=%08x vaddr=%08x size=%05xh (%6d) %s\012", 41u, "text2", -43, 44u, 45u, 46u, -47, "text8");
     T("E (%u) %s: bootloader_mmap(0x%x, 0x%x) failed\012", 41u, "text2", 43u, 44u);
+}
+static __attribute__((noinline)) void known19() {
     T("E (%u) %s: image offset has wrapped\012", 41u, "text2");
     T("E (%u) %s: partition size 0x%x invalid, larger than 16MB\012", 41u, "text2", 43u);
     T("E (%u) %s: Image hash failed - image is corrupt\012", 41u, "text2");
@@ -1051,8 +1222,6 @@ static __attribute__((noinline)) void known16() {
     T("E (%u) %s: %s(%d): set gpio for RMT driver failed\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): RMT CLK DIV ERR\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): RMT carrier frequency can't be zero\012", 41u, "text2", "text3", -44);
-}
-static __attribute__((noinline)) void known17() {
     T("E (%u) %s: %s(%d): initialize RMT driver failed\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): RMT PARAM LEN ERROR\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): RMT WR MEM OVERFLOW\012", 41u, "text2", "text3", -44);
@@ -1068,6 +1237,8 @@ static __attribute__((noinline)) void known17() {
     T("E (%u) %s: %s(%d): data bit error\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): stop bit error\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): rx flow thresh error\012", 41u, "text2", "text3", -44);
+}
+static __attribute__((noinline)) void known20() {
     T("E (%u) %s: %s(%d): hw_flowctrl mode error\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): uart driver error\012", 41u, "text2", "text3", -44);
     T("E (%u) %s: %s(%d): empty intr threshold error\012", 41u, "text2", "text3", -44);
@@ -1113,8 +1284,6 @@ static __attribute__((noinline)) void known17() {
     T("E (%u) %s: Bind [sock=%d] to interface %s fail\012", 41u, "text2", -43, "text4");
     T("E (%u) %s: [sock=%d] select() error: %s\012", 41u, "text2", -43, "text4");
     T("E (%u) %s: [sock=%d] select() timeout\012", 41u, "text2", -43);
-}
-static __attribute__((noinline)) void known18() {
     T("E (%u) %s: [sock=%d] getsockopt() error: %s\012", 41u, "text2", -43, "text4");
     T("E (%u) %s: [sock=%d] delayed connect error: %s\012", 41u, "text2", -43, "text4");
     T("E (%u) %s: [sock=%d] connect() error: %s\012", 41u, "text2", -43, "text4");
@@ -1130,6 +1299,8 @@ static __attribute__((noinline)) void known18() {
     T("I (%u) %s: Failed to verify peer certificate!\012", 41u, "text2");
     T("I (%u) %s: Certificate verified.\012", 41u, "text2");
     T("E (%u) %s: mbedtls_ssl_handshake returned -0x%04X\012", 41u, "text2", 43u);
+}
+static __attribute__((noinline)) void known21() {
     T("E (%u) %s: empty arg passed to esp_tls_get_bytes_avail()\012", 41u, "text2");
     T("E (%u) %s: mbedtls_ssl_set_hostname returned -0x%04X\012", 41u, "text2", 43u);
     T("E (%u) %s: mbedtls_ssl_config_defaults returned -0x%04X\012", 41u, "text2", 43u);
@@ -1175,8 +1346,6 @@ static __attribute__((noinline)) void known18() {
     T("E (%u) %s: Error allocate memory\012", 41u, "text2");
     T("E (%u) %s: Error initialize transport\012", 41u, "text2");
     T("E (%u) %s: Failed to set TCP config\012", 41u, "text2");
-}
-static __attribute__((noinline)) void known19() {
     T("E (%u) %s: Error initialize SSL Transport\012", 41u, "text2");
     T("E (%u) %s: Failed to set SSL config\012", 41u, "text2");
     T("E (%u) %s: Error set configurations\012", 41u, "text2");
@@ -1192,6 +1361,8 @@ static __attribute__((noinline)) void known19() {
     T("E (%u) %s: Connection failed, sock < 0\012", 41u, "text2");
     T("E (%u) %s: Connection failed\012", 41u, "text2");
     T("E (%u) %s: Asynchronous mode doesn't work for HTTP based connection\012", 41u, "text2");
+}
+static __attribute__((noinline)) void known22() {
     T("%s %s", "text1", "text2");
     T("E (%u) %s: Out of buffer\012", 41u, "text2");
     T("\077%s", "text1");
@@ -1237,8 +1408,6 @@ static __attribute__((noinline)) void known19() {
     T("E (%u) %s: Please use esp_netif_set_ip_info interface to configure subnet mask\012", 41u, "text2");
     T("E (%u) %s: %s: NVS has not been initialized. Call nvs_flash_init before starting WiFi/BT.\012", 41u, "text2", "text3");
     T("E (%u) %s: %s: calibration data MAC check failed: expected %02x:%02x:%02x:%02x:%02x:%02x, found %02x:%02x:%02x:%02x:%02x:%02x\012", 41u, "text2", "text3", 44u, 45u, 46u, 47u, 48u, 49u, 50u, 51u, 52u, 53u, 54u, 55u);
-}
-static __attribute__((noinline)) void known20() {
     T("E (%u) %s: %s: failed to get cal_data(0x%x)\012", 41u, "text2", "text3", 44u);
     T("E (%u) %s: %s: store calibration data failed(0x%x)\012\012", 41u, "text2", "text3", 44u);
     T("E (%u) %s: %s: store calibration mac failed(0x%x)\012\012", 41u, "text2", "text3", 44u);
@@ -1254,6 +1423,8 @@ static __attribute__((noinline)) void known20() {
     T("E (%u) %s: CPU %d: %s\012", 41u, "text2", -43, "text4");
     T("E (%u) %s: Aborting.\012", 41u, "text2");
     T("E (%u) %s: Print CPU %d (current core) backtrace\012", 41u, "text2", -43);
+}
+static __attribute__((noinline)) void known23() {
     T("E (%u) %s: Print CPU %d backtrace\012", 41u, "text2", -43);
     T("I (%u) %s: App cpu up.\012", 41u, "text2");
     T("I (%u) %s: Multicore app\012", 41u, "text2");
@@ -1299,8 +1470,6 @@ static __attribute__((noinline)) void known20() {
     T("E (%u) %s: Failed to deinit Wi-Fi (0x%x)\012", 41u, "text2", 43u);
     T("E (%u) %s: esp_wifi_get_mac failed with %d\012", 41u, "text2", -43);
     T("E (%u) %s: esp_wifi_register_if_rxcb for if=%p failed with %d\012", 41u, "text2", reinterpret_cast<void *>(0x3ffb0003), -44);
-}
-static __attribute__((noinline)) void known21() {
     T("E (%u) %s: netstack cb reg failed with %d\012", 41u, "text2", -43);
     T("I (%u) %s: esp_wifi_internal_set_sta_ip failed with %d\012", 41u, "text2", -43);
     T("E (%u) %s: Failed to create wifi interface handle\012", 41u, "text2");
@@ -1316,6 +1485,9 @@ static __attribute__((noinline)) void known21() {
     T("    free %d allocated %d min_free %d largest_free_block %d\012", -41, -42, -43, -44);
     T("I (%u) %s: Initializing. RAM available for dynamic allocation:\012", 41u, "text2");
     T("I (%u) %s: At %08X len %08X (%d KiB): %s\012", 41u, "text2", 43u, 44u, -45, "text6");
+}
+static __attribute__((noinline)) void known24() {
+    T("CORRUPT HEAP: multi_heap.c:%d detected at 0x%08x\012", -41, 42u);
     T("\011%p %s size: %x (%p)\012", reinterpret_cast<void *>(0x3ffb0001), "text2", 43u, reinterpret_cast<void *>(0x3ffb0004));
     T("tlsf_add_pool: Memory must be aligned by %u bytes.\012", 41u);
     T("tlsf_add_pool: Memory size must be between %u and %u bytes.\012", 41u, 42u);
@@ -1335,6 +1507,9 @@ static __attribute__((noinline)) void known21() {
     T("E (%u) %s: Failed to verify certificate\012", 41u, "text2");
     T("E (%u) %s: Failed to attach bundle\012", 41u, "text2");
     T("\253\3676}\224#\244\233\012\212\213\253\353\3759%f\361^\376\214\256\215Ay\235\011`\316(\251\323\212m\363\326E\324\362\230\2048e\240", 12.3456);
+    T("E (%u) %s: Failed to allocate task args!\012", 41u, "text2");
+    T("E (%u) %s: Failed to allocate pthread data!\012", 41u, "text2");
+    T("E (%u) %s: Failed to create task!\012", 41u, "text2");
     T("E (%u) %s: No MD5 found in partition table\012", 41u, "text2");
     T("E (%u) %s: Partition table MD5 mismatch\012", 41u, "text2");
     T("E (%u) %s: load_partitions returned 0x%x\012", 41u, "text2", 43u);
@@ -1361,8 +1536,6 @@ static __attribute__((noinline)) void known21() {
     T("E (%u) %s: poll_write select error %d, errno = %s, fd = %d\012", 41u, "text2", -43, "text4", -45);
     T("Unhandled interrupt %d on cpu %d!\012", -41, -42);
     T("E (%u) %s: No AES context supplied\012", 41u, "text2");
-}
-static __attribute__((noinline)) void known22() {
     T("E (%u) %s: No IV supplied\012", 41u, "text2");
     T("E (%u) %s: No aad supplied\012", 41u, "text2");
     T("E (%u) %s: No GCM context supplied\012", 41u, "text2");
@@ -1374,6 +1547,8 @@ static __attribute__((noinline)) void known22() {
     T("%s%s\012", "text1", "text2");
     T("%sUnknown reason (this should not happen)\012", "text1");
     T("BTDM ROM VERSION %04x\012", 41u);
+}
+static __attribute__((noinline)) void known25() {
     T("BD_ADDR: %02X:%02X:%02X:%02X:%02X:%02X\012", 41u, 42u, 43u, 44u, 45u, 46u);
     T("BTDM CONTROLLER VERSION: %06x\012", 41u);
     T("BTDM CONTROLLER DATE: %s %s\012", "text1", "text2");
@@ -1423,10 +1598,129 @@ static __attribute__((noinline)) void known22() {
     T("I (%d) %s: Reserved data length:%d\012", -41, "text2", -43);
     T("E (%u) %s: %s %d %s ret=0x%X\012", 41u, "text2", "text3", -44, "text5", 46u);
     T("E (%u) %s: invalid static ip\012", 41u, "text2");
-}
-static __attribute__((noinline)) void known23() {
     T("I (%u) %s: %s ip: %d.%d.%d.%d, mask: %d.%d.%d.%d, gw: %d.%d.%d.%d\012", 41u, "text2", "text3", -44, -45, -46, -47, -48, -49, -50, -51, -52, -53, -54, -55);
-    T(" ^ @\200] @4^ @\200] @I (%u) %s: %s\012", 41u, "text2", "text3");
+    T("|\350!@\320\347!@\220\350!@\320\347!@I (%u) %s: %s\012", 41u, "text2", "text3");
     T("e%ld", -70001L);
+    T("$\272\011@,\272\011@$\273\011@ASSERT_WARN(%d %d), in %s at line %d", -41, -42, "text3", -44);
+    T("@i2c_master_reset %d\012", -41);
+    T("@\077FINDDEPTH,move,refused=%d,to=%.2f\012", -41, 22.3456);
+    T("\255@\077!\255@\077.\255@\077:\255@\077D\255@\077:\255@\077%LA\077\371'D\077E", 12.3456);
+    T("@\077%LA\077\371'D\077E", 12.3456);
+    T("\257@\077\225\234@\077\344{@\077%LA\077\371'D\077s", 12.3456);
+    T("&\257@\077e\257@\077~\234@\077\344{@\077%LA\077\371'D\077A", 12.3456);
+    T("s\257@\077\201\257@\077:\234@\077\344{@\077%LA\077\371'D\077A", 12.3456);
 }
-static void known() { known0(); vTaskDelay(1); known1(); vTaskDelay(1); known2(); vTaskDelay(1); known3(); vTaskDelay(1); known4(); vTaskDelay(1); known5(); vTaskDelay(1); known6(); vTaskDelay(1); known7(); vTaskDelay(1); known8(); vTaskDelay(1); known9(); vTaskDelay(1); known10(); vTaskDelay(1); known11(); vTaskDelay(1); known12(); vTaskDelay(1); known13(); vTaskDelay(1); known14(); vTaskDelay(1); known15(); vTaskDelay(1); known16(); vTaskDelay(1); known17(); vTaskDelay(1); known18(); vTaskDelay(1); known19(); vTaskDelay(1); known20(); vTaskDelay(1); known21(); vTaskDelay(1); known22(); vTaskDelay(1); known23(); vTaskDelay(1); puts_("KNOWN 1383\n"); }
+static __attribute__((noinline)) void known26() {
+    T("9\260@\077\134\260@\077\134\233@\077n\252@\077%LA\077\371'D\077A", 12.3456);
+    T("\371'D\077\306yD\077p\254@\077\331\260@\077%LA\077\343\260@\077S", 12.3456);
+    T("\371'D\077\307}@\077e\245@\077\352\255@\077%LA\077\371'D\077E", 12.3456);
+    T("@\334.\042@\314.\042@\324.\042@\042%s\042:%.4g%s", "text1", 22.3456, "text3");
+    T("\241 @\134\240 @I (%u) %s: %s\012", 41u, "text2", "text3");
+    T("\234\310\011@\244\310\011@\234\311\011@ASSERT_WARN(%d %d), in %s at line %d", -41, -42, "text3", -44);
+    T("_ @:_ @S_ @l_ @\206_ @\241_ @i2c_master_reset %d\012", -41);
+    T("L@\077FINDDEPTH,move,refused=%d,to=%.2f\012", -41, 22.3456);
+    T("RAD_BLE_PASSKEY %06lu\012", 3000000001UL);
+    T("@\220\224\042@\200\224\042@\210\224\042@\042%s\042:%.4g%s", "text1", 22.3456, "text3");
+    T("\210ARAD_HDIAG layout_mismatch heap=%u walked=%u expected=%u\012", 41u, 42u, 43u);
+    T("\012RAD_HFAIL %u %u %08x %s %u %u %s\012", 41u, 42u, 43u, "text4", 45u, 46u, "text7");
+    T("RAD_HTRACEINFO stopped %u %u\012", 41u, 42u);
+    T("RAD_HTRACEINFO dump %u %u %u %s %u\012", 41u, 42u, 43u, "text4", 45u);
+    T("RAD_HTRACE %u %08x %08x %u", 41u, 42u, 43u, 44u);
+    T(" %08x", 41u);
+    T(" f%08x", 41u);
+    T("RAD_HTRACEINFO started %u %s %u %s\012", 41u, "text2", 43u, "text4");
+    T("RAD_HDIAG start records=%u snapshot_words=%u,%u,%u iram_free=%u boot_trace=%u..%u tracing=%u\012", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u);
+    T("RAD_HEAPT %u %u %u %u %u %u %u\012", 41u, 42u, 43u, 44u, 45u, 46u, 47u);
+    T("RAD_HSNAP %s %u %u %u %u %u %u\012", "text1", 42u, 43u, 44u, 45u, 46u, 47u);
+    T("RAD_HMAP %s %u", "text1", 42u);
+    T(" %x:%u%c", 41u, 42u, 'd');
+    T("RAD_HSNAP %s end\012", "text1");
+    T("RAD_HSNAP %s none\012", "text1");
+    T("RAD_HREG %s %u %08x %08x %08x %u %u %u %u %u %u\012", "text1", 42u, 43u, 44u, 45u, 46u, 47u, 48u, 49u, 50u, 51u);
+    T("RAD_HDIAG reset %u\012", 41u);
+    T("RAD_HSTACK ended %s %u %u %u\012", "text1", 42u, 43u, 44u);
+    T("RAD_HTASK %s %u %d %u %08x %u %08x\012", "text1", 42u, -43, 44u, 45u, 46u, 47u);
+    T("RAD_HSTACK live %s %u %u 0\012", "text1", 42u, 43u);
+    T("RAD_HTASK end %u\012", 41u);
+    T("RAD_HDIAG boot_trace %u %u\012", 41u, 42u);
+    T("RAD_HDIAG status records=%u tracing=%u rolling=%u windows=%u stop_at=%u count=%u failures=%u snapshot_words=%u,%u,%u iram_free=%u\012", 41u, 42u, 43u, 44u, 45u, 46u, 47u, 48u, 49u, 50u, 51u);
+    T("\042%s\042:%.2f%s", "text1", 22.3456, "text3");
+    T("RAD_HEALTH {\042event\042:\042boot\042,\042schema\042:1,\042boot_id\042:%lu,\042uptime_ms\042:%llu,\042product\042:\042%s\042,\042variant\042:\042%s\042,\042device_id\042:\042%s\042,\042flash_bytes\042:%lu,\042build_sha\042:\042%s\042,\042image_sha256\042:\042%s\042,\042track\042:\042%s\042}\012", 3000000001UL, 12345678902ULL, "text3", "text4", "text5", 3000000006UL, "text7", "text8", "text9");
+    T("RAD_HEALTH {\042event\042:\042heartbeat\042,\042boot_id\042:%lu,\042uptime_ms\042:%llu,\042ready\042:%s,\042app_age_ms\042:%lu,\042wifi\042:%s,\042bench_wifi\042:%s,\042ip\042:\042%s\042,\042internet\042:%s,\042network_age_ms\042:%lu,\042network_probe_deferred\042:%s,\042disconnects\042:%lu,\042mqtt\042:%s,\042ble\042:%s,\042ram_free\042:%u,\042ram_largest\042:%u,\042ram_min\042:%u}\012", 3000000001UL, 12345678902ULL, "text3", 3000000004UL, "text5", "text6", "text7", "text8", 3000000009UL, "text10", 3000000011UL, "text12", "text13", 54u, 55u, 56u);
+    T("[%6u][W][%s:%u] %s(): [%s] observer stack left=%u of %u\015\012", 41u, "text2", 43u, "text4", "text5", 46u, 47u);
+    T("%A\077", 12.3456);
+    T("'%A\077", 12.3456);
+    T("7%A\077", 12.3456);
+    T("G%A\077", 12.3456);
+    T("P%A\077", 12.3456);
+    T("`%A\077", 12.3456);
+    T("j%A\077", 12.3456);
+    T("t%A\077", 12.3456);
+    T("\213%A\077", 12.3456);
+    T("\233%A\077", 12.3456);
+    T("\244%A\077", 12.3456);
+    T("\260%A\077", 12.3456);
+    T("\275%A\077", 12.3456);
+    T("\307%A\077", 12.3456);
+    T("\326%A\077", 12.3456);
+    T("\336%A\077", 12.3456);
+    T("\342%A\077", 12.3456);
+    T("\354%A\077", 12.3456);
+    T("\364%A\077", 12.3456);
+    T("\371%A\077", 12.3456);
+    T("\376%A\077", 12.3456);
+    T("\012RAD_PERF {\042event\042:\042%s\042,\042schema\042:1,\042boot_id\042:%lu,\042uptime_ms\042:%llu", "text1", 3000000002UL, 12345678903ULL);
+    T(",\042int_total\042:%u,\042int_free\042:%u,\042int_largest\042:%u,\042int_min\042:%u", 41u, 42u, 43u, 44u);
+}
+static __attribute__((noinline)) void known27() {
+    T(",\042mode\042:\042%s\042,\042frames\042:%lu,\042intervals\042:%lu,\042active_ms\042:%lu,\042gap_max_us\042:%lu,\042timed\042:%lu,\042draw_us\042:%lu,\042draw_max_us\042:%lu", "text1", 3000000002UL, 3000000003UL, 3000000004UL, 3000000005UL, 3000000006UL, 3000000007UL, 3000000008UL);
+    T("%s[\042%s\042,%lu,%ld]", "text1", "text2", 3000000003UL, -70004L);
+    T("RAD_WIFI leave result=%d\012", -41);
+    T("%eD\077", 12.3456);
+    T("!@I (%u) %s: %s\012", 41u, "text2", "text3");
+    T("\274\011@ASSERT_WARN(%d %d), in %s at line %d", -41, -42, "text3", -44);
+    T("M @\033M @6M @SM @nM @\207M @\240M @\272M @\325M @i2c_master_reset %d\012", -41);
+    T("@\304\202\042@\264\202\042@\274\202\042@\042%s\042:%.4g%s", "text1", 22.3456, "text3");
+    T("\365 @D\364 @I (%u) %s: %s\012", 41u, "text2", "text3");
+    T("\273\011@ASSERT_WARN(%d %d), in %s at line %d", -41, -42, "text3", -44);
+    T("L@\077\033L@\077FINDDEPTH,move,refused=%d,to=%.2f\012", -41, 22.3456);
+    T("' N@\234`\352> %s", "text1");
+    T("%u steps, ~%u min", 41u, 42u);
+    T("[%6u][E][%s:%u] %s(): [%s] Could not start the chooser\015\012", 41u, "text2", 43u, "text4", "text5");
+    T("RAMP_TEST,refused,possible=%d,known=%u\012", -41, 42u);
+    T("RAMP_TEST,begin,program=%s,steps=%u,original=%u,travel_mm=%.1f,band_mm=%.1f..%.1f,margin_mm=%.1f,baud=%u\012", "text1", 42u, 43u, 42.3456, 52.3456, 62.3456, 72.3456, 48u);
+    T("RAMP_TEST,%u,%u,,,%s,%.0f,,,,,,,,,,,skipped_predicted_overshoot_%.0fmm\012", 41u, 42u, "text3", 42.3456, 52.3456);
+    T("RAMP_TEST,%u,%u,,,%s,%.0f,,,,,,,,,,,ABORT_excursion_meas_%.1fmm\012", 41u, 42u, "text3", 42.3456, 52.3456);
+    T("RAMP_TRACE,%u,%d,%.2f,%.2f,%.2f,%.2f\012", 41u, -42, 32.3456, 42.3456, 52.3456, 62.3456);
+    T("%s %.0f%%", "text1", 22.3456);
+    T("%s lag max %.1f", "text1", 22.3456);
+    T("deep %+.1f shal %+.1f", 12.3456, 22.3456);
+    T("Ramp Test %u/%u", 41u, 42u);
+    T("RAMP_TEST,%u,%u,,,%s,%.0f,,,,,,,,,,,skipped_by_button\012", 41u, 42u, "text3", 42.3456);
+    T("RAMP_TEST,%u,%u,%.0f,%d,%s,%.0f,%u,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.2f,ok\012", 41u, 42u, 32.3456, -44, "text5", 62.3456, 47u, 82.3456, 92.3456, 102.3456, 112.3456, 122.3456, 132.3456, 142.3456, 152.3456, 162.3456);
+    T("RAMP_TEST,end,completed=%u,steps=%u,aborted=%s,restored=%d,reg03=%u\012", 41u, 42u, "text3", -44, 45u);
+    T("[%6u][E][%s:%u] %s(): [%s] Could not restore 0x03 = %u; power-cycle the machine\015\012", 41u, "text2", 43u, "text4", "text5", 46u);
+    T("%u of %u steps ran", 41u, 42u);
+    T("worst lag %.1fmm #%u", 12.3456, 42u);
+    T("0x03 back to %u%s", 41u, "text2");
+    T("%u ramp %.0fmm/s2", 41u, 22.3456);
+    T("%u no ramp FF%d%%", 41u, -42);
+    T("k\042@\042%s\042:%.4g%s", "text1", 22.3456, "text3");
+    T("\134\335 @\260\334 @p\335 @\260\334 @I (%u) %s: %s\012", 41u, "text2", "text3");
+    T("target: %f,\011speed: %f,\011acc: %f", 12.3456, 22.3456, 32.3456);
+    T("OSSM HAT found at %u baud", 41u);
+    T("WiFi config notification/indication return code: %d, %s", -41, "text2");
+    T("Speed knob config notification/indication return code: %d, %s", -41, "text2");
+    T("Latency compensation config notification/indication return code: %d, %s", -41, "text2");
+    T("RAD_BLE_PAIRING open pairings=%d\012", -41);
+    T("Notification/Indication return code: %d, %s", -41, "text2");
+    T("GPIO set pin%d (GPIO %d) to %s", -41, -42, "text3");
+    T("%c%d", 'b', -42);
+    T("%c%d/%d", 'b', -42, -43);
+    T("%c%d %d/%d", 'b', -42, -43, -44);
+    T("[RAD BLE] event %s\012", "text1");
+    T("[RAD BLE] response %s\012", "text1");
+    T("[RAD BLE] pairing window open for %lu s (pairings=%d)\012", 3000000001UL, -42);
+    T("[RAD BLE] pairing code %06lu\012", 3000000001UL);
+}
+static void known() { known0(); vTaskDelay(1); known1(); vTaskDelay(1); known2(); vTaskDelay(1); known3(); vTaskDelay(1); known4(); vTaskDelay(1); known5(); vTaskDelay(1); known6(); vTaskDelay(1); known7(); vTaskDelay(1); known8(); vTaskDelay(1); known9(); vTaskDelay(1); known10(); vTaskDelay(1); known11(); vTaskDelay(1); known12(); vTaskDelay(1); known13(); vTaskDelay(1); known14(); vTaskDelay(1); known15(); vTaskDelay(1); known16(); vTaskDelay(1); known17(); vTaskDelay(1); known18(); vTaskDelay(1); known19(); vTaskDelay(1); known20(); vTaskDelay(1); known21(); vTaskDelay(1); known22(); vTaskDelay(1); known23(); vTaskDelay(1); known24(); vTaskDelay(1); known25(); vTaskDelay(1); known26(); vTaskDelay(1); known27(); vTaskDelay(1); puts_("KNOWN 1669\n"); }

@@ -1,5 +1,11 @@
 // Bench only: prints a long list of texts through every way printf and scanf are reached, so that
 // the logs of two builds can be compared byte by byte. Takes the place of setup() and loop().
+#pragma GCC diagnostic ignored "-Wformat"
+#pragma GCC diagnostic ignored "-Wformat-truncation"
+#pragma GCC diagnostic ignored "-Wformat-overflow"
+#pragma GCC diagnostic ignored "-Wformat-extra-args"
+#pragma GCC diagnostic ignored "-Wformat-zero-length"
+#pragma GCC diagnostic ignored "-Wnonnull"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_rom_sys.h>
