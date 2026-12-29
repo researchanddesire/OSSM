@@ -34,6 +34,9 @@ void drawQR(u8g2_t* u8g2, const char* text, int originX, int originY,
             uint8_t version = 3, int scale = 2);
 void drawHeaderIcons(u8g2_t* u8g2, const HeaderIconsData& data);
 void drawTextPage(u8g2_t* u8g2, const TextPage& page);
+// Redraws only the bottom text of a page that drawTextPage has just drawn,
+// for a text that changes every second.
+void drawTextPageBottom(u8g2_t* u8g2, const TextPage& page);
 
 }  // namespace ui
 

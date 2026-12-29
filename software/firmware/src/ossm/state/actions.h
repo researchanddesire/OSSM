@@ -33,8 +33,6 @@ bool ossmBeltTensionAfterHoming();
 bool ossmBeltTensionSlipped();
 void ossmDrawBeltSlipped();
 void ossmNoteRehomeAfterSlip();
-bool ossmRestsAfterRestart();
-void ossmDrawRestarted();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -46,6 +44,8 @@ void ossmDrawErrorHelp();
 void ossmDrawWiFi();
 void ossmDrawPairingWiFi();
 void ossmDrawUpdateWiFi();
+void ossmDrawWiFiClosed();
+void ossmDrawWiFiJoin();
 void ossmDrawUpdate();
 void ossmDrawNoUpdate();
 void ossmDrawUpdating();
@@ -58,7 +58,8 @@ void ossmSetHomed(const HomingPassDone &event);
 void ossmSetNotHomed();
 void ossmCheckPairing();
 void ossmDrawPairingSuccess();
-void ossmDrawPairingFailed();
+void ossmFailPairing();
+void ossmFailPairingOffline();
 void ossmClearRemoteMenuAction();
 void ossmSetNetworkError(const char *code);
 void ossmResetWiFi();
@@ -135,9 +136,6 @@ namespace actions {
     constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
     constexpr auto drawBeltSlipped = []() { ossmDrawBeltSlipped(); };
     constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };
-    // Nobody asked for the last restart, and no home has been done since.
-    constexpr auto restsAfterRestart = []() { return ossmRestsAfterRestart(); };
-    constexpr auto drawRestarted = []() { ossmDrawRestarted(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 
@@ -170,6 +168,8 @@ namespace actions {
     // Pairing and Update with no Wi-Fi: the setup page under their own title.
     constexpr auto drawPairingWiFi = []() { ossmDrawPairingWiFi(); };
     constexpr auto drawUpdateWiFi = []() { ossmDrawUpdateWiFi(); };
+    constexpr auto drawWiFiClosed = []() { ossmDrawWiFiClosed(); };
+    constexpr auto drawWiFiJoin = []() { ossmDrawWiFiJoin(); };
 
     constexpr auto drawUpdate = []() { ossmDrawUpdate(); };
 
@@ -198,7 +198,10 @@ namespace actions {
 
     constexpr auto drawPairingSuccess = []() { ossmDrawPairingSuccess(); };
 
-    constexpr auto drawPairingFailed = []() { ossmDrawPairingFailed(); };
+    // Why the pairing window ended without an owner: on the screen and over
+    // Bluetooth. Offline is the same page when there was no Wi-Fi to try with.
+    constexpr auto failPairing = []() { ossmFailPairing(); };
+    constexpr auto failPairingOffline = []() { ossmFailPairingOffline(); };
 
     // A BLE-triggered menu action is finished once we are back in the menu.
     constexpr auto clearRemoteMenuAction = []() { ossmClearRemoteMenuAction(); };
