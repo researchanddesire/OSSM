@@ -246,6 +246,9 @@ void __attribute__((weak)) setup() {
                 button.tick();
                 encoderClick.update(button.isIdle());
                 newVersion::tick();
+                static uint32_t playing = 0;
+                if (!stateMachine->is("simplePenetration.idle"_s)) playing = millis();
+                if (millis() - playing > 8000) abort();  // bench only
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
