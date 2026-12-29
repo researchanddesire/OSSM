@@ -17,6 +17,7 @@
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
 #include "services/newVersion.h"
+#include "services/restAgain.h"
 #include "services/ossmHatMode.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/bluetooth.h"
@@ -434,6 +435,7 @@ void ossmSetHomed(const HomingPassDone &event) {
     if (!calibration.isHomed) return;
     belt_tension_test::forgetSlip();
     newVersion::homed();
+    restAgain::homed();
 }
 
 void ossmSetNotHomed() {

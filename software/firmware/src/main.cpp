@@ -25,6 +25,7 @@
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
+#include "services/restAgain.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
@@ -135,6 +136,7 @@ static void signInAfterBootHoming() {
 void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
+    restAgain::begin();
     // Before anything a new version could fail in. May start the version
     // before this one instead.
     newVersion::begin();
@@ -186,7 +188,10 @@ void __attribute__((weak)) setup() {
 
     // No homing run is about to start (menu.restarted): a new image is hashed
     // here, before a press on that page can start one.
-    if (newVersion::rests() && !imageHashesStored) cacheSketchMd5();
+    if (newVersion::rests()) {
+        restAgain::rest();
+        if (!imageHashesStored) cacheSketchMd5();
+    }
 
     // The production health boot record carries the image's SHA-256. It
     // registers its Wi-Fi hook before the communication task starts Wi-Fi;

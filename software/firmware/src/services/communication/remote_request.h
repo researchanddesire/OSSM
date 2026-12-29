@@ -64,7 +64,9 @@ inline bool isInUse(const std::string &state) {
 
 /// These two stand in for the menu until a home is done: the page after a slip
 /// in the belt tension test, and the page after a restart that nobody asked
-/// for. Only the OSSM's own button or a restart leaves them.
+/// for. Only the OSSM's own button ends them, or switching the OSSM off and on.
+/// A restart leaves the first one, and finds the second one again
+/// (services/restAgain.h).
 inline bool isHomeFirstPage(const std::string &state) {
     return startsWith(state, "menu.beltSlipped") || startsWith(state, "menu.restarted");
 }
