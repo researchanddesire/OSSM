@@ -351,6 +351,7 @@ OSSM_FAST_CODE void watch(void *) {
         in.extending = extending;
         in.limitShare = limitShareNow();
         in.resting = capResting.load();
+        in.otherCap = capFixed.load() != 0 || std::isfinite(pressureReference.load());
         in.original = original;
         FastAccelStepper *pulse = getMotorPulseStepper();
         const uint32_t takenAt = yieldTakenAtMs.load();
@@ -426,9 +427,11 @@ OSSM_FAST_CODE void watch(void *) {
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
-        // Play is over and the servo has its own cap again: nothing is
-        // requested until a play mode arms the cap, which may be just now.
-        if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original) {
+        // Play is over and the servo has its own cap again, with no write of
+        // a lower one on its way: nothing is requested until a play mode arms
+        // the cap, which may be just now.
+        if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original &&
+            bus.wanted == original) {
             portENTER_CRITICAL(&mux);
             if (capResting.load()) {
                 capArmed = false;
@@ -1059,8 +1062,6 @@ bool consoleCommand(const char *command) {
     Serial.println("RAD_FORCE_ERROR unknown");
     return true;
 }
-
-bool consoleBusy() { return streamIntervalMs != 0; }
 
 void consolePoll() {
     if (streamIntervalMs == 0) return;

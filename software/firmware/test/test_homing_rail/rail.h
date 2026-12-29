@@ -61,9 +61,6 @@ struct Ossm {
     double fastestArrivalMmS = 0;  // at a stop
     double longestPressMs = 0;     // on a stop, without a break
     long sensorReads = 0;          // conversions of the board's current sensor
-    // A home has said that the rod may move, and it still stood then, with the
-    // motor off.
-    bool mayMove = false, stoodUntilThen = false;
 
     double pressMm() const;  // how far the target lies behind a stop
 };

@@ -52,7 +52,6 @@ bool braking = false;     // it brakes along its path, and then it is over
 bool hot = false;      // the motor has to cool down before the next mode
 bool knobDown = true;
 driveGuard::Stop stop = driveGuard::Stop::None;
-bool joining = false;  // a network is being tried
 }  // namespace fake
 
 bool USE_SPEED_KNOB_AS_LIMIT = true, USE_LATENCY_COMPENSATION = false;
@@ -90,7 +89,7 @@ struct FastAccelStepper {
     int targetPos() const { return 0; }
 };
 enum class StepperFrame { Native, StrokeEngine } stepperFrame = StepperFrame::Native;
-struct MotionAxis;
+#include "MotionAxis.h"
 MotionAxis *stepper = nullptr;
 FastAccelStepper *getMotorPulseStepper() { return nullptr; }
 #define MOTION_AXIS_H
@@ -160,10 +159,6 @@ bool drawnPatternActive() { return fake::drawing; }
 bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }
 PatternStatus drawnPatternStatus() { return {}; }
 PatternStart drawnPatternStartStatus(uint64_t) { return PatternStart::Accepted; }
-bool hasSavedPattern() { return false; }
-bool getSavedPattern(SavedPattern &, int, drawn_pattern::Modifiers *) { return false; }
-void storePatternInMenu(const SavePattern &) {}
-void selectPatternInMenu(const SelectPattern &) {}
 }  // namespace streaming
 
 // The other pages, and what Bluetooth pairing does.
@@ -225,9 +220,7 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 
 // services/communication/wifi_join.hpp and services/wm.h
 #include "wifi_window.h"
-wifi_window::Verdict bleWifiWriteVerdict() {
-    return fake::joining ? wifi_window::Verdict::BusyJoining : wifi_window::Verdict::Allow;
-}
+wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
 void restartOfflineWait() {}
 
 #include "ossm/state/network.h"
@@ -301,9 +294,13 @@ bool applyLeasedBleSensation(const motion_link::Owner &, uint16_t, uint8_t) { re
 bool renewDrawnPattern(uint64_t) { return true; }
 PatternStart startOwnedDrawnPattern(const char *, size_t, uint32_t, uint64_t, bool, drawn_pattern::SampleFormat,
                                     std::unique_ptr<drawn_pattern::Modifiers>) {
+    fake::drawing = true;
     return PatternStart::Accepted;
 }
 }  // namespace streaming
+bool runStoppedMotorStorage(MotorHomingAction action, void *context) { return action(context); }
+#include "services/communication/pattern_sync.h"
+void patternSyncSlotsChanged() {}
 
 #undef min
 #undef max
@@ -314,6 +311,9 @@ PatternStart startOwnedDrawnPattern(const char *, size_t, uint32_t, uint64_t, bo
 #include "../../src/services/communication/rad_ble.cpp"
 #undef isEmpty
 #include "../../src/services/communication/nimble.cpp"
+#define getPatternCatalog catalogOfSavedDrawings  // support/firmware_actions.h has one
+#include "../../src/ossm/streaming/saved_pattern.cpp"
+#undef getPatternCatalog
 
 // ossm/pages/health.cpp: how play ends when the motor is too hot.
 #define drawHealth drawHealthPage

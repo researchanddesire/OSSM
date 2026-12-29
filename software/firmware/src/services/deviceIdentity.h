@@ -23,9 +23,6 @@ void loadDeviceIdentity();
 // it: a secret the OSSM cannot present again must never reach the dashboard.
 String deviceSecret();
 
-// True while the next deviceSecret() would make one and write it to flash.
-bool deviceSecretToMake();
-
 // The broker login the dashboard gave this OSSM, if any.
 bool storedBrokerLogin(BrokerLogin &out);
 
@@ -34,11 +31,10 @@ bool storedBrokerLogin(BrokerLogin &out);
 // module.
 void withBrokerLogin(void (*use)(const BrokerLogin *login, void *context), void *context);
 
-// A login from a sign-in answer. True when it is well formed and differs from
-// the one held: storeOfferedLogin() then writes it to flash. It is used from
-// that moment on, and a login that NVS cannot keep is not used at all.
+// A login from a sign-in answer. Stored when it is well formed and differs
+// from the one held; returns true then. A login that NVS cannot keep is not
+// used either.
 bool offerBrokerLogin(const char *username, const char *password);
-void storeOfferedLogin();
 
 // Changes whenever a different login is stored.
 uint32_t brokerLoginGeneration();

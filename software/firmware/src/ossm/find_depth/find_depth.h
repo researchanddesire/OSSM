@@ -74,8 +74,6 @@ Status status();
 // `finddepth set <name> <value>` (docs/auto-depth.md).
 bool consoleCommand(const char *command);
 void consolePoll();
-// True while a stream of it is on: only then consolePoll() has anything to do.
-bool consoleBusy();
 
 }  // namespace find_depth
 
