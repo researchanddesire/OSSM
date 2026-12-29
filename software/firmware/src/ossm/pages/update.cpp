@@ -1,5 +1,6 @@
 #include "update.h"
 
+#include "NetworkErrorText.h"
 #include "components/HeaderBar.h"
 #include "ossm/state/network.h"
 #include "services/display.h"
@@ -34,15 +35,6 @@ void drawUpdating() {
     }
 }
 
-const char* networkErrorReason(const String& code) {
-    if (code == "wifi") return ui::strings::reasonWifi;
-    if (code == "low-memory") return ui::strings::reasonLowMemory;
-    if (code == "check-failed") return ui::strings::reasonCheckFailed;
-    if (code == "install-failed") return ui::strings::reasonInstallFailed;
-    if (code == "pairing-failed") return ui::strings::reasonPairingFailed;
-    return ui::strings::reasonUnknown;
-}
-
 void drawUpdateAvailable() {
     showHeaderIcons = true;
 
@@ -58,8 +50,10 @@ void drawUpdateFailed() {
     showHeaderIcons = true;
 
     if (beginPage()) {
-        ui::TextPage page = ui::pages::updateFailedPage;
-        page.subtitle = networkErrorReason(networkStatus.error);
+        ui::TextPage page = networkStatus.error == "update-refused"
+                                ? ui::pages::updateRefusedPage
+                                : ui::pages::updateFailedPage;
+        page.subtitle = ui::networkErrorReason(networkStatus.error.c_str());
         if (networkStatus.error == "low-memory") {
             page.body = ui::strings::updateLowMemoryBody;
         }

@@ -4,6 +4,8 @@
 #include <atomic>
 #include <string>
 
+#include "pairing_session.h"
+
 // What a request from a Bluetooth remote (a RADR, the RAD App, the
 // dashboard) may do in each state of the machine. No hardware dependencies,
 // so it is tested natively.
@@ -41,6 +43,14 @@ inline bool isPlayMode(const std::string &state) {
            startsWith(state, "teach") ||
            startsWith(state, "findDepth") ||
            startsWith(state, "rampTest");
+}
+
+/// The machine is in use: it homes, it is in a mode or in the belt test, it
+/// holds the carriage for a setting, or it is writing an update.
+inline bool isInUse(const std::string &state) {
+    return isHoming(state) || isPlayMode(state) || startsWith(state, "beltTension") ||
+           startsWith(state, "stiffness") || startsWith(state, "driveLab") ||
+           state == "update.installing";
 }
 
 /// Pages that somebody at the OSSM has to end, with its own button: the belt
@@ -90,12 +100,6 @@ inline ModeRequest modeRequest(const std::string &state) {
     return ModeRequest::LeaveThenPress;
 }
 
-/// True when a remote may open a menu page (pairing, update, Wi-Fi, help) in
-/// `state`. Getting there means leaving the current page first: that would
-/// cancel homing, on the error page the presses that leave it restart the
-/// processor, and the page after a belt slip answers only the OSSM's own
-/// button. Restart itself is a recovery action and stays available
-/// everywhere.
 /// True when a requested restart has to stop a homing run first: the state
 /// machine has no menu transition out of homing, so the presses that reach
 /// the Restart entry would go nowhere and the remote, already told the
@@ -126,11 +130,36 @@ class RemotePick {
     std::atomic<int> pick_{none};
 };
 
-
+/// True when a remote may open a menu page (update, Wi-Fi, help) in `state`.
+/// Getting there means leaving the current page first: that would cancel
+/// homing, on the error page the presses that leave it restart the
+/// processor, and the page after a belt slip answers only the OSSM's own
+/// button. Restart itself is a recovery action and stays available
+/// everywhere. Pairing has a stricter rule of its own, below.
 inline bool menuActionAllowed(const std::string &state, bool isRestart) {
     if (isRestart) return true;
     return !isHoming(state) && !startsWith(state, "error") &&
            !startsWith(state, "menu.beltSlipped");
+}
+
+/// Where the machine is when an app or a remote asks it to pair. Pairing
+/// never interrupts what the machine does: not a mode, not a setting it holds
+/// the carriage for, not homing, not an update that is being looked for or
+/// installed, and not a page that somebody at the OSSM has to end. The Wi-Fi
+/// setup page under Pairing's own title is a page like any other.
+///
+/// `bluetoothUpdate`: an app is sending an update over Bluetooth, and the
+/// machine waits for the end of it in its menu.
+inline pairing_session::Place pairingPlace(const std::string &state, bool bluetoothUpdate) {
+    using pairing_session::Place;
+    if (bluetoothUpdate) return Place::Busy;
+    if (state == "pairing" || state == "pairing.idle" || state == "pairing.failed" ||
+        startsWith(state, "pairing.success"))
+        return Place::Window;
+    if (state.empty() || isInUse(state) || waitsForOwnButton(state) || startsWith(state, "error") ||
+        startsWith(state, "restart") || state == "update" || state == "update.checking")
+        return Place::Busy;
+    return Place::Free;
 }
 
 }  // namespace remote_request
