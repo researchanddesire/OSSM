@@ -174,6 +174,32 @@ void test_no_mode_starts_while_the_motor_cools_down() {
     forceLimit::hatInstalled = false;
 }
 
+// Warm Up is Stroke Engine with a limit to start with. Each of the two opens
+// from the other one afresh, and stays when it is open already.
+void test_stroke_engine_and_warm_up_open_from_each_other() {
+    forceLimit::hatInstalled = true;
+    for (const bool knobDown : {true, false}) {
+        inTheMenu();
+        fake::knobDown = knobDown;
+        const std::string open = knobDown ? "strokeEngine.idle" : "strokeEngine.preflight";
+        EXPECT("ok", target("warmUp"));
+        EXPECT(open, where());
+        TEST_ASSERT_TRUE(session.warmUp);
+        EXPECT("ok", target("strokeEngine"));
+        EXPECT(open, where());
+        TEST_ASSERT_FALSE(session.warmUp);
+        if (knobDown) TEST_ASSERT_EQUAL_INT(force_limit::offPercent, settings.force);
+        settings.force = 40;  // of the session that plays
+        EXPECT("ok", target("strokeEngine"));
+        TEST_ASSERT_EQUAL_INT(40, settings.force);
+        EXPECT("ok", target("warmUp"));
+        EXPECT(open, where());
+        TEST_ASSERT_TRUE(session.warmUp);
+        TEST_ASSERT_TRUE(calibration.isHomed);
+    }
+    forceLimit::hatInstalled = false;
+}
+
 // With the knob up a mode waits on the page that asks to turn it down, and
 // only the knob ends that page (pages/preflight.cpp).
 void test_only_the_knob_ends_the_page_that_asks_for_it() {
@@ -199,6 +225,7 @@ int main() {
     RUN_TEST(test_a_lost_client_ends_a_drawing_along_its_path);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
+    RUN_TEST(test_stroke_engine_and_warm_up_open_from_each_other);
     RUN_TEST(test_only_the_knob_ends_the_page_that_asks_for_it);
     return UNITY_END();
 }
