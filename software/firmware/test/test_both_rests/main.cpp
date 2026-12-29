@@ -23,6 +23,7 @@ enum class End {
     CutBefore,    // the power goes
     CrashSoon,    // in the first ten seconds of the page or the menu
     CutSoon,
+    DipSoon,    // the supply dips
     AskedSoon,  // a restart from a remote or an app
     CrashLate,  // after them
     CutLate,
@@ -30,9 +31,9 @@ enum class End {
     CutInMode,
     Settles,  // two quiet minutes, then the power goes
 };
-constexpr End kEnds[] = {End::CrashBefore, End::CutBefore, End::CrashSoon,   End::CutSoon,
-                         End::AskedSoon,   End::CrashLate, End::CutLate,     End::CrashInMode,
-                         End::CutInMode,   End::Settles};
+constexpr End kEnds[] = {End::CrashBefore, End::CutBefore, End::CrashSoon, End::CutSoon,
+                         End::DipSoon,     End::AskedSoon, End::CrashLate, End::CutLate,
+                         End::CrashInMode, End::CutInMode, End::Settles};
 constexpr int kEndCount = sizeof(kEnds) / sizeof(kEnds[0]);
 
 bool crashes(End end) {
@@ -41,7 +42,8 @@ bool crashes(End end) {
 }
 bool comesThrough(End end) { return end != End::CrashBefore && end != End::CutBefore; }
 bool isSoon(End end) {
-    return end == End::CrashSoon || end == End::CutSoon || end == End::AskedSoon;
+    return end == End::CrashSoon || end == End::CutSoon || end == End::DipSoon ||
+           end == End::AskedSoon;
 }
 bool inMode(End end) { return end == End::CrashInMode || end == End::CutInMode; }
 
@@ -50,7 +52,7 @@ struct Device {
     uint64_t slots[2] = {kOld, 0};
     int active = 0;
     VersionTrial::Note trialNote;
-    bool modeOpen = false;
+    bool modeOpen = false;  // restartRest's note: a mode was open, or it rested
     uint64_t hashed = 0;  // the image whose checksum is stored
 
     int reason = restart_rest::PowerOn;
@@ -91,12 +93,13 @@ struct Device {
         start.modeWasOpen = modeOpen;
         start.newImage = hashed != running();
         reason = crashes(end)            ? restart_rest::Panic
+                 : end == End::DipSoon   ? restart_rest::Brownout
                  : end == End::AskedSoon ? restart_rest::Software
                                          : restart_rest::PowerOn;
         if (!comesThrough(end)) return true;
 
         const bool byStart = restart_rest::rests(start);
-        if (!byStart) modeOpen = false;
+        modeOpen = byStart;
         hashed = running();
         trial.reached();
         homed = !byStart && !trial.hasCrashed();
@@ -144,7 +147,7 @@ int switchedOnUntilItHomes(Device &device, End end) {
     return 99;
 }
 
-const char *const kNames[] = {"crash at once", "cut at once", "crash", "cut", "asked",
+const char *const kNames[] = {"crash at once", "cut at once", "crash", "cut", "dip", "asked",
                              "late crash", "late cut", "crash in a mode", "cut in a mode", "settles"};
 
 std::string nameOf(const std::vector<End> &ends) {
@@ -160,17 +163,18 @@ void tearDown() {}
 
 // Whatever came before: a start after a crash rests, and so does the first one
 // of a version that comes back. A power cut within the ten seconds changes
-// nothing about that when the crash fell in a mode or came from a version that
-// is new here, and a power cut in a mode is remembered in the same way.
+// nothing about that, and a power cut in a mode is remembered in the same way.
 void test_no_start_that_nobody_asked_for_homes() {
     everyOrder(6, [](const std::vector<End> &ends) {
         Device device = settledDevice();
         device.install(kNew);
-        bool inPlace = false;  // a mode was cut off, and nobody has seen that
+        bool inPlace = false;  // a mode was cut off or it rested, and nobody has seen that
         bool noted = false;    // the same of a crash of a new version
         for (const End end : ends) {
-            bool rests = device.crashed() || inPlace || noted;
+            bool byStart = device.crashed() || device.reason == restart_rest::Brownout || inPlace;
+            bool rests = byStart || noted;
             if (!device.start(end)) {
+                byStart = false;
                 rests = noted = true;
                 device.start(end);
             }
@@ -180,6 +184,7 @@ void test_no_start_that_nobody_asked_for_homes() {
             }
             if (rests) TEST_ASSERT_FALSE_MESSAGE(device.homed, nameOf(ends).c_str());
             if (device.homed || !isSoon(end)) inPlace = noted = false;
+            else inPlace = byStart;
             // Somebody asked for that restart, but not in a new version that
             // crashed.
             if (end == End::AskedSoon) inPlace = false;
@@ -189,6 +194,8 @@ void test_no_start_that_nobody_asked_for_homes() {
     });
 }
 
+// Any order of runs, then a new version that ends every run in the same way,
+// until the OSSM homes: within two switchings off and on.
 void test_nobody_ever_presses() {
     for (const End later : {End::CutLate, End::CrashBefore, End::CrashSoon, End::CrashLate,
                             End::CrashInMode, End::CutInMode}) {
