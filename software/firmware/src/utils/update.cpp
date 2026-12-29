@@ -9,12 +9,7 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 
-#include <atomic>
-#include <memory>
-#include <new>
-
 #include "FirmwareUpdateRuntime.h"
-#include "RefusedUpdate.h"
 #include "constants/LogTags.h"
 #include "constants/Version.h"
 #include "ossm/Events.h"
@@ -23,7 +18,6 @@
 #include "ossm/state/state.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
-#include "services/newVersion.h"
 #include "utils/firmware_md5.h"
 #include "utils/tls_session.hpp"
 
@@ -115,39 +109,9 @@ void failUpdate(const char *code, const String &detail) {
 // largest free block is below the measured TLS budget. Every exit is a state
 // machine event so the display and the BLE state characteristic always show
 // what happened; motor control is never invoked by this task.
-
-// A release the OSSM may install: the dashboard's answer, and the image hash
-// that the release's signature vouches for.
-struct SignedOffer {
-    firmware::Decision decision;
-    std::string applicationSha256;
-};
-
-// The release on the update page. Only a check that accepted it puts it here,
-// and the install takes it away. Both do so while they hold updateTaskRuns.
-std::unique_ptr<SignedOffer> offer;
-
-// One update task at a time. The page can be left while its check still runs,
-// and opened again before the check has ended.
-std::atomic<bool> updateTaskRuns{false};
-
-// The board the dashboard picks releases for (hardwareVariantFor).
-std::string boardVariant(const firmware::DeviceReport &report) {
-#if defined(OSSM_ALT)
-    return "alt";
-#else
-    return firmware::hardwareVariantFor(report.flashSizeBytes);
-#endif
-}
-
-// An offer that is not a signed release of ours for this OSSM. Nothing was
-// downloaded or written. The dashboard gets the reason with the next
-// /firmware report, which follows when TlsSession lets MQTT connect again.
-void refuseUpdate(const firmware::UpdateRefusal refusal,
-                  const firmware::Decision &decision) {
-    firmware::refusedUpdate().keep(refusal, decision);
-    failUpdate("update-refused", firmware::describeUpdateRefusal(refusal));
-}
+// Decision the last check offered; consumed by the install task.
+firmware::Decision offeredDecision;
+bool offeredDecisionValid = false;
 
 // HTTPS check only. TlsSession pauses MQTT for the duration (its TLS session
 // would otherwise compete with the update client for heap) and refuses to
@@ -159,7 +123,7 @@ void runCheck() {
     TlsSession tls("update-check");
     networkStatus.clearError();
     networkStatus.clearUpdate();
-    offer.reset();
+    offeredDecisionValid = false;
     ESP_LOGW(UPDATE_TAG, "Update check started: %s %s (%s)", VERSION,
              FIRMWARE_BUILD_SHA, FIRMWARE_TRACK);
 
@@ -173,31 +137,17 @@ void runCheck() {
         return;
     }
 
-    // Not on the stack: it takes about 1 KB. This check's own until it is
-    // accepted, and gone with everything in it when it isn't.
-    std::unique_ptr<SignedOffer> found(new (std::nothrow) SignedOffer());
-    if (found == nullptr) {
-        failUpdate("low-memory", "no memory for the answer");
-        return;
-    }
-    firmware::Decision &decision = found->decision;
+    firmware::Decision decision;
     String error;
     const firmware::DeviceReport report = makeDeviceReport();
     if (!firmware::postCheck(RAD_SERVER, report, decision, error)) {
-        if (error == firmware::FOREIGN_ARTIFACT_ADDRESS) {
-            refuseUpdate(firmware::UpdateRefusal::FOREIGN_ADDRESS, decision);
-        } else {
-            failUpdate(tls.failure("check-failed"), error);
-        }
+        failUpdate(tls.failure("check-failed"), error);
         return;
     }
     letIdleRun();
     firmware::provenance::observeCurrent(report, decision);
     letIdleRun();
-    // Before anything is downloaded: only a release signed by Research +
-    // Desire for exactly this offer and this board goes on.
-    const firmware::UpdateRefusal refusal = firmware::provenance::stageUpdate(
-        report, decision, boardVariant(report), found->applicationSha256);
+    firmware::provenance::stageUpdate(report, decision);
 
     ESP_LOGW(UPDATE_TAG,
              "Resolver assigned track=%s shouldUpdate=%s target=%s next=%s reason=%s",
@@ -205,26 +155,17 @@ void runCheck() {
              decision.shouldUpdate ? "true" : "false",
              decision.targetVersion.c_str(), decision.nextHopVersion.c_str(),
              decision.reason.c_str());
-    if (refusal != firmware::UpdateRefusal::NONE) {
-        refuseUpdate(refusal, decision);
-        return;
-    }
-    firmware::refusedUpdate().forget();
-    // Both tokens are checked and stored by now. The install needs the
-    // memory more (about 0.8 KB each).
-    std::string().swap(decision.provenance);
-    std::string().swap(decision.currentProvenance);
     if (!decision.shouldUpdate) {
         stateMachine->process_event(UpdateUnavailable{});
         return;
     }
 
+    offeredDecision = decision;
+    offeredDecisionValid = true;
     networkStatus.targetVersion = decision.nextHopVersion.empty()
                                       ? decision.targetVersion.c_str()
                                       : decision.nextHopVersion.c_str();
-    offer = std::move(found);
-    // The page was left: nobody can choose this release any more.
-    if (!stateMachine->process_event(UpdateAvailable{})) offer.reset();
+    stateMachine->process_event(UpdateAvailable{});
 }
 
 static_assert(
@@ -239,9 +180,7 @@ void runInstall() {
     TlsSession tls("update-install", true, OSSM_TLS_MIN_FREE_INSTALL,
                    OSSM_TLS_MIN_LARGEST_INSTALL);
     networkStatus.clearError();
-    // Taken away from the page: from here on nothing can exchange it.
-    const std::unique_ptr<SignedOffer> chosen = std::move(offer);
-    if (chosen == nullptr) {
+    if (!offeredDecisionValid) {
         failUpdate("install-failed", "no update was offered");
         return;
     }
@@ -256,34 +195,23 @@ void runInstall() {
     }
 
     String error;
-    if (!firmware::installSignedApplication(chosen->decision,
-                                            chosen->applicationSha256, error)) {
+    if (!firmware::installApplicationAndFilesystem(offeredDecision, error)) {
         failUpdate(tls.failure("install-failed"), error);
         return;
     }
 
-    // This version could do all that. It is the one to come back to.
-    newVersion::settle();
     ESP_LOGW(UPDATE_TAG, "Verified firmware installed; restarting");
     esp_restart();
 }
 
-void endUpdateTask() {
-    updateTaskRuns = false;
-    stateMachine->process_event(UpdateTaskEnded{});
+void updateTask(void *pvParameters) {
+    runCheck();  // TlsSession restores MQTT when this returns
     vTaskDelete(nullptr);
 }
 
-void updateTask(void *pvParameters) {
-    runCheck();  // TlsSession restores MQTT when this returns
-    endUpdateTask();
-}
-
 void installTask(void *pvParameters) {
-    // The check that offered the release ends right after its answer.
-    while (updateTaskRuns.exchange(true)) vTaskDelay(pdMS_TO_TICKS(10));
     runInstall();
-    endUpdateTask();
+    vTaskDelete(nullptr);
 }
 
 }  // namespace
@@ -311,15 +239,11 @@ void ossmConfirmRunningImage() {
 // 2026-09-09), smaller than these tasks' stacks. Pausing MQTT first frees
 // its TLS buffers; the TlsSession inside the task adopts the pause.
 void ossmStartUpdate() {
-    // The one that runs answers this page too, or starts the next check when
-    // it ends (UpdateTaskEnded).
-    if (updateTaskRuns.exchange(true)) return;
     pauseMqttForTls();
     if (xTaskCreatePinnedToCore(updateTask, "updateTask",
                                 20 * configMINIMAL_STACK_SIZE, nullptr, 1,
                                 nullptr, 0) != pdPASS) {
         resumeMqttAfterTls();
-        updateTaskRuns = false;
         failUpdate("low-memory", "could not create update task");
     }
 }

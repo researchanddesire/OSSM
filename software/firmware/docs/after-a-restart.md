@@ -25,7 +25,6 @@ everything is as usual.
 | Restart in the menu, from a remote or an app; a click on the error page | Homes at once |
 | The end of an update over Wi-Fi | Homes at once (`restsAfterUpdate` in `restart_rest_logic.h`) |
 | The first start of an image loaded by cable | Homes at once |
-| After a crash of a version that is new on this OSSM, and the first start of the version that comes back for it (`docs/firmware-updates.md` in the repository's root) | Rests, also when it was switched off since: until a home is done or the page was up for ten seconds |
 
 The rule is `restart_rest::rests` (`lib/OSSMLogic/src/restart_rest_logic.h`,
 native tests `test_restart_rest` and `test_rest_after_restart`). An OSSM that crashes again and again ends on
@@ -56,12 +55,11 @@ the page at the next start. It costs one click, never more.
 
 ## An OSSM whose button is broken or missing
 
-Once the page has been up for ten seconds, the rest is forgotten, and so is the
-crash of a version that is new on this OSSM (`src/services/newVersion.cpp`).
-Switching the OSSM off and on again then homes at once. A plug that slips twice
-within the ten seconds still finds the page. A restart from a remote or an app
-homes too: a person asked for it. Keep it so that nothing here can only be ended
-by a press (`test_nobody_ever_presses`, for both together in `test_both_rests`).
+Once the page has been up for ten seconds, the rest is forgotten. Switching the
+OSSM off and on again then homes at once. A plug that slips twice within the
+ten seconds still finds the page. A restart from a remote or an app homes too: a
+person asked for it. Keep it so that nothing here can only be ended by a press
+(`test_nobody_ever_presses`).
 
 ## What a remote or an app can do on the page
 
