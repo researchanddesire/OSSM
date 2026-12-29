@@ -34,6 +34,8 @@ UNSET, NEW, TRIED, GOOD, GIVEN_UP = 0xFFFFFFFF, 0, 1, 2, 4
 STARTED, REACHED, ALONE, BACK = 1, 2, 3, 4      # VersionTrial::Step
 PANIC = 4                                       # ESP_RST_PANIC
 MILESTONES = [
+    {"symbol": "newVersion::begin", "label": "looks at its trial"},
+    {"symbol": "initBoard", "label": "sets the board up"},
     {"symbol": "ossmConfirmRunningImage", "label": "first point"},
     {"symbol": "newVersion::settle", "label": "settles"},
     {"symbol": "pages::drawRestarted", "label": "rests"},
@@ -204,6 +206,12 @@ class Starts:
 
     # -- one kind of start each -------------------------------------------------------------------------------------------------------------
     MENU = [{"after": "menu", "do": [{"at": 1500, "end": True}]}]
+    LONG = [{"after": "menu", "do": [{"at": 112000, "end": True}]}]
+
+    def took(self, which, seen):
+        times = seen["times"]
+        say(f"   times, {which}: trial {times.get('looks at its trial')} ms, board {times.get('sets the board up')} ms, first point {times.get('first point')} ms, "
+            f"home {times.get('homing pass 1')} ms, moved {seen['moved']} ms")
 
     def runs(self, name, build, data, steps=None, **more):
         """It comes to its menu, or to the end of `steps`."""
@@ -229,15 +237,16 @@ class Starts:
         startable = [entry[0] for entry in entries(data) if entry and entry[1] not in (3, 4)]
         return (max(startable) - 1) % 2 if startable else 0
 
-    def noted(self, name, seen, **expected):
+    def noted(self, start, seen, **expected):
         have = seen["note"] or {}
         expected = {k: self.id[v] if k in ("settled", "tried") and v else v or 0 for k, v in expected.items()}
-        self.expect(name, "the note is " + ", ".join(f"{k} {have.get(k)}" for k in expected), all(have.get(k) == v for k, v in expected.items()))
+        self.expect(start, "the note is " + ", ".join(f"{k} {have.get(k)}" for k in expected), all(have.get(k) == v for k, v in expected.items()))
 
     # -- the orders of starts ---------------------------------------------------------------------------------------------------------------
     def stays(self, data):
         """A good version stays and settles. Then two others that crash late, one after the other, bring it back."""
-        seen = self.runs("new-1", "new", self.install(data, "new", 1), [{"after": "menu", "do": [{"at": 112000, "end": True}]}], limit=150000)
+        seen = self.runs("new-1", "new", self.install(data, "new", 1), self.LONG, limit=150000)
+        self.took("its first start", seen)
         self.expect("new-1", f"it homes by itself, at {seen['moved']} ms", seen["moved"] is not None)
         self.expect("new-1", f"its mark: {seen['marks'][1]}", seen["marks"][1] in (GOOD, NEW))
         self.expect("new-1", "it says that it has settled", "has settled" in seen["text"])
@@ -245,7 +254,7 @@ class Starts:
         before = stored(seen["data"])
         seen = self.runs("new-2", "new", seen["data"])
         self.expect("new-2", "its note stays as it is", stored(seen["data"]).get(("newVersion", "trial")) == before.get(("newVersion", "trial")))
-        say(f"   time to the first step, settled: {seen['times'].get('homing pass 1')} ms, moved at {seen['moved']} ms")
+        self.took("settled", seen)
         for turn in ("a", "b"):
             seen = self.late(turn, seen["data"])
 
@@ -312,9 +321,9 @@ class Starts:
         """The same start of the branch before, from the same flash."""
         data = bytearray(self.flash)
         data[self.at[0]:self.at[0] + len(self.image["base"])] = self.image["base"]
-        seen = self.runs("base-1", "base", bytes(data))
+        seen = self.runs("base-1", "base", bytes(data), self.LONG, limit=150000)
         seen = self.runs("base-2", "base", seen["data"])
-        say(f"   time to the first step, base: {seen['times'].get('homing pass 1')} ms, moved at {seen['moved']} ms")
+        self.took("the branch before", seen)
 
     def all(self):
         seen = self.runs("old", "old", self.flash)
