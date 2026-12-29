@@ -418,6 +418,17 @@ void test_notice_pages_keep_their_text_clear_of_the_footer() {
     TEST_ASSERT_LESS_OR_EQUAL(
         SCREEN_WIDTH, u8g2_GetUTF8Width(&display, ui::strings::restartedBottom));
 
+    // Both versions as long as the note keeps them.
+    for (const char *version : {"1.0.85", "10.20.300-r"}) {
+        char undone[ui::strings::updateUndoneSize];
+        const int length = std::snprintf(undone, sizeof(undone), ui::strings::updateUndoneBody,
+                                         version, version);
+        TEST_ASSERT_LESS_THAN_INT(ui::strings::updateUndoneSize, length);
+        ui::TextPage undonePage = ui::pages::updateUndonePage;
+        undonePage.body = undone;
+        assertFooterStandsAlone(undonePage, undone);
+    }
+
     std::snprintf(body, sizeof(body), ui::strings::coolDownBody, 60, 100);
     page.title = ui::strings::coolDownTitle;
     page.body = body;
