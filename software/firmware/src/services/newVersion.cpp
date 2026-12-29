@@ -14,6 +14,7 @@
 #include "ossm/OSSM.h"
 #include "services/communication/remote_request.h"
 #include "services/motorSafety.h"
+#include "services/restAgain.h"
 #include "services/stepper.h"
 
 namespace newVersion {
@@ -30,6 +31,10 @@ VersionTrial trial;
 std::atomic<bool> resting{false};
 std::atomic<bool> showsUndone{false};
 std::atomic<bool> countsShown{false};
+// The page about a crash: since when it has been up (tick()).
+uint32_t lookedAt = 0;
+uint32_t pageSince = 0;
+bool onPage = false;
 
 VersionTrial::Note load() {
     VersionTrial::Note note;
@@ -43,17 +48,21 @@ VersionTrial::Note load() {
 }
 
 // A note that can't be written is erased, which takes no room: an old one
-// would count starts that did not fail.
-void store() {
+// would count starts that did not fail. True when it is in flash.
+bool store() {
     nvs_handle_t handle;
     esp_err_t error = nvs_open(storageNamespace, NVS_READWRITE, &handle);
     if (error == ESP_OK) {
         error = nvs_set_blob(handle, storageKey, &trial.note(), sizeof(trial.note()));
-        if (error != ESP_OK) nvs_erase_key(handle, storageKey);
-        nvs_commit(handle);
+        if (error == ESP_OK) error = nvs_commit(handle);
+        if (error != ESP_OK) {
+            nvs_erase_key(handle, storageKey);
+            nvs_commit(handle);
+        }
         nvs_close(handle);
     }
     if (error != ESP_OK) ESP_LOGW(tag, "Could not store the note: %s", esp_err_to_name(error));
+    return error == ESP_OK;
 }
 
 uint64_t programId(const esp_app_desc_t &description) {
@@ -73,10 +82,26 @@ bool lastRunCrashed() {
             return false;
     }
 }
+
+// Switched on, or a restart that somebody asked for. A dip in the supply is
+// neither.
+bool askedFor() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON:
+        case ESP_RST_EXT:
+        case ESP_RST_SW:
+            return true;
+        default:
+            return false;
+    }
+}
 }  // namespace
 
 void begin() {
     trial = VersionTrial(load());
+    countsShown = false;
+    onPage = false;
+    lookedAt = 0;
     const esp_partition_t *other = esp_ota_get_next_update_partition(nullptr);
     esp_app_desc_t description;
     VersionTrial::Start start;
@@ -86,32 +111,39 @@ void begin() {
     start.version = VERSION;
     start.crashed = lastRunCrashed();
     start.cutCounts = true;
+    start.asked = askedFor();
+    start.rested = restAgain::rested();
 
     const VersionTrial::Act act = trial.begin(start);
     if (act == VersionTrial::Act::GoBack) {
+        const VersionTrial here = trial;
         trial.gaveUp();
-        store();
-        // Checks the whole program there before it switches.
-        if (other != nullptr && esp_ota_set_boot_partition(other) == ESP_OK) {
-            // It has run here before: no boot loader needs to try it out.
+        if (!store()) {
+            // The version before would not know why it starts.
+            trial = here;
+        } else if (other != nullptr && esp_ota_set_boot_partition(other) == ESP_OK) {
+            // That has checked the whole program there. It has run here
+            // before: no boot loader needs to try it out.
             esp_ota_mark_app_valid_cancel_rollback();
             ESP_LOGW(tag, "%s failed %d starts: back to the version before", VERSION,
                      VersionTrial::kStarts);
             esp_restart();
+        } else {
+            ESP_LOGW(tag, "The version before %s can't start any more", VERSION);
+            trial = here;
+            trial.stays();
         }
-        ESP_LOGW(tag, "%s failed %d starts, and there is no other version", VERSION,
-                 VersionTrial::kStarts);
-        trial.stays();
     }
     if (act != VersionTrial::Act::Nothing) store();
-    resting = trial.hasCrashed();
+    resting = trial.hasCrashed() || start.rested;
     showsUndone = trial.undone() != nullptr;
     if (trial.onTrial())
-        ESP_LOGW(tag, "%s is new here: %d failed starts%s", VERSION, trial.note().failed,
+        ESP_LOGW(tag, "%s is new here: %d failed starts%s%s", VERSION, trial.note().failed,
+                 trial.hasWayBack() ? "" : ", no version to go back to",
                  resting ? ", resting until the button is pressed" : "");
-    else if (resting)
-        ESP_LOGW(tag, "%s was sent back: resting until the button is pressed",
-                 trial.undone());
+    else if (trial.undone() != nullptr)
+        ESP_LOGW(tag, "%s was sent back%s", trial.undone(),
+                 resting ? ": resting until the button is pressed" : "");
 }
 
 void reached() {
@@ -125,9 +157,6 @@ void settle() {
 }
 
 void tick() {
-    static uint32_t lookedAt = 0;
-    static uint32_t pageSince = 0;
-    static bool onPage = false;
     const uint32_t now = millis();
     // Not while it rests: the home may be what it crashes in.
     const bool settles = now >= VersionTrial::kSettledMs && trial.onTrial() && !resting;

@@ -10,8 +10,14 @@
 //
 // A new version is on trial until it has run long enough to show that it works
 // here, with this device's settings, network and accessories. A start of it
-// that fails is counted. After three of them the device goes back to the other
-// program it holds.
+// that fails is counted. After three of them the device goes back to the one
+// before.
+//
+// When it goes back depends on what is known about the other program. The one
+// that settled last rests by itself, so it may start right after a crash. As
+// long as none has settled nothing is known: the other one starts only where
+// this one would move by itself as well. Any other program, left there by a
+// tool on a cable, is not the one before, and this one stays.
 //
 // Two points in a start matter:
 //   reached()  it is through its own start: screen, settings, hardware.
@@ -44,7 +50,7 @@ class VersionTrial {
         uint64_t tried = 0;    // the one on trial, or the last one given up
         char name[12] = {};    // its version, to show
         uint8_t step = 0;      // how far its last start came
-        uint8_t failed = 0;    // its starts that failed
+        uint8_t failed = 0;    // its starts that failed (kUnread)
         uint8_t crashed = 0;   // kCrash, kWayBack: what nobody has seen yet
         uint8_t shown = 0;     // the starts that told it was sent back
     };
@@ -53,7 +59,7 @@ class VersionTrial {
     enum class Act : uint8_t {
         Nothing,
         Store,   // the note has changed
-        GoBack,  // the last start was one too many: gaveUp() or stays()
+        GoBack,  // to the version before: gaveUp(), or stays() if it can't start
     };
 
     VersionTrial() = default;
@@ -70,6 +76,14 @@ class VersionTrial {
         // A start that did not come as far as reached() counts whatever ended
         // it. Without this only crashes count.
         bool cutCounts = false;
+        // Somebody switched the device on or asked for a restart.
+        bool asked = false;
+        // But that came out of a rest, from where nobody can see the device:
+        // it rests again.
+        bool rested = false;
+        // The device rests in this start for a reason of its own, which
+        // nobody has seen yet.
+        bool unseen = false;
     };
 
     // First thing in every start.
@@ -77,14 +91,16 @@ class VersionTrial {
         program_ = start.program;
         if (program_ == 0) return Act::Nothing;
         const Step last = step();
+        const bool rests = start.crashed || start.rested;
         if (onTrial()) {
-            if (last == Step::Alone && (!start.crashed || note_.crashed)) return Act::Nothing;
-            if (start.crashed) note_.crashed = kCrash;
-            if (last == Step::Alone) return Act::Store;
+            if (last == Step::Alone && (!rests || note_.crashed)) return Act::Nothing;
             const bool failed = start.crashed || (start.cutCounts && last == Step::Started);
-            if (failed && note_.failed < kStarts) ++note_.failed;
+            if (failed && note_.failed < (note_.crashed ? kUnread : kStarts)) ++note_.failed;
+            if (rests) note_.crashed = kCrash;
+            if (last == Step::Alone) return Act::Store;
             step(Step::Started);
-            return note_.failed < kStarts ? Act::Store : Act::GoBack;
+            if (note_.failed < kStarts) return Act::Store;
+            return goesBack(start);
         }
         // Another program was on trial: that is over. If it is still here and
         // did not come through its own start, it was sent back, by the boot
@@ -101,7 +117,7 @@ class VersionTrial {
             if (last == Step::None) return Act::Nothing;
             if (last == Step::GivenUp) {
                 // This version's own crash, as long as it has news to tell.
-                if (!sentBack || !start.crashed || note_.crashed) return Act::Nothing;
+                if (!sentBack || !rests || note_.crashed) return Act::Nothing;
                 note_.crashed = kCrash;
                 return Act::Store;
             }
@@ -115,16 +131,19 @@ class VersionTrial {
         settle();
         note_.tried = program_;
         copy(note_.name, start.version);
-        note_.crashed = crashed;
+        // Without room for the note every start looks like the first one.
+        note_.crashed = rests ? kCrash : crashed;
         step(sentBack ? Step::Alone : Step::Started);
         return Act::Store;
     }
 
-    // After Act::GoBack: the other program can run and starts next, or there
-    // is none, and this one goes on without another look. Store the note
-    // before the programs are switched.
+    // After Act::GoBack: the other program can run and starts next, or it
+    // can't, and this one goes on without another look. Store the note before
+    // the programs are switched, and don't switch them when it can't be
+    // stored: the version before would not know why it starts.
     void gaveUp() {
-        note_.crashed |= kWayBack;
+        // Without a settled one this is a start that may move.
+        note_.crashed = note_.settled ? note_.crashed | kWayBack : 0;
         step(Step::GivenUp);
     }
     void stays() {
@@ -145,6 +164,9 @@ class VersionTrial {
         return true;
     }
 
+    // False when the other program is not one to go back to.
+    bool hasWayBack() const { return step() != Step::Alone; }
+
     bool onTrial() const { return program_ != 0 && note_.tried == program_ && step() != Step::GivenUp; }
 
     // This version has crashed and has not settled, or it is back for another
@@ -159,6 +181,7 @@ class VersionTrial {
     bool crashSeen() {
         if (!note_.crashed) return false;
         note_.crashed = 0;
+        if (note_.failed > kStarts) note_.failed = kStarts;
         return true;
     }
 
@@ -189,8 +212,31 @@ class VersionTrial {
         GivenUp,
     };
 
+    // `failed` when the way back has waited for its page: goesBack().
+    static constexpr uint8_t kUnread = kStarts + 1;
     static constexpr uint8_t kCrash = 1;
     static constexpr uint8_t kWayBack = 2;
+
+    // Enough failed starts. Which program is the other one?
+    Act goesBack(const Start &start) {
+        if (note_.settled != 0 && start.other == note_.settled) return Act::GoBack;
+        if (note_.settled != 0 || start.other == 0 || start.other == program_) {
+            stays();
+            return Act::Store;
+        }
+        // Nothing is known about it. So it waits for a start in which this one
+        // would move as well.
+        if (start.crashed || start.rested || !start.asked) return Act::Store;
+        // With a page that nobody could read yet it waits, but not longer than
+        // for one more failed start or one more of these: a version that can't
+        // keep the page up would stay for good.
+        if ((note_.crashed || start.unseen) && note_.failed < kUnread) {
+            note_.failed = kUnread;
+            note_.crashed = kCrash;
+            return Act::Store;
+        }
+        return Act::GoBack;
+    }
 
     Step step() const { return static_cast<Step>(note_.step); }
     void step(Step step) { note_.step = static_cast<uint8_t>(step); }

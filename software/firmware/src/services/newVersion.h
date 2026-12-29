@@ -2,7 +2,8 @@
 #define OSSM_SERVICES_NEW_VERSION_H
 
 // A new version of the firmware has to show that it runs on this OSSM. Three
-// starts that fail bring the version before it back (rules in VersionTrial.h,
+// starts that fail bring the version before it back, right after a crash only
+// when that one is known to rest by itself (rules in VersionTrial.h,
 // docs/firmware-updates.md in the repository's root).
 //
 // Nothing is written to flash once a version has settled, and nothing after the
@@ -11,8 +12,8 @@
 // while the machine is not in use.
 namespace newVersion {
 
-// First thing in setup(). Counts this start, or goes back to the version
-// before and restarts.
+// At the very beginning of setup(), after restAgain::begin(). Counts this
+// start, or goes back to the version before and restarts.
 void begin();
 
 // Right before the boot homing run: the version came through its own start.
@@ -21,7 +22,9 @@ void reached();
 
 // It works on this OSSM: nothing is counted any more. tick() decides so after
 // two minutes, at the next moment the machine is not in use, and after a crash
-// only once it has homed. An update loaded by this version shows it as well.
+// only once it has homed. An update loaded by this version shows it as well,
+// right before the new program is switched on: from then on it is the one to
+// come back to.
 void settle();
 // Every pass of the button task. Does all the writing after the start.
 void tick();
@@ -30,7 +33,7 @@ void tick();
 // until somebody presses the OSSM's own button (machine.h, menu.restarted). So
 // it does when a version comes back. Once that page has been up for ten
 // seconds, switching the OSSM off and on homes: the way out for an OSSM whose
-// button is broken or missing.
+// button is broken or missing. A restart by software is none (restAgain.h).
 bool rests();
 void homed();
 

@@ -255,15 +255,16 @@ void runInstall() {
         return;
     }
 
+    // A version that could do all this works here, and it is the one to come
+    // back to. Noted before the new one is switched on: with the power gone in
+    // between, that one would not know where it came from.
     String error;
-    if (!firmware::installSignedApplication(chosen->decision,
-                                            chosen->applicationSha256, error)) {
+    if (!firmware::installSignedApplication(chosen->decision, chosen->applicationSha256,
+                                            error, newVersion::settle)) {
         failUpdate(tls.failure("install-failed"), error);
         return;
     }
 
-    // This version could do all that. It is the one to come back to.
-    newVersion::settle();
     ESP_LOGW(UPDATE_TAG, "Verified firmware installed; restarting");
     esp_restart();
 }
