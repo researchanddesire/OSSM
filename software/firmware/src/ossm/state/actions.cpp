@@ -17,6 +17,7 @@
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
 #include "services/ossmHatMode.h"
+#include "services/restartRest.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/bluetooth.h"
 #include "ossm/state/guards.h"
@@ -105,6 +106,7 @@ void ossmDrawPlayControls() {
 }
 
 void ossmStartStreaming() {
+    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     streaming::startStreaming();
@@ -168,6 +170,7 @@ void ossmNoteModeHoming() {
 bool ossmHasForceLimit() { return forceLimit::available(); }
 
 void ossmStartBeltTension() {
+    restartRest::modeStarts();
     // An alarm of the servo or a hot motor ends the test as it ends play.
     driveGuard::setPlaying(true);
     belt_tension_test::start();
@@ -192,6 +195,10 @@ bool ossmBeltTensionSlipped() { return belt_tension_test::beltSlippedThisSession
 void ossmDrawBeltSlipped() { pages::drawBeltSlipped(); }
 
 void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
+
+bool ossmRestsAfterRestart() { return restartRest::waitsForPress(); }
+
+void ossmDrawRestarted() { pages::drawRestarted(); }
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
@@ -295,6 +302,7 @@ void ossmIncrementControlStreaming() {
 };
 
 void ossmStartSimplePenetration() {
+    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     simple_penetration::startSimplePenetration();
@@ -303,6 +311,7 @@ void ossmStartSimplePenetration() {
 }
 
 void ossmStartStrokeEngine() {
+    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     stroke_engine::startStrokeEngine();
@@ -397,7 +406,9 @@ void ossmSetNetworkError(const char *code) {
 
 void ossmSetHomed(const HomingPassDone &event) {
     completeMotorHomingSession(event.ticket);
-    if (calibration.isHomed) belt_tension_test::forgetSlip();
+    if (!calibration.isHomed) return;
+    belt_tension_test::forgetSlip();
+    restartRest::homed();
 }
 
 void ossmSetNotHomed() {
@@ -441,7 +452,10 @@ void ossmDrawCoolDown() {
     pages::drawHealth(true);
 }
 
-void ossmStartDriveLab() { drive_lab::start(); }
+void ossmStartDriveLab() {
+    restartRest::modeStarts();
+    drive_lab::start();
+}
 
 void ossmDriveLabPress() { drive_lab::press(); }
 
@@ -462,6 +476,7 @@ void ossmResetSettingsPressureHold() {
 }
 
 void ossmStartPressureHold() {
+    restartRest::modeStarts();
     // The drive guard limits moves while play runs (services/driveGuard.h).
     driveGuard::setPlaying(true);
     pressure_hold::start();
@@ -485,6 +500,7 @@ bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &event) {
 }
 
 void ossmStartTeach() {
+    restartRest::modeStarts();
     sessionId = uuid();
     resetSpeedForModeStart();
     // Force Limit off: teach by hand holds the cap at its least itself.
@@ -509,6 +525,7 @@ bool ossmTeachLeftCurrent(const TeachLeft &event) {
 }
 
 void ossmStartFindDepth() {
+    restartRest::modeStarts();
     sessionId = uuid();
     resetSpeedForModeStart();
     // Force Limit off: Find Depth sets the cap itself (Warm Up Mode's).
