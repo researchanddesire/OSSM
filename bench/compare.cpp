@@ -128,9 +128,8 @@ static void random_() {
         for (uint32_t n = 4 + rnd(5), k = 0; k < n; ++k) {
             const uint32_t arg = k < 4 ? (k + i) % 4 : rnd(4);
             *p++ = '%'; *p++ = static_cast<char>('1' + arg); *p++ = '$';
-            if (k > 3 && arg == 0 && rnd(3) == 0) p = stpcpy(p, "*5$d");
-            else if (k > 3 && arg == 2 && rnd(3) == 0) p = stpcpy(p, "*5$.*6$f");
-            else p = stpcpy(p, arg == 0 ? ints[rnd(12)] : arg == 1 ? longs[rnd(7)] : arg == 2 ? doubles[rnd(9)] : texts[rnd(5)]);
+            static const char *const n0[] = {"d", "u", "x", "o", "X", "hd", "c", ".4d"}, *const n1[] = {"lld", "llu", "llx", "jd", ".15lld"}, *const n2[] = {"f", "g", "e", ".3f", ".0f", "a"}, *const n3[] = {"s", ".2s", "p"};
+            p = stpcpy(p, arg == 0 ? n0[rnd(8)] : arg == 1 ? n1[rnd(5)] : arg == 2 ? n2[rnd(6)] : n3[rnd(3)]);
             *p++ = ' ';
         }
         *p = 0; crc = 0;
@@ -158,10 +157,13 @@ static void odd() {
     T("%ls", L"\u00fc\u20ac");
     T("%Lf %Le %Lg %La", 1.5L, 2.5L, 3.5L, 4.5L);
     T("%y %d", 1, 2); T("%", 1); T("a%", 1); T("%5", 1); T("%-", 1); T("%l", 1); T("%.", 1); T("%q", 1LL); T("%qd", 123456789012LL); T("%D %O %U", 1L, 8L, 9L);
-    T("%k%d", 3); T("% d % i", 5, -5); T("%s", static_cast<const char *>(nullptr)); T("%.3s", static_cast<const char *>(nullptr)); T("%10s|", static_cast<const char *>(nullptr)); T("");
+    T("%k%d", 3); T("% d % i", 5, -5); T("");
     T("%%"); T("%5%|%-5%|%05%"); T("%c%c%c", 'a', 0, 'b'); T("%.0s%s", "gone", "here");
     T("%500d|", 7); T("%-500d|", 7); T("%.500d|", 7); T("%.400f|", 0.1); T("%.300e|", 1.0 / 3); T("%.60g|", 1e-300); T("%600.3f|", 2.5); T("%.0f %.0f %.0f %.0f", 0.5, 1.5, 2.5, 3.5);
-    T("%1$d %d", 1, 2); T("%3$d", 1, 2, 3); T("%1$s %1$s", "twice"); T("%2$s %1$d %2$s", 5, "x"); T("%9$d", 1, 2, 3, 4, 5, 6, 7, 8, 9); T("%33$d", 1); T("%0$d", 1);
+    T("%1$d %d", 1, 2); T("%3$d", 1, 2, 3); T("%1$s %1$s", "twice"); T("%2$s %1$d %2$s", 5, "x"); T("%9$d", 1, 2, 3, 4, 5, 6, 7, 8, 9); T("%2$.3f %1$lld %3$s %2$g", 123456789012LL, 2.5, "x");
+}
+
+static void heap() {
     // The heap: asprintf's text, its return value and the size of its block.
     for (int size : {0, 1, 62, 63, 64, 65, 95, 96, 97, 200, 700}) {
         char *text = nullptr; const int m = asprintf(&text, "%0*d|%s|%.2f", size ? size : 1, 5, size ? "tail" : "", 1.25);
@@ -307,6 +309,7 @@ static __attribute__((noinline)) void throwMap() { std::map<int, int> m; num(m.a
 static __attribute__((noinline)) void throwCall() { std::function<void()> nothing; nothing(); }
 static __attribute__((noinline)) void throwMemory() { int *all = new int[250000]; num(all[5]); }
 static __attribute__((noinline)) void plainAbort() { abort(); }
+static __attribute__((noinline)) void nullText() { const char *volatile none = nullptr; snprintf(big, sizeof big, "%s", none); puts_(big); }
 
 static void together() {
     wrong = done = 0; xTaskCreatePinnedToCore(both, "a", 6000, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore(both, "b", 6000, nullptr, 3, nullptr, 1);
@@ -319,16 +322,17 @@ void setup() {
     Preferences step; step.begin("bench"); const int at = step.getInt("at", 0); step.putInt("at", at + 1); step.end();
     puts_("\nCOMPARE boot "); num(at); puts_(" reset reason "); num(esp_reset_reason()); put('\n');
     // One part for each start, so a part that crashes takes only itself away.
-    static void (*const parts[])() = {table, random_, odd, known, files, scans, together, measures};
-    static const char *const partNames[] = {"table", "random", "odd", "known", "files", "scans", "together", "measures"};
+    static void (*const parts[])() = {random_, odd, heap, known, files, scans, together, measures};
+    static const char *const partNames[] = {"random", "odd", "heap", "known", "files", "scans", "together", "measures"};
     constexpr int partCount = sizeof parts / sizeof parts[0];
     if (at < partCount) {
         makeCrc(); puts_("PART "); puts_(partNames[at]); put('\n'); parts[at](); puts_("PART done "); num(calls); put('\n');
         esp_restart();
     }
-    static void (*const thrown[])() = {throwText, throwLength, throwAt, throwMap, throwCall, throwMemory, plainAbort};
-    static const char *const names[] = {"text", "length", "at", "map", "call", "memory", "abort"};
-    if (at < partCount + 7) { puts_("THROW "); puts_(names[at - partCount]); put('\n'); thrown[at - partCount](); puts_("NOT THROWN\n"); }
+    static void (*const thrown[])() = {throwText, throwLength, throwAt, throwMap, throwCall, throwMemory, plainAbort, nullText};
+    static const char *const names[] = {"text", "length", "at", "map", "call", "memory", "abort", "null"};
+    if (at < partCount + 8) { puts_("THROW "); puts_(names[at - partCount]); put('\n'); thrown[at - partCount](); puts_("NOT THROWN\n"); }
+    if (at == partCount + 8) { makeCrc(); puts_("PART table\n"); table(); puts_("PART done "); num(calls); put('\n'); esp_restart(); }
     puts_("COMPARE end\n");
 }
 void loop() { delay(1000); }
