@@ -474,7 +474,6 @@ void runMs(double ms) {
 }
 
 double carriageMm() { return carriageSteps / stepsPerMm; }
-double brake() { return motor->runningAcceleration() / stepsPerMm; }
 
 void protect(float newShare, double ceilingMmS) {
     share = newShare;

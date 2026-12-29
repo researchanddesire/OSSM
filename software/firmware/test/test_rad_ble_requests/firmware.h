@@ -33,9 +33,7 @@
 #define OSSM_COMMUNICATION_WIFI_JOIN_HPP
 #define OSSM_STATE_STATE_H
 #define FIRMWARE_TRACK "staging"
-#define ESP_LOGE(tag, format, ...)
 #define ESP_LOGW(tag, format, ...)
-#define FPSTR(text) (text)
 #define ESP_LOGD(tag, format, ...)
 #define analogRead(pin) 0
 #define digitalRead(pin) 1
@@ -46,14 +44,14 @@ struct SilentSerial {
 #define Serial silentSerial
 
 namespace fake {
-bool drawing = false;     // a drawn pattern plays: its pulses wait in the queue
-bool ownDrawing = false;  // it was started on the OSSM itself
-bool braking = false;     // it brakes along its path, and then it is over
+bool drawing = false;  // a drawn pattern plays: its pulses wait in the queue
 bool hot = false;      // the motor has to cool down before the next mode
 bool knobDown = true;
 driveGuard::Stop stop = driveGuard::Stop::None;
+bool joining = false;  // a network is being tried
 }  // namespace fake
 
+NimBLEServer *pServer = nullptr;
 bool USE_SPEED_KNOB_AS_LIMIT = true, USE_LATENCY_COMPENSATION = false;
 struct {
     uint8_t r, g, b;
@@ -150,12 +148,9 @@ void skipStep() {}
 
 // Streaming's patterns: whether one plays, and nothing of how.
 namespace streaming {
-void cancelDrawnPattern() { fake::drawing = fake::braking = false; }
-void requestDrawnPatternStop() { cancelDrawnPattern(); }
-void brakeDrawnPattern(const char *) { fake::braking = fake::drawing; }
-bool brakeForLostController() { return fake::braking = fake::drawing; }
-bool cancelRemoteDrawnPattern() { return !fake::ownDrawing && brakeForLostController(); }
-bool drawnPatternActive() { return fake::drawing; }
+void cancelDrawnPattern() { fake::drawing = false; }
+void requestDrawnPatternStop() { fake::drawing = false; }
+bool cancelRemoteDrawnPattern() { return fake::drawing = false; }
 bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }
 PatternStatus drawnPatternStatus() { return {}; }
 PatternStart drawnPatternStartStatus(uint64_t) { return PatternStart::Accepted; }
@@ -190,13 +185,6 @@ Result Result::success(const String &json) { return {true, "ok", "", json}; }
 Result Result::failure(const char *code, const char *message) { return {false, code, message, "{}"}; }
 Server::Server() {}
 bool Server::begin(NimBLEServer *, const Config &) { return true; }
-void Server::onConnect(uint16_t) {}
-void Server::onDisconnect(uint16_t) {}
-void Server::onStateSubscribe(uint16_t, uint16_t) {}
-uint32_t Server::onPassKeyDisplay() { return 0; }
-void Server::onConfirmPassKey(NimBLEConnInfo &, uint32_t) {}
-void Server::onAuthenticationComplete(NimBLEConnInfo &) {}
-void Server::publishStateNotification(const String &) {}
 }  // namespace radble
 
 #include "constants/UserConfig.h"
@@ -224,7 +212,9 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 
 // services/communication/wifi_join.hpp and services/wm.h
 #include "wifi_window.h"
-wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
+wifi_window::Verdict bleWifiWriteVerdict() {
+    return fake::joining ? wifi_window::Verdict::BusyJoining : wifi_window::Verdict::Allow;
+}
 void restartOfflineWait() {}
 
 #include "ossm/state/network.h"
@@ -263,44 +253,25 @@ Machine *stateMachine = nullptr;
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/state/actions.cpp"
 
-// What services/communication/nimble.cpp hands on to the older characteristics.
-#define OSSM_COMMUNICATION_COMMAND_HPP
-#define OSSM_CONFIG_HPP
-#define OSSM_GPIO_HPP
-#define OSSM_COMMUNICATION_PAIRING_HPP
-#define OSSM_PATTERNS_HPP
-#define OSSM_COMMUNICATION_RENAME_HPP
-#define OSSM_COMMUNICATION_STATE_HPP
-#define OSSM_COMMUNICATION_WIFI_HPP
-#undef OSSM_NIMBLE_H  // support/firmware_actions.h leaves it out
-#include "services/communication/nimble.h"
-#include "services/feedbackTiming.h"
-#define WITHOUT_CHARACTERISTIC(init) \
-    NimBLECharacteristic *init(NimBLEService *, const NimBLEUUID &) { return nullptr; }
-WITHOUT_CHARACTERISTIC(initCommandCharacteristic)
-WITHOUT_CHARACTERISTIC(initSpeedKnobConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initLatencyCompensationConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initWiFiConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initRenameConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initStateCharacteristic)
-WITHOUT_CHARACTERISTIC(initPatternsCharacteristic)
-WITHOUT_CHARACTERISTIC(initPatternDataCharacteristic)
-WITHOUT_CHARACTERISTIC(initGPIOCharacteristic)
-WITHOUT_CHARACTERISTIC(initPairingCharacteristic)
-std::string getDeviceName() { return ""; }
-void pulseForCommunication() {}
-void feedbackTimingMilestone(feedback_timing::Milestone) {}
-void mqttCentralLinked(bool) {}
-MessageQueue messageQueue;
-namespace streaming {
-bool applyLeasedBleSpeed(motion_link::Owner &, uint16_t, float, bool) { return true; }
-bool applyLeasedBleSensation(const motion_link::Owner &, uint16_t, uint8_t) { return true; }
-bool renewDrawnPattern(uint64_t) { return true; }
-PatternStart startOwnedDrawnPattern(const char *, size_t, uint32_t, uint64_t, bool, drawn_pattern::SampleFormat,
-                                    std::unique_ptr<drawn_pattern::Modifiers>) {
-    return PatternStart::Accepted;
+// services/communication/nimble.cpp: whose motion it is.
+#include "services/communication/app_speed_command.h"
+#include "services/communication/motion_link.h"
+motion_link::Owner motionOwner;
+void noteBleMotionCommand(uint16_t connection, const std::string &command) {
+    noteAppCommand(connection, command, USE_SPEED_KNOB_AS_LIMIT);
+    motionOwner.takeCommand(connection, command, [] { streaming::cancelDrawnPattern(); });
 }
-}  // namespace streaming
+void noteBleStopRequest(uint16_t connection) { appSpeedLimit.stopRequested(connection); }
+void noteMenuOpened() { appSpeedLimit.menuOpened(); }
+void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
+void stopForExpiredLease(uint16_t) {}
+bool setLeasedBleSpeed(uint16_t, float value, bool) { return writeBleSpeed(value, true), true; }
+bool setLeasedBleSensation(uint16_t, uint8_t) { return true; }
+bool renewBlePattern(uint16_t) { return true; }
+streaming::PatternStart startBlePattern(uint16_t, const char *, size_t, uint32_t, drawn_pattern::SampleFormat,
+                                        std::unique_ptr<drawn_pattern::Modifiers>) {
+    return streaming::PatternStart::Accepted;
+}
 
 #undef min
 #undef max
@@ -310,7 +281,6 @@ PatternStart startOwnedDrawnPattern(const char *, size_t, uint32_t, uint64_t, bo
 #define isEmpty() length() == 0
 #include "../../src/services/communication/rad_ble.cpp"
 #undef isEmpty
-#include "../../src/services/communication/nimble.cpp"
 
 // ossm/pages/health.cpp: how play ends when the motor is too hot.
 #define drawHealth drawHealthPage

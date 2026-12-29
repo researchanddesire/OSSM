@@ -868,10 +868,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             const String targetState = path.substring(strlen("target."));
             noteBleMotionCommand(radBleServer.currentRequestConnection(),
                                  std::string("go:") + targetState.c_str());
-            // Warm Up has Stroke Engine's states, with a limit to start with:
-            // from there it opens afresh, as Warm Up does from here.
-            const bool fromWarmUp = target == Menu::StrokeEngine && session.warmUp;
-            if (state.startsWith(targetState) && !fromWarmUp) {
+            if (state.startsWith(targetState)) {
                 handled = true;
             } else if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = target;
@@ -910,7 +907,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
-                    "Not available while homing, on the error page or after a belt slip");
+                    "Not available while homing, on the error page or while the OSSM waits for its own button");
             handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
@@ -1219,12 +1216,12 @@ radble::Result prepareOta(bool starting, const char*, void*) {
 // Asked before every operation that needs the control lease, the ones the
 // library runs itself included.
 radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
-    if (wifi_access::changesNetwork(request.operation, request.path)) {
-        const auto verdict = bleWifiWriteVerdict();
-        if (verdict != wifi_window::Verdict::Allow) {
-            const auto refusal = wifi_access::refusal(verdict);
+    if (wifi_access::concerns(request.operation, request.path)) {
+        const auto refusal =
+            wifi_access::refuses(request.operation, request.path, bleWifiWriteVerdict(),
+                                 remote_request::isInUse(currentStateName().c_str()));
+        if (refusal.code != nullptr)
             return radble::Result::failure(refusal.code, refusal.message);
-        }
     }
     if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
     return radble::Result::success();
@@ -1241,6 +1238,12 @@ void releaseDiagnosticOutputs(void*) {
 bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
 
 radble::Server radBleServer;
+
+String stateForLegacyCommands() {
+    String name = "update.installing";
+    if (!updateOverBluetooth) OSSM::writeStateName(name);
+    return name;
+}
 
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {

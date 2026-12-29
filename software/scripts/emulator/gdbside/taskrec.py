@@ -51,7 +51,6 @@ class TaskRec:
         self.inf = gdb.selected_inferior()
         self.out = open(f"{out_dir}/tasks.jsonl", "w")
         self.cur_addr = addr_of("pxCurrentTCB")
-        self.tick_addr = addr_of("'tasks.c'::xTickCount")
         self.pending = {}
         self.live = {}          # tcb -> {lo, end, name, hwm}
         self.last_free = {}
@@ -80,7 +79,16 @@ class TaskRec:
 
     # -- plumbing ---------------------------------------------------------
     def tick(self):
-        return struct.unpack("<I", bytes(self.inf.read_memory(self.tick_addr, 4)))[0]
+        return world.W.tick()
+
+    def firmware_restarted(self):
+        """Every task ended with the restart; the new ones may get the same addresses."""
+        for tcb, task in list(self.live.items()):
+            self.emit("td", t=world.W.tick_base, tcb=tcb, hwm=task.get("hwm"), by=0)
+        self.live.clear()
+        self.pending.clear()
+        self.last_free.clear()
+        self.cpu = [{}, {}]
 
     def rd(self, addr, n):
         return bytes(self.inf.read_memory(addr, n))
@@ -389,6 +397,7 @@ def install(out_dir, heap=True):
         return base_stop(self)
 
     world.Hook.stop = stop
+    world.W.on_restart.append(REC.firmware_restarted)
     base_manage = world.W.on_manage
 
     def on_manage():

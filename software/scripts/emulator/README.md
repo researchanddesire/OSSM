@@ -104,7 +104,8 @@ python3 software/scripts/emulator/ossm_emu.py check emulator-runs
 `run` writes `emulator-runs/stroke-engine.radrun.json` (`--gzip` for `.json.gz`) and
 `emulator-runs/index.json`, prints the summary, and exits 0 for a pass, 1 for a fail, 2 for an
 incomplete run. Raw records and logs (`world.jsonl`, `tasks.jsonl`, `serial.log`, `gdb.log`,
-`result.json`) go to `--raw` or under the emulator home; `serial.log` is the firmware's own log, so
+`result.json`) go to `--raw` or under the emulator home. A firmware that hangs ends the run after five
+minutes without a hook, and `stall.txt` says where both processors stand; `serial.log` is the firmware's own log, so
 treat it like any device log.
 
 | Option | Records | Cost |
@@ -119,9 +120,12 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 | --- | --- | --- |
 | `boot-menu` | power on, home both ways, menu, one row down and up | about 17 s |
 | `stroke-engine` | home, Stroke Engine, depth to 70 %, knob 40 %, pattern page and next pattern, knob 70 %, next setting up, knob 0, long press back to the menu | about 54 s |
+| `crash-mid-stroke` | home, Stroke Engine at 40 %, a crash in the middle of a stroke; after the restart the rod has to rest until a press homes it | about 65 s |
+| `power-cut-mid-stroke` | the same with a power cut instead of the crash | about 65 s |
 | `simple-penetration` | home, Simple Penetration, stroke to 60 %, knob 35 % then 70 %, stroke to 30 %, knob 0 | about 49 s |
 | `stored-drawing` | home, pick a stored drawing in Saved Patterns, Streaming, double press to play it, knob 30 %, long press back to the menu; no task may use more than 80 % of its stack | about 45 s |
 | `weak-stops` | an OSSM whose stops raise the current by 4.07 % only: the long first home, then Simple Penetration. Not in the workflow's default list | about 53 s |
+| `wifi-setup` | home, Wi-Fi Setup, a phone saves a network, the OSSM gets on it; its router goes off for six seconds, and the OSSM is on it again. Not in the workflow's default list | about 50 s |
 
 ### The summary
 
@@ -138,8 +142,9 @@ Built-in scenarios (`scenarios/*.scenario.json`):
 ### Verdict
 
 - `pass`: the scenario reached its end and nothing below was seen.
-- `fail`: a finding. A firmware panic, a restart, failed homing, a failed allocation or task creation,
-  or an `expect` of the scenario that was not met.
+- `fail`: a finding. A firmware panic or a restart that the scenario did not ask for, failed homing, a
+  failed allocation or task creation, a rod that moved while it had to rest, or an `expect` of the
+  scenario that was not met.
 - `incomplete`: the scenario did not reach its end (a click the firmware never took, a limit, the
   emulator stopped) and there is no finding. Run it again before reading anything into it.
 
@@ -224,12 +229,27 @@ milliseconds after the milestone.
   (percent), `knob_ramp`, `press` (held milliseconds; 120 is a click, 1300 a long press), `button`
   (`"down"`, `"up"`), `end`. `"times": 2` (with `gap_ms`, 150 by default) makes a press a double
   press. `retry_until` repeats a click or double press the firmware did not take, up to four times.
+- `"unplug": true` is a power cut: QEMU ends there and a new one starts from the flash it left.
+  `"crash": true` sends the task that feeds the stepper into `abort()`: the firmware's own panic
+  handler runs to its end, and then a new QEMU starts here too, in which `esp_reset_reason()` answers
+  `ESP_RST_PANIC`. This plays what the firmware does after a crash. **It does not play the processor's
+  own reset,** in which ESP-IDF's start-up hangs in QEMU's timer interrupt: that reset, the reason the
+  chip gives for it and memory that keeps its content need a real OSSM. The run goes on after either
+  of them on the same timeline; the time the restart itself takes is not on it. `"still": 12000` fails
+  the run if the rod gets a step pulse in that many milliseconds. Record such a run without `--tasks`:
+  blocks from before the restart would count as still in use.
 - Give every page change its own step. The firmware does not take every scripted click (one of two
   hosted runs missed the double press): a step that waits for the page's milestone, with
   `retry_until` on the press before it, keeps two runs on the same path, and a page that never opens
   ends the run as `incomplete` instead of passing on another path.
 - `"boot": {"primed": true, "stored_drawing": true}` starts from an OSSM with one drawing in its first
   slot (`storage.py`), because nothing in a run can store one. It costs a priming boot of its own.
+- `"routers": {"Home": "correct horse"}` puts Wi-Fi networks in range, with their passwords. Then
+  `"save": ["Home", "correct horse"]` is Save on a phone that is on the setup page (any name and
+  password, a wrong one too), and `"router": ["Home", "off"]` or `"on"` switches a router. The milestones
+  `network joined` and `network stored` come when the OSSM is on a network, and when one that lets it in
+  is in the flash; a refused login, a network that is not there and a stored wrong password are events of
+  the run. A login takes 4 seconds, a search without a result 2.5.
 - `"machine": {"stop_percent": 4.07}` sets how much a stop raises the current sensor's reading (12.2
   if left out; homing's limit is 6).
 - `expect` turns numbers into a verdict: `{"homing": "ok", "ram_largest_min_at_least": 30000,
@@ -428,6 +448,8 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | `gdbside/taskrec.py` | the `stacks` and `heap` recorders |
 | `gdbside/stubs.py`, `stubs-ossm.json` | functions that return at once because QEMU lacks the hardware |
 | `gdbside/fake_hci.py` | answers NimBLE's HCI commands so the Bluetooth host starts and advertises |
+| `gdbside/fake_router.py` | the routers of a scenario with `routers`, and the phone on the setup page |
+| `gdbside/nvs.py` | reads the stored Wi-Fi network from the flash image (no GDB needed: unit-tested) |
 | `gdbside/live.py` | the link between the world and `serve` |
 | `scenarios/` | the built-in scenarios |
 | `setup.sh`, `Dockerfile`, `requirements.txt` | installation |
@@ -442,10 +464,10 @@ artifact of a branch with a token in `GITHUB_TOKEN`.
 | ADC | modelled current sensor (idle 3.9 %, +12 % or the scenario's `stop_percent` while the servo's target is behind a stop), speed knob and a motor supply of 24 V |
 | RMT (RGB LED) | returns at once |
 | Bluetooth controller | `fake_hci.py` answers HCI commands: the NimBLE host and the RAD BLE service start and advertise; no connections |
-| Wi-Fi radio | `esp_wifi_start` returns success; the station never connects, so there is no MQTT session, TLS handshake or pairing traffic |
+| Wi-Fi radio | `esp_wifi_start` returns success, and the station never connects. In a scenario with `routers`, `fake_router.py` answers its logins and gives it an address, but carries no data. So there is no MQTT session, TLS handshake or pairing traffic |
 | The HAT | nothing answers on its UART |
 
-So BLE commands, Wi-Fi drops, MQTT traffic and HAT faults cannot be scripted yet, and the RAM they
+So BLE commands, MQTT traffic and HAT faults cannot be scripted yet, and the RAM they
 take is not in a run.
 
 **Task states are biased.** The state sampler runs from a hook inside `StepperTask`, so on that core

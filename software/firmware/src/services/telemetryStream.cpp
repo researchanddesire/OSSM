@@ -127,6 +127,8 @@ bool command(const char *line) {
     return true;
 }
 
+bool busy() { return on; }
+
 void poll() {
     if (!on) return;
     const uint32_t now = millis();
@@ -147,6 +149,7 @@ void poll() {
 namespace telemetryStream {
 bool command(const char *) { return false; }
 void poll() {}
+bool busy() { return false; }
 }  // namespace telemetryStream
 
 #endif

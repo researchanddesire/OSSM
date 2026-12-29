@@ -21,8 +21,6 @@ MotionAxis &begin();
 void runMs(double ms);
 // Where the pulses that really went out have taken the carriage.
 double carriageMm();
-// The acceleration of the move that runs, in mm/s²: it brakes with it, too.
-double brake();
 // The protection's share of every acceleration, and its speed ceiling in mm/s
 // (0 = none), from now on.
 void protect(float share, double ceilingMmS = 0);

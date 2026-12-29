@@ -175,7 +175,7 @@ static void stopForLostController(motion_link::Gone how, uint16_t connection, in
         void setSpeed(float value) { setRemoteSpeed(value); }
         std::optional<float> remoteSpeed() { return settings.speedBLE; }
         float speed() { return ossm ? ossm->getSpeed() : 0; }
-        bool brakeDrawnPattern() { return streaming::brakeForLostController(); }
+        bool brakeDrawnPattern() { return streaming::cancelRemoteDrawnPattern(); }
     };
     motion_link::AfterLoss next;
     {
