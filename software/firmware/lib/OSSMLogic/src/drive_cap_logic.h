@@ -500,6 +500,61 @@ class PressDetector {
     uint32_t presses_ = 0;
 };
 
+// Whether the carriage has come to where it was sent. With the limit off, and
+// after play, the drive gets its own cap back once it has: for the first
+// readings after a contact a held carriage looks like a free one (PressDetector),
+// but it does not get there.
+class ArrivalDetector {
+  public:
+    // From here on only new readings count.
+    void reset() { arrived_ = false; }
+
+    // A mode begins. The last one's move may still have to run out.
+    void restart() {
+        arrived_ = false;
+        runsOut_ = true;
+    }
+
+    // Once per tick: the commanded position, and its speed (retraction is
+    // negative).
+    void commanded(float positionMm, float speedMmS, uint32_t nowMs) {
+        const bool moved = positionMm != commandedMm_;
+        if (moved) movedAtMs_ = nowMs;
+        if (runsOut_ && (!moved || speedMmS < 0)) {
+            runsOut_ = false;
+            ranOutAtMs_ = nowMs;
+        }
+        commandedMm_ = positionMm;
+        commandedMmS_ = speedMmS;
+    }
+
+    // Once per new encoder reading, taken at `atMs`. `lagMm` is commanded minus
+    // measured position then, `measuredMmS` the carriage's own speed since the
+    // reading before, at `lastAtMs`. `resting`: no mode plays, so the command
+    // comes to rest, if it moves at all.
+    void sample(uint32_t atMs, uint32_t lastAtMs, float lagMm, float measuredMmS, bool resting,
+                const PressTuning &tuning = {}) {
+        // The command waits there, or has come back past the carriage.
+        const bool stands = !before(atMs, movedAtMs_);
+        if ((stands || (commandedMmS_ < 0 && !resting)) && lagMm < tuning.releaseLagMm) arrived_ = true;
+        // A mode plays with the limit off, and the carriage goes along.
+        const bool plays = !resting && !runsOut_ && !before(lastAtMs, ranOutAtMs_);
+        if (plays && commandedMmS_ > 0 && measuredMmS > 0.5f * commandedMmS_) arrived_ = true;
+    }
+
+    bool arrived() const { return arrived_; }
+
+  private:
+    static bool before(uint32_t aMs, uint32_t bMs) { return static_cast<int32_t>(aMs - bMs) < 0; }
+
+    bool arrived_ = false;
+    bool runsOut_ = false;
+    uint32_t ranOutAtMs_ = 0;
+    float commandedMm_ = NAN;
+    float commandedMmS_ = 0;
+    uint32_t movedAtMs_ = 0;
+};
+
 // A retraction gets the drive's own cap, so that whatever resists it cannot
 // keep the carriage in. It is raised only once the command is on its way back
 // AND has passed the carriage (PressTuning::behindLagMm): while the commanded
@@ -797,15 +852,23 @@ class Controller {
     explicit Controller(Model model = {}, PressTuning tuning = {})
         : model_(model), tuning_(tuning), press_(tuning) {}
 
-    // The counter changed frame or a new session began: forget the motion.
+    // The counter cannot be read: forget the motion, and what is known of the
+    // carriage.
     void reset() {
+        restart();
+        press_.reset();
+    }
+
+    // A new session began, perhaps in another frame: forget the motion. A
+    // carriage that is held stays held until a reading shows it where it was sent.
+    void restart() {
         envelope_.reset();
         floor_.reset();
         rampAccel_ = 0;
         history_.reset();
         supply_.reset();
-        press_.reset();
         retract_.reset();
+        arrival_.restart();
         haveSample_ = false;
         haveMeasured_ = false;
         haveMeasuredSpeed_ = false;
@@ -876,6 +939,7 @@ class Controller {
                                    in.plannedAccelMmS2, in.nowMs);
             }
             retract_.commanded(envelope_.speedMmS());
+            arrival_.commanded(in.commandedMm, envelope_.speedMmS(), in.nowMs);
             if (in.sampleValid && (!haveSample_ || in.sequence != lastSequence_)) {
                 haveSample_ = true;
                 lastSequence_ = in.sequence;
@@ -890,6 +954,7 @@ class Controller {
                     press_.sample(in.sequence, lag, envelope_.speedMmS(), measuredMmS, gain);
                     retract_.sample(envelope_.speedMmS(), lag, envelope_.peakSpeedMmS(),
                                     press_.pressing(), measuredMmS, gain, tuning_);
+                    arrival_.sample(sampledAt, measuredAtMs_, lag, measuredMmS, in.resting, tuning_);
                     haveMeasuredSpeed_ = true;
                     measuredMmS_ = measuredMmS;
                 } else {
@@ -902,6 +967,7 @@ class Controller {
                 // No reading to judge by: neither held nor on the way back.
                 press_.reset();
                 retract_.reset();
+                arrival_.reset();
                 haveMeasured_ = false;
                 haveMeasuredSpeed_ = false;
             }
@@ -934,10 +1000,12 @@ class Controller {
         out.pressing = pressing;
         out.retracting = retracting;
         out.lagMm = press_.lagMm();
-        // With the limit switched off the servo gets its own cap back, but not
-        // while the carriage is held: the stored move would go in at full
-        // force. The cap then stays until the command has come back to it.
+        // With the limit switched off the servo gets its own cap back once a
+        // reading has shown the carriage where it was sent: into something that
+        // holds it, the stored move would go in at full force. Until then the
+        // cap stays.
         const bool off = in.resting || !std::isfinite(in.limitShare) || in.limitShare >= 1;
+        if (!off) arrival_.reset();
         // What the pattern needs now: its top speed, and while a ramped move
         // is in progress the acceleration of its ramps.
         float needed = runningPercent(envelope_.peakSpeedMmS());
@@ -946,7 +1014,7 @@ class Controller {
             if (ramped > needed) needed = ramped;
         }
         const float floorPercent = floor_.update(needed, pressing, in.nowMs);
-        if (in.original != 0 && !(off && pressing)) {
+        if (in.original != 0 && (!off || arrival_.arrived())) {
             out.cap = select(model_, off ? NAN : in.limitShare, in.original, supply_.stepped(), retracting,
                              floorPercent);
             // A cap that has to come down because the carriage met something,
@@ -980,6 +1048,7 @@ class Controller {
     SupplyAverage supply_;
     PressDetector press_;
     RetractDetector retract_;
+    ArrivalDetector arrival_;
     bool haveSample_ = false;
     uint32_t lastSequence_ = 0;
     bool haveMeasured_ = false;

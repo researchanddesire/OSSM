@@ -44,6 +44,13 @@ bool StrokeEngine::_ownerCurrent(motion_owner::Ticket owner) {
     return bound && motion_owner::authorized(owner);
 }
 
+bool StrokeEngine::_mayMove(motion_owner::Ticket owner) {
+    portENTER_CRITICAL(&_motionOwnerMux);
+    const bool plays = _state == PATTERN;
+    portEXIT_CRITICAL(&_motionOwnerMux);
+    return plays && _ownerCurrent(owner);
+}
+
 // static pointer to engine and _servo
 void StrokeEngine::begin(machineGeometry *physics, motorProperties *motor,
                          FastAccelStepper *servo) {
@@ -750,10 +757,14 @@ void StrokeEngine::_applyMotionProfile(motionParameter *motion, motion_owner::Ti
         int pos = constrain((motion->stroke), _minStep, _maxStep);
 
         // write values to _servo
+        if (!_mayMove(owner)) return;
         _servo->setSpeedInHz(motion->speed);
         _servo->setAcceleration(motion->acceleration);
-        if (!_ownerCurrent(owner)) return;
+        if (!_mayMove(owner)) return;
         _servo->moveToForOwner(pos, owner.revision, owner.validator);
+        // A stop that came between these two lines may have found the carriage
+        // at a stand and be over by now: the move ends here.
+        if (!_mayMove(owner)) _servo->stopMoveForOwner(owner.revision, owner.validator);
 
         // Compile speed telemetry data
         speed = float(motion->speed / _motor->stepsPerMillimeter);

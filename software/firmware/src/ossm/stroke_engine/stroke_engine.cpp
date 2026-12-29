@@ -69,10 +69,10 @@ static void startStrokeEngineTask(void *pvParameters) {
     Stroker.begin(&strokingMachine, &servoMotor, stepper);
     Stroker.thisIsHome(5.0f, atHome);
 
-    Stroker.setSensation(calculateSensation(settings.sensation), true);
+    Stroker.setSensation(calculateSensation(lastSetting.sensation), true);
 
-    Stroker.setDepth(0.01f * settings.depth * abs(measuredStrokeMm), true);
-    Stroker.setStroke(0.01f * settings.stroke * abs(measuredStrokeMm), true);
+    Stroker.setDepth(0.01f * lastSetting.depth * abs(measuredStrokeMm), true);
+    Stroker.setStroke(0.01f * lastSetting.stroke * abs(measuredStrokeMm), true);
 
     auto isInCorrectState = [safetyRevision]() {
         if (!motorSafetyEventCurrent(safetyRevision)) return false;
@@ -84,46 +84,51 @@ static void startStrokeEngineTask(void *pvParameters) {
 
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
-        if (isChangeSignificant(lastSetting.speed, settings.speed) ||
+        // Each setting is read once per pass: the engine takes it when the
+        // strokes let go of its lock, and the setting may have gone on by then.
+        const float speed = settings.speed;
+        if (isChangeSignificant(lastSetting.speed, speed) ||
             wasLastSpeedCommandFromBLE()) {
             // Speed is float, so give a little wiggle room here to assume 0
-            if (settings.speed < 0.1f) {
+            if (speed < 0.1f) {
                 Stroker.stopMotionForOwner(safetyRevision);
             } else if (Stroker.getState() == READY) {
                 Stroker.startPatternForOwner(safetyRevision);
             }
 
-            Stroker.setSpeed(settings.speed, true);
-            lastSetting.speed = settings.speed;
+            Stroker.setSpeed(speed, true);
+            lastSetting.speed = speed;
         }
 
-        if (lastSetting.stroke != settings.stroke) {
-            float newStroke = 0.01f * settings.stroke * abs(measuredStrokeMm);
-            ESP_LOGD("UTILS", "change stroke: %f %f", settings.stroke,
-                     newStroke);
+        const float stroke = settings.stroke;
+        if (lastSetting.stroke != stroke) {
+            float newStroke = 0.01f * stroke * abs(measuredStrokeMm);
+            ESP_LOGD("UTILS", "change stroke: %f %f", stroke, newStroke);
             Stroker.setStroke(newStroke, true);
-            lastSetting.stroke = settings.stroke;
+            lastSetting.stroke = stroke;
         }
 
-        if (lastSetting.depth != settings.depth) {
-            float newDepth = 0.01f * settings.depth * abs(measuredStrokeMm);
-            ESP_LOGD("UTILS", "change depth: %f %f", settings.depth, newDepth);
+        const float depth = settings.depth;
+        if (lastSetting.depth != depth) {
+            float newDepth = 0.01f * depth * abs(measuredStrokeMm);
+            ESP_LOGD("UTILS", "change depth: %f %f", depth, newDepth);
             Stroker.setDepth(newDepth, false);
-            lastSetting.depth = settings.depth;
+            lastSetting.depth = depth;
         }
 
-        if (lastSetting.sensation != settings.sensation) {
-            float newSensation = calculateSensation(settings.sensation);
-            ESP_LOGD("UTILS", "change sensation: %f %f", settings.sensation,
-                     newSensation);
+        const float sensation = settings.sensation;
+        if (lastSetting.sensation != sensation) {
+            float newSensation = calculateSensation(sensation);
+            ESP_LOGD("UTILS", "change sensation: %f %f", sensation, newSensation);
             Stroker.setSensation(newSensation, false);
-            lastSetting.sensation = settings.sensation;
+            lastSetting.sensation = sensation;
         }
 
-        if (lastSetting.pattern != settings.pattern) {
-            ESP_LOGD("UTILS", "change pattern: %d", settings.pattern);
+        const auto pattern = settings.pattern;
+        if (lastSetting.pattern != pattern) {
+            ESP_LOGD("UTILS", "change pattern: %d", pattern);
 
-            switch (settings.pattern) {
+            switch (pattern) {
                 case StrokePatterns::SimpleStroke:
                     Stroker.setPattern(new SimpleStroke("Simple Stroke"),
                                        false);
@@ -151,7 +156,7 @@ static void startStrokeEngineTask(void *pvParameters) {
                     break;
             }
 
-            lastSetting.pattern = settings.pattern;
+            lastSetting.pattern = pattern;
         }
 
         if (bleState.hasActiveConnection) {

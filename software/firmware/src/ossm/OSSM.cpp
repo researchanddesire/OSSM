@@ -14,6 +14,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "ossm/state_json.hpp"
+#include "ossm/streaming/drawn_pattern.h"
 #include "force_limit_logic.h"
 #include "guard_logic.h"
 #include "services/board.h"
@@ -84,6 +85,7 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     // info/result pages (update.idle, pairing.failed, help...) exit on a
     // button press.
     if (!stateMachine->is("menu.idle"_s)) {
+        streaming::cancelDrawnPattern();  // by its own stop, which keeps the home
         stateMachine->process_event(ReturnToMenu{});
     }
     if (!stateMachine->is("menu.idle"_s)) {
