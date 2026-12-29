@@ -345,7 +345,7 @@ class PlayBudgetTests(unittest.TestCase):
         record = dict(event='heartbeat', boot_id=1, uptime_ms=5000, ready=False, app_age_ms=50, wifi=True,
                       bench_wifi=True, ip='192.168.1.10', internet=True, network_age_ms=1000,
                       network_probe_deferred=False, disconnects=0, mqtt=True, ble=True, **MEMORY)
-        self.assertEqual(json.loads(safe_line(PREFIX+json.dumps(record))[len(PREFIX):]), record)
+        self.assertEqual(json.loads(safe_line(PREFIX+json.dumps(record))[len(PREFIX):]), dict(record, ip='192.0.2.1'))
         self.assertNotIn('secret-value', safe_line(PREFIX+json.dumps(dict(record, mqtt='secret-value'))))
 
 
@@ -801,13 +801,16 @@ class HostTests(unittest.TestCase):
                            {'event': 'cloud_ok', 'boot_id': 7, 'uptime_ms': 9},
                            {'event': 'heartbeat', 'boot_id': 7, 'uptime_ms': 9, 'ram_free': 4, 'ram_largest': 2}):
                 line = prefix+json.dumps(record)
-                self.assertEqual(json.loads(safe_line('I (12) x: '+line).split(prefix, 1)[1]), record)
+                # Which board and which address it was stays on the rig.
+                public = {key: {'device_id': '[address]', 'factory_id': '[id]', 'ip': '192.0.2.1'}.get(key, value)
+                          for key, value in record.items()}
+                self.assertEqual(json.loads(safe_line('I (12) x: '+line).split(prefix, 1)[1]), public)
         broker = {'event': 'mqtt_connected', 'boot_id': 7, 'uptime_ms': 9,
                   'broker': 'mqtts://broker.example.com'}
         self.assertIn('broker.example.com', safe_line('OSSM_HEALTH '+json.dumps(broker)))
-        for factory_id in ('none', 'foreign', 'unreadable', 'FFFF-FFFF-FFFF'):
+        for factory_id, kept in (('none',)*2, ('foreign',)*2, ('unreadable',)*2, ('FFFF-FFFF-FFFF', '[id]')):
             line = 'DTT_HEALTH '+json.dumps({**boot, 'factory_id': factory_id})
-            self.assertEqual(json.loads(safe_line(line).split('DTT_HEALTH ', 1)[1])['factory_id'], factory_id)
+            self.assertEqual(json.loads(safe_line(line).split('DTT_HEALTH ', 1)[1])['factory_id'], kept)
         for damaged in ('1234-5678-9abc', '123456789ABC', 'none ', ''):
             self.assertIn('redacted', safe_line('DTT_HEALTH '+json.dumps({**boot, 'factory_id': damaged})))
         for unsafe in ({**broker, 'broker': 'mqtts://user:secret-value@host'}, {**boot, 'password': 'secret-value'},

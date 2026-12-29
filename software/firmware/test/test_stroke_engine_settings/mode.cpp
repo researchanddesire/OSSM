@@ -10,8 +10,6 @@
 
 #define ESP_LOGD(...) ((void)0)
 using TaskFunction_t = void (*)(void *);
-#define configMINIMAL_STACK_SIZE 768
-#define tskIDLE_PRIORITY 0
 inline void vTaskDelete(TaskHandle_t) {}
 inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
 
@@ -21,8 +19,7 @@ inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
 enum class StepperFrame { Native, StrokeEngine } stepperFrame = StepperFrame::Native;
 MotionAxis *stepper = nullptr;
 void stepperTranslateFrame(StepperFrame) {}
-namespace simulated = ossm;
-#define Stroker (*simulated::engine)
+#define Stroker (*ossm::engine)
 
 // utils/StrokeEngineHelper.h
 #define STROKE_ENGINE_HELPER_H
@@ -36,7 +33,6 @@ float calculateSensation(float percent) { return percent * 2 - 100; }
 #include "mode_start.h"
 namespace Tasks {
 TaskHandle_t runStrokeEngineTaskH = nullptr;
-constexpr BaseType_t operationTaskCore = 1;
 mode_start::State modeStart = mode_start::State::Ready;
 bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *, void *context) {
     task(context);
@@ -44,20 +40,10 @@ bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *,
 }
 }  // namespace Tasks
 
-// Nobody listens to its states: services/communication/mqtt.h, ossm/OSSM.h,
-// ossm/pages/pairing.h.
-#define LOCKBOX_MQTT_H
+// ossm/OSSM.h, ossm/session_reporter.h
 #define OSSM_SOFTWARE_OSSM_H
-constexpr bool mqttConnected = false;
-constexpr int mqttClient = 0;
-#include "constants/UserConfig.h"
-float UserConfig::mqttPublishFrequencyHz = 30;
-int esp_mqtt_client_publish(int, const char *, const char *, int, int, bool) { return 0; }
-String mqttTopic() { return ""; }
-struct {
-    String getCurrentState(bool) { return ""; }
-} silentReports, *ossm_ = &silentReports;
-namespace pages { bool isOssmPaired() { return false; } }
+#include "ossm/session_reporter.h"
+void session_reporter::count(uint64_t) {}
 
 // ossm/state
 #define OSSM_STATE_STATE_H
@@ -91,10 +77,7 @@ MotorSafetyStatus getMotorSafetyStatus() {
 
 // ------------------------------------------------------------ the real loop
 
-#define xTaskCreatePinnedToCore(...) pdPASS  // the task that reports
-#define ossm ossm_
 #include "../../src/ossm/stroke_engine/stroke_engine.cpp"
-#undef ossm
 
 namespace ossm {
 namespace {
