@@ -124,8 +124,8 @@ def note(data):
     value = stored(data).get(("newVersion", "trial"))
     if value is None:
         return None
-    settled, tried, name, step, failed, crashed, _ = struct.unpack("<QQ12sBBBB", value)
-    return {"settled": settled, "tried": tried, "name": name.split(b"\0")[0].decode(), "step": step, "failed": failed, "crashed": crashed}
+    settled, tried, name, step, failed, crashed, shown = struct.unpack("<QQ12sBBBB", value)
+    return {"settled": settled, "tried": tried, "name": name.split(b"\0")[0].decode(), "step": step, "failed": failed, "crashed": crashed, "shown": shown}
 
 
 class Starts:
@@ -266,40 +266,78 @@ class Starts:
         seen = self.crashes(f"late-{turn}1", "late", self.install(data, "late", 0))
         self.expect(f"late-{turn}1", f"the first start homes by itself, at {seen['moved']} ms", seen["moved"] is not None and "rests" not in seen["times"])
         self.noted(f"late-{turn}1", seen, settled="new", tried="late", step=REACHED, failed=0, crashed=0)
+        if turn == "a":
+            self.unpressed(seen["data"])
+        # Its page is up for ten seconds before the next crash, so this one was seen; the next one rests again.
         seen = self.crashes(f"late-{turn}2", "late", seen["data"], crashed=True)
         self.expect(f"late-{turn}2", "after the crash it rests and does not move", seen["moved"] is None and "rests" in seen["times"])
-        self.noted(f"late-{turn}2", seen, step=REACHED, failed=1, crashed=1)
+        self.noted(f"late-{turn}2", seen, step=REACHED, failed=1, crashed=0)
         seen = self.crashes(f"late-{turn}3", "late", seen["data"], press, crashed=True)
         self.expect(f"late-{turn}3", f"it homes after the press, at {seen['moved']} ms", "rests" in seen["times"] and (seen["moved"] or 0) > seen["times"]["rests"] + 1000)
         self.noted(f"late-{turn}3", seen, failed=2)
         # The third failed start is this one; without a crash's reason it would not count.
         seen = self.goes(f"late-{turn}4", "late", seen["data"], 1)
-        if turn == "a":
+        self.noted(f"late-{turn}4", seen, crashed=1)
+        if turn == "a":  # nobody presses anything here
             seen = self.back(f"late-{turn}5", seen["data"], "late", "the plug is pulled while it rests")
-            seen = self.back(f"late-{turn}6", seen["data"], "late", "nobody reads it")
-        seen = self.back(f"late-{turn}7", seen["data"], "late")
-        seen = self.runs(f"late-{turn}8", "new", seen["data"])
-        self.expect(f"late-{turn}8", f"read once, it says nothing more and homes by itself, at {seen['moved']} ms",
+            seen = self.back(f"late-{turn}6", seen["data"], "late", "the page is up for ten seconds")
+            for number in (1, 2, 3):
+                seen = self.tells(f"late-{turn}{6 + number}", seen["data"], "late", number)
+        else:
+            seen = self.back(f"late-{turn}5", seen["data"], "late", "nobody reads it")
+            seen = self.tells(f"late-{turn}6", seen["data"], "late", 2, click=True)
+        name = "late-a10" if turn == "a" else "late-b7"
+        seen = self.runs(name, "new", seen["data"])
+        self.expect(name, f"it says nothing more and homes by itself, at {seen['moved']} ms",
                     seen["moved"] is not None and not {"rests", "says what was undone"} & set(seen["times"]))
+        return seen
+
+    def unpressed(self, data):
+        """Nobody presses after the first crash of `late`: the plug within the ten seconds, and once its page was up for longer."""
+        for way, wait in (("soon", 4000), ("long", 12000)):
+            seen = self.runs(f"plug-{way}1", "late", data, [{"after": "rests", "do": [{"at": wait, "end": True}]}], crashed=True)
+            self.expect(f"plug-{way}1", "it rests and does not move", seen["moved"] is None and "rests" in seen["times"])
+            self.noted(f"plug-{way}1", seen, tried="late", step=REACHED, failed=1, crashed=int(way == "soon"))
+            if way == "soon":
+                seen = self.runs(f"plug-{way}2", "late", seen["data"], [{"after": "rests", "do": [{"at": 1500, "end": True}]}])
+                self.expect(f"plug-{way}2", "switched on, it rests again", seen["moved"] is None and "rests" in seen["times"])
+            else:
+                seen = self.crashes(f"plug-{way}2", "late", seen["data"])
+                self.expect(f"plug-{way}2", f"switched on, it homes by itself, at {seen['moved']} ms", seen["moved"] is not None and "rests" not in seen["times"])
+            self.noted(f"plug-{way}2", seen, step=REACHED, failed=1)
+
+    def tells(self, name, data, tried, number, click=False):
+        """`new` is back for `tried` and the crash was seen: it homes by itself and says what was undone, for the `number`th time."""
+        steps = [{"after": "says what was undone", "do": [{"at": 1500, "press": 120, "retry_until": "menu"}]}] + self.MENU if click else \
+            [{"after": "says what was undone", "do": [{"at": 1500, "end": True}]}]
+        seen = self.runs(name, "new", data, steps)
+        self.expect(name, f"it homes by itself, at {seen['moved']} ms, and then says what was undone",
+                    seen["moved"] is not None and "rests" not in seen["times"] and seen["times"].get("says what was undone", 0) > seen["moved"])
+        if click or number == 3:
+            self.noted(name, seen, settled="new", tried=None, step=0, crashed=0, shown=0)
+        else:
+            self.noted(name, seen, settled="new", tried=tried, step=BACK, crashed=0, shown=number)
         return seen
 
     def back(self, name, data, tried, until="", **more):
         """`new` is back for `tried`, which crashed: it rests, homes after a press on the OSSM, and then says what was undone."""
         press = [{"after": "rests", "do": [{"at": 1500, "press": 120, "retry_until": "homing pass 1"}]}]
         steps = {"the plug is pulled while it rests": [{"after": "rests", "do": [{"at": 4000, "end": True}]}],
+                 "the page is up for ten seconds": [{"after": "rests", "do": [{"at": 12000, "end": True}]}],
                  "nobody reads it": press + [{"after": "says what was undone", "do": [{"at": 1500, "end": True}]}],
                  "": press + [{"after": "says what was undone", "do": [{"at": 1500, "press": 120, "retry_until": "menu"}]}] + self.MENU}[until]
         seen = self.runs(name, "new", data, steps, **more)
         times, moved = seen["times"], seen["moved"]
         if "rests" not in times:
             self.expect(name, f"it rests, but it moved at {moved} ms", False)
-        elif until.startswith("the plug"):
+        elif until.startswith("the p"):
             self.expect(name, "it rests and does not move", moved is None and "says what was undone" not in times)
         else:
             self.expect(name, f"it rests, homes after the press, at {moved} ms, and then says what was undone",
                         (moved or 0) > times["rests"] + 1000 and times.get("says what was undone", 0) > moved)
         if until:
-            self.noted(name, seen, settled="new", tried=tried, step=BACK, crashed=1)
+            pressed = until.startswith("nobody")
+            self.noted(name, seen, settled="new", tried=tried, step=BACK, crashed=int(until.startswith("the plug")), shown=int(pressed))
         else:
             self.noted(name, seen, settled="new", tried=None, step=0, crashed=0)
         return seen
