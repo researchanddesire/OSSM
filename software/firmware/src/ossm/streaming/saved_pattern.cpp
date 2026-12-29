@@ -9,6 +9,7 @@
 #include "services/communication/nimble.h"
 #include "services/communication/pattern_sync.h"
 #include "services/motorSafety.h"
+#include "services/benchRestart.h"  // BENCH ONLY
 #include "services/stepper.h"
 
 namespace streaming {
@@ -140,7 +141,8 @@ void toggleWiredPattern() {
     if (drawnPatternStartStatus(revision) != PatternStart::Accepted) return;
     SavedPattern value;
     std::unique_ptr<drawn_pattern::Modifiers> effects(new (std::nothrow) drawn_pattern::Modifiers);
-    if (effects && getSavedPattern(value, selectedPatternSlot, effects.get())) {
+    if (effects && (bench_restart::drawing(value) ||  // BENCH ONLY
+                    getSavedPattern(value, selectedPatternSlot, effects.get()))) {
         startOwnedDrawnPattern(value.samples, value.length, value.periodMs, revision, true, value.format(), std::move(effects));
     }
 }

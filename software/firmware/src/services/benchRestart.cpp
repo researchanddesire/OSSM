@@ -8,6 +8,8 @@
 #include <cstring>
 
 #include "constants/Config.h"
+#include "ossm/streaming/drawn_pattern.h"
+#include "ossm/streaming/saved_pattern.h"
 #include "ossm/state/state.h"
 #include "services/stepper.h"
 
@@ -18,10 +20,23 @@ namespace bench_restart {
 namespace {
 
 constexpr uint32_t pressMs = 150;
+constexpr uint32_t gapMs = 125;  // between the two of a double press
+// The drawing that the bench's apps play, 4 s long.
+constexpr char curve[] = "000023287530cb20ffffea60c350dac0ffffcb208ca05dc0753046501b5805dc";
+constexpr uint32_t curveMs = 4000;
 // The bench crashes a stroke of 20 mm/s at most.
 constexpr uint32_t highestMmS = 25;
 
 std::atomic<uint32_t> downSince{0};  // 0: nobody presses
+std::atomic<bool> twice{false};
+std::atomic<bool> drawingAsked{false};
+
+void down(bool again) {
+    const uint32_t now = millis();
+    twice = again;
+    downSince = now == 0 ? 1 : now;
+}
+
 std::atomic<uint32_t> began[parts];  // 0: not in this start
 
 }  // namespace
@@ -55,9 +70,18 @@ bool consoleCommand(const char *command) {
             Serial.println("RAD_BENCH_PRESS refused: the page does not wait for the button");
             return true;
         }
-        const uint32_t now = millis();
-        downSince = now == 0 ? 1 : now;
+        down(false);
         Serial.println("RAD_BENCH_PRESS down");
+        return true;
+    }
+    if (strcmp(command, "double") == 0) {
+        if (stateMachine == nullptr || !stateMachine->is("streaming.idle"_s) || streaming::drawnPatternActive()) {
+            Serial.println("RAD_BENCH_DOUBLE refused: only in Streaming, while no drawing plays");
+            return true;
+        }
+        drawingAsked = true;
+        down(true);
+        Serial.println("RAD_BENCH_DOUBLE down");
         return true;
     }
     return false;
@@ -66,9 +90,24 @@ bool consoleCommand(const char *command) {
 bool pressed() {
     const uint32_t since = downSince.load();
     if (since == 0) return false;
-    if (millis() - since < pressMs) return true;
+    const uint32_t gone = millis() - since;
+    if (gone < pressMs) return true;
+    if (twice) {
+        if (gone < pressMs + gapMs) return false;
+        if (gone < 2 * pressMs + gapMs) return true;
+    }
     downSince = 0;
     return false;
+}
+
+bool drawing(streaming::SavedPattern &out) {
+    if (!drawingAsked.exchange(false)) return false;
+    static_assert(sizeof(curve) - 1 == 16 * 4);
+    out.version = static_cast<uint32_t>(drawn_pattern::SampleFormat::Q16);
+    out.periodMs = curveMs;
+    out.length = sizeof(curve) - 1;
+    memcpy(out.samples, curve, out.length);
+    return true;
 }
 
 }  // namespace bench_restart
