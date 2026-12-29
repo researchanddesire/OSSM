@@ -9,6 +9,9 @@
 #include "serialIdentityProtocol.h"
 #include "services/factoryId.h"
 #include "services/feedbackTiming.h"
+#include "services/bench_cpu.h"
+#include "services/serialKnob.h"
+#include "services/benchMemory.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
 #include "services/wm.h"
@@ -339,7 +342,10 @@ void console(void*) {
                               static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
             }
             else if (strcmp(command, "hat") == 0) announceHat();
+            else if (serial_knob::consoleCommand(command)) {}  // BENCH ONLY
+            else if (bench_memory::consoleCommand(command)) {}  // BENCH ONLY
             else if (strcmp(command, "feedback") == 0) feedbackTimingReportNow();
+            else if (benchCpuCommand(command)) {}
 #if OSSM_HAT_SERIAL_BACKEND
             else if (strcmp(command, "driveconfig") == 0) announceDriveConfig();
 #endif
@@ -359,6 +365,8 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
+        serial_knob::consolePoll();  // BENCH ONLY
+        bench_memory::consolePoll();  // BENCH ONLY
         ossmHealthHeartbeat();
         announceHatPresenceChange(hatPresence);
         vTaskDelay(pdMS_TO_TICKS(20));
