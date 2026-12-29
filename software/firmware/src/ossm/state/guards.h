@@ -11,11 +11,8 @@ bool ossmIsStrokeTooShort();
 bool ossmIsNotHomed();
 bool ossmIsPreflightSafe();
 Menu ossmGetMenuOption();
-bool ossmSetupNetworkLocked();
 struct MotorSafetyFault;
 bool ossmMotorSafetyEventCurrent(const MotorSafetyFault &event);
-struct PairingEnded;
-bool ossmPairingWindowEnded(const PairingEnded &event, bool paired);
 
 namespace guards {
 
@@ -62,21 +59,8 @@ namespace guards {
     // Guard for checking if online
     constexpr auto isOnline = []() { return WiFiClass::status() == WL_CONNECTED; };
 
-    // The pairing window on the screen has ended, with an owner or without.
-    constexpr auto windowPaired = [](const PairingEnded &event) {
-        return ossmPairingWindowEnded(event, true);
-    };
-    constexpr auto windowFailed = [](const PairingEnded &event) {
-        return ossmPairingWindowEnded(event, false);
-    };
-
-    // The setup network has no password, so a press that doesn't come from the
-    // OSSM's own button doesn't always open it (wifi_window::mayOpenSetup).
-    constexpr auto setupLocked = []() { return ossmSetupNetworkLocked(); };
-
-    // A menu action requested over BLE (RADR/app) fails without Wi-Fi instead of
-    // opening the setup network, and so does any press that may not open it.
-    constexpr auto needsWifi = []() { return bleState.remoteMenuAction || ossmSetupNetworkLocked(); };
+    // True when the current menu action was requested over BLE (RADR/app).
+    constexpr auto isRemoteMenuAction = []() { return bleState.remoteMenuAction; };
 
 }  // namespace guards
 

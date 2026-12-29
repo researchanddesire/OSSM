@@ -68,11 +68,7 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
-void drawWiFiClosed() {}
-void drawWiFiJoin() {}
-void failPairing() {}
-void failPairingOffline() {}
-bool isCurrentPairingWindow(uint32_t) { return true; }
+void drawPairingFailed() {}
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
@@ -81,7 +77,6 @@ void drawStiffness() {}
 void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
-namespace setup_join { void drop() {} }
 namespace homing {
 int runs = 0;
 void startHoming() { ++runs; }

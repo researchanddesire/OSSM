@@ -158,10 +158,6 @@ namespace ui {
         // Under reasonLowMemory. The most memory is free after a restart.
         static const char updateLowMemoryBody[] PROGMEM =
             "Restart the OSSM\nand try again.";
-        // An update without R+D's signature for exactly this OSSM.
-        static const char updateRefusedTitle[] PROGMEM = "Update Refused";
-        static const char updateRefusedBody[] PROGMEM =
-            "Nothing was changed.\nTry again later or\nask R+D for help.";
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";
@@ -171,21 +167,8 @@ namespace ui {
         static const char reasonLowMemory[] PROGMEM = "Not enough memory";
         static const char reasonCheckFailed[] PROGMEM = "Could not reach server";
         static const char reasonInstallFailed[] PROGMEM = "Install failed";
-        static const char reasonUpdateRefused[] PROGMEM =
-            "Not a valid R+D update";
         static const char reasonPairingFailed[] PROGMEM = "Could not reach server";
-        static const char reasonRateLimited[] PROGMEM = "Too many tries";
-        static const char reasonReplaced[] PROGMEM = "A newer code exists";
-        static const char reasonRefused[] PROGMEM = "Linked to an account";
-        static const char reasonStorage[] PROGMEM = "Storage error";
         static const char reasonUnknown[] PROGMEM = "Unknown error";
-        // What to do about it, under the reason, where that is not plain.
-        static const char hintRateLimited[] PROGMEM =
-            "Wait a few minutes,\nthen try again.";
-        static const char hintRefused[] PROGMEM =
-            "Unpair it on the\ndashboard, then retry.";
-        static const char hintStorage[] PROGMEM =
-            "Restart the OSSM,\nthen try again.";
 
         // ============================================================
         // WiFi pages
@@ -201,23 +184,6 @@ namespace ui {
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
-        // The setup network closed because nobody used it.
-        static const char wifiClosed[] PROGMEM = "Setup has closed";
-        static const char wifiClosedBody[] PROGMEM =
-            "Nobody used it for\na few minutes.";
-        // The network that was saved on the setup page. Its name is the body
-        // while the OSSM tries it, and then this says why it is not on it.
-        static const char wifiJoining[] PROGMEM = "Connecting...";
-        static const char wifiJoiningBottom[] PROGMEM = "Click to cancel";
-        static const char wifiWrongPassword[] PROGMEM = "Wrong password";
-        static const char wifiWrongPasswordBody[] PROGMEM =
-            "Check it on your phone\nand save it again.";
-        static const char wifiNotFound[] PROGMEM = "Network not found";
-        static const char wifiNotFoundBody[] PROGMEM =
-            "The OSSM needs 2.4 GHz.\nPick a network again.";
-        static const char wifiNotJoined[] PROGMEM = "Can't connect";
-        static const char wifiNotJoinedBody[] PROGMEM =
-            "Check the password, or\nmove closer to the router.";
         // The hold erases the saved network and restarts the OSSM.
         static const char wifiConnected[] PROGMEM =
             "Connected to Wi-Fi.\nHold the button to\nforget it and restart.";
@@ -228,22 +194,10 @@ namespace ui {
         static const char pairingTitle[] PROGMEM = "Pair OSSM";
         static const char pairingBody[] PROGMEM =
             "Enter code\nor scan QR";
-        static const char pairingConnecting[] PROGMEM = "Getting a code...";
-        // The footer while a code shows: how long it still works, "4:59 left".
-        static const char pairingTimeLeft[] PROGMEM = "%s left";
+        static const char pairingConnecting[] PROGMEM = "Connecting...";
         static const char pairedTitle[] PROGMEM = "Paired!";
         static const char pairedBody[] PROGMEM =
             "Your OSSM is now\nlinked to your\naccount.";
-        static const char alreadyPairedTitle[] PROGMEM = "Already Paired";
-        // The last line is the ID that support finds this OSSM by.
-        static const char alreadyPairedBody[] PROGMEM =
-            "This OSSM is linked\nto an account.\nID %s";
-        static const char alreadyPairedNoId[] PROGMEM =
-            "This OSSM is linked\nto an account.";
-        static const char pairingExpiredTitle[] PROGMEM = "Code Expired";
-        static const char pairingExpiredBody[] PROGMEM =
-            "Nobody used the\ncode in time.";
-        static const char pairingRetry[] PROGMEM = "Click: retry  Hold: exit";
 
         // ============================================================
         // Bluetooth pairing pages

@@ -182,15 +182,9 @@ bool Server::begin(NimBLEServer *, const Config &) { return true; }
 #include "constants/UserConfig.h"
 bool UserConfig::displayMetric = true;
 std::atomic<float> UserConfig::afterHomingPositionMm{0};
+float UserConfig::mqttPublishFrequencyHz = 30;
 #include "services/communication/queue.h"
 TargetQueue targetQueue;
-
-// ossm/pages/pairing.h
-#include "pairing_session.h"
-namespace pages {
-pairing_session::Phase pairingPhase() { return {}; }
-String pairingCodeOnScreen() { return ""; }
-}  // namespace pages
 
 // Who built the image is known on a board only.
 #include "FirmwareProvenance.h"
@@ -207,6 +201,7 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
 void restartOfflineWait() {}
 
+#include "ossm/state/ble.h"
 #include "ossm/state/network.h"
 ErrorState errorState;
 CalibrationState calibration;
@@ -230,8 +225,7 @@ constexpr auto isNotHomed = [] { return !calibration.isHomed; };
 constexpr auto isOnline = [] { return WiFiClass::online; };
 constexpr auto needsWifi = [] { return !WiFiClass::online; };
 constexpr auto setupLocked = [] { return false; };
-constexpr auto windowPaired = [](const PairingEnded &event) { return event.paired; };
-constexpr auto windowFailed = [](const PairingEnded &event) { return !event.paired; };
+constexpr auto isRemoteMenuAction = [] { return bleState.remoteMenuAction; };
 }  // namespace guards
 
 #include "ossm/state/machine.h"
