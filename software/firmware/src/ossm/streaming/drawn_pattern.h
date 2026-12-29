@@ -39,7 +39,7 @@ PatternStart startOwnedDrawnPattern(const char *hex, size_t length, uint32_t per
 bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
-bool applyLeasedBleSensation(const motion_link::Owner &link, uint16_t connection, uint8_t value);
+bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
 // Immediate end: mode exit, legacy streaming, OTA and storage paths.
 void cancelDrawnPattern();
 // An ordinary user Stop (BLE pattern.stop, wired double-click). Moving
@@ -49,10 +49,14 @@ void requestDrawnPatternStop();
 // Brakes moving playback like a Stop, then ends with `reason` (a legacy
 // setting edit or a control handover). A stationary loop ends at once.
 void brakeDrawnPattern(const char *reason);
-// Controller loss: resets the BLE Speed to 0 and brakes a remote loop like a
-// Stop, ending with "remote_release". True while that loop is still braking;
-// the caller returns to the menu only after it ends.
+// A client lets go of the control: resets the BLE Speed to 0 and brakes a
+// remote loop like a Stop, ending with "remote_release". A loop that was
+// started on the OSSM itself goes on.
 bool cancelRemoteDrawnPattern();
+// The client that drives is gone, and the OSSM goes to its menu. Any loop
+// brakes like that; with one that was started on the OSSM itself the BLE Speed
+// stays. True while the loop still brakes: the menu opens after it.
+bool brakeForLostController();
 bool drawnPatternActive();
 // Never blocks (for timer callbacks): true while a pattern plays or while the
 // controller is busy, for example starting a pattern's planner worker.

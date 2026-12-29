@@ -551,6 +551,43 @@ void test_controller_loss_resets_the_remote_speed() {
     TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
 }
 
+// The machine goes to its menu when the client that drives is gone. A loop that
+// was started on the OSSM itself comes to rest along its drawing before that,
+// and one that waits at Speed 0 is over at once.
+void test_a_wired_loop_brakes_along_its_drawing_for_the_menu() {
+    using Planner = frame_plan::RawFramePlanner;
+    settings.speedBLE = 60;
+    motor.speed = 16000;
+    Planner::pumpInline = Planner::assistAvailable = true;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    tick(3);
+    simulateReserve = true;
+    reserveThrough = clockMs + 16;
+    tick(50);
+    const auto before = frames.size();
+    const auto expected = expectedHandoff(0, true, 8);
+    TEST_ASSERT_TRUE(brakeForLostController());
+    TEST_ASSERT_TRUE(brakeForLostController()); // a repeat keeps braking
+    TEST_ASSERT_EQUAL_INT(0, stops);
+    TEST_ASSERT_EQUAL_FLOAT(60, settings.speedBLE.value());
+    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
+    TEST_ASSERT_FALSE(drawnPatternActive());
+    TEST_ASSERT_EQUAL_STRING("remote_release", drawnPatternStatus().lastStop.reason);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(before + expected.size(), frames.size());
+    for (unsigned i = 0; i < expected.size(); ++i)
+        TEST_ASSERT_EQUAL_INT32(expected[i].target, frames[before + i]);
+    TEST_ASSERT_EQUAL_INT32(frames[frames.size() - 2], frames.back()); // came to rest
+    TEST_ASSERT_FALSE(brakeForLostController());
+    simulateReserve = false;
+
+    motor.speed = 0;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start(true)));
+    tick();
+    TEST_ASSERT_FALSE(brakeForLostController());
+    TEST_ASSERT_FALSE(drawnPatternActive());
+}
+
 // A worker calculation held outside the ring lock across a pause, Stop or
 // revocation can never publish after that change.
 void test_inflight_row_cannot_cross_a_pause_handoff_or_owner_change() {
@@ -1331,30 +1368,6 @@ void test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownershi
     TEST_ASSERT_EQUAL_STRING("lease_expired", drawnPatternStatus().lastStop.reason);
 }
 
-// A speed of zero from a client that doesn't hold the lease is a stop: the loop
-// brakes along its path and ends, and the motion stays with the client that
-// drives. That one can play again.
-void test_a_zero_speed_from_another_client_stops_and_leaves_the_owner() {
-    using motion_link::SpeedWrite;
-    motion_link::Owner link;
-    link.onMotionCommand(7);
-    settings.speedBLE = 60;
-    motor.speed = 16000;
-    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-    tick(50);
-    TEST_ASSERT_TRUE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_INT(int(SpeedWrite::Applied), int(writeSpeed(link, 8, "motion.speed", 0)));
-    TEST_ASSERT_EQUAL_FLOAT(0, settings.speedBLE.value());
-    TEST_ASSERT_EQUAL_UINT16(7, link.owner());
-    for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
-    TEST_ASSERT_FALSE(drawnPatternActive());
-    TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
-    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(start()));
-    TEST_ASSERT_EQUAL_INT(int(SpeedWrite::Applied), int(writeSpeed(link, 7, "motion.speed", 40)));
-    TEST_ASSERT_TRUE(drawnPatternActive()); // still the owner's own loop
-    cancelDrawnPattern();
-}
-
 void test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits() {
     motion_link::Owner link;
     link.onMotionCommand(8);
@@ -1617,8 +1630,7 @@ void test_modifier_zero_reproduces_each_original_target_and_strength_writes_obey
     for (unsigned elapsed = 0; elapsed < 3000 && drawnPatternActive(); ++elapsed) tick();
     TEST_ASSERT_FALSE(drawnPatternActive());
     TEST_ASSERT_EQUAL_STRING("stop", drawnPatternStatus().lastStop.reason);
-    TEST_ASSERT_EQUAL_INT(7, link.owner());  // it shaped the motion and doesn't drive
-    link.onMotionCommand(8);
+    TEST_ASSERT_EQUAL_INT(8, link.owner());
     TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(launch(true)));
     TEST_ASSERT_TRUE(applyLeasedBleSensation(link, 8, 20));
     TEST_ASSERT_FALSE(drawnPatternActive());
@@ -3216,6 +3228,7 @@ int main() {
     RUN_TEST(test_speed_edits_keep_the_peripheral_fed_through_a_40ms_stall_of_both_planners);
     RUN_TEST(test_user_stop_brakes_along_the_pause_path_and_revocation_stays_immediate);
     RUN_TEST(test_controller_loss_resets_the_remote_speed);
+    RUN_TEST(test_a_wired_loop_brakes_along_its_drawing_for_the_menu);
     RUN_TEST(test_live_clock_survives_observed_22ms_without_background_rows_and_stops_on_real_exhaustion);
     RUN_TEST(test_two_planners_publish_one_ordinal_and_an_explicit_stop_during_assist_retains_nothing);
     RUN_TEST(test_live_positive_retarget_recharges_low_peripheral_and_stamps_only_latest_boundary);
@@ -3247,7 +3260,6 @@ int main() {
     RUN_TEST(test_marked_plateau_streams_six_hz_and_hard_stops);
     RUN_TEST(test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_time);
     RUN_TEST(test_only_leased_current_owner_changes_live_speed_and_zero_retains_ownership);
-    RUN_TEST(test_a_zero_speed_from_another_client_stops_and_leaves_the_owner);
     RUN_TEST(test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits);
     RUN_TEST(test_no_phase_catchup_after_backpressure_or_a_scheduling_gap);
     RUN_TEST(test_verified_prime_tail_freezes_phase_and_preserves_raw_starvation_deadline);

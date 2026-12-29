@@ -29,7 +29,12 @@ inline BaseType_t xTaskCreatePinnedToCore(TaskFunction_t run, const char *name, 
                                           UBaseType_t priority, TaskHandle_t *handle, BaseType_t) {
     return xTaskCreate(run, name, stack, context, priority, handle);
 }
-inline void vTaskDelay(TickType_t) {}
+// A task without an end ends where it would wait for its next turn.
+struct TurnOver {};
+inline bool endsAtItsWait = false;
+inline void vTaskDelay(TickType_t) {
+    if (endsAtItsWait) throw TurnOver{};
+}
 inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
 inline TickType_t xTaskGetTickCount() { return 0; }
 inline void vTaskDelete(TaskHandle_t) {}

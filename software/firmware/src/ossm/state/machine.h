@@ -51,7 +51,6 @@ struct OSSMStateMachine {
             "update.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "update.failed"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "wifi.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (stopWifiPortal, setNotHomed) = "error"_s,
-            "wifi.closed"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "help.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "blePairing.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / (closeBluetoothPairing, setNotHomed) = "error"_s,
             "bleForget.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
@@ -65,10 +64,7 @@ struct OSSMStateMachine {
 #ifdef AJ_DEVELOPMENT_HARDWARE
             *"idle"_s + done = "menu"_s,
 #else
-            // After a restart that nobody asked for the rod stays where it is:
-            // "menu" shows menu.restarted instead (see there).
-            *"idle"_s + done[restsAfterRestart] = "menu"_s,
-            "idle"_s + done / drawHello = "homing"_s,
+            *"idle"_s + done / drawHello = "homing"_s,
 #endif
 
             "homing"_s / (drawHoming, startHoming) = "homing.forward"_s,
@@ -118,17 +114,6 @@ struct OSSMStateMachine {
             "menu.beltSlipped"_s + buttonPress[pressedOnDevice] / noteRehomeAfterSlip = "homing"_s,
             "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
             "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
-            // The same after a restart that nobody asked for (a crash, a dip in
-            // the supply, a power cut in a mode; services/restartRest.h): only
-            // somebody at the OSSM can see whether the way is clear. Also after
-            // a crash of a version that is new on this OSSM
-            // (services/newVersion.h). The page stands in for the menu until a
-            // home is done.
-            "menu"_s [restsAfterRestart] / (drawRestarted, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.restarted"_s,
-            "menu.restarted"_s + buttonPress[pressedOnDevice] = "homing"_s,
-            "menu.restarted"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
-            "menu.restarted"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
-            "menu"_s [updateUndone] / (showUpdateUndone, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "update.failed"_s,
             "menu"_s / (drawMenu, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.idle"_s,
             "savedPatterns.idle"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             "menu.idle"_s + event<streaming::SelectPattern> / [](const streaming::SelectPattern &request) { streaming::selectPatternInMenu(request); },
@@ -150,10 +135,10 @@ struct OSSMStateMachine {
             "menu.idle"_s + buttonPress[(isOption(Menu::BeltTension)) && hasForceLimit] / selectBeltTension = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::TensionTestSimple))] / selectTensionTestSimple = "beltTension"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && isOnline] = "pairing"_s,
-            "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && needsWifi] / failPairingOffline = "pairing.failed"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline && isRemoteMenuAction] / (setNetworkError("wifi"), drawPairingFailed) = "pairing.failed"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::Pairing)) && !isOnline] = "pairing.wifi"_s,
             "menu.idle"_s + buttonPress[(isOption(Menu::UpdateOSSM))] = "update"_s,
-            "menu.idle"_s + buttonPress[(isOption(Menu::WiFiSetup)) && !setupLocked] = "wifi"_s,
+            "menu.idle"_s + buttonPress[(isOption(Menu::WiFiSetup))] = "wifi"_s,
             // Bluetooth pairing opens only from the OSSM's own button.
             "menu.idle"_s + buttonPress[isOption(Menu::BluetoothPairing) && pressedOnDevice] = "blePairing"_s,
             "menu.idle"_s + buttonPress[isOption(Menu::ForgetBluetooth) && pressedOnDevice] = "bleForget"_s,
@@ -275,17 +260,13 @@ struct OSSMStateMachine {
             "beltTension.idle"_s + event<DriveAlarm> / (emergencyStop, setNotHomed) = "error"_s,
             "beltTension.idle"_s + event<ThermalStop> / (emergencyStop, setNotHomed) = "coolDown"_s,
 
-            // docs/pairing.md. Wi-Fi may be gone when a press asks for another
-            // code: on the OSSM itself that leads to its Wi-Fi setup.
-            "pairing"_s [isOnline] / checkPairing = "pairing.idle"_s,
-            "pairing"_s / failPairingOffline = "pairing.failed"_s,
-            "pairing.idle"_s + event<PairingEnded>[windowPaired] = "pairing.success"_s,
-            "pairing.idle"_s + event<PairingEnded>[windowFailed] / failPairing = "pairing.failed"_s,
+            "pairing"_s / checkPairing = "pairing.idle"_s,
+            "pairing.idle"_s + done = "pairing.success"_s,
             "pairing.idle"_s + buttonPress = "menu"_s,
             "pairing.idle"_s + longPress = "menu"_s,
+            "pairing.idle"_s + error / drawPairingFailed = "pairing.failed"_s,
             "pairing.idle"_s + returnToMenu = "menu"_s,
-            "pairing.failed"_s + buttonPress[!isOnline && pressedOnDevice] = "pairing.wifi"_s,
-            "pairing.failed"_s + buttonPress = "pairing"_s,
+            "pairing.failed"_s + buttonPress = "menu"_s,
             "pairing.failed"_s + longPress = "menu"_s,
             "pairing.failed"_s + returnToMenu = "menu"_s,
 
@@ -299,11 +280,9 @@ struct OSSMStateMachine {
             "pairing.wifi.idle"_s + buttonPress = "menu"_s,
             "pairing.wifi.idle"_s + longPress = "menu"_s,
             "pairing.wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
-            "pairing.wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
-            "pairing.wifi.idle"_s + wifiJoinChanged / drawWiFiJoin,
 
             "update"_s [isOnline] / (drawUpdate, startUpdate) = "update.checking"_s,
-            "update"_s [needsWifi] / (setNetworkError("wifi"), drawUpdateFailed) = "update.failed"_s,
+            "update"_s [isRemoteMenuAction] / (setNetworkError("wifi"), drawUpdateFailed) = "update.failed"_s,
             // No Wi-Fi: the setup page, then the check once the OSSM is online.
             "update"_s = "update.wifi"_s,
             "update.wifi"_s / drawUpdateWiFi = "update.wifi.idle"_s,
@@ -311,32 +290,23 @@ struct OSSMStateMachine {
             "update.wifi.idle"_s + buttonPress = "menu"_s,
             "update.wifi.idle"_s + longPress = "menu"_s,
             "update.wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
-            "update.wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
-            "update.wifi.idle"_s + wifiJoinChanged / drawWiFiJoin,
             "update.checking"_s + updateUnavailable / drawNoUpdate = "update.idle"_s,
             "update.checking"_s + updateAvailable / drawUpdateAvailable = "update.available"_s,
             "update.checking"_s + updateFailed / drawUpdateFailed = "update.failed"_s,
-            "update.checking"_s + updateTaskEnded / startUpdate,
             "update.available"_s + buttonPress / (drawUpdating, startInstall) = "update.installing"_s,
             "update.available"_s + longPress = "menu"_s,
             "update.available"_s + returnToMenu = "menu"_s,
             "update.installing"_s + updateFailed / drawUpdateFailed = "update.failed"_s,
             "update.idle"_s + buttonPress = "menu"_s,
             "update.idle"_s + returnToMenu = "menu"_s,
-            "update.failed"_s + buttonPress / readUpdateFailed = "menu"_s,
+            "update.failed"_s + buttonPress = "menu"_s,
             "update.failed"_s + returnToMenu = "menu"_s,
 
             "wifi"_s / drawWiFi = "wifi.idle"_s,
             "wifi.idle"_s + done / stopWifiPortal = "menu"_s,
             "wifi.idle"_s + buttonPress / stopWifiPortal = "menu"_s,
-            // Forgets the network, so only the OSSM's own button does it.
-            "wifi.idle"_s + longPress[pressedOnDevice] / resetWiFi = "restart"_s,
+            "wifi.idle"_s + longPress / resetWiFi = "restart"_s,
             "wifi.idle"_s + returnToMenu / stopWifiPortal = "menu"_s,
-            "wifi.idle"_s + wifiSetupClosed / drawWiFiClosed = "wifi.closed"_s,
-            "wifi.idle"_s + wifiJoinChanged / drawWiFiJoin,
-            "wifi.closed"_s + buttonPress = "menu"_s,
-            "wifi.closed"_s + longPress = "menu"_s,
-            "wifi.closed"_s + returnToMenu = "menu"_s,
 
             "blePairing"_s / (openBluetoothPairing, drawBluetoothPairing) = "blePairing.idle"_s,
             "blePairing.idle"_s + buttonPress / closeBluetoothPairing = "menu"_s,

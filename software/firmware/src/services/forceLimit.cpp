@@ -99,6 +99,7 @@ held_stroke::Carriage carriageReading;
 std::atomic<uint32_t> holdCount{0};
 #if OSSM_HAT_SERIAL_BACKEND
 drive_cap::Controller capController;
+StepperFrame capFrame = StepperFrame::Native;  // of its last tick
 // The servo's own cap (register 0x18), 0 until it was read.
 std::atomic<uint16_t> capOriginal{0};
 // The cap may be lowered: the servo's own value is on record for a restart.
@@ -379,7 +380,10 @@ OSSM_FAST_CODE void watch(void *) {
             in.measuredMm = axis * measured.positionMm;
             in.volts = measured.voltageVolts;
         }
-        if (restarting) capController.restart();
+        // The mode's own task sets the frame a moment after the mode has
+        // opened. A position in the last one says nothing in this one.
+        if (restarting || frame != capFrame) capController.restart();
+        capFrame = frame;
         capController.setLagScale(lagScaleNow.load());
         const auto out = capTick(in);
         floorPercentNow = capController.floorPercent();
@@ -1055,8 +1059,6 @@ bool consoleCommand(const char *command) {
     Serial.println("RAD_FORCE_ERROR unknown");
     return true;
 }
-
-bool consoleBusy() { return streamIntervalMs != 0; }
 
 void consolePoll() {
     if (streamIntervalMs == 0) return;
