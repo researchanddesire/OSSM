@@ -76,7 +76,8 @@ class VersionTrial {
         // A start that did not come as far as reached() counts whatever ended
         // it. Without this only crashes count.
         bool cutCounts = false;
-        // Somebody switched the device on or asked for a restart.
+        // Somebody switched the device on or asked for a restart: neither a
+        // crash nor a dip in the supply.
         bool asked = false;
         // But that came out of a rest, from where nobody can see the device:
         // it rests again.
@@ -226,7 +227,7 @@ class VersionTrial {
         }
         // Nothing is known about it. So it waits for a start in which this one
         // would move as well.
-        if (start.crashed || start.rested || !start.asked) return Act::Store;
+        if (!start.asked || start.rested) return Act::Store;
         // With a page that nobody could read yet it waits, but not longer than
         // for one more failed start or one more of these: a version that can't
         // keep the page up would stay for good.
