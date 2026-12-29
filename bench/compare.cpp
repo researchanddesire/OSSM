@@ -128,8 +128,8 @@ static void random_() {
         for (uint32_t n = 4 + rnd(5), k = 0; k < n; ++k) {
             const uint32_t arg = k < 4 ? (k + i) % 4 : rnd(4);
             *p++ = '%'; *p++ = static_cast<char>('1' + arg); *p++ = '$';
-            if (arg == 0 && rnd(6) == 0) p = stpcpy(p, "*5$d");
-            else if (arg == 2 && rnd(6) == 0) p = stpcpy(p, "*5$.*6$f");
+            if (k > 3 && arg == 0 && rnd(3) == 0) p = stpcpy(p, "*5$d");
+            else if (k > 3 && arg == 2 && rnd(3) == 0) p = stpcpy(p, "*5$.*6$f");
             else p = stpcpy(p, arg == 0 ? ints[rnd(12)] : arg == 1 ? longs[rnd(7)] : arg == 2 ? doubles[rnd(9)] : texts[rnd(5)]);
             *p++ = ' ';
         }
@@ -308,21 +308,27 @@ static __attribute__((noinline)) void throwCall() { std::function<void()> nothin
 static __attribute__((noinline)) void throwMemory() { int *all = new int[250000]; num(all[5]); }
 static __attribute__((noinline)) void plainAbort() { abort(); }
 
+static void together() {
+    wrong = done = 0; xTaskCreatePinnedToCore(both, "a", 6000, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore(both, "b", 6000, nullptr, 3, nullptr, 1);
+    while (done < 2) vTaskDelay(10);
+    puts_("BOTH wrong "); num(wrong); put('\n');
+}
+
 void setup() {
     disableCore0WDT(); disableLoopWDT();
     Preferences step; step.begin("bench"); const int at = step.getInt("at", 0); step.putInt("at", at + 1); step.end();
     puts_("\nCOMPARE boot "); num(at); puts_(" reset reason "); num(esp_reset_reason()); put('\n');
-    if (at == 0) {
-        makeCrc(); table(); random_(); odd(); known(); files(); scans();
-        wrong = done = 0; xTaskCreatePinnedToCore(both, "a", 6000, nullptr, 3, nullptr, 0); xTaskCreatePinnedToCore(both, "b", 6000, nullptr, 3, nullptr, 1);
-        while (done < 2) vTaskDelay(10);
-        puts_("BOTH wrong "); num(wrong); put('\n');
-        measures();
-        puts_("COMPARE restart\n"); esp_restart();
+    // One part for each start, so a part that crashes takes only itself away.
+    static void (*const parts[])() = {table, random_, odd, known, files, scans, together, measures};
+    static const char *const partNames[] = {"table", "random", "odd", "known", "files", "scans", "together", "measures"};
+    constexpr int partCount = sizeof parts / sizeof parts[0];
+    if (at < partCount) {
+        makeCrc(); puts_("PART "); puts_(partNames[at]); put('\n'); parts[at](); puts_("PART done "); num(calls); put('\n');
+        esp_restart();
     }
     static void (*const thrown[])() = {throwText, throwLength, throwAt, throwMap, throwCall, throwMemory, plainAbort};
     static const char *const names[] = {"text", "length", "at", "map", "call", "memory", "abort"};
-    if (at <= 7) { puts_("THROW "); puts_(names[at - 1]); put('\n'); thrown[at - 1](); puts_("NOT THROWN\n"); }
+    if (at < partCount + 7) { puts_("THROW "); puts_(names[at - partCount]); put('\n'); thrown[at - partCount](); puts_("NOT THROWN\n"); }
     puts_("COMPARE end\n");
 }
 void loop() { delay(1000); }
