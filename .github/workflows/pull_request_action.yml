@@ -54,6 +54,7 @@ jobs:
           mkdir -p out
           b=.pio/build/$PIO_ENV
           t=~/.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf
+          [ -x $t-nm ] || t=~/.platformio/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf
           grep -E "^(RAM|Flash):" build.log | tee out/size.txt
           echo "bin $(stat --format=%s $b/firmware.bin)" | tee -a out/size.txt
           $t-size -A $b/firmware.elf | tee -a out/size.txt
