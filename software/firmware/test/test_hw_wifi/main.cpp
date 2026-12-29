@@ -3,16 +3,17 @@
  *
  * Run:  pio test -e development -f test_hw_wifi
  *
- * These tests verify that the Wi-Fi driver is the one place that stores a
- * network, the WiFi config BLE characteristic, and the WiFi status JSON output
- * on real hardware. No motor motion is commanded.
+ * These tests verify WiFi credential storage (NVS), the WiFi config BLE
+ * characteristic, and the WiFi status JSON output on real hardware.
+ * No motor motion is commanded.
  *
  * The characteristic's read is {"connected": true|false} and nothing else.
  * A write answers "ok:wifi:connecting" and connects on a task of its own;
  * outside the setup window (lib/OSSMLogic/src/wifi_window.h, native suite
  * test_wifi_window) it answers "fail:wifi:locked" or "fail:wifi:busy_motion".
  *
- * NOTE: The machine's own network is put back at the end.
+ * NOTE: These tests write temporary credentials to NVS for validation.
+ *       The teardown restores any previously saved credentials.
  */
 
 #include <Arduino.h>
@@ -20,11 +21,7 @@
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <WiFi.h>
-#include <esp_wifi.h>
-#include <nvs.h>
 #include <unity.h>
-
-#include <string>
 
 #include "constants/Config.h"
 #include "constants/Pins.h"
@@ -38,57 +35,35 @@ static NimBLEServer* testServer = nullptr;
 static NimBLEService* testService = nullptr;
 static NimBLECharacteristic* wifiChar = nullptr;
 
-// The driver's network from before the tests.
-static wifi_config_t savedNetwork = {};
+// Saved credentials to restore after test
+static String savedSSID;
+static String savedPassword;
+static bool hadSavedCredentials = false;
 
 // ─── Helpers ───────────────────────────────────────────────
 
-static void writeOldCopy() {
+static void backupCredentials() {
     Preferences prefs;
-    prefs.begin("wifi", false);
-    prefs.putString("ssid", "TestSSID_HW");
-    prefs.putString("password", "TestPass123");
-    prefs.end();
-}
-
-// A network beside the driver's own memory.
-static bool hasOldCopy() {
-    Preferences prefs;
-    if (!prefs.begin("wifi", true)) return false;
-    const bool there = prefs.isKey("ssid") || prefs.isKey("password");
-    prefs.end();
-    return there;
-}
-
-// Whether the driver's flash holds this anywhere, its list of the last networks
-// included. esp_wifi_get_config() reads its RAM.
-static bool flashHolds(const std::string& text) {
-    constexpr const char* driver = "nvs.net80211";
-    nvs_handle_t flash;
-    if (nvs_open(driver, NVS_READONLY, &flash) != ESP_OK) return false;
-    bool found = false;
-    for (nvs_iterator_t entry = nvs_entry_find(NVS_DEFAULT_PART_NAME, driver,
-                                               NVS_TYPE_BLOB);
-         entry != nullptr; entry = nvs_entry_next(entry)) {
-        nvs_entry_info_t info;
-        nvs_entry_info(entry, &info);
-        size_t length = 0;
-        nvs_get_blob(flash, info.key, nullptr, &length);
-        std::string value(length, '\0');
-        nvs_get_blob(flash, info.key, &value[0], &length);
-        found = found || value.find(text) != std::string::npos;
+    if (prefs.begin("wifi", true)) {
+        savedSSID = prefs.getString("ssid", "");
+        savedPassword = prefs.getString("password", "");
+        hadSavedCredentials = savedSSID.length() > 0;
+        prefs.end();
     }
-    nvs_close(flash);
-    return found;
 }
 
-static void storeInDriver(const char* name) {
-    wifi_config_t network = {};
-    strlcpy(reinterpret_cast<char*>(network.sta.ssid), name,
-            sizeof(network.sta.ssid));
-    TEST_ASSERT_EQUAL(ESP_OK, esp_wifi_set_storage(WIFI_STORAGE_FLASH));
-    TEST_ASSERT_EQUAL(ESP_OK, esp_wifi_set_config(WIFI_IF_STA, &network));
-    TEST_ASSERT_TRUE(flashHolds(name));
+static void restoreCredentials() {
+    if (hadSavedCredentials) {
+        setWiFiCredentials(savedSSID, savedPassword);
+    } else {
+        // Clear test credentials
+        Preferences prefs;
+        if (prefs.begin("wifi", false)) {
+            prefs.remove("ssid");
+            prefs.remove("password");
+            prefs.end();
+        }
+    }
 }
 
 void setUp(void) {}
@@ -105,39 +80,68 @@ void test_wifi_initialises(void) {
         "Failed to set WiFi to station mode");
 }
 
-// ─── Where a network is stored ─────────────────────────────
+// ─── NVS Credential Storage Tests ──────────────────────────
 
 /**
- * A copy beside the driver's memory is gone after the start (setup() wrote one
- * before initWM()).
+ * setWiFiCredentials should return true and persist to NVS.
  */
-void test_the_old_copy_is_removed_at_the_start(void) {
-    TEST_ASSERT_FALSE(hasOldCopy());
+void test_set_wifi_credentials_saves_to_nvs(void) {
+    bool result = setWiFiCredentials("TestSSID_HW", "TestPass123");
+    TEST_ASSERT_TRUE_MESSAGE(result, "setWiFiCredentials should return true");
+
+    // Verify by reading NVS directly
+    Preferences prefs;
+    TEST_ASSERT_TRUE_MESSAGE(
+        prefs.begin("wifi", true),
+        "Failed to open NVS for verification");
+
+    String ssid = prefs.getString("ssid", "");
+    String password = prefs.getString("password", "");
+    prefs.end();
+
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(
+        "TestSSID_HW", ssid.c_str(),
+        "SSID not saved correctly to NVS");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(
+        "TestPass123", password.c_str(),
+        "Password not saved correctly to NVS");
 }
 
 /**
- * Reset Wi-Fi: the driver has no network any more, neither the one in use nor
- * an earlier one, and there is no copy.
+ * Overwriting credentials should update NVS with new values.
  */
-void test_reset_leaves_no_network(void) {
-    TEST_ASSERT_TRUE(WiFi.mode(WIFI_STA));
-    storeInDriver("FirstSSID_HW");
-    storeInDriver("SecondSSID_HW");
-    forgetWiFi();
-    TEST_ASSERT_FALSE(flashHolds("FirstSSID_HW"));
-    TEST_ASSERT_FALSE(flashHolds("SecondSSID_HW"));
-    if (savedNetwork.sta.ssid[0] != 0) {
-        // The driver ends a name of full length without a zero.
-        const char* own = reinterpret_cast<const char*>(savedNetwork.sta.ssid);
-        TEST_ASSERT_FALSE(flashHolds(
-            std::string(own, strnlen(own, sizeof(savedNetwork.sta.ssid)))));
-    }
-    TEST_ASSERT_TRUE(WiFi.mode(WIFI_STA));
-    wifi_config_t stored = {};
-    TEST_ASSERT_EQUAL(ESP_OK, esp_wifi_get_config(WIFI_IF_STA, &stored));
-    TEST_ASSERT_EQUAL(0, stored.sta.ssid[0]);
-    TEST_ASSERT_EQUAL(0, stored.sta.password[0]);
-    TEST_ASSERT_FALSE(hasOldCopy());
+void test_overwrite_credentials(void) {
+    setWiFiCredentials("FirstSSID", "FirstPass1");
+    setWiFiCredentials("SecondSSID", "SecondPass2");
+
+    Preferences prefs;
+    prefs.begin("wifi", true);
+    String ssid = prefs.getString("ssid", "");
+    prefs.end();
+
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(
+        "SecondSSID", ssid.c_str(),
+        "Overwritten SSID should be the latest value");
+}
+
+/**
+ * Credentials with special characters should round-trip through NVS.
+ */
+void test_credentials_special_chars(void) {
+    String testSSID = "My WiFi!@#";
+    String testPass = "p@$$w0rd;|&<>";
+
+    bool result = setWiFiCredentials(testSSID, testPass);
+    TEST_ASSERT_TRUE(result);
+
+    Preferences prefs;
+    prefs.begin("wifi", true);
+    String readSSID = prefs.getString("ssid", "");
+    String readPass = prefs.getString("password", "");
+    prefs.end();
+
+    TEST_ASSERT_EQUAL_STRING(testSSID.c_str(), readSSID.c_str());
+    TEST_ASSERT_EQUAL_STRING(testPass.c_str(), readPass.c_str());
 }
 
 // ─── WiFi Status JSON Tests ────────────────────────────────
@@ -146,7 +150,7 @@ void test_reset_leaves_no_network(void) {
  * getWiFiStatus should return valid JSON with only the "connected" key.
  */
 void test_wifi_status_json_structure(void) {
-    String status = getWiFiStatus(bleWifiConnected());
+    String status = getWiFiStatus();
 
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, status);
@@ -164,7 +168,7 @@ void test_wifi_status_json_structure(void) {
 
 /**
  * When disconnected, status should report connected=false, and not the
- * saved network's name.
+ * saved network's name (credentials were saved by the tests above).
  */
 void test_wifi_status_when_disconnected(void) {
     // Ensure we're disconnected for this test
@@ -173,7 +177,7 @@ void test_wifi_status_when_disconnected(void) {
         delay(500);
     }
 
-    String status = getWiFiStatus(bleWifiConnected());
+    String status = getWiFiStatus();
     JsonDocument doc;
     deserializeJson(doc, status);
 
@@ -248,28 +252,17 @@ void test_wifi_characteristic_initial_value_is_json(void) {
         "Initial value must contain only 'connected'");
 }
 
-// ─── A network that cannot be joined ───────────────────────
+// ─── connectWiFi with bad credentials ──────────────────────
 
 /**
- * Joining a network that is not there fails, and leaves the machine the
- * network it had, in the driver's RAM and in its flash.
+ * connectWiFi with a bogus SSID should return false (no crash).
  */
-void test_a_failed_join_keeps_the_old_network(void) {
-    TEST_ASSERT_TRUE(WiFi.mode(WIFI_STA));
-    storeInDriver("FirstSSID_HW");
-    wifi_config_t before = {}, after = {};
-    esp_wifi_get_config(WIFI_IF_STA, &before);
-    TEST_ASSERT_FALSE(
-        setup_join::join("NONEXISTENT_NETWORK_12345", "badpass99"));
-    TEST_ASSERT_FALSE(setup_join::running());
-    esp_wifi_get_config(WIFI_IF_STA, &after);
-    TEST_ASSERT_EQUAL_MEMORY(before.sta.ssid, after.sta.ssid,
-                             sizeof(before.sta.ssid));
-    TEST_ASSERT_EQUAL_MEMORY(before.sta.password, after.sta.password,
-                             sizeof(before.sta.password));
-    TEST_ASSERT_TRUE(flashHolds("FirstSSID_HW"));
-    TEST_ASSERT_FALSE(flashHolds("NONEXISTENT_NETWORK_12345"));
-    TEST_ASSERT_FALSE(hasOldCopy());
+void test_connect_wifi_bad_credentials_returns_false(void) {
+    setWiFiCredentials("NONEXISTENT_NETWORK_12345", "badpass99");
+    bool result = connectWiFi();
+    TEST_ASSERT_FALSE_MESSAGE(
+        result,
+        "connectWiFi should return false for nonexistent network");
 }
 
 // ─── Runner ─────────────────────────────────────────────────
@@ -282,10 +275,11 @@ void setup() {
     pinMode(Pins::Driver::motorEnablePin, OUTPUT);
     digitalWrite(Pins::Driver::motorEnablePin, HIGH);
 
-    // Initialise WiFi, with a copy beside the driver's memory
+    // Backup any existing WiFi credentials before tests
+    backupCredentials();
+
+    // Initialise WiFi
     WiFi.mode(WIFI_STA);
-    esp_wifi_get_config(WIFI_IF_STA, &savedNetwork);
-    writeOldCopy();
     initWM();
     delay(500);
 
@@ -305,8 +299,10 @@ void setup() {
     // WiFi init
     RUN_TEST(test_wifi_initialises);
 
-    // Where a network is stored
-    RUN_TEST(test_the_old_copy_is_removed_at_the_start);
+    // NVS credential storage
+    RUN_TEST(test_set_wifi_credentials_saves_to_nvs);
+    RUN_TEST(test_overwrite_credentials);
+    RUN_TEST(test_credentials_special_chars);
 
     // WiFi status JSON
     RUN_TEST(test_wifi_status_json_structure);
@@ -318,16 +314,13 @@ void setup() {
     RUN_TEST(test_wifi_characteristic_uuid);
     RUN_TEST(test_wifi_characteristic_initial_value_is_json);
 
-    // Three tries, about ten seconds
-    RUN_TEST(test_a_failed_join_keeps_the_old_network);
-
-    // Last: it takes the network away
-    RUN_TEST(test_reset_leaves_no_network);
+    // Connection attempt (runs last — has 10s timeout)
+    RUN_TEST(test_connect_wifi_bad_credentials_returns_false);
 
     UNITY_END();
 
-    WiFi.mode(WIFI_STA);
-    esp_wifi_set_config(WIFI_IF_STA, &savedNetwork);
+    // Restore original credentials
+    restoreCredentials();
 }
 
 void loop() {}

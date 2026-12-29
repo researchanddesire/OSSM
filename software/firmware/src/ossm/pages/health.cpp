@@ -8,6 +8,7 @@
 #include "drive_guard_logic.h"
 #include "ossm/state/error.h"
 #include "ossm/state/state.h"
+#include "ossm/streaming/drawn_pattern.h"
 #include "services/display.h"
 #include "services/displayStats.h"
 #include "services/driveGuard.h"
@@ -34,6 +35,8 @@ void postTask(void *parameter) {
         errorState.set(driveGuard::alarmText());
         stateMachine->process_event(DriveAlarm{});
     } else if (what == static_cast<uintptr_t>(driveGuard::Stop::CoolDown)) {
+        // First by its own stop, which keeps the home.
+        streaming::cancelDrawnPattern();
         stateMachine->process_event(ThermalStop{});
     } else if (what == backToMenu &&
                (stateMachine->is("coolDown"_s) || stateMachine->is("coolDown.idle"_s))) {

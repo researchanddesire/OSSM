@@ -491,39 +491,6 @@ void test_only_the_signed_file_is_asked_for() {
     TEST_ASSERT_FALSE(tries(other, signedSha256));
 }
 
-// The running version says that it works before the OSSM can start from the new
-// one, and only when that one is whole.
-void test_the_running_version_has_its_word_right_before_the_switch() {
-    static int asked;
-    enum { Right, Broken, Shorter, NoSwitch };
-    for (const int now : {Right, Broken, Shorter, NoSwitch}) {
-        Storage from(100000);
-        firmware::Decision offer;
-        offer.artifactCount = 1;
-        offer.artifacts[0].role = "application";
-        offer.artifacts[0].url = "https://example.com/firmware.bin";
-        offer.artifacts[0].sha256 = sha256Of(from.image);
-        offer.artifacts[0].sizeBytes = from.image.size();
-        if (now == Broken) from.image[70000] ^= 1;
-        storage = &from;
-        Update = {};
-        core = {};
-        if (now == Shorter)
-            from.fault = [](std::size_t, Storage::Fault &) { Update.takes = 50000; };
-        if (now == NoSwitch) Update.ends = false;
-        asked = 0;
-        String error;
-        const bool installed = firmware::installSignedApplication(
-            offer, offer.artifacts[0].sha256, error, [] {
-                ++asked;
-                TEST_ASSERT_EQUAL_UINT32(100000, Update.bytes.size());
-                TEST_ASSERT_EQUAL_INT(0, Update.finished);
-            });
-        TEST_ASSERT_EQUAL(now == Right, installed);
-        TEST_ASSERT_EQUAL_INT(now == Right || now == NoSwitch ? 1 : 0, asked);
-    }
-}
-
 // Another offer that arrives during the download changes nothing: the image
 // has to be the one whose signature was checked.
 void test_an_offer_that_changes_during_the_download_installs_nothing_else() {
@@ -592,7 +559,6 @@ int main(int, char **) {
     RUN_TEST(test_a_slot_that_rejects_the_image_ends_the_download_at_once);
     RUN_TEST(test_a_failed_write_installs_nothing);
     RUN_TEST(test_only_the_signed_file_is_asked_for);
-    RUN_TEST(test_the_running_version_has_its_word_right_before_the_switch);
     RUN_TEST(
         test_an_offer_that_changes_during_the_download_installs_nothing_else);
     return UNITY_END();

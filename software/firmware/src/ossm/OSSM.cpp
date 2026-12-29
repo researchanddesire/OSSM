@@ -16,6 +16,7 @@
 #include "ossm/state/settings.h"
 #include "ossm/state/state.h"
 #include "ossm/state_json.hpp"
+#include "ossm/streaming/drawn_pattern.h"
 #include "force_limit_logic.h"
 #include "guard_logic.h"
 #include "hat_features.h"
@@ -94,14 +95,14 @@ bool OSSM::triggerMenuActionFromBle(Menu option) {
     // info/result pages (update.idle, pairing.failed, help...) exit on a
     // button press.
     if (!stateMachine->is("menu.idle"_s)) {
+        streaming::cancelDrawnPattern();  // by its own stop, which keeps the home
         stateMachine->process_event(ReturnToMenu{});
     }
     // On the error page a press opens help, or goes on without the servo's
-    // readings (pages::withoutHatOffered), and two pages answer only the
-    // OSSM's own button. A requested restart is neither.
+    // readings (pages::withoutHatOffered), and after a belt slip only the
+    // OSSM's own button leaves the page. A requested restart is neither.
     if (isRestart && (stateMachine->is("error.idle"_s) || stateMachine->is("error.help"_s) ||
-                      stateMachine->is("menu.beltSlipped"_s) ||
-                      stateMachine->is("menu.restarted"_s))) {
+                      stateMachine->is("menu.beltSlipped"_s))) {
         ossmRestart();
         return true;
     }

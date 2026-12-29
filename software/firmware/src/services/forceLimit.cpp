@@ -162,7 +162,13 @@ void learnCapOriginal(const OssmHatOutputCap &bus) {
 // restart can put it back, then allow lowering it. One flash write per
 // machine, and one more whenever the servo's own value changes.
 void armCap() {
-    if (capArmed.load()) return;
+    // While the last mode's rest is still handing the cap back, it stays
+    // armed: the lock keeps the reading timer from ending that rest meanwhile.
+    portENTER_CRITICAL(&mux);
+    capResting = false;
+    const bool armed = capArmed.load();
+    portEXIT_CRITICAL(&mux);
+    if (armed) return;
     const OssmHatOutputCap bus = getOssmHatOutputCap();
     const uint16_t original = capOriginal.load();
     if (!bus.possible || original == 0) return;
@@ -171,7 +177,6 @@ void armCap() {
         capStored = original;
     }
     capRestoreOwed = true;
-    capResting = false;
     capArmed = true;
 }
 
@@ -374,7 +379,7 @@ OSSM_FAST_CODE void watch(void *) {
             in.measuredMm = axis * measured.positionMm;
             in.volts = measured.voltageVolts;
         }
-        if (restarting) capController.reset();
+        if (restarting) capController.restart();
         capController.setLagScale(lagScaleNow.load());
         const auto out = capTick(in);
         floorPercentNow = capController.floorPercent();
@@ -418,11 +423,15 @@ OSSM_FAST_CODE void watch(void *) {
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
         // Play is over and the servo has its own cap again: nothing is
-        // requested until a play mode arms the cap.
+        // requested until a play mode arms the cap, which may be just now.
         if (in.resting && armed && pressureCap == 0 && !out.pressing && bus.known >= original) {
-            capArmed = false;
-            capRestoreOwed = false;
-            capResting = false;
+            portENTER_CRITICAL(&mux);
+            if (capResting.load()) {
+                capArmed = false;
+                capRestoreOwed = false;
+                capResting = false;
+            }
+            portEXIT_CRITICAL(&mux);
         }
         holding = control && !in.resting && !bus.unreliable && std::isfinite(ceiling);
         inMotor = holding;
@@ -763,8 +772,8 @@ void restart() {
     capFixed = 0;
     armCap();
     // A play mode starts: whatever the constant-pressure hold left (its
-    // least cap after a Stop) goes. The cap then comes up only once the
-    // carriage is not held (drive_cap::Controller: never while pressing).
+    // least cap after a Stop) goes. The cap then comes up only once a reading
+    // shows that the carriage is free (drive_cap::Controller).
     pressureReference = NAN;
 #endif
     restartPending = true;
@@ -1046,8 +1055,6 @@ bool consoleCommand(const char *command) {
     Serial.println("RAD_FORCE_ERROR unknown");
     return true;
 }
-
-bool consoleBusy() { return streamIntervalMs != 0; }
 
 void consolePoll() {
     if (streamIntervalMs == 0) return;

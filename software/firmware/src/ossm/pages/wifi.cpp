@@ -106,7 +106,7 @@ struct SetupNetwork {
 
     setup_portal::Next look() {
         wm.setConfigPortalTimeout(setup_portal::idleLimitSeconds(
-            setup_join::running(), WiFi.softAPgetStationNum()));
+            wifiJoinRunning(), WiFi.softAPgetStationNum()));
         wm.process();
         if (setup_join::service())
             stateMachine->process_event(WifiJoinChanged{});
