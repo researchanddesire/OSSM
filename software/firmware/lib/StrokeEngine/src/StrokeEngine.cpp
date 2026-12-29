@@ -401,7 +401,6 @@ void StrokeEngine::_stopMotion(motion_owner::Ticket owner) {
         } else {
             _servo->stopMoveForOwner(owner.revision, owner.validator);
         }
-        const uint32_t brakes = _servo->getAcceleration();
 
 #ifdef DEBUG_TALKATIVE
         Serial.println("Motion stopped");
@@ -412,13 +411,6 @@ void StrokeEngine::_stopMotion(motion_owner::Ticket owner) {
             if (!_ownerCurrent(owner) ||
                 (_outputGuard != nullptr && !_outputGuard())) break;
             vTaskDelay(pdMS_TO_TICKS(1));
-            // A move that was on its way to the axis when the strokes were
-            // stopped may bring a softer brake and take the stop back.
-            if (_servo->getAcceleration() < brakes) {
-                _servo->setAcceleration(static_cast<int32_t>(brakes));
-                _servo->applySpeedAcceleration();
-            }
-            _servo->stopMoveForOwner(owner.revision, owner.validator);
         }
 
         // Send telemetry data
