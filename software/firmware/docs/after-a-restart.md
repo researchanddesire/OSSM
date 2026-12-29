@@ -24,7 +24,6 @@ everything is as usual.
 | Restart in the menu, from a remote or an app; a click on the error page | Homes at once |
 | The end of an update over Wi-Fi | Homes at once (`restsAfterUpdate` in `restart_rest_logic.h`) |
 | The first start of an image loaded by cable | Homes at once |
-| After a crash of a version that is new on this OSSM | Rests until a home is done, also when it was switched off since (`docs/firmware-updates.md` in the repository's root) |
 
 The rule is `restart_rest::rests` (`lib/OSSMLogic/src/restart_rest_logic.h`,
 native test `test_restart_rest`). An OSSM that crashes again and again ends on

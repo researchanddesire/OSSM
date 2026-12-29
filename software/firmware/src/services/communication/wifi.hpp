@@ -62,8 +62,8 @@ class WiFiConfigCallbacks : public NimBLECharacteristicCallbacks {
 
         ESP_LOGI("NIMBLE_WIFI", "Setting WiFi credentials - SSID: %s", ssid.c_str());
 
-        // Connect on a task of its own: that can take half a minute, and the
-        // host task must keep serving Bluetooth.
+        // Save and connect on a task of its own: the connection attempt
+        // waits up to 10 s and the host task must keep serving Bluetooth.
         // The task leaves this value alone (one writer: the host task); a
         // read answers with the connection status.
         startBleWifiJoin(ssid, password, pCharacteristic, false);
@@ -71,7 +71,7 @@ class WiFiConfigCallbacks : public NimBLECharacteristicCallbacks {
 
     void onRead(NimBLECharacteristic* pCharacteristic,
                 NimBLEConnInfo& connInfo) override {
-        String status = getWiFiStatus(bleWifiConnected());
+        String status = getWiFiStatus();
         ESP_LOGD("NIMBLE_WIFI", "WiFi status read: %s", status.c_str());
         pCharacteristic->setValue(status);
     }
@@ -92,7 +92,7 @@ inline NimBLECharacteristic* initWiFiConfigCharacteristic(NimBLEService* pServic
     pWiFiConfigChar->setCallbacks(&wifiConfigCallbacks);
 
     // Set initial value to current WiFi status
-    pWiFiConfigChar->setValue(getWiFiStatus(bleWifiConnected()));
+    pWiFiConfigChar->setValue(getWiFiStatus());
 
     return pWiFiConfigChar;
 }

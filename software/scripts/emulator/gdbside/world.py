@@ -126,7 +126,7 @@ def power_cycle(out_dir, port):
     give_up = time.time() + 60
     while os.path.exists(asked):
         if time.time() > give_up:
-            raise gdb.error("no new QEMU after the power cut")
+            raise gdb.error("no new QEMU after the power cut or the crash")
         time.sleep(0.2)
     try:
         gdb.execute("disconnect")
@@ -151,6 +151,7 @@ class World:
         self.restarts = 0
         self.crashes = 0              # crashes the scenario asked for
         self.crash_now = False
+        self.restart_now = False      # its panic handler is done (driver.py)
         self.power_cuts = 0           # and power cuts
         self.unplug_now = False
         self.heartbeat, self.beat_at = f"{out_dir}/heartbeat", 0
@@ -190,7 +191,6 @@ class World:
         self.last_ram_t = -1e9
         self.settings_addr = addr_of("settings")
         self.last_settings = None
-        self.radio = None         # Wi-Fi (fake_router.py), in a scenario with routers
         # speed
         self.speed_wall = self.wall_start
         self.speed_tick = 0
@@ -219,7 +219,8 @@ class World:
 
     def crash(self):
         """The task that feeds the stepper calls abort() next: the firmware's
-        own panic handler runs and restarts the processor."""
+        own panic handler runs. Then the driver starts the machine again from
+        the flash as it is, and the firmware is told that it crashed."""
         self.crashes += 1
         self.crash_now = True
         self.event("crash", x=round(self.phys / STEPS_PER_MM, 2),
@@ -403,8 +404,6 @@ class World:
             self.press_started = None
         self.sample(now)
         self.script.step(self, now)
-        if self.radio is not None:
-            self.radio.step(now)
         if self.end_tick and now >= self.end_tick:
             self.end("firmware time limit")
         wall = time.time()

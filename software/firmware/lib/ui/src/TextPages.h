@@ -98,12 +98,6 @@ namespace ui {
             .bottomText = skip,
         };
 
-        // Body is filled at draw time with the two versions.
-        static const TextPage updateUndonePage = {
-            .title = updateUndoneTitle,
-            .bottomText = skip,
-        };
-
         // Subtitle is the offered version.
         static const TextPage updateAvailablePage = {
             .title = updateAvailableTitle,

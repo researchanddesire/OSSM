@@ -3,7 +3,7 @@
 Started by ossm_emu.py, which launches QEMU halted with a GDB port and passes
 a JSON configuration file in OSSM_EMU_CONFIG:
 
-  elf, flash, out_dir, gdb_port, stubs [[function, return value or null]],
+  elf, out_dir, gdb_port, stubs [[function, return value or null]],
   scenario (a rad-scenario/1 object or null), end_tick (firmware ms, 0 = no
   limit), wall_s, recorder {"stacks": bool, "heap": bool},
   live {"host", "port"} or null
@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_hci    # noqa: E402
 import scenario    # noqa: E402
 import world       # noqa: E402
+from stubs import EarlyReturn    # noqa: E402
 
 CFG = json.load(open(os.environ["OSSM_EMU_CONFIG"]))
 OUT = CFG["out_dir"]
@@ -55,9 +56,6 @@ W, stubs, missing = world.install(OUT, player, int(CFG.get("end_tick") or 0),
 if missing:
     log(f"milestones not in this build: {missing}")
 fake_hci.install()
-if player.sc.get("routers"):
-    import fake_router
-    fake_router.install(player.sc["routers"], CFG["flash"])
 REC = None
 recorder = CFG.get("recorder") or {}
 if recorder.get("stacks") or recorder.get("heap"):
@@ -87,10 +85,34 @@ class Panic(gdb.Breakpoint):
         return True
 
 
+class CrashRestart(gdb.Breakpoint):
+    """The panic handler is done and restarts the processor. QEMU does not get
+    through that: ESP-IDF's own start-up hangs in the timer interrupt. So after
+    a crash the scenario asked for, a new QEMU starts from the flash this one
+    leaves. The firmware would take that for a power-on, therefore
+    esp_reset_reason() answers ESP_RST_PANIC from then on, as it does on the
+    chip after a crash."""
+
+    ESP_RST_PANIC = 4
+
+    def __init__(self):
+        self.reason = EarlyReturn("esp_reset_reason", self.ESP_RST_PANIC, log=log)
+        self.reason.enabled = False
+        super().__init__("panic_restart", internal=True)
+
+    def stop(self):
+        if panic["count"] > W.crashes:
+            return False
+        W.restart_now = True
+        return True
+
+
+crash_restart = None
 try:
     Panic("esp_panic_handler", internal=True)
+    crash_restart = CrashRestart()
 except gdb.error as e:
-    log(f"no panic breakpoint: {e}")
+    log(f"no breakpoints for a panic and the restart after it: {e}")
 
 
 
@@ -110,9 +132,11 @@ t0 = time.time()
 lost = None
 try:
     gdb.execute("continue")
-    while W.unplug_now and not W.ended:
-        W.unplug_now = False
-        log("the scenario cuts the power")
+    while (W.unplug_now or W.restart_now) and not W.ended:
+        log("a new start after the crash" if W.restart_now else "the scenario cuts the power")
+        if crash_restart:
+            crash_restart.reason.enabled = W.restart_now
+        W.unplug_now = W.restart_now = False
         world.power_cycle(OUT, CFG["gdb_port"])
         gdb.execute("continue")
 except (gdb.error, KeyboardInterrupt) as e:
