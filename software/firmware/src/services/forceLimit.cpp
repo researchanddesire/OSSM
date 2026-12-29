@@ -309,9 +309,10 @@ void watch(void *) {
         else if (control && out.cap != 0) requestOssmHatOutputCap(out.cap, out.urgent);
         // Otherwise the last request stands. A cap is never raised because
         // the readings stopped: the carriage may be held against something.
-        // Play is over and the servo has its own cap again: nothing is
-        // requested until a play mode arms the cap, which may be just now.
-        if (in.resting && armed && !out.pressing && bus.known >= original) {
+        // Play is over and the servo has its own cap again, with no write of
+        // a lower one on its way: nothing is requested until a play mode arms
+        // the cap, which may be just now.
+        if (in.resting && armed && !out.pressing && bus.known >= original && bus.wanted == original) {
             portENTER_CRITICAL(&mux);
             if (capResting.load()) {
                 capArmed = false;

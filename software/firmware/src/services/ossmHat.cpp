@@ -864,6 +864,9 @@ void reader(void *) {
         {
             portENTER_CRITICAL(&stateMux);
             const uint16_t wanted = capWanted;
+            // Published before it is written: until that is done, `known` is
+            // still the value before.
+            publishedCap.wanted = wanted;
             const bool urgent = capUrgent;
             const bool busy = pendingStop || stopInFlight || procedureBusy;
             portEXIT_CRITICAL(&stateMux);
