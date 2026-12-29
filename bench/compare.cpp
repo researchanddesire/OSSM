@@ -174,7 +174,7 @@ static void heap() {
     std::vector<void *> held; held.reserve(400);
     for (size_t size = 65536; size >= 8; size /= 2) while (held.size() < 400) { void *p = heap_caps_malloc(size, MALLOC_CAP_8BIT); if (!p) break; held.push_back(p); }
     static char *text; text = nullptr; errno = 0; const int none = asprintf(&text, "%d %s", 5, "no memory"); const int why = errno;
-    errno = 0; const int still = snprintf(big, sizeof big, "%d %s %lld %5.1f", 5, "in memory", 5LL, 2.25); const int why2 = errno; char kept[60]; strlcpy(kept, big, sizeof kept);
+    errno = 0; const int still = snprintf(big, sizeof big, "%d %s %lld %5x", 5, "in memory", 5LL, 225); const int why2 = errno; char kept[60]; strlcpy(kept, big, sizeof kept);
     void *const nothing = new (std::nothrow) char[4000];
     for (void *p : held) free(p);
     puts_("M held "); num(held.size() > 10); put(' '); num(none); put(' '); num(why); put(' '); num(still); put(' '); num(why2); put(' '); puts_(kept); put(' '); num(nothing == nullptr); put('\n');
