@@ -91,20 +91,27 @@ void test_leaving_a_drawing_keeps_the_home() {
     }
 }
 
-// With no Wi-Fi, Pairing and Update show the setup page under their own name.
-// A drawing gives way to it, and leaving it starts no homing either.
+// With no Wi-Fi, Update shows the setup page under its own name. A drawing gives
+// way to it, and leaving it starts no homing either. A request to pair is
+// refused while something plays, and from the menu it only says what is missing.
 void test_the_setup_pages_keep_the_home() {
     struct Page {
         const char *target, *state;
+        bool refusedInPlay;
     };
     const Page pages[] = {
-        {"wifi", "wifi.idle"}, {"pairing", "pairing.wifi.idle"}, {"update", "update.wifi.idle"}};
+        {"wifi", "wifi.idle", false}, {"pairing", "pairing.failed", true}, {"update", "update.wifi.idle", false}};
     for (const Page &page : pages) {
         for (const char *next : {"menu", "strokeEngine", "streaming"}) {
             inTheMenu();
             WiFiClass::online = false;
             EXPECT("ok", target("streaming"));
             fake::drawing = true;
+            if (page.refusedInPlay) {
+                EXPECT("busy", target(page.target));
+                TEST_ASSERT_TRUE_MESSAGE(fake::drawing, page.target);
+                EXPECT("ok", target("menu"));
+            }
             EXPECT("ok", target(page.target));
             EXPECT(page.state, where());
             EXPECT("ok", target(next));
