@@ -1,5 +1,6 @@
 #include "Arduino.h"
 #include "OneButton.h"
+#include "services/benchRestart.h"  // BENCH ONLY
 #include "components/HeaderBar.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -196,6 +197,7 @@ void __attribute__((weak)) setup() {
     if (imageHashesReady()) ossmHealthBoot();
 
     // Initialize state machine after global state is set up
+    bench_restart::begins(bench_restart::Machine);  // BENCH ONLY
     initStateMachine();
 
     // The board, display, and state machine initialized successfully. Confirm
@@ -237,7 +239,8 @@ void __attribute__((weak)) setup() {
             while (true) {
                 waitsForDoubleClick = pageHasDoubleClick();
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
-                button.tick();
+                if (bench_restart::pressed()) button.tick(true);  // BENCH ONLY
+                else button.tick();
                 encoderClick.update(button.isIdle());
                 restartRest::tick();
 #if !OSSM_HAT_SERIAL_BACKEND
@@ -258,8 +261,11 @@ void __attribute__((weak)) setup() {
             ESP_LOGD("MAIN", "Initializing communication services");
             hashNewImageAfterBootHoming();
             pages::loadStoredPairing();
+            bench_restart::begins(bench_restart::Bluetooth);  // BENCH ONLY
             initNimble();
+            bench_restart::begins(bench_restart::WiFi);  // BENCH ONLY
             initWM();
+            bench_restart::begins(bench_restart::Radios);  // BENCH ONLY
             // The wait for the boot homing run goes to a small task, so this
             // one's stack is free while the machine homes. Held through the
             // wait (it was 24 KB then), it left 23 KB of internal RAM during
@@ -270,6 +276,7 @@ void __attribute__((weak)) setup() {
             if (xTaskCreatePinnedToCore(
                     [](void *) {
                         signInAfterBootHoming();
+                        bench_restart::reportStart(ossmHatDetected());  // BENCH ONLY
                         ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
                                  (unsigned)uxTaskGetStackHighWaterMark(nullptr),
                                  (unsigned)bootWaitStackBytes);

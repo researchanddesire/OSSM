@@ -26,6 +26,7 @@
 #include "services/feedbackTiming.h"
 #include "services/motorSafety.h"
 #include "services/restartRest.h"
+#include "services/benchRestart.h"  // BENCH ONLY
 #include "services/tasks.h"
 #include "utils/analog.h"
 
@@ -889,6 +890,7 @@ void runHomingPass(const HomingTaskContext &context) {
         return;
     }
     if (!motorHomingTicketCurrent(pass.ticket)) return;
+    bench_restart::begins(bench_restart::Motor);  // BENCH ONLY
     restartRest::rodMayMove();
     if (!enableMotorSafetyHomingOutputs(pass.ticket)) {
         failHomingForSafety(pass);
@@ -983,6 +985,7 @@ void createHomingTask(MotorHomingTicket ticket, uint8_t pass) {
 void startHoming() {
     // First instruction reserves this request. No asynchronous work may adopt
     // a later ticket after a stop, even if task creation or setup takes seconds.
+    bench_restart::begins(bench_restart::Home);  // BENCH ONLY
     const auto ticket = beginMotorHomingSession();
     taskCreationFailed.store(false);
     beltSlipped.store(false);
