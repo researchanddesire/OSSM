@@ -12,6 +12,7 @@ struct UpdateClass {
     bool accepts = true;        // what begin() answers
     bool noBlock = false;       // begin() finds no memory for its buffer
     std::size_t takes = SIZE_MAX;
+    bool ends = true;           // what end() answers
 
     int begun = 0;
     int aborted = 0;
@@ -40,7 +41,7 @@ struct UpdateClass {
     bool end(bool) {
         ++finished;
         held = 0;
-        return true;
+        return ends;
     }
 };
 extern UpdateClass Update;

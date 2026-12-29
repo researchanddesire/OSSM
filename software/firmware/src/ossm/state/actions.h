@@ -33,6 +33,11 @@ bool ossmBeltTensionAfterHoming();
 bool ossmBeltTensionSlipped();
 void ossmDrawBeltSlipped();
 void ossmNoteRehomeAfterSlip();
+bool ossmRestsAfterRestart();
+void ossmDrawRestarted();
+bool ossmUpdateUndone();
+void ossmShowUpdateUndone();
+void ossmReadUpdateFailed();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -136,6 +141,13 @@ namespace actions {
     constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
     constexpr auto drawBeltSlipped = []() { ossmDrawBeltSlipped(); };
     constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };
+    // Nobody asked for the last restart, and no home has been done since.
+    constexpr auto restsAfterRestart = []() { return ossmRestsAfterRestart(); };
+    constexpr auto drawRestarted = []() { ossmDrawRestarted(); };
+    // The last update was sent back, and this start has not said so yet.
+    constexpr auto updateUndone = []() { return ossmUpdateUndone(); };
+    constexpr auto showUpdateUndone = []() { ossmShowUpdateUndone(); };
+    constexpr auto readUpdateFailed = []() { ossmReadUpdateFailed(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

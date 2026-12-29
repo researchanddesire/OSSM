@@ -71,6 +71,8 @@ static void noteCommandLocked(uint16_t connection, const std::string &command) {
 
 void noteBleMotionCommand(uint16_t connection, const std::string &command) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
+    // A request already in the server task may race a disconnect.
+    if (ble_gap_conn_find(connection, nullptr) != 0) return;
     motion_link::beforeTakeover(motionOwner, messageQueue, connection, command, setRemoteSpeed);
     noteCommandLocked(connection, command);
 }
@@ -124,6 +126,8 @@ streaming::PatternStart startBlePattern(uint16_t connection, const char *samples
     return result;
 }
 
+bool menuIsDue() { return menuAfterDrawnBrake.load(); }
+
 void noteBleStopRequest(uint16_t connection) {
     std::lock_guard<std::mutex> guard(motionOwnerLock);
     appSpeedLimit.stopRequested(connection);
@@ -175,7 +179,7 @@ static void stopForLostController(motion_link::Gone how, uint16_t connection, in
         void setSpeed(float value) { setRemoteSpeed(value); }
         std::optional<float> remoteSpeed() { return settings.speedBLE; }
         float speed() { return ossm ? ossm->getSpeed() : 0; }
-        bool brakeDrawnPattern() { return streaming::cancelRemoteDrawnPattern(); }
+        bool brakeDrawnPattern() { return streaming::brakeForLostController(); }
     };
     motion_link::AfterLoss next;
     {
@@ -457,7 +461,13 @@ void nimbleLoop(void* pvParameters) {
                 std::lock_guard<std::mutex> guard(motionOwnerLock);
                 deferred = menuAfterDrawnBrake.exchange(false);
             }
-            if (deferred && ossm) ossm->ble_click("go:menu");
+            if (deferred && ossm) {
+                // A page that has ended Streaming meanwhile stays, like the one
+                // that lets the motor cool down.
+                String state;
+                OSSM::writeStateName(state);
+                if (state.startsWith("streaming")) ossm->ble_click("go:menu");
+            }
         }
 
         // With no central connected the OSSM must be advertising. The check
