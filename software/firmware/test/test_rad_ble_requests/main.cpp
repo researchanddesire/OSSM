@@ -39,7 +39,7 @@ void inTheMenu() {
     menuState.currentOption = Menu::SimplePenetration;
     USE_SPEED_KNOB_AS_LIMIT = true;
     WiFiClass::online = true;
-    fake::drawing = fake::hot = false;
+    fake::drawing = fake::ownDrawing = fake::braking = fake::hot = false;
     fake::knobDown = true;
     fake::stop = driveGuard::Stop::None;
     homing::runs = 0;
@@ -50,6 +50,19 @@ void inTheMenu() {
         fake::drawing = false;
     };
     machine->set_current_states("menu.idle"_s);
+    static NimBLEServer server;
+    server.connected = 1;
+    pServer = &server;
+    static NimBLECharacteristic state;
+    pStateCharacteristic = &state;
+}
+
+// One turn of the loop that looks after the links and the older commands.
+void bleLoopTurn() {
+    try {
+        nimbleLoop(pServer);
+    } catch (const TurnOver &) {
+    }
 }
 
 }  // namespace
@@ -96,6 +109,41 @@ void test_leaving_a_drawing_keeps_the_home() {
     }
 }
 
+// The client that drives is gone. A drawing brakes along its path first, one that
+// was started on the OSSM itself too, and the menu opens after that.
+void test_a_lost_client_ends_a_drawing_along_its_path() {
+    constexpr uint16_t client = 3;
+    struct Way {
+        const char *name;
+        void (*lose)();
+    };
+    const Way ways[] = {
+        {"the link drops", [] {
+             NimBLEConnInfo link{client};
+             pServer->connected = 0;
+             static_cast<NimBLEServerCallbacks &>(serverCallbacks).onDisconnect(pServer, link, 0);
+         }},
+        {"its lease runs out", [] { stopForExpiredLease(client); }},
+    };
+    for (const Way &way : ways) {
+        for (const bool own : {false, true}) {
+            const std::string what = std::string(way.name) + (own ? ", the OSSM's own drawing" : ", its drawing");
+            inTheMenu();
+            EXPECT("ok", target("streaming"));
+            fake::drawing = true;
+            fake::ownDrawing = own;
+            way.lose();
+            TEST_ASSERT_TRUE_MESSAGE(fake::braking, what.c_str());
+            bleLoopTurn();
+            TEST_ASSERT_EQUAL_STRING_MESSAGE("streaming.idle", where().c_str(), what.c_str());
+            streaming::cancelDrawnPattern();  // the brake is over
+            bleLoopTurn();
+            TEST_ASSERT_EQUAL_STRING_MESSAGE("menu.idle", where().c_str(), what.c_str());
+            TEST_ASSERT_TRUE_MESSAGE(calibration.isHomed, what.c_str());
+        }
+    }
+}
+
 // The stops that take the home on purpose still do.
 void test_an_emergency_stop_in_a_drawing_drops_the_home() {
     EXPECT("ok", target("streaming"));
@@ -126,6 +174,32 @@ void test_no_mode_starts_while_the_motor_cools_down() {
     forceLimit::hatInstalled = false;
 }
 
+// Warm Up is Stroke Engine with a limit to start with. Each of the two opens
+// from the other one afresh, and stays when it is open already.
+void test_stroke_engine_and_warm_up_open_from_each_other() {
+    forceLimit::hatInstalled = true;
+    for (const bool knobDown : {true, false}) {
+        inTheMenu();
+        fake::knobDown = knobDown;
+        const std::string open = knobDown ? "strokeEngine.idle" : "strokeEngine.preflight";
+        EXPECT("ok", target("warmUp"));
+        EXPECT(open, where());
+        TEST_ASSERT_TRUE(session.warmUp);
+        EXPECT("ok", target("strokeEngine"));
+        EXPECT(open, where());
+        TEST_ASSERT_FALSE(session.warmUp);
+        if (knobDown) TEST_ASSERT_EQUAL_INT(force_limit::offPercent, settings.force);
+        settings.force = 40;  // of the session that plays
+        EXPECT("ok", target("strokeEngine"));
+        TEST_ASSERT_EQUAL_INT(40, settings.force);
+        EXPECT("ok", target("warmUp"));
+        EXPECT(open, where());
+        TEST_ASSERT_TRUE(session.warmUp);
+        TEST_ASSERT_TRUE(calibration.isHomed);
+    }
+    forceLimit::hatInstalled = false;
+}
+
 // With the knob up a mode waits on the page that asks to turn it down, and
 // only the knob ends that page (pages/preflight.cpp).
 void test_only_the_knob_ends_the_page_that_asks_for_it() {
@@ -148,8 +222,10 @@ void test_only_the_knob_ends_the_page_that_asks_for_it() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_leaving_a_drawing_keeps_the_home);
+    RUN_TEST(test_a_lost_client_ends_a_drawing_along_its_path);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
+    RUN_TEST(test_stroke_engine_and_warm_up_open_from_each_other);
     RUN_TEST(test_only_the_knob_ends_the_page_that_asks_for_it);
     return UNITY_END();
 }

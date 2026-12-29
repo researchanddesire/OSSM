@@ -53,12 +53,17 @@ struct {
 } command;
 }  // namespace
 
+// services/stepper.h: the frame that the mode counts in. The Native one is
+// 6 mm off and counts the other way round.
+enum class StepperFrame { Native, StrokeEngine } stepperFrame = StepperFrame::StrokeEngine;
+float inFrame(float mm) { return stepperFrame == StepperFrame::Native ? -(mm + 6) : mm; }
+
 // The pulse engine
 #define FASTACCELSTEPPER_H
 class FastAccelStepper {
 public:
-    int32_t getCurrentPosition() const { return std::lround(command.mm * stepsPerMm); }
-    int32_t targetPos() const { return std::lround(command.target * stepsPerMm); }
+    int32_t getCurrentPosition() const { return std::lround(inFrame(command.mm) * stepsPerMm); }
+    int32_t targetPos() const { return std::lround(inFrame(command.target) * stepsPerMm); }
     bool isRunning() const { return command.runs(); }
     bool isRampGeneratorActive() const { return command.runs(); }
     uint32_t getSpeedInMilliHz() const { return command.speed * stepsPerMm * 1000; }
@@ -72,7 +77,6 @@ FastAccelStepper *getMotorPulseStepper() { return &pulses; }
 #include "MotionAxis.h"
 #include "services/motorMotion.h"
 MotionAxis *stepper = nullptr;
-enum class StepperFrame { Native, StrokeEngine } stepperFrame = StepperFrame::StrokeEngine;
 uint32_t motorGuardedSpeedHz() { return command.speed * stepsPerMm; }
 
 #include "ossm/state/settings.h"
@@ -171,6 +175,7 @@ OssmHatBusMode getOssmHatBusMode() { return OssmHatBusMode::StepDir; }
 bool readMotorPositionSample(MotorPositionSample &out) {
     if (const auto then = std::exchange(whileReading, nullptr)) then();
     out = rod.reading;
+    out.positionMm = inFrame(out.positionMm);
     return bus.answers;
 }
 bool readOssmHatTelemetry(OssmHatTelemetry &) { return false; }
@@ -214,6 +219,7 @@ constexpr uint16_t limitedCap = 100;
 void setUp() {
     // The rod is free, nothing plays, and the servo has its own cap.
     rod.bodyMm = 1e9;
+    stepperFrame = StepperFrame::StrokeEngine;
     bus.answers = true;
     bus.cap.possible = true;
     bus.cap.baudRate = 115200;
@@ -268,6 +274,34 @@ void test_cap_stays_when_a_mode_starts_on_a_held_rod() {
             run(400);
             // With the limit off the servo has its own cap again.
             if (force == 100) TEST_ASSERT_EQUAL_UINT16(ownCap, bus.cap.known);
+        }
+    }
+}
+
+// Stroke Engine and Warm Up count in one frame, Simple Penetration and Streaming
+// in the other. The next mode's own task sets it, a moment after the mode has
+// opened, and that is no way for the rod to go.
+void test_cap_stays_when_the_next_mode_counts_in_the_other_frame() {
+    for (const auto from : {StepperFrame::StrokeEngine, StepperFrame::Native}) {
+        for (const int later : {0, 1, 2, 3, 4, 6, 10, 20}) {
+            for (int phase = 0; phase < 20; ++phase) {  // of the readings
+                setUp();
+                stepperFrame = from;
+                rod.bodyMm = 40;
+                open(someForce);
+                play();
+                runUntilHeld();
+                stop();
+                run(300 + phase);
+                open(100);
+                run(later);
+                stepperFrame = from == StepperFrame::Native ? StepperFrame::StrokeEngine : StepperFrame::Native;
+                TEST_ASSERT_LESS_OR_EQUAL_UINT16(limitedCap, pushedWith(300));
+                TEST_ASSERT_TRUE(rod.held());
+                rod.bodyMm = 1e9;
+                run(500);
+                TEST_ASSERT_EQUAL_UINT16(ownCap, bus.cap.known);
+            }
         }
     }
 }
@@ -333,6 +367,7 @@ int main() {
     RUN_TEST(test_cap_bounds_the_push_in_a_mode);
     RUN_TEST(test_servo_gets_its_own_cap_back_after_a_mode);
     RUN_TEST(test_cap_stays_when_a_mode_starts_on_a_held_rod);
+    RUN_TEST(test_cap_stays_when_the_next_mode_counts_in_the_other_frame);
     RUN_TEST(test_cap_stays_on_a_held_rod_when_the_readings_pause);
     RUN_TEST(test_next_mode_has_the_cap_however_soon_it_opens);
     RUN_TEST(test_pressure_cap_can_be_set_right_after_a_mode);

@@ -75,13 +75,6 @@ namespace ui {
             .bottomText = beltSlippedBottom,
         };
 
-        // After a restart that nobody asked for.
-        static const TextPage restartedPage = {
-            .title = restartedTitle,
-            .body = restartedBody,
-            .bottomText = restartedBottom,
-        };
-
         // Subtitle is filled at draw time with the reason (see Strings reason*),
         // and the body with what to do about it.
         static const TextPage updateFailedPage = {

@@ -46,7 +46,7 @@ enum class AfterLoss {
 ///   bool dropQueuedSpeeds()         forget speeds that wait; was a stop among them?
 ///   void setSpeed(float)            the remote speed
 ///   std::optional<float> remoteSpeed(), float speed()   what is set and applied
-///   bool brakeDrawnPattern()        true while a client's drawing still brakes
+///   bool brakeDrawnPattern()        true while a drawing still brakes
 template<class Machine>
 AfterLoss controllerGone(Owner &owner, DisconnectSpeed &ramp, uint16_t connection, int others,
                          uint32_t now, Machine &&machine) {

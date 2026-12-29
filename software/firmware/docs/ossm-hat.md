@@ -1508,7 +1508,8 @@ Over BLE:
 | `go:warmUp` | Enter Warm Up Mode from the menu. Ignored without a HAT. |
 | state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
 | RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `yields` (strokes ended early) and `speedScale` (1, or 0 while the readings are missing). |
-| RAD BLE `target.warmUp` | Same as `go:warmUp`; fails with `unavailable` without a HAT. |
+| RAD BLE `target.warmUp` | Enter Warm Up Mode, through the menu if another mode plays; fails with `unavailable` without a HAT. |
+| RAD BLE `target.strokeEngine` | From Warm Up Mode it opens Stroke Engine the same way, with the ceiling off. |
 | RAD BLE status notification (`essential.live`) | With a HAT it also carries `forceLoad` and `forceLimit`, for a remote's force gauge. |
 
 **The force gauge on a remote.** The RAD BLE status notification
