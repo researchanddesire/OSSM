@@ -83,7 +83,7 @@ jobs:
           while time.time() - started < 3600 and p.poll() is None:
               time.sleep(5)
               log = open("out/serial.log", "rb").read() if os.path.exists("out/serial.log") else b""
-              if b"COMPARE end" in log or log.count(b"rst:") > 20: break
+              if b"COMPARE end" in log or log.count(b"rst:") > 60: break
               still = still + 1 if len(log) == size else 0; size = len(log)
               if still > 120: print("nothing new for ten minutes"); break
           p.kill(); print(round(time.time() - started), "s,", size, "bytes")
