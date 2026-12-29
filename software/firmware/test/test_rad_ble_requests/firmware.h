@@ -48,6 +48,7 @@ bool drawing = false;  // a drawn pattern plays: its pulses wait in the queue
 bool hot = false;      // the motor has to cool down before the next mode
 bool knobDown = true;
 driveGuard::Stop stop = driveGuard::Stop::None;
+bool joining = false;  // a network is being tried
 }  // namespace fake
 
 NimBLEServer *pServer = nullptr;
@@ -129,7 +130,14 @@ Stop takeStop() { return std::exchange(fake::stop, Stop::None); }
 void putBackStop(Stop stop) { fake::stop = stop; }
 const char *alarmText() { return ""; }
 }  // namespace driveGuard
+// What a state message holds of the features on trial. A release image, and so
+// this test, never asks, and only GCC wants an answer all the same.
 void stiffness::setPercent(int, bool) {}
+int stiffness::percent() { return 0; }
+stiffness::Status stiffness::status() { return {}; }
+pressure_hold::Status pressure_hold::status() { return {}; }
+teach::Status teach::status() { return {}; }
+find_depth::Status find_depth::status() { return {}; }
 namespace ramp_test {
 bool offered() { return false; }
 void drawChooser() {}
@@ -182,9 +190,15 @@ bool Server::begin(NimBLEServer *, const Config &) { return true; }
 #include "constants/UserConfig.h"
 bool UserConfig::displayMetric = true;
 std::atomic<float> UserConfig::afterHomingPositionMm{0};
-float UserConfig::mqttPublishFrequencyHz = 30;
 #include "services/communication/queue.h"
 TargetQueue targetQueue;
+
+// ossm/pages/pairing.h
+#include "pairing_session.h"
+namespace pages {
+pairing_session::Phase pairingPhase() { return {}; }
+String pairingCodeOnScreen() { return ""; }
+}  // namespace pages
 
 // Who built the image is known on a board only.
 #include "FirmwareProvenance.h"
@@ -198,10 +212,11 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 
 // services/communication/wifi_join.hpp and services/wm.h
 #include "wifi_window.h"
-wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
+wifi_window::Verdict bleWifiWriteVerdict() {
+    return fake::joining ? wifi_window::Verdict::BusyJoining : wifi_window::Verdict::Allow;
+}
 void restartOfflineWait() {}
 
-#include "ossm/state/ble.h"
 #include "ossm/state/network.h"
 ErrorState errorState;
 CalibrationState calibration;
@@ -225,7 +240,8 @@ constexpr auto isNotHomed = [] { return !calibration.isHomed; };
 constexpr auto isOnline = [] { return WiFiClass::online; };
 constexpr auto needsWifi = [] { return !WiFiClass::online; };
 constexpr auto setupLocked = [] { return false; };
-constexpr auto isRemoteMenuAction = [] { return bleState.remoteMenuAction; };
+constexpr auto windowPaired = [](const PairingEnded &event) { return event.paired; };
+constexpr auto windowFailed = [](const PairingEnded &event) { return !event.paired; };
 }  // namespace guards
 
 #include "ossm/state/machine.h"

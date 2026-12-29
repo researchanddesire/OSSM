@@ -56,12 +56,19 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Firmware Releases
 
 - `publish_firmware.yml` runs after a firmware merge into `main`, and only
-  from `main`. It allocates the next version through the dashboard, builds
-  and tests the firmware, and publishes immutable `validating` releases: V2
-  (16 MB) and V1 (4 MB), both from the current source: V2 from the
-  `production` profile and V1 from `production-4mb`, which must fit the 4 MB
-  OTA slot and keep Bluetooth. `finalize_release.yml` tags a production
-  release only after its persisted gates pass.
+  from `main`, in three jobs, so that no runner that installed packages or ran
+  the build ever holds a secret. `version` (in `firmware-production`) allocates
+  the next version through the dashboard and pushes its commit. `build` (no
+  environment, no secret) tests and builds that commit and hands on the images
+  with a list of their SHA-256. `publish` (in `firmware-production`) installs
+  nothing, checks the images against the hash the build reported, signs them
+  and publishes immutable `validating` releases: V2 (16 MB) and V1 (4 MB), both
+  from the current source: V2 from the `production` profile and V1 from
+  `production-4mb`, which must fit the 4 MB OTA slot and keep Bluetooth.
+  Started again after it broke off ("Re-run failed jobs"), `publish` completes
+  both releases with the files that are already stored; a release the dashboard
+  has marked as failed needs a new version. `finalize_release.yml` tags a
+  production release only after its persisted gates pass.
 - Releases reach Supabase only through the dashboard firmware API. Do not add
   GitHub Pages, S3, release-asset, or storage-alias publishing, and do not
   publish or attach release artifacts by hand.
@@ -76,8 +83,9 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
   deployments. A job that reads the App key runs only from `main`, declares
   one of these environments and mints its token with named `permission-*`
   inputs; pull-request workflows never read it. Each step gets only the
-  secrets it uses: PlatformIO steps see none, and the App token reaches only
-  the version push. Git writes use the `rad-version-control` app token from
+  secrets it uses, a job that installs packages or runs PlatformIO never reads
+  a secret or names an environment, and the App token reaches only the version
+  push. Git writes use the `rad-version-control` app token from
   `vars.RAD_VERSION_CONTROL_APP_ID` and `RAD_VERSION_CONTROL_PRIVATE_KEY`
   (an organization secret until it moves to these environments); do not add
   deploy keys or personal access tokens.
@@ -118,7 +126,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 
 ## PR hardware validation
 
-- PRs into `staging` or `main` that change the firmware directory, or the validation tooling (`software/scripts/hil/`, `pr-firmware.yml`, `hardware-run.yml`, `.github/scripts/hil_evidence.py`), build every hardware variant and run the exact staging bundle for the PR merge SHA on the shared Test Rig. Other PRs skip both; `Build validation` and `Hardware validation` then pass without work.
+- PRs into `staging` or `main` that change the firmware directory, or the validation tooling (`software/scripts/hil/`, `pr-firmware.yml`, `hardware-run.yml`, `.github/scripts/hil_evidence.py`, and `.github/requirements/` with the versions and hashes of the build tools), build every hardware variant and run the exact staging bundle for the PR merge SHA on the shared Test Rig. Other PRs skip both; `Build validation` and `Hardware validation` then pass without work.
 - `PR target policy`, `Build validation` and `Hardware validation` are required on `staging` and `main`.
 - The rig records the product's camera for the whole run; `Hardware evidence` comments on the PR with each device's video and result, pass or fail, and the result of every named step of the run, so a failure says which part failed. A picture decides one thing only: an OSSM run fails when nothing ever appeared on its controller's screen, unless the rig's host-only camera settings waive that for a screen that is out of order.
 - Merging a firmware change into `main` allocates the next version and publishes a signed candidate through `publish_firmware.yml`; staging merges do not.
@@ -130,6 +138,7 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 - When dashboard admission is enabled, PRs and merged firmware candidates share one priority queue. The rig finishes the active run before starting the next. Hold fixtures through `rig_lock`. A reviewed PR can still preempt a manual bench session. Its OSSM guard checks, including latch recovery before flashing, still apply.
 - Mirror the shared PR harness files in `software/scripts/hil/` across LKBX, DTT, OSSM and RADR. Install the dedicated release queue worker from LKBX with `install-release-queue.ps1`.
 - Keep Wi-Fi credentials, fixture identities, and raw device logs outside the repository.
+- Whatever a run writes to its evidence or its console goes through `software/scripts/hil/public.py` (`test_public.py`): anyone can download the evidence of a public repository, so it names a unit by its variant, never by an address, an ID, a camera's serial number or a command line.
 - A missing device or incomplete three-minute observation must fail validation.
 - After the soak, an OSSM run plays a fixed sequence over BLE from the rig PC (`SEQUENCE` in `software/scripts/hil/ossm_play.py`: Stroke Engine with three patterns and settings, then Simple Penetration, then Streaming), each part a named step. It fails if the RS-485 guard's encoder does not see a part move, if the OSSM does not report the settings it was sent, or if any staging `RAD_HEALTH` heartbeat while a mode runs shows internal RAM below the budget in that file, or Wi-Fi, MQTT or the BLE link down (software/scripts/hil/README.md). Keep `mqtt`, `ble`, `ram_free`, `ram_largest` and `ram_min` in the staging heartbeat. Lower a floor only with rig measurements that justify it.
 - An OSSM run's video is the rail camera with the run's test data written beside it (`software/scripts/hil/overlay.py`): the step and its result, the settings sent, what the OSSM reports, internal RAM and the carriage position from the guard's encoder, with photographs of the controller in a corner. Keep those on the video when the run changes.
@@ -152,10 +161,12 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Serial identity
 
 - All firmware tracks expose the read-only boot/`info` identity described in docs/serial-identity.md.
+- Wi-Fi updates install only releases signed for exactly this OSSM, and release builds take none over Bluetooth: docs/firmware-updates.md. Tests sign with keys made for one run. Never use a release key in a test, and never add a test key to `FirmwareProvenance.h`.
 - Keep one serial input reader; development screen commands register with it.
 - Report target memory and measured memory separately; a label never authorizes flashing or motion.
 - The only serial setting is the HAT switch (`hat off` / `hat auto`, next boot). Keep it serial-only; no BLE or app setting.
 - Every build prints the `OSSM_HEALTH` record (boot, Wi-Fi, MQTT, heartbeat) that release hardware validation reads. Keep its fields stable and free of secrets; the staging-only `RAD_HEALTH` observer is separate.
+- `OSSM_HEALTH` and `RAD_HEALTH` say whether the station's address is usable (`192.0.2.1` or `0.0.0.0`), never which one it is, and `RAD_HEALTH` recognises the bench network by the SHA-256 of its name (`services/radHilReport.h`, as in the RADR firmware, `test_rad_hil_report`). Keep the bench network's name and the unit's address out of source and logs.
 
 ## Development Safety
 
@@ -166,8 +177,11 @@ A firmware merge into `main` does not reach customer devices by itself. It alloc
 ## Public repository safety
 
 - Pin every workflow action by full commit SHA with its version in a comment,
-  and tools by exact version (PlatformIO as in `pr-firmware.yml`). Pass inputs
-  and step outputs to scripts through `env:`, never `${{ }}` inside `run:`.
+  and tools by exact version. Every workflow installs PlatformIO and its
+  dependencies from `.github/requirements/platformio.txt`, by version and hash;
+  change the version in `platformio.in` and make the list again with the command
+  in its first lines. Pass inputs and step outputs to scripts through `env:`,
+  never `${{ }}` inside `run:`.
   Every workflow sets `permissions:`. A checkout sets
   `persist-credentials: false` unless its job pushes with the checkout's
   credentials; `.github/zizmor.yml` lists each exception with its reason.

@@ -106,7 +106,7 @@ inline AlarmInfo describeAlarm(uint16_t code) {
             a.id = "overvoltage";
             a.title = "Supply too high";
             a.message = "Supply voltage went too high while braking and the motor stopped (0x15).";
-            a.recovery = "Use a bigger power supply or add a brake resistor, then restart.";
+            a.recovery = "Power-cycle the motor. Use a bigger power supply or a brake resistor.";
             a.rehome = true;
             return a;
         default:

@@ -16,6 +16,7 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
+#include "services/newVersion.h"
 #include "services/restAgain.h"
 #include "services/ossmHatMode.h"
 #include "services/restartRest.h"
@@ -197,9 +198,21 @@ void ossmDrawBeltSlipped() { pages::drawBeltSlipped(); }
 
 void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
-bool ossmRestsAfterRestart() { return restartRest::waitsForPress(); }
+bool ossmRestsAfterRestart() { return restartRest::waitsForPress() || newVersion::rests(); }
 
 void ossmDrawRestarted() { pages::drawRestarted(); }
+
+bool ossmUpdateUndone() { return newVersion::undone() != nullptr; }
+
+void ossmShowUpdateUndone() {
+    networkStatus.error = "update-undone";
+    pages::drawUpdateFailed();
+    newVersion::undoneShown();
+}
+
+void ossmReadUpdateFailed() {
+    if (ossmPressedOnDevice()) newVersion::undoneRead();
+}
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
@@ -351,6 +364,14 @@ void ossmDrawUpdateWiFi() {
     pages::drawUpdateWiFi();
 }
 
+void ossmDrawWiFiClosed() {
+    pages::drawWiFiClosed();
+}
+
+void ossmDrawWiFiJoin() {
+    pages::drawWiFiJoin();
+}
+
 void ossmDrawUpdate() {
     pages::drawUpdate();
 }
@@ -387,8 +408,16 @@ void ossmDrawPairingSuccess() {
     pages::drawPairingSuccess();
 }
 
-void ossmDrawPairingFailed() {
-    pages::drawPairingFailed();
+void ossmFailPairing() {
+    pages::failPairing();
+}
+
+void ossmFailPairingOffline() {
+    pages::failPairingOffline();
+}
+
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired) {
+    return event.paired == paired && pages::isCurrentPairingWindow(event.window);
 }
 
 void ossmClearRemoteMenuAction() {
@@ -410,6 +439,7 @@ void ossmSetHomed(const HomingPassDone &event) {
     if (!calibration.isHomed) return;
     belt_tension_test::forgetSlip();
     restartRest::homed();
+    newVersion::homed();
     restAgain::homed();
 }
 
@@ -430,9 +460,7 @@ void ossmSetNotHomed() {
     calibration.isHomed = false;
 }
 
-void ossmResetWiFi() {
-    wm.resetSettings();
-}
+void ossmResetWiFi() { forgetWiFi(); }
 
 bool ossmWithoutHatOffered() { return pages::withoutHatOffered(); }
 

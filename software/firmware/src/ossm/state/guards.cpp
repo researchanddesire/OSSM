@@ -4,12 +4,16 @@
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "ossm/homing/homing.h"
+#include "ossm/pages/pairing.h"
+#include "ossm/state/bluetooth.h"
 #include "ossm/state/calibration.h"
 #include "ossm/state/menu.h"
 #include "services/board.h"
 #include "utils/analog.h"
 #include "ossm/Events.h"
 #include "services/motorSafety.h"
+#include "services/wm.h"
+#include "wifi_window.h"
 
 bool ossmMotorSafetyEventCurrent(const MotorSafetyFault &event) {
     return motorSafetyEventCurrent(event.revision);
@@ -38,4 +42,9 @@ bool ossmIsPreflightSafe() {
 Menu ossmGetMenuOption() {
     return static_cast<Menu>(
         menuState.remotePick.pressed(static_cast<int>(menuState.currentOption)));
+}
+
+bool ossmSetupNetworkLocked() {
+    return !wifi_window::mayOpenSetup(!wifiCountsAsOffline(), pages::isOssmPaired(),
+                                      ossmPressedOnDevice());
 }

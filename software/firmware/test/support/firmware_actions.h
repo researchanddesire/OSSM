@@ -44,6 +44,8 @@
 #define OSSM_STROKE_ENGINE_STROKE_ENGINE_H
 #define LOCKBOX_MQTT_H
 #define OSSM_NIMBLE_H
+#define OSSM_SERVICES_NEW_VERSION_H
+#define OSSM_SERVICES_REST_AGAIN_H
 #define OSSM_SOFTWARE_ENCODER_H
 #define SOFTWARE_STEPPER_H
 #define OSSM_WM_H
@@ -69,7 +71,11 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
-void drawPairingFailed() {}
+void drawWiFiClosed() {}
+void drawWiFiJoin() {}
+void failPairing() {}
+void failPairingOffline() {}
+bool isCurrentPairingWindow(uint32_t) { return true; }
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
@@ -79,6 +85,15 @@ void drawStiffness() {}
 void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
+void forgetWiFi() {}
+namespace newVersion {
+bool rests() { return false; }
+void homed() {}
+const char *undone() { return nullptr; }
+void undoneShown() {}
+void undoneRead() {}
+}  // namespace newVersion
+namespace restAgain { void homed() {} }
 // services/restartRest.cpp notes in flash that a mode is open. How often it was
 // told so, and how often by the time each mode started.
 int modeNotes = 0;
@@ -131,9 +146,6 @@ struct {
     void setEncoderValue(long) {}
     long readEncoder() { return 0; }
 } encoder;
-struct {
-    void resetSettings() {}
-} wm;
 struct {
     void restart() {}
 } fakeEsp;
@@ -190,9 +202,6 @@ bool takeTaughtWindow(int, float &, float &) { return false; }
 }  // namespace teach
 namespace driveGuard {
 void setPlaying(bool) {}
-}
-namespace restAgain {
-void homed() {}
 }
 namespace restartRest {
 bool waitsForPress() { return false; }
