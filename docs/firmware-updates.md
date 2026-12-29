@@ -76,7 +76,7 @@ What a person sees:
 | | |
 | --- | --- |
 | After a crash | "OSSM Restarted". The rod stays where it is until somebody clicks the OSSM's own button, also after switching it off and on. |
-| Back on the version before | "Update Undone", with both versions, once the OSSM has homed. The page comes at each start until somebody clicks it away on the OSSM. A remote reads the error `update-undone` in the state. |
+| Back on the version before | After a crash it rests in the same way first, at every start until its page is clicked away. "Update Undone", with both versions, comes once the OSSM has homed. The page comes at each start until somebody clicks it away on the OSSM. A remote reads the error `update-undone` in the state. |
 | No other version on the OSSM | The new one goes on. |
 
 The dashboard goes on offering the version that was undone. Installing it once
