@@ -48,18 +48,21 @@ bool readNote() {
     return open;
 }
 
-// The caller holds noteMutex, and the rod rests.
-void note(bool open) {
-    if (noted.load() == open) return;
+// Whether the next start has to rest. The caller holds noteMutex, and the rod
+// rests. Forgetting erases the entry: that needs no free space, as another
+// value would, so a full storage can't keep an OSSM without a button at rest.
+void note(bool rests) {
+    if (noted.load() == rests) return;
     nvs_handle_t handle;
     bool written = nvs_open(storageNamespace, NVS_READWRITE, &handle) == ESP_OK;
     if (written) {
-        written = nvs_set_u8(handle, storageKey, open ? 1 : 0) == ESP_OK &&
+        written = (rests ? nvs_set_u8(handle, storageKey, 1)
+                         : nvs_erase_key(handle, storageKey)) == ESP_OK &&
                   nvs_commit(handle) == ESP_OK;
         nvs_close(handle);
     }
-    if (written) noted = open;
-    else ESP_LOGW(tag, "Could not note that a mode %s", open ? "started" : "ended");
+    if (written) noted = rests;
+    else ESP_LOGW(tag, "Could not note that the next start %s", rests ? "rests" : "homes");
 }
 
 const char *stateName() {
@@ -87,8 +90,10 @@ bool begin(bool imageKnown) {
     ESP_LOGW(tag, "%s: reset reason %d, mode open %d, new image %d",
              rests ? "Resting until the button is pressed" : "Homing at once", start.reason,
              start.modeWasOpen, start.newImage);
-    // Nothing moves yet. A start that homes has nothing left to remember.
-    if (!rests) note(false);
+    // Nothing moves yet. The chip names a crash to this start only: noted, it
+    // outlasts a power cut until the page has been up for a while (tick()). A
+    // start that homes has nothing left to remember.
+    note(rests);
     return rests;
 }
 
