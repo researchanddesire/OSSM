@@ -92,6 +92,10 @@ class StrokeEngine {
     portMUX_TYPE _motionOwnerMux = portMUX_INITIALIZER_UNLOCKED;
     motion_owner::Ticket _ownerSnapshot();
     bool _ownerCurrent(motion_owner::Ticket owner);
+    // Whether the strokes may still move the carriage: nobody has stopped them.
+    // Their task asks right before each move, since a stop can come at any
+    // point of what it does.
+    bool _mayMove(motion_owner::Ticket owner);
     bool _startPattern(motion_owner::Ticket owner);
     void _stopMotion(motion_owner::Ticket owner);
     bool (*_outputGuard)() = nullptr;
