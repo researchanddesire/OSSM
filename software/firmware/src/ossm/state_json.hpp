@@ -52,7 +52,8 @@ struct StateJsonInput {
 // A Bluetooth reader gets this text together with the RAD BLE library's own
 // keys (v, sequence, uptimeMs, activeOperation, lease) in one message. Above
 // kStateMessageBytes the library stores and sends nothing at all, so a remote
-// would go on showing the state before.
+// would go on showing the state before. The log then says "state not sent",
+// once for each new longest text.
 constexpr size_t kStateMessageBytes = 509;
 constexpr size_t kStateLibraryBytes = 118;  // its keys at their longest, 3 to spare
 constexpr size_t kStateMaxBytes = kStateMessageBytes - kStateLibraryBytes;

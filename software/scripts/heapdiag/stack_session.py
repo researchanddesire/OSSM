@@ -5,7 +5,7 @@ the scenarios differ. It asks the `staging-heapdiag` build for `heaptasks` at
 every step, so the log holds the deepest stack use of every task, the ones
 that have ended included (`RAD_HSTACK`), across:
 
-  boot (first start of a new image), homing, Wi-Fi and MQTT up, the first pairing status round
+  boot (first start of a new image), homing, Wi-Fi up, the sign-in with the dashboard, MQTT up
   a second boot (a normal start: Bluetooth and Wi-Fi start during homing), after the
   guard's homing session has cleared
   Stroke Engine over BLE: every pattern, three speeds, depth/stroke/sensation changes
