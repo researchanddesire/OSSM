@@ -33,6 +33,8 @@ bool ossmBeltTensionAfterHoming();
 bool ossmBeltTensionSlipped();
 void ossmDrawBeltSlipped();
 void ossmNoteRehomeAfterSlip();
+bool ossmRestsAfterRestart();
+void ossmDrawRestarted();
 void ossmResetSettingsStreaming();
 void ossmIncrementControlStrokeEngine();
 void ossmIncrementControlStreaming();
@@ -133,6 +135,9 @@ namespace actions {
     constexpr auto beltTensionSlipped = []() { return ossmBeltTensionSlipped(); };
     constexpr auto drawBeltSlipped = []() { ossmDrawBeltSlipped(); };
     constexpr auto noteRehomeAfterSlip = []() { ossmNoteRehomeAfterSlip(); };
+    // Nobody asked for the last restart, and no home has been done since.
+    constexpr auto restsAfterRestart = []() { return ossmRestsAfterRestart(); };
+    constexpr auto drawRestarted = []() { ossmDrawRestarted(); };
 
     constexpr auto drawPlayControls = []() { ossmDrawPlayControls(); };
 

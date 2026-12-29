@@ -33,6 +33,7 @@ void skipStep() {}
 #include "services/motorFeedback.h"
 #include "services/motorSafety.h"
 #include "services/ossmHat.h"
+#include "services/restartRest.h"
 #include "services/screenPacer.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
@@ -453,6 +454,7 @@ void choose() {
 }
 
 void start() {
+    restartRest::modeStarts();
     screenClaim = claimScreen();
     auto *revision = new (std::nothrow) uint64_t(getMotorSafetyStatus().controlRevision);
     if (!revision) return;
