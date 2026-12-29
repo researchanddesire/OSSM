@@ -22,7 +22,7 @@ std::string where() {
     OSSM::writeStateName(name);
     return name.c_str();
 }
-#define EXPECT(expected, actual) TEST_ASSERT_EQUAL_STRING(expected, (actual).c_str())
+#define EXPECT(expected, actual) TEST_ASSERT_EQUAL_STRING(std::string(expected).c_str(), (actual).c_str())
 
 // A homed OSSM with nothing on.
 void inTheMenu() {
@@ -126,10 +126,30 @@ void test_no_mode_starts_while_the_motor_cools_down() {
     forceLimit::hatInstalled = false;
 }
 
+// With the knob up a mode waits on the page that asks to turn it down, and
+// only the knob ends that page (pages/preflight.cpp).
+void test_only_the_knob_ends_the_page_that_asks_for_it() {
+    for (const char *mode : {"simplePenetration", "strokeEngine", "streaming"}) {
+        inTheMenu();
+        fake::knobDown = false;
+        EXPECT("ok", target(mode));
+        EXPECT(std::string(mode) + ".preflight", where());
+        EXPECT("invalid_state", send("event.emit", "event.done"));
+        EXPECT(std::string(mode) + ".preflight", where());
+        stateMachine->process_event(Done{});
+        EXPECT(std::string(mode) + ".idle", where());
+    }
+    // The other pages that end with this event still do.
+    stateMachine->set_current_states("wifi.idle"_s);
+    EXPECT("ok", send("event.emit", "event.done"));
+    EXPECT("menu.idle", where());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_leaving_a_drawing_keeps_the_home);
     RUN_TEST(test_an_emergency_stop_in_a_drawing_drops_the_home);
     RUN_TEST(test_no_mode_starts_while_the_motor_cools_down);
+    RUN_TEST(test_only_the_knob_ends_the_page_that_asks_for_it);
     return UNITY_END();
 }

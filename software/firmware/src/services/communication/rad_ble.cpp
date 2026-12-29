@@ -805,8 +805,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                                "Unknown button event");
         } else if (operation == "event.emit" && path == "event.returnToMenu")
             handled = returnToMenu();
-        else if (operation == "event.emit" && path == "event.done")
+        else if (operation == "event.emit" && path == "event.done") {
+            if (remote_request::waitsForKnob(currentStateName().c_str()))
+                return radble::Result::failure("invalid_state", "Turn the OSSM's speed knob down to zero");
             handled = stateMachine->process_event(Done{});
+        }
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home") {
