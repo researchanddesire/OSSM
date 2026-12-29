@@ -25,6 +25,7 @@
 #include "services/ossmHatMode.h"
 #include "services/feedbackTiming.h"
 #include "services/motorSafety.h"
+#include "services/restartRest.h"
 #include "services/tasks.h"
 #include "utils/analog.h"
 
@@ -888,6 +889,7 @@ void runHomingPass(const HomingTaskContext &context) {
         return;
     }
     if (!motorHomingTicketCurrent(pass.ticket)) return;
+    restartRest::rodMayMove();
     if (!enableMotorSafetyHomingOutputs(pass.ticket)) {
         failHomingForSafety(pass);
         return;
