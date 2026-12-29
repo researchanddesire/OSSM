@@ -438,8 +438,9 @@ void test_smaller_depth_ends_the_stroke_on_its_way() {
             // The engine sees it up to 2 ms later, the pulses up to 4 more.
             const double limit = std::max({depth, stands + 0.06 * speed + 0.2, ossm::carriageMm() + oneStep});
             TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(limit, mostWithin(strokeMs + 500, strokes, speed, remote), what);
-            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(std::max(depth, ossm::carriageMm()) + oneStep,
-                                                     mostWithin(strokeMs * 2, strokes, speed, remote), what);
+            // Asked before it plays on: the compiler may take the arguments in any order.
+            const double later = std::max(depth, ossm::carriageMm()) + oneStep;
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(later, mostWithin(strokeMs * 2, strokes, speed, remote), what);
         }
     }
 }
