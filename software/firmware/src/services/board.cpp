@@ -4,6 +4,7 @@
 #include "services/forceLimit.h"
 #include "services/motor.h"
 #include "services/ossmHat.h"
+#include "services/serialKnob.h"
 #include "services/motorSafety.h"
 #include "utils/analog.h"
 
@@ -17,6 +18,8 @@ bool USE_SPEED_KNOB_AS_LIMIT = Pins::Remote::hasSpeedKnob;
 
 float readSpeedKnobPercent() {
     if (!Pins::Remote::hasSpeedKnob) return 0.0f;
+    const int turned = serial_knob::raw();  // BENCH ONLY
+    if (turned >= 0) return turned * 100.0f / 4096.0f;
     return getAnalogAveragePercent(SampleOnPin{Pins::Remote::speedPotPin, 50});
 }
 
@@ -33,8 +36,9 @@ float pollSpeedKnobPercent() {
     const bool fresh = !knob.full() || now - polledAtMs > 100;
     if (fresh) knob.reset();
     const int samples = fresh ? knob_filter::MovingAverage::capacity : 4;
+    const int turned = serial_knob::raw();  // BENCH ONLY
     for (int sample = 0; sample < samples; ++sample)
-        knob.push(static_cast<uint16_t>(analogRead(Pins::Remote::speedPotPin)));
+        knob.push(static_cast<uint16_t>(turned >= 0 ? turned : analogRead(Pins::Remote::speedPotPin)));
     polledAtMs = now;
     return knob.percent();
 }
