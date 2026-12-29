@@ -129,7 +129,14 @@ Stop takeStop() { return std::exchange(fake::stop, Stop::None); }
 void putBackStop(Stop stop) { fake::stop = stop; }
 const char *alarmText() { return ""; }
 }  // namespace driveGuard
+// What a state message holds of the features on trial. A release image, and so
+// this test, never asks, and only GCC wants an answer all the same.
 void stiffness::setPercent(int, bool) {}
+int stiffness::percent() { return 0; }
+stiffness::Status stiffness::status() { return {}; }
+pressure_hold::Status pressure_hold::status() { return {}; }
+teach::Status teach::status() { return {}; }
+find_depth::Status find_depth::status() { return {}; }
 namespace ramp_test {
 bool offered() { return false; }
 void drawChooser() {}
