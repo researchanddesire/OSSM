@@ -48,6 +48,8 @@ void drawHoming() {}
 void drawPreflight() {}
 void drawHelp() {}
 void drawWiFi() {}
+void drawPairingWiFi() {}
+void drawUpdateWiFi() {}
 void drawUpdate() {}
 void drawNoUpdate() {}
 void drawUpdating() {}

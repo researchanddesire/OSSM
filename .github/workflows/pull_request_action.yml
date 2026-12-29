@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: starts, sha: "735a1d5a774c9074827799a0a1abaeeb9e4c6d14", environment: staging-16mb }
+          - { name: starts, sha: "9237b3bb1ba75a9ee3d0d0bd367045168a2fc46f", environment: staging-16mb }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
