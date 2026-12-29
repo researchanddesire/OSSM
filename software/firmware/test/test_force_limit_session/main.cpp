@@ -96,11 +96,27 @@ namespace {
 constexpr float volts = 36;
 constexpr uint16_t ownCap = 600;
 
-// The servo's cap goes over the bus as the HAT's reader sends it.
+// The servo's cap goes over the bus as the HAT's reader sends it: a write takes
+// some ms, and what the bus knows is published after it.
 struct {
     OssmHatOutputCap cap;
     drive_cap::Writer writer;
     bool answers = true;
+    uint16_t asked = 0, writing = 0;
+    uint32_t writtenAtMs = 0;
+    void run() {
+        if (writing != 0) {
+            if (nowMs != writtenAtMs) return;
+            cap.known = std::exchange(writing, 0);
+            ++cap.writes;
+            writer.attempted(true, nowMs);
+        } else if (answers && writer.due(asked, cap.known, false, nowMs)) {
+            writing = cap.wanted = asked;
+            writtenAtMs = nowMs + 6;
+            return;
+        }
+        cap.wanted = asked;
+    }
 } bus;
 
 struct {
@@ -146,11 +162,7 @@ void run(uint32_t ms) {
         moveOneMs();
         if (bus.answers && nowMs % 20 == 0)
             rod.reading = {rod.mm, volts, nowMs, rod.reading.sequence + 1};
-        if (bus.answers && bus.writer.due(bus.cap.wanted, bus.cap.known, false, nowMs)) {
-            bus.cap.known = bus.cap.wanted;
-            ++bus.cap.writes;
-            bus.writer.attempted(true, nowMs);
-        }
+        bus.run();
         if (timerComes != nullptr && nowMs % 5 == 0) timerComes(nullptr);
     }
 }
@@ -165,7 +177,7 @@ esp_err_t esp_timer_create(const esp_timer_create_args_t *arguments, esp_timer_h
 esp_err_t esp_timer_start_periodic(esp_timer_handle_t, uint64_t) { return ESP_OK; }
 
 OssmHatOutputCap getOssmHatOutputCap() { return bus.cap; }
-void requestOssmHatOutputCap(uint16_t value, bool) { bus.cap.wanted = value; }
+void requestOssmHatOutputCap(uint16_t value, bool) { bus.asked = value; }
 OssmHatBusMode getOssmHatBusMode() { return OssmHatBusMode::StepDir; }
 bool readMotorPositionSample(MotorPositionSample &out) {
     if (const auto then = std::exchange(whileReading, nullptr)) then();
@@ -205,11 +217,14 @@ void runOut(float mm) {
     mode.plays = false;
     command.target = command.mm + (command.target > command.mm ? mm : -mm);
 }
-// How long it takes until the servo has its own cap.
-uint32_t untilOwnCap(uint32_t atMost = 3000) {
-    uint32_t ms = 0;
-    for (; ms < atMost && bus.cap.known != ownCap; ++ms) run(1);
-    return ms;
+// How long it takes until the servo has its own cap, and keeps it.
+uint32_t untilOwnCap(uint32_t looksFor = 300) {
+    uint32_t took = 0;
+    for (uint32_t ms = 1; ms <= looksFor; ++ms) {
+        run(1);
+        if (bus.cap.known != ownCap) took = ms;
+    }
+    return took;
 }
 uint16_t lowestCap(uint32_t ms) {
     uint16_t lowest = ownCap;
@@ -381,7 +396,7 @@ void test_servo_gets_its_own_cap_back_soon() {
     for (const float speed : {20.0f, 100.0f, 400.0f}) {
         for (const bool another : {false, true}) {
             uint32_t longest = 0;
-            for (int at = 0; at < 800; ++at) {
+            for (int at = 0; at < 2 * 80 / speed * 1000; at += speed < 100 ? 7 : 1) {
                 setUp();
                 mode.speed = speed;
                 open(someForce);
@@ -427,7 +442,8 @@ void test_cap_when_the_limit_goes_off_during_play() {
                     }
                     TEST_ASSERT_FALSE(rod.held());
                 }
-                if (!body || held) TEST_ASSERT_LESS_OR_EQUAL_UINT32(another ? 850 : 80, untilOwnCap());
+                const uint32_t soon = another ? 850 : 80;
+                if (!body || held) TEST_ASSERT_LESS_OR_EQUAL_UINT32(soon, untilOwnCap(soon + 1));
             }
         }
     }
