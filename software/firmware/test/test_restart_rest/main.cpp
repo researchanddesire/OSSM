@@ -31,6 +31,24 @@ void test_it_rests_after_every_restart_that_nobody_asked_for() {
                 TEST_ASSERT_TRUE_MESSAGE(restsAfter(reason, modeWasOpen, newImage), "unasked restart");
 }
 
+// Between switching on and the first home the rod has not moved: a dip there
+// changes nothing. A mode that was open before still counts.
+void test_a_dip_before_the_first_home_is_part_of_switching_on() {
+    Start start;
+    start.reason = Brownout;
+    TEST_ASSERT_TRUE(rests(start));
+    start.beforeItsHome = true;
+    TEST_ASSERT_FALSE(rests(start));
+    start.modeWasOpen = true;
+    TEST_ASSERT_TRUE(rests(start));
+    // Only a dip: a crash there rests.
+    start.modeWasOpen = false;
+    for (int reason : {Panic, InterruptWatchdog, TaskWatchdog, OtherWatchdog, Unknown}) {
+        start.reason = reason;
+        TEST_ASSERT_TRUE(rests(start));
+    }
+}
+
 // Newer chips report a glitch in the supply under numbers of their own.
 void test_it_rests_after_a_reason_that_it_does_not_know() {
     for (int reason : {static_cast<int>(Unknown), static_cast<int>(DeepSleep),
@@ -62,6 +80,23 @@ void test_a_restart_that_was_asked_for_homes_at_once() {
     TEST_ASSERT_FALSE(restsAfter(Software, true));
 }
 
+// Nobody has pressed the button yet: neither a remote nor an app ends the rest.
+void test_a_restart_that_was_asked_for_does_not_end_a_rest() {
+    Start start;
+    start.reason = Software;
+    start.rested = true;
+    for (const bool modeWasOpen : {false, true}) {
+        start.modeWasOpen = modeWasOpen;
+        TEST_ASSERT_TRUE(rests(start));
+    }
+    // Switched off and on: the way out without a button.
+    start.modeWasOpen = false;
+    for (int reason : {PowerOn, External, Usb, Jtag}) {
+        start.reason = reason;
+        TEST_ASSERT_FALSE(rests(start));
+    }
+}
+
 void test_after_an_update_either_way_is_one_constant() {
     TEST_ASSERT_FALSE(restsAfter(Software, false, true, false));
     TEST_ASSERT_TRUE(restsAfter(Software, false, true, true));
@@ -73,11 +108,13 @@ void test_after_an_update_either_way_is_one_constant() {
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_it_rests_after_every_restart_that_nobody_asked_for);
+    RUN_TEST(test_a_dip_before_the_first_home_is_part_of_switching_on);
     RUN_TEST(test_it_rests_after_a_reason_that_it_does_not_know);
     RUN_TEST(test_switching_on_homes_at_once);
     RUN_TEST(test_a_power_cut_in_a_mode_rests);
     RUN_TEST(test_another_image_by_cable_homes_even_if_a_mode_was_open);
     RUN_TEST(test_a_restart_that_was_asked_for_homes_at_once);
+    RUN_TEST(test_a_restart_that_was_asked_for_does_not_end_a_rest);
     RUN_TEST(test_after_an_update_either_way_is_one_constant);
     return UNITY_END();
 }

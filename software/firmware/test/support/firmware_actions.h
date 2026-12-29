@@ -182,6 +182,9 @@ bool takeTaughtWindow(int, float &, float &) { return false; }
 namespace driveGuard {
 void setPlaying(bool) {}
 }
+namespace restAgain {
+void homed() {}
+}
 namespace restartRest {
 bool waitsForPress() { return false; }
 void homed() {}

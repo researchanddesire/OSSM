@@ -16,6 +16,7 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
+#include "services/restAgain.h"
 #include "services/ossmHatMode.h"
 #include "services/restartRest.h"
 #include "ossm/state/ble.h"
@@ -426,6 +427,7 @@ void ossmSetHomed(const HomingPassDone &event) {
     if (!calibration.isHomed) return;
     belt_tension_test::forgetSlip();
     restartRest::homed();
+    restAgain::homed();
 }
 
 void ossmSetNotHomed() {

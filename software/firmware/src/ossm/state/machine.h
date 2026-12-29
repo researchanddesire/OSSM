@@ -119,9 +119,9 @@ struct OSSMStateMachine {
             "menu.beltSlipped"_s + emergencyStopEvent / (emergencyStop, setNotHomed),
             "menu.beltSlipped"_s + event<MotorSafetyFault>[currentSafetyFault] / setNotHomed = "error"_s,
             // The same after a restart that nobody asked for (a crash, a dip in
-            // the supply, a power cut in a mode; services/restartRest.h): the
-            // person may still be in place, and a home goes out to the deepest
-            // point. The page stands in for the menu until a home is done.
+            // the supply, a power cut in a mode; services/restartRest.h): only
+            // somebody at the OSSM can see whether the way is clear. The page
+            // stands in for the menu until a home is done.
             "menu"_s [restsAfterRestart] / (drawRestarted, clearRemoteMenuAction, clearBeltTensionAfterHoming) = "menu.restarted"_s,
             "menu.restarted"_s + buttonPress[pressedOnDevice] = "homing"_s,
             "menu.restarted"_s + emergencyStopEvent / (emergencyStop, setNotHomed),

@@ -24,6 +24,7 @@
 #include "services/ossmHat.h"
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
+#include "services/restAgain.h"
 #include "services/restartRest.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
@@ -135,6 +136,7 @@ static void signInAfterBootHoming() {
 void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
+    restAgain::begin();
 #ifdef OSSM_HEAP_DIAG_ACTIVE
     heapDiagStart();  // before anything else allocates
 #endif
@@ -184,7 +186,9 @@ void __attribute__((weak)) setup() {
     // A crash, a dip in the supply or a power cut in a mode: the OSSM rests
     // until its own button is pressed. No homing run is about to start, so a
     // new image is hashed here, before that press can start one.
-    if (restartRest::begin(imageHashesStored) && !imageHashesStored) cacheSketchMd5();
+    const bool rests = restartRest::begin(imageHashesStored);
+    if (rests) restAgain::rest();
+    if (rests && !imageHashesStored) cacheSketchMd5();
 
     // The production health boot record carries the image's SHA-256. It
     // registers its Wi-Fi hook before the communication task starts Wi-Fi;
