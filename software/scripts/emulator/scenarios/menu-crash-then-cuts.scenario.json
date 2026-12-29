@@ -1,8 +1,8 @@
 {
  "schema": "rad-scenario/1",
- "id": "crash-then-cuts",
- "name": "Crash, then the plug",
- "description": "A crash in a stroke, a power cut four seconds into the page, another one after eleven seconds: it rests twice, then homes by itself.",
+ "id": "menu-crash-then-cuts",
+ "name": "Crash on the menu, then the plug",
+ "description": "A crash on the menu, outside every mode, a power cut four seconds into the page, another one after eleven seconds: it rests twice, then homes by itself.",
  "boot": {
   "primed": true,
   "hat": "none"
@@ -35,42 +35,7 @@
    "chapter": "Menu",
    "do": [
     {
-     "at": 1500,
-     "encoder": 6,
-     "label": "encoder: one row down"
-    },
-    {
-     "at": 2600,
-     "press": 120,
-     "label": "button pressed",
-     "retry_until": "stroke engine"
-    }
-   ]
-  },
-  {
-   "after": "stroke engine",
-   "timeout_ms": 60000,
-   "do": [
-    {
-     "at": 1000,
-     "encoder_ramp": {
-      "steps": 30,
-      "each": 4,
-      "every_ms": 50
-     },
-     "label": "encoder: depth up to 70 %"
-    },
-    {
-     "at": 3500,
-     "knob_ramp": {
-      "to": 40,
-      "ms": 2000
-     },
-     "label": "speed knob turned up",
-     "chapter": "Stroking"
-    },
-    {
-     "at": 10000,
+     "at": 2000,
      "crash": true,
      "chapter": "Crash"
     }
