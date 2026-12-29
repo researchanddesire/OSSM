@@ -17,8 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: a, sha: "df4a4c28c6017bf1c762f44895f7af1116534ede" }
-          - { name: b, sha: "40603855817cf45728ca8b66eddd39c805a7a77e" }
+          - { name: a, sha: "132d402b6cd76b250bb033c9a55c8aa42b0c7757" }
+          - { name: b, sha: "ef2208ed0cf5b6a9d123ba1c5337b1b41e074177" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
