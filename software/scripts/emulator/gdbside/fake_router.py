@@ -126,10 +126,14 @@ class Radio:
         """How much of the console task's stack was never used, as FreeRTOS counts it."""
         for core in (0, 1):
             task = struct.unpack("<I", world.W.rd(world.addr_of("pxCurrentTCB") + 4 * core, 4))[0]
-            low, name = struct.unpack("<I16s", world.W.rd(task + 48, 20))
-            if name.split(b"\0")[0] == b"serialIdentity":
-                stack = bytes(world.W.rd(low, 3584))
-                print(f"[bench] console stack never used: {len(stack) - len(stack.lstrip(bytes([0xA5])))} of 3584", flush=True)
+            head = world.W.rd(task, 96)
+            at = head.find(b"serialIdentity")
+            if at < 4:
+                print(f"[bench] core {core}: another task, {bytes(c if 32 < c < 127 else 46 for c in head).decode()}", flush=True)
+                continue
+            low = struct.unpack("<I", head[at - 4:at])[0]
+            stack = world.W.rd(low, 3584)
+            print(f"[bench] console stack never used: {len(stack) - len(stack.lstrip(bytes([0xA5])))} of 3584", flush=True)
 
     def join(self, name, password):
         """WiFi.begin(name, password), as the firmware's own setup calls it."""

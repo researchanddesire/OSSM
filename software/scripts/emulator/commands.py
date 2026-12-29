@@ -28,7 +28,7 @@ class Commands(trial.Trial):
         text = (out / "serial.log").read_text(errors="replace")
         say(f"== {name}: {result.get('outcome')}, {result.get('tick')} ms of the firmware in {result.get('wall_s')} s; marks {marks(kept)}")
         rows = [line for line in text.splitlines() if line.startswith(("RAD_BENCH_", "RAD_ID")) or "NEW_VERSION" in line or "UPDATE" in line or "abort()" in line or "Guru" in line]
-        rows += [line for line in (out / "gdb.log").read_text(errors="replace").splitlines() if line.startswith(("[bench]", "[router]"))]
+        rows += [line for line in (out / "gdb.log").read_text(errors="replace").splitlines() if "[bench]" in line or "[router]" in line]
         for line in rows[:60]:
             say("   ", line[:600])
         if not rows:
@@ -107,7 +107,7 @@ class Commands(trial.Trial):
             name, first = f"crash-{number}", number == 1
             steps = [{"after": "menu" if first else "rests", "do": [{"at": 3000, "bench": "note"}, {"at": 4500, "bench": "crash abort"}, {"at": 9000, "end": True}]}]
             result, text, flash = self.play(name, self.signed, flash, scenario(name, steps, () if first else self.RESTS), POWER if first else PANIC)
-            self.noted(name, text, program="b", other="a", tried="b", settled=None, step=2, failed=number - 1, crashed=int(not first), state="menu.idle" if first else "menu.restarted")
+            self.noted(name, text, program="b", other="a", tried="b", settled="a", step=2, failed=number - 1, crashed=int(not first), state="menu.idle" if first else "menu.restarted")
             self.expect(name, "`crash abort` ends it", result.get("outcome") == "firmware panic" and "RAD_BENCH_CRASH abort" in text)
         result, text, flash = self.play("goes-back", self.signed, flash, scenario("goes-back", [], [self.RESTART], 60000), PANIC)
         back = self.row(text, "RAD_BENCH_BACK")
@@ -116,16 +116,11 @@ class Commands(trial.Trial):
         result, text, flash = self.play("back", self.before, flash, scenario("back", steps, self.RESTS), 3)
         self.noted("back", text, program="a", other="b", tried="b", step=4, failed=3, crashed=3, homes=0, state="menu.restarted", reset=3)
 
-    def watchdog(self):
-        """Only to see it: the emulator may not have this watchdog."""
-        steps = [{"after": "menu", "do": [{"at": 3000, "bench": "crash watchdog"}, {"at": 9000, "end": True}]}]
-        self.play("watchdog", self.before, self.joined, scenario("watchdog", steps, (), 30000), wall_s=300)
-
     def all(self):
         self.out.mkdir(parents=True, exist_ok=True)
         say(f"a {self.before['sha'][:8]}, {len(self.old)} bytes; b {self.signed['sha'][:8]}, {len(self.new)} bytes")
         self.prepare_all()
-        threads = [threading.Thread(target=self.guard, args=(work,)) for work in (self.refused, self.early, self.told, self.watchdog)]
+        threads = [threading.Thread(target=self.guard, args=(work,)) for work in (self.refused, self.early, self.told)]
         [t.start() for t in threads], [t.join() for t in threads]
         say("ALL OK" if not self.problems else "PROBLEMS:\n  " + "\n  ".join(self.problems))
         return bool(self.problems)
