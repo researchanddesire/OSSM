@@ -236,7 +236,8 @@ bool returnToMenu() {
 
 bool returnToMenuSafely() {
     if (currentStateName().startsWith("menu")) return true;
-    return returnToMenu() && currentStateName().startsWith("menu");
+    return returnToMenu() &&
+           currentStateName().startsWith("menu");
 }
 
 bool selectMenuTarget(Menu target) {
@@ -805,11 +806,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                                "Unknown button event");
         } else if (operation == "event.emit" && path == "event.returnToMenu")
             handled = returnToMenu();
-        else if (operation == "event.emit" && path == "event.done") {
-            if (remote_request::waitsForKnob(currentStateName().c_str()))
-                return radble::Result::failure("invalid_state", "Turn the OSSM's speed knob down to zero");
+        else if (operation == "event.emit" && path == "event.done")
             handled = stateMachine->process_event(Done{});
-        }
         else if (operation == "event.emit" && path == "event.error")
             handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home") {
@@ -837,15 +835,11 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         bool handled = false;
         bool deferred = false;
         const std::string stateName = state.c_str();
-        const bool isMode = path == "target.simplePenetration" || path == "target.strokeEngine" ||
-                            path == "target.streaming" || path == "target.warmUp";
-        // The same rules as for the legacy go: commands (modeRequest).
-        if (remote_request::waitsForOwnButton(stateName) && (isMode || path == "target.home"))
+        // The same rule as for the legacy go: commands (modeRequest).
+        if (remote_request::waitsForOwnButton(stateName) &&
+            (path == "target.simplePenetration" || path == "target.strokeEngine" ||
+             path == "target.streaming" || path == "target.warmUp" || path == "target.home"))
             return ownButtonFirst();
-        if (isMode && driveGuard::hot()) {
-            Serial.printf("RAD_DRIVE_GUARD_REFUSED %s\n", path.c_str());
-            return radble::Result::failure("invalid_state", "The motor is too hot and has to cool down first");
-        }
         if (path == "target.menu") {
             // Homing ends in the menu by itself; a menu request must not
             // cancel it and leave the machine unhomed.
@@ -868,10 +862,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             const String targetState = path.substring(strlen("target."));
             noteBleMotionCommand(radBleServer.currentRequestConnection(),
                                  std::string("go:") + targetState.c_str());
-            // Warm Up has Stroke Engine's states, with a limit to start with:
-            // from there it opens afresh, as Warm Up does from here.
-            const bool fromWarmUp = target == Menu::StrokeEngine && session.warmUp;
-            if (state.startsWith(targetState) && !fromWarmUp) {
+            if (state.startsWith(targetState)) {
                 handled = true;
             } else if (remote_request::isHoming(stateName)) {
                 menuState.currentOption = target;
@@ -1219,12 +1210,12 @@ radble::Result prepareOta(bool starting, const char*, void*) {
 // Asked before every operation that needs the control lease, the ones the
 // library runs itself included.
 radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
-    if (wifi_access::changesNetwork(request.operation, request.path)) {
-        const auto verdict = bleWifiWriteVerdict();
-        if (verdict != wifi_window::Verdict::Allow) {
-            const auto refusal = wifi_access::refusal(verdict);
+    if (wifi_access::concerns(request.operation, request.path)) {
+        const auto refusal =
+            wifi_access::refuses(request.operation, request.path, bleWifiWriteVerdict(),
+                                 remote_request::isInUse(currentStateName().c_str()));
+        if (refusal.code != nullptr)
             return radble::Result::failure(refusal.code, refusal.message);
-        }
     }
     if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
     return radble::Result::success();

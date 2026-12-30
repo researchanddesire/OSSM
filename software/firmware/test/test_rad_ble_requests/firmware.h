@@ -2,8 +2,7 @@
 
 // The firmware's own answers to RAD BLE (rad_ble.cpp), with its own state
 // table, its actions and the older commands (OSSM.cpp) behind them. The radio,
-// the screen and the motor are stand-ins. RadBLE's own server is not here:
-// whether a client may ask at all is in test_controller_lease.
+// the screen and the motor are stand-ins, and RadBLE's own server is not here.
 
 #include "ossm/streaming/drawn_pattern.h"  // before Arduino's min()
 #include "streaming_logic.h"
@@ -33,9 +32,7 @@
 #define OSSM_COMMUNICATION_WIFI_JOIN_HPP
 #define OSSM_STATE_STATE_H
 #define FIRMWARE_TRACK "staging"
-#define ESP_LOGE(tag, format, ...)
 #define ESP_LOGW(tag, format, ...)
-#define FPSTR(text) (text)
 #define ESP_LOGD(tag, format, ...)
 #define analogRead(pin) 0
 #define digitalRead(pin) 1
@@ -46,14 +43,11 @@ struct SilentSerial {
 #define Serial silentSerial
 
 namespace fake {
-bool drawing = false;     // a drawn pattern plays: its pulses wait in the queue
-bool ownDrawing = false;  // it was started on the OSSM itself
-bool braking = false;     // it brakes along its path, and then it is over
-bool hot = false;      // the motor has to cool down before the next mode
+bool drawing = false;  // a drawn pattern plays: its pulses wait in the queue
 bool knobDown = true;
-driveGuard::Stop stop = driveGuard::Stop::None;
 }  // namespace fake
 
+NimBLEServer *pServer = nullptr;
 bool USE_SPEED_KNOB_AS_LIMIT = true, USE_LATENCY_COMPENSATION = false;
 struct {
     uint8_t r, g, b;
@@ -89,9 +83,16 @@ struct FastAccelStepper {
     int targetPos() const { return 0; }
 };
 enum class StepperFrame { Native, StrokeEngine } stepperFrame = StepperFrame::Native;
-#include "MotionAxis.h"
+struct MotionAxis;
 MotionAxis *stepper = nullptr;
 FastAccelStepper *getMotorPulseStepper() { return nullptr; }
+struct MotorMotionStatus {
+    bool serial, frameReady, moving, pending;
+    uint32_t requestedStepsPerSecond, requestedAcceleration;
+    uint16_t maximumSpeedRpm, accelerationRpmPerSecond;
+    int32_t commandTarget;
+    float followingLimitMm;
+};
 #define MOTION_AXIS_H
 
 // The motor, its feedback and the OSSM HAT.
@@ -100,7 +101,6 @@ FastAccelStepper *getMotorPulseStepper() { return nullptr; }
 #include "services/motorFeedback.h"
 #include "services/ossmHat.h"
 #include "services/ossmHatMode.h"
-#include "ossm/ramp_test/ramp_test.h"
 float getMotorPositionMm() { return 0; }
 bool motorPositionUsesRs485() { return false; }
 bool readMotorCurrentAmps(float &) { return false; }
@@ -112,6 +112,7 @@ ossm_hat_mode::Mode ossmHatBootMode() { return {}; }
 void disarmMotorSafety() {}
 const char *motorSafetyReason() { return ""; }
 MotorSafetyStatus getMotorSafetyStatus() { return {}; }
+MotorMotionStatus getMotorMotionStatus() { return {}; }
 bool resetMotorSafetyAfterReview() { return true; }
 namespace motor {
 bool hasHat() { return forceLimit::hatInstalled; }
@@ -126,11 +127,8 @@ Status status() { return {}; }
 int loadPercent() { return 0; }
 }  // namespace forceLimit
 namespace driveGuard {
-bool hot() { return fake::hot; }
+bool hot() { return false; }
 Status status() { return {}; }
-Stop takeStop() { return std::exchange(fake::stop, Stop::None); }
-void putBackStop(Stop stop) { fake::stop = stop; }
-const char *alarmText() { return ""; }
 }  // namespace driveGuard
 // What a state message holds of the features on trial. A release image, and so
 // this test, never asks, and only GCC wants an answer all the same.
@@ -140,6 +138,7 @@ stiffness::Status stiffness::status() { return {}; }
 pressure_hold::Status pressure_hold::status() { return {}; }
 teach::Status teach::status() { return {}; }
 find_depth::Status find_depth::status() { return {}; }
+#include "ossm/ramp_test/ramp_test.h"
 namespace ramp_test {
 bool offered() { return false; }
 void drawChooser() {}
@@ -150,15 +149,16 @@ void skipStep() {}
 
 // Streaming's patterns: whether one plays, and nothing of how.
 namespace streaming {
-void cancelDrawnPattern() { fake::drawing = fake::braking = false; }
-void requestDrawnPatternStop() { cancelDrawnPattern(); }
-void brakeDrawnPattern(const char *) { fake::braking = fake::drawing; }
-bool brakeForLostController() { return fake::braking = fake::drawing; }
-bool cancelRemoteDrawnPattern() { return !fake::ownDrawing && brakeForLostController(); }
-bool drawnPatternActive() { return fake::drawing; }
+void cancelDrawnPattern() { fake::drawing = false; }
+void requestDrawnPatternStop() { fake::drawing = false; }
+bool cancelRemoteDrawnPattern() { return fake::drawing = false; }
 bool patternOwnerCurrent(const PatternReferenceLost &) { return true; }
 PatternStatus drawnPatternStatus() { return {}; }
 PatternStart drawnPatternStartStatus(uint64_t) { return PatternStart::Accepted; }
+bool hasSavedPattern() { return false; }
+bool getSavedPattern(SavedPattern &, int, drawn_pattern::Modifiers *) { return false; }
+void storePatternInMenu(const SavePattern &) {}
+void selectPatternInMenu(const SelectPattern &) {}
 }  // namespace streaming
 
 // The other pages, and what Bluetooth pairing does.
@@ -186,13 +186,6 @@ Result Result::success(const String &json) { return {true, "ok", "", json}; }
 Result Result::failure(const char *code, const char *message) { return {false, code, message, "{}"}; }
 Server::Server() {}
 bool Server::begin(NimBLEServer *, const Config &) { return true; }
-void Server::onConnect(uint16_t) {}
-void Server::onDisconnect(uint16_t) {}
-void Server::onStateSubscribe(uint16_t, uint16_t) {}
-uint32_t Server::onPassKeyDisplay() { return 0; }
-void Server::onConfirmPassKey(NimBLEConnInfo &, uint32_t) {}
-void Server::onAuthenticationComplete(NimBLEConnInfo &) {}
-void Server::publishStateNotification(const String &) {}
 }  // namespace radble
 
 #include "constants/UserConfig.h"
@@ -237,19 +230,13 @@ NetworkStatus networkStatus;
 Menu ossmGetMenuOption() {
     return static_cast<Menu>(menuState.remotePick.pressed(static_cast<int>(menuState.currentOption)));
 }
-#include "ossm/state/ble.h"
-namespace guards {
-constexpr auto currentSafetyFault = [](const MotorSafetyFault &) { return true; };
-constexpr auto isStrokeTooShort = [] { return false; };
-constexpr auto isOption = [](Menu option) { return [option] { return ossmGetMenuOption() == option; }; };
-constexpr auto isPreflightSafe = [] { return fake::knobDown; };
-constexpr auto isNotHomed = [] { return !calibration.isHomed; };
-constexpr auto isOnline = [] { return WiFiClass::online; };
-constexpr auto needsWifi = [] { return bleState.remoteMenuAction; };
-constexpr auto setupLocked = [] { return false; };
-constexpr auto windowPaired = [](const PairingEnded &event) { return event.paired; };
-constexpr auto windowFailed = [](const PairingEnded &event) { return !event.paired; };
-}  // namespace guards
+#undef OSSM_STATE_GUARDS_H  // support/firmware_actions.h leaves it out
+#include "ossm/state/guards.h"
+bool ossmMotorSafetyEventCurrent(const MotorSafetyFault &) { return true; }
+bool ossmSetupNetworkLocked() { return false; }
+bool ossmIsStrokeTooShort() { return false; }
+bool ossmIsPreflightSafe() { return fake::knobDown; }
+bool ossmIsNotHomed() { return !calibration.isHomed; }
 
 #include "ossm/state/machine.h"
 
@@ -260,48 +247,23 @@ Machine *stateMachine = nullptr;
 #include "../../src/ossm/state/settings.cpp"
 #include "../../src/ossm/state/actions.cpp"
 
-// What services/communication/nimble.cpp hands on to the older characteristics.
-#define OSSM_COMMUNICATION_COMMAND_HPP
-#define OSSM_CONFIG_HPP
-#define OSSM_GPIO_HPP
-#define OSSM_COMMUNICATION_PAIRING_HPP
-#define OSSM_PATTERNS_HPP
-#define OSSM_COMMUNICATION_RENAME_HPP
-#define OSSM_COMMUNICATION_STATE_HPP
-#define OSSM_COMMUNICATION_WIFI_HPP
-#undef OSSM_NIMBLE_H  // support/firmware_actions.h leaves it out
-#include "services/communication/nimble.h"
-#include "services/feedbackTiming.h"
-#define WITHOUT_CHARACTERISTIC(init) \
-    NimBLECharacteristic *init(NimBLEService *, const NimBLEUUID &) { return nullptr; }
-WITHOUT_CHARACTERISTIC(initCommandCharacteristic)
-WITHOUT_CHARACTERISTIC(initSpeedKnobConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initLatencyCompensationConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initWiFiConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initRenameConfigCharacteristic)
-WITHOUT_CHARACTERISTIC(initStateCharacteristic)
-WITHOUT_CHARACTERISTIC(initPatternsCharacteristic)
-WITHOUT_CHARACTERISTIC(initPatternDataCharacteristic)
-WITHOUT_CHARACTERISTIC(initGPIOCharacteristic)
-WITHOUT_CHARACTERISTIC(initPairingCharacteristic)
-std::string getDeviceName() { return ""; }
-void pulseForCommunication() {}
-void feedbackTimingMilestone(feedback_timing::Milestone) {}
-void mqttCentralLinked(bool) {}
-MessageQueue messageQueue;
-namespace streaming {
-bool applyLeasedBleSpeed(motion_link::Owner &, uint16_t, float, bool) { return true; }
-bool applyLeasedBleSensation(const motion_link::Owner &, uint16_t, uint8_t) { return true; }
-bool renewDrawnPattern(uint64_t) { return true; }
-PatternStart startOwnedDrawnPattern(const char *, size_t, uint32_t, uint64_t, bool, drawn_pattern::SampleFormat,
-                                    std::unique_ptr<drawn_pattern::Modifiers>) {
-    fake::drawing = true;
-    return PatternStart::Accepted;
+// services/communication/nimble.cpp
+#include "services/communication/motion_link.h"
+void noteBleMotionCommand(uint16_t connection, const std::string &command) {
+    static motion_link::Owner owner;
+    owner.takeCommand(connection, command, [] { streaming::cancelDrawnPattern(); });
 }
-}  // namespace streaming
-bool runStoppedMotorStorage(MotorHomingAction action, void *context) { return action(context); }
-#include "services/communication/pattern_sync.h"
-void patternSyncSlotsChanged() {}
+void stopForExpiredLease(uint16_t) {}
+void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
+void noteMenuOpened() {}
+void noteBleStopRequest(uint16_t) {}
+bool setLeasedBleSpeed(uint16_t, float value, bool) { return writeBleSpeed(value, true), true; }
+bool setLeasedBleSensation(uint16_t, uint8_t) { return true; }
+bool renewBlePattern(uint16_t) { return true; }
+streaming::PatternStart startBlePattern(uint16_t, const char *, size_t, uint32_t, drawn_pattern::SampleFormat,
+                                        std::unique_ptr<drawn_pattern::Modifiers>) {
+    return streaming::PatternStart::Accepted;
+}
 
 #undef min
 #undef max
@@ -311,12 +273,3 @@ void patternSyncSlotsChanged() {}
 #define isEmpty() length() == 0
 #include "../../src/services/communication/rad_ble.cpp"
 #undef isEmpty
-#include "../../src/services/communication/nimble.cpp"
-#define getPatternCatalog catalogOfSavedDrawings  // support/firmware_actions.h has one
-#include "../../src/ossm/streaming/saved_pattern.cpp"
-#undef getPatternCatalog
-
-// ossm/pages/health.cpp: how play ends when the motor is too hot.
-#define drawHealth drawHealthPage
-#include "../../src/ossm/pages/health.cpp"
-#undef drawHealth
