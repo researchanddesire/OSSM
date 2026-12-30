@@ -1,10 +1,10 @@
 #include "wm.h"
 
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include "WiFi.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
-#include "nvs.h"
 #include <atomic>
 #include <esp_timer.h>
 
@@ -14,6 +14,7 @@
 #include "wifi_window.h"
 
 WiFiManager wm;
+Preferences wifiPrefs;
 
 // Asks the station to connect again when nobody else does (wifi_keeper.h).
 namespace {
@@ -22,6 +23,7 @@ constexpr uint32_t keeperFirstWaitMs = 30000;
 constexpr uint32_t keeperLongestWaitMs = 300000;
 
 std::atomic<uint32_t> lastStationEventMs{0};
+std::atomic<bool> attemptRunning{false};
 std::atomic<bool> retryRunning{false};
 std::atomic<bool> credentialsChanged{false};
 wifi_keeper::Keeper keeper(keeperFirstWaitMs, keeperLongestWaitMs);
@@ -40,7 +42,7 @@ void wifiRetryTask(void*) {
     // address client asks again by itself, and a new association would only
     // start that wait over.
     wifi_ap_record_t accessPoint = {};
-    if (WiFi.getMode() == WIFI_MODE_STA && WiFi.status() != WL_CONNECTED && !setup_join::running() &&
+    if (WiFi.getMode() == WIFI_MODE_STA && WiFi.status() != WL_CONNECTED && !attemptRunning.load() &&
         esp_wifi_get_config(WIFI_IF_STA, &stored) == ESP_OK && stored.sta.ssid[0] != 0 &&
         esp_wifi_sta_get_ap_info(&accessPoint) != ESP_OK) {
         lastStationEventMs = millis();
@@ -56,7 +58,7 @@ void wifiRetryTask(void*) {
 void keeperTick(void*) {
     wifiCountsAsOffline();  // sees the last moment with Wi-Fi
     if (credentialsChanged.exchange(false)) keeper.fresh();
-    if (!keeper.due(WiFi.status() == WL_CONNECTED, setup_join::running(), lastStationEventMs.load(),
+    if (!keeper.due(WiFi.status() == WL_CONNECTED, attemptRunning.load(), lastStationEventMs.load(),
                     millis()))
         return;
     if (retryRunning.exchange(true)) return;
@@ -76,22 +78,6 @@ void startKeeper() {
     if (timer == nullptr && esp_timer_create(&args, &timer) == ESP_OK) {
         esp_timer_start_periodic(timer, static_cast<uint64_t>(keeperTickMs) * 1000);
     }
-}
-
-// A network beside the driver's own memory. Nothing reads it: the Wi-Fi driver
-// is the one place that stores a network.
-void removeOldCopy() {
-    nvs_handle_t old;
-    // Only to look: a namespace that is not there is not made for it.
-    if (nvs_open("wifi", NVS_READONLY, &old) != ESP_OK) return;
-    size_t length = 0;
-    const bool there = nvs_get_str(old, "ssid", nullptr, &length) == ESP_OK ||
-                       nvs_get_str(old, "password", nullptr, &length) == ESP_OK;
-    nvs_close(old);
-    if (!there || nvs_open("wifi", NVS_READWRITE, &old) != ESP_OK) return;
-    const bool removed = nvs_erase_all(old) == ESP_OK && nvs_commit(old) == ESP_OK;
-    nvs_close(old);
-    if (!removed) ESP_LOGE("WM", "The old copy of the Wi-Fi network was not removed");
 }
 }  // namespace
 
@@ -157,7 +143,6 @@ static void prepareSetupRoutes() {
 }
 
 void initWM() {
-    removeOldCopy();
     WiFi.useStaticBuffers(true);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
 
@@ -182,6 +167,23 @@ void initWM() {
     ESP_LOGI("WM", "WiFi initialization complete, status: %d", WiFi.status());
 }
 
+bool setWiFiCredentials(const String& ssid, const String& password) {
+    // Open preferences in read/write mode
+    if (!wifiPrefs.begin("wifi", false)) {
+        ESP_LOGE("WM", "Failed to open preferences for writing");
+        return false;
+    }
+
+    // Save credentials to NVS
+    wifiPrefs.putString("ssid", ssid);
+    wifiPrefs.putString("password", password);
+    wifiPrefs.end();
+    credentialsChanged = true;
+
+    ESP_LOGI("WM", "WiFi credentials saved to NVS");
+    return true;
+}
+
 bool wifiCountsAsOffline() {
     const bool connected = WiFi.status() == WL_CONNECTED;
     portENTER_CRITICAL(&offlineMux);
@@ -196,9 +198,11 @@ void restartOfflineWait() {
     portEXIT_CRITICAL(&offlineMux);
 }
 
+bool wifiJoinRunning() { return attemptRunning || setup_join::running(); }
+
 void lookForOwnNetwork() {
     wifi_config_t stored = {};
-    if (WiFi.status() == WL_CONNECTED || setup_join::running() ||
+    if (WiFi.status() == WL_CONNECTED || attemptRunning ||
         esp_wifi_get_config(WIFI_IF_STA, &stored) != ESP_OK || stored.sta.ssid[0] == 0) {
         return;
     }
@@ -209,12 +213,58 @@ void lookForOwnNetwork() {
 
 bool setupExitChosen() { return setupExit; }
 
-void forgetWiFi() {
-    setup_join::drop();
-    // The driver also keeps a list of the last networks it was told to join.
-    // Only this clears it; resetSettings() removes the network in use.
-    if (!WiFi.eraseAP()) ESP_LOGE("WM", "The Wi-Fi settings were not cleared");
-    wm.resetSettings();
+bool connectWiFi() {
+    // Read credentials from NVS
+    if (!wifiPrefs.begin("wifi", true)) {
+        ESP_LOGE("WM", "Failed to open preferences for reading");
+        return false;
+    }
+
+    String ssid = wifiPrefs.getString("ssid", "");
+    String password = wifiPrefs.getString("password", "");
+    wifiPrefs.end();
+
+    if (ssid.length() == 0) {
+        ESP_LOGW("WM", "No SSID found in NVS");
+        return false;
+    }
+
+    ESP_LOGI("WM", "Connecting to the stored Wi-Fi network");
+
+    // The keeper stays out of an attempt that is running, and counts its
+    // wait from the attempt's end.
+    struct Attempt {
+        Attempt() { attemptRunning = true; }
+        ~Attempt() {
+            lastStationEventMs = millis();
+            attemptRunning = false;
+        }
+    } attempt;
+
+    // Disconnect if already connected
+    if (WiFi.status() == WL_CONNECTED) {
+        WiFi.disconnect();
+        delay(100);
+    }
+
+    // Begin connection
+    WiFi.begin(ssid.c_str(), password.c_str());
+
+    // Wait for connection (timeout after 10 seconds)
+    int attempts = 0;
+    while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+        delay(500);
+        attempts++;
+        ESP_LOGD("WM", "Connecting... attempt %d/20", attempts);
+    }
+
+    if (WiFi.status() == WL_CONNECTED) {
+        ESP_LOGI("WM", "Connected to Wi-Fi");
+        return true;
+    } else {
+        ESP_LOGW("WM", "Failed to connect to WiFi. Status: %d", WiFi.status());
+        return false;
+    }
 }
 
 #if defined(RAD_HIL_VARIANT)
@@ -229,9 +279,9 @@ void wifiLeaveForTest() {
 // Read over Bluetooth (wifi.hpp). Setup needs only whether the station is
 // connected; the network's name, the address and the signal stay on the
 // machine.
-String getWiFiStatus(bool connected) {
+String getWiFiStatus() {
     JsonDocument doc;
-    doc["connected"] = connected;
+    doc["connected"] = WiFi.status() == WL_CONNECTED;
 
     String output;
     serializeJson(doc, output);

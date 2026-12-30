@@ -151,6 +151,7 @@ class World:
         self.last_ram_t = -1e9
         self.settings_addr = addr_of("settings")
         self.last_settings = None
+        self.radio = None         # Wi-Fi (fake_router.py), in a scenario with routers
         # speed
         self.speed_wall = self.wall_start
         self.speed_tick = 0
@@ -321,6 +322,8 @@ class World:
             self.press_started = None
         self.sample(now)
         self.script.step(self, now)
+        if self.radio is not None:
+            self.radio.step(now)
         if self.end_tick and now >= self.end_tick:
             self.end("firmware time limit")
         wall = time.time()

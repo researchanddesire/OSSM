@@ -3,7 +3,7 @@
 Started by ossm_emu.py, which launches QEMU halted with a GDB port and passes
 a JSON configuration file in OSSM_EMU_CONFIG:
 
-  elf, out_dir, gdb_port, stubs [[function, return value or null]],
+  elf, flash, out_dir, gdb_port, stubs [[function, return value or null]],
   scenario (a rad-scenario/1 object or null), end_tick (firmware ms, 0 = no
   limit), wall_s, recorder {"stacks": bool, "heap": bool},
   live {"host", "port"} or null
@@ -62,6 +62,9 @@ W, stubs, missing = world.install(OUT, player, int(CFG.get("end_tick") or 0),
 if missing:
     log(f"milestones not in this build: {missing}")
 fake_hci.install()
+if player.sc.get("routers"):
+    import fake_router
+    fake_router.install(player.sc["routers"], CFG["flash"])
 REC = None
 recorder = CFG.get("recorder") or {}
 if recorder.get("stacks") or recorder.get("heap"):

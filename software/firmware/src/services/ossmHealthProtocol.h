@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "radHilReport.h"
+
 // OSSM_HEALTH: the production health record read by the release hardware
 // runner. One JSON object per line, the same events and fields as the
 // Lockbox's LKBX_HEALTH, plus the OSSM's HAT fields. No secrets: no tokens,
@@ -53,12 +55,17 @@ inline size_t formatBoot(char *output, size_t capacity, const Boot &boot) {
         capacity);
 }
 
+// ipv4 is in lwIP order: the first octet is the lowest byte. The record says
+// only whether the address is usable (reportedAddress), never which one it is.
 inline size_t formatWifiConnected(char *output, size_t capacity, uint32_t bootId,
-                                  unsigned long long uptimeMs, const char *ip) {
+                                  unsigned long long uptimeMs, uint32_t ipv4) {
+    const bool usable = rad_hil::usableStationAddress(
+        ipv4 & 255, (ipv4 >> 8) & 255, (ipv4 >> 16) & 255, ipv4 >> 24);
     return complete(std::snprintf(output, capacity,
         "\nOSSM_HEALTH {\"event\":\"wifi_connected\",\"boot_id\":%lu,\"uptime_ms\":%llu,"
         "\"ip\":\"%s\"}\n",
-        static_cast<unsigned long>(bootId), uptimeMs, ip), capacity);
+        static_cast<unsigned long>(bootId), uptimeMs, rad_hil::reportedAddress(usable)),
+        capacity);
 }
 
 inline size_t formatMqttConnected(char *output, size_t capacity, uint32_t bootId,
