@@ -1081,22 +1081,14 @@ void brakeDrawnPattern(const char *reason) {
     std::lock_guard<std::mutex> guard(lock);
     brakeLocked(reason, pattern_motor::now());
 }
-static bool releaseLocked() {
-    if (stage == Stage::Idle) return false;
-    // The lost controller's Speed must not survive into the menu or the
-    // next session. A new controller starts from an explicit zero.
-    if (!local) writeBleSpeed(0, true);
-    return brakeLocked("remote_release", pattern_motor::now());
-}
 bool cancelRemoteDrawnPattern() {
     ControlRequest request;
     std::lock_guard<std::mutex> guard(lock);
-    return !local && releaseLocked();
-}
-bool brakeForLostController() {
-    ControlRequest request;
-    std::lock_guard<std::mutex> guard(lock);
-    return releaseLocked();
+    if (local || stage == Stage::Idle) return false;
+    // The lost controller's Speed must not survive into the menu or the
+    // next session. A new controller starts from an explicit zero.
+    writeBleSpeed(0, true);
+    return brakeLocked("remote_release", pattern_motor::now());
 }
 void loadDrawnPattern(const drawn_hold::Load &load) {
     std::lock_guard<std::mutex> guard(lock);

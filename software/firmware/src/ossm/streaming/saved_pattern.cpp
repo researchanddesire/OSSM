@@ -6,7 +6,6 @@
 
 #include "dashboard_save.h"
 #include "drawn_pattern.h"
-#include "services/communication/nimble.h"
 #include "services/communication/pattern_sync.h"
 #include "services/motorSafety.h"
 #include "services/stepper.h"
@@ -135,7 +134,6 @@ void toggleWiredPattern() {
         requestDrawnPatternStop();
         return;
     }
-    if (menuIsDue()) return;
     const auto revision = getMotorSafetyStatus().controlRevision;
     if (drawnPatternStartStatus(revision) != PatternStart::Accepted) return;
     SavedPattern value;

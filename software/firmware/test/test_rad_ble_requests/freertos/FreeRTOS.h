@@ -33,10 +33,6 @@ inline void vTaskDelay(TickType_t) {}
 inline void vTaskDelayUntil(TickType_t *, TickType_t) {}
 inline TickType_t xTaskGetTickCount() { return 0; }
 inline void vTaskDelete(TaskHandle_t) {}
-// A task without an end ends here, where it would wait for its next turn.
-struct TurnOver {};
-inline uint32_t ulTaskNotifyTake(BaseType_t, TickType_t) { throw TurnOver{}; }
-inline void xTaskNotifyGive(TaskHandle_t) {}
 inline TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }
 inline UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t) { return 8192; }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
