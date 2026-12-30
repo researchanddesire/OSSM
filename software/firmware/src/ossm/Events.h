@@ -75,17 +75,6 @@ struct UpdateInstalling {};
 struct UpdateAvailable {};
 // Posted by the OTA task on any failure; networkStatus.error holds the code.
 struct UpdateFailed {};
-// Posted by every update task as the last thing it does. Update may have been
-// opened again after it gave its answer, and only one task runs at a time: a
-// state machine that still waits for an answer starts the next check now.
-struct UpdateTaskEnded {};
-
-// Posted by the setup page's task when the page closed by itself because
-// nobody used it.
-struct WifiSetupClosed {};
-// Posted by the setup page's task when a network was saved in the browser, and
-// when the OSSM could not join it. The page then says so.
-struct WifiJoinChanged {};
 
 // Definitions to make the table easier to read.
 static auto bleClick = sml::event<BleClick>;
@@ -101,7 +90,4 @@ static auto updateUnavailable = sml::event<UpdateUnavailable>;
 static auto updateInstalling = sml::event<UpdateInstalling>;
 static auto updateAvailable = sml::event<UpdateAvailable>;
 static auto updateFailed = sml::event<UpdateFailed>;
-static auto updateTaskEnded = sml::event<UpdateTaskEnded>;
-static auto wifiSetupClosed = sml::event<WifiSetupClosed>;
-static auto wifiJoinChanged = sml::event<WifiJoinChanged>;
 #endif  // OSSM_SOFTWARE_EVENTS_H

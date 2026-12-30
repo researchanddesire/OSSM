@@ -3,7 +3,6 @@
 #include "ossm/pages/health.h"
 
 #include "Strings.h"
-#include "app_speed.h"
 #include "constants/Config.h"
 #include "constants/Pins.h"
 #include "guard_logic.h"
@@ -18,6 +17,7 @@
 #include "services/screenPacer.h"
 #include "services/forceLimit.h"
 #include "services/encoder.h"
+#include "services/knobLimit.h"
 #include "services/tasks.h"
 #include "structs/SettingPercents.h"
 #include "ui.h"
@@ -85,8 +85,7 @@ static void drawPatternControlsTask(void *pvParameters) {
             settings.speedBLE = std::nullopt;
             ::resetLastSpeedCommandWasFromBLE();
         }
-        requestedSpeed = app_speed::asked(speedKnob, settings.speedBLE, USE_SPEED_KNOB_AS_LIMIT,
-                                          ::wasLastSpeedCommandFromBLE());
+        requestedSpeed = knobLimit::speed(speedKnob);
 
         // 1, or 0 while a force ceiling is set and cannot be measured.
         const float speed = pageSpeed.use(requestedSpeed, speedKnob) * forceLimit::speedScale();
