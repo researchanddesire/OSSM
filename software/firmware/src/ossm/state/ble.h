@@ -38,8 +38,6 @@ extern std::atomic<uint32_t> speedUnreadSince;
 
 // The speed a mode starts with: 0, under the limit of a connected app when
 // the knob is in charge, and without any value from Bluetooth when it is not.
-// Whether the mode waits for the controller instead:
-// knob_limit::opensAtControllerZero.
 // Call it through resetSpeedForModeStart() (nimble.h), which holds the lock.
 void startModeSpeed(bool knobInCharge);
 
