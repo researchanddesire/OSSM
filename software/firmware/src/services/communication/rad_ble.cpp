@@ -1219,12 +1219,12 @@ radble::Result prepareOta(bool starting, const char*, void*) {
 // Asked before every operation that needs the control lease, the ones the
 // library runs itself included.
 radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
-    if (wifi_access::concerns(request.operation, request.path)) {
-        const auto refusal =
-            wifi_access::refuses(request.operation, request.path, bleWifiWriteVerdict(),
-                                 remote_request::isInUse(currentStateName().c_str()));
-        if (refusal.code != nullptr)
+    if (wifi_access::changesNetwork(request.operation, request.path)) {
+        const auto verdict = bleWifiWriteVerdict();
+        if (verdict != wifi_window::Verdict::Allow) {
+            const auto refusal = wifi_access::refusal(verdict);
             return radble::Result::failure(refusal.code, refusal.message);
+        }
     }
     if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
     return radble::Result::success();

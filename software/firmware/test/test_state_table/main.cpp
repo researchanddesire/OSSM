@@ -17,7 +17,6 @@ namespace fake {
 bool homed = false;
 bool slipped = false;       // the belt, in a tension test, and no home since
 bool resting = false;       // after a restart that nobody asked for
-bool undone = false;        // the last update was sent back, and nobody was told
 bool onOwnButton = false;   // the event comes from the OSSM's own button
 bool faultCurrent = true;
 bool leaving = false;       // a mode's task is on its way out
@@ -35,18 +34,17 @@ int homings = 0;
 int stops = 0;
 int restarts = 0;
 int testPresses = 0;
-int updatesRead = 0;
 bool rehomeNotice = false;
 bool homingSaidWhy = false;  // the homing page named the slipped belt
 std::string page;
 
 void reset() {
-    homed = slipped = resting = undone = onOwnButton = leaving = false;
+    homed = slipped = resting = onOwnButton = leaving = false;
     faultCurrent = hasHat = preflightSafe = true;
     belowStrokeLimit = slipSeenHoming = testAfterHoming = false;
     paired = shortlyOffline = false;
     option = Menu::SimplePenetration;
-    homings = stops = restarts = testPresses = updatesRead = 0;
+    homings = stops = restarts = testPresses = 0;
     rehomeNotice = homingSaidWhy = false;
     page.clear();
     online = false;
@@ -70,7 +68,6 @@ bool ossmBeltSlipSeen() { return fake::slipSeenHoming; }
 bool ossmBeltTensionAfterHoming() { return fake::testAfterHoming; }
 bool ossmBeltTensionSlipped() { return fake::slipped; }
 bool ossmRestsAfterRestart() { return fake::resting; }
-bool ossmUpdateUndone() { return fake::undone; }
 bool ossmPressureHoldLeaving() { return fake::leaving; }
 bool ossmPressureHoldLeftCurrent(const PressureHoldLeft &) { return true; }
 bool ossmTeachLeaving() { return fake::leaving; }
@@ -107,11 +104,6 @@ void ossmDrawHoming() {
 void ossmDrawMenu() { fake::page = "menu"; }
 void ossmDrawBeltSlipped() { fake::page = "belt slipped"; }
 void ossmDrawRestarted() { fake::page = "restarted"; }
-void ossmShowUpdateUndone() {
-    fake::page = "update undone";
-    fake::undone = false;
-}
-void ossmReadUpdateFailed() { ++fake::updatesRead; }
 void ossmStartBeltTension() {
     fake::page = "belt test";
     fake::slipped = false;
@@ -616,41 +608,6 @@ void test_an_open_mode_is_forgotten_only_when_it_is_over() {
     TEST_ASSERT_FALSE(restart_rest::modeIsOver("driveLab.idle"));
 }
 
-// An update that was sent back is told when the menu comes for the first time.
-// A remote's request leaves that page like any other, and the next menu is the
-// menu.
-void test_an_update_that_was_undone_is_told_once() {
-    for (const bool ownButton : {true, false}) {
-        fake::reset();
-        Machine machine;
-        fake::undone = true;
-        machine.process_event(Done{});
-        TEST_ASSERT_EQUAL_STRING("homing.forward", nameOf(machine).c_str());
-        machine.process_event(HomingPassDone{{}, 1});
-        machine.process_event(HomingPassDone{{}, 2});
-        TEST_ASSERT_EQUAL_STRING("update.failed", nameOf(machine).c_str());
-        TEST_ASSERT_EQUAL_STRING("update undone", fake::page.c_str());
-        TEST_ASSERT_TRUE(fake::homed);
-        if (ownButton) own(machine, ButtonPress{});
-        else machine.process_event(ReturnToMenu{});
-        TEST_ASSERT_EQUAL_STRING("menu.idle", nameOf(machine).c_str());
-        TEST_ASSERT_EQUAL_INT(ownButton ? 1 : 0, fake::updatesRead);
-        TEST_ASSERT_EQUAL_INT(1, fake::homings);
-    }
-}
-
-// The page about the rod comes first: its press homes.
-void test_the_rest_comes_before_the_news() {
-    Machine machine;
-    fake::undone = true;
-    restartUnasked(machine);
-    expectResting(machine, "the start");
-    own(machine, ButtonPress{});
-    machine.process_event(HomingPassDone{{}, 1});
-    machine.process_event(HomingPassDone{{}, 2});
-    TEST_ASSERT_EQUAL_STRING("update undone", fake::page.c_str());
-}
-
 // Every state there is, new ones included: whatever ends a page (a menu
 // request, which is also what a lost link sends, a held button, a stop) never
 // starts a homing.
@@ -658,7 +615,7 @@ int statesTried = 0;
 
 template <typename State, typename Event>
 void endWith(Event end) {
-    for (int flags = 0; flags < 128; ++flags) {
+    for (int flags = 0; flags < 64; ++flags) {
         fake::reset();
         fake::homed = flags & 1;
         fake::slipped = flags & 2;
@@ -666,7 +623,6 @@ void endWith(Event end) {
         fake::slipSeenHoming = flags & 8;
         fake::testAfterHoming = flags & 16;
         fake::resting = flags & 32;
-        fake::undone = flags & 64;
         Machine machine;
         machine.set_current_states(sml::state<State>);
         // Some states only pass on to the next one: a mode that isn't homed
@@ -722,8 +678,6 @@ int main(int, char **) {
     RUN_TEST(test_a_stopped_homing_comes_back_to_the_rest);
     RUN_TEST(test_a_reviewed_motor_fault_comes_back_to_the_rest);
     RUN_TEST(test_an_open_mode_is_forgotten_only_when_it_is_over);
-    RUN_TEST(test_an_update_that_was_undone_is_told_once);
-    RUN_TEST(test_the_rest_comes_before_the_news);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);
     RUN_TEST(test_a_held_button_and_a_stop_start_a_homing_from_no_state);
     return UNITY_END();

@@ -6,9 +6,7 @@
 
 #include <atomic>
 #include <cstring>
-#include <memory>
 #include <mutex>
-#include <new>
 
 namespace {
 
@@ -23,9 +21,6 @@ bool loaded = false;        // identityLock
 bool secretFailed = false;  // identityLock: NVS refused it once this boot
 char secret[broker_identity::kSecretChars + 1] = {};  // identityLock
 BrokerLogin login;                                     // identityLock
-std::unique_ptr<BrokerLogin> offered;                  // identityLock: not stored yet
-// Read without the lock, which a write to flash can hold for a while.
-std::atomic<bool> secretToMake{false};
 std::atomic<uint32_t> generation{0};
 
 void wipe(void *data, size_t size) {
@@ -54,7 +49,6 @@ void loadLocked() {
     prefs.end();
 
     if (!broker_identity::isSecret(secret)) secret[0] = '\0';
-    secretToMake = secret[0] == '\0';
 
     char *colon = strchr(joined, ':');
     if (colon != nullptr) {
@@ -99,13 +93,6 @@ void createSecretLocked() {
         ESP_LOGE("IDENTITY", "Device secret could not be stored; signing in without one");
     }
     wipe(made, sizeof made);
-    secretToMake = false;
-}
-
-void dropOfferLocked() {
-    if (offered == nullptr) return;
-    wipe(offered.get(), sizeof *offered);
-    offered.reset();
 }
 
 }  // namespace
@@ -121,8 +108,6 @@ String deviceSecret() {
     if (secret[0] == '\0' && !secretFailed) createSecretLocked();
     return String(secret);
 }
-
-bool deviceSecretToMake() { return secretToMake; }
 
 bool storedBrokerLogin(BrokerLogin &out) {
     std::lock_guard<std::mutex> lock(identityLock);
@@ -145,33 +130,24 @@ bool offerBrokerLogin(const char *username, const char *password) {
     }
     std::lock_guard<std::mutex> lock(identityLock);
     loadLocked();
-    dropOfferLocked();
     if (strcmp(login.username, username) == 0 && strcmp(login.password, password) == 0) {
         return false;
     }
-    offered.reset(new (std::nothrow) BrokerLogin);
-    if (offered == nullptr) return false;
-    strncpy(offered->username, username, sizeof offered->username - 1);
-    strncpy(offered->password, password, sizeof offered->password - 1);
-    return true;
-}
-
-void storeOfferedLogin() {
-    std::lock_guard<std::mutex> lock(identityLock);
-    if (offered == nullptr) return;
     char joined[kJoinedChars + 1];
-    snprintf(joined, sizeof joined, "%s:%s", offered->username, offered->password);
+    snprintf(joined, sizeof joined, "%s:%s", username, password);
     const bool stored = storeLocked(kLoginKey, joined);
     wipe(joined, sizeof joined);
-    if (stored) {
-        const bool replaced = login.username[0] != '\0';
-        login = *offered;
-        generation.fetch_add(1);
-        ESP_LOGW("IDENTITY", "Broker login %s", replaced ? "replaced" : "stored");
-    } else {
+    if (!stored) {
         ESP_LOGE("IDENTITY", "Broker login could not be stored; kept the one held");
+        return false;
     }
-    dropOfferLocked();
+    const bool replaced = login.username[0] != '\0';
+    wipe(&login, sizeof login);
+    strncpy(login.username, username, sizeof login.username - 1);
+    strncpy(login.password, password, sizeof login.password - 1);
+    generation.fetch_add(1);
+    ESP_LOGW("IDENTITY", "Broker login %s", replaced ? "replaced" : "stored");
+    return true;
 }
 
 uint32_t brokerLoginGeneration() { return generation.load(); }

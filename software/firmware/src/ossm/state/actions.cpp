@@ -16,7 +16,6 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
-#include "services/newVersion.h"
 #include "services/restAgain.h"
 #include "services/ossmHatMode.h"
 #include "services/restartRest.h"
@@ -46,6 +45,7 @@
 #include "ossm/state/error.h"
 #include "services/stepper.h"
 #include "services/motorSafety.h"
+#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/random.h"
 #include "constants/Config.h"
@@ -198,21 +198,9 @@ void ossmDrawBeltSlipped() { pages::drawBeltSlipped(); }
 
 void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
 
-bool ossmRestsAfterRestart() { return restartRest::waitsForPress() || newVersion::rests(); }
+bool ossmRestsAfterRestart() { return restartRest::waitsForPress(); }
 
 void ossmDrawRestarted() { pages::drawRestarted(); }
-
-bool ossmUpdateUndone() { return newVersion::undone() != nullptr; }
-
-void ossmShowUpdateUndone() {
-    networkStatus.error = "update-undone";
-    pages::drawUpdateFailed();
-    newVersion::undoneShown();
-}
-
-void ossmReadUpdateFailed() {
-    if (ossmPressedOnDevice()) newVersion::undoneRead();
-}
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
@@ -439,7 +427,6 @@ void ossmSetHomed(const HomingPassDone &event) {
     if (!calibration.isHomed) return;
     belt_tension_test::forgetSlip();
     restartRest::homed();
-    newVersion::homed();
     restAgain::homed();
 }
 
@@ -460,7 +447,10 @@ void ossmSetNotHomed() {
     calibration.isHomed = false;
 }
 
-void ossmResetWiFi() { forgetWiFi(); }
+void ossmResetWiFi() {
+    setup_join::drop();
+    wm.resetSettings();
+}
 
 bool ossmWithoutHatOffered() { return pages::withoutHatOffered(); }
 

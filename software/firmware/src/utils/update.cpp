@@ -23,7 +23,6 @@
 #include "ossm/state/state.h"
 #include "services/communication/mqtt.h"
 #include "services/motorSafety.h"
-#include "services/newVersion.h"
 #include "utils/firmware_md5.h"
 #include "utils/tls_session.hpp"
 
@@ -255,12 +254,9 @@ void runInstall() {
         return;
     }
 
-    // A version that could do all this works here, and it is the one to come
-    // back to. Noted before the new one is switched on: with the power gone in
-    // between, that one would not know where it came from.
     String error;
-    if (!firmware::installSignedApplication(chosen->decision, chosen->applicationSha256,
-                                            error, newVersion::settle)) {
+    if (!firmware::installSignedApplication(chosen->decision,
+                                            chosen->applicationSha256, error)) {
         failUpdate(tls.failure("install-failed"), error);
         return;
     }

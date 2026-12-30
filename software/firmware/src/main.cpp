@@ -19,7 +19,6 @@
 #include "services/encoder.h"
 #include "services/heapDiag.h"
 #include "services/led.h"
-#include "services/newVersion.h"
 #include "services/stepper.h"
 #include "services/tasks.h"
 #include "services/ossmHat.h"
@@ -27,7 +26,6 @@
 #include "services/priorityLoan.h"
 #include "services/restAgain.h"
 #include "services/restartRest.h"
-#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
@@ -139,9 +137,6 @@ void __attribute__((weak)) setup() {
     // Suppress verbose GPIO configuration logs
     esp_log_level_set("gpio", ESP_LOG_WARN);
     restAgain::begin();
-    // Before anything a new version could fail in. May start the version
-    // before this one instead.
-    newVersion::begin();
 #ifdef OSSM_HEAP_DIAG_ACTIVE
     heapDiagStart();  // before anything else allocates
 #endif
@@ -189,11 +184,9 @@ void __attribute__((weak)) setup() {
     streaming::loadSavedPattern();
 
     // A crash, a dip in the supply or a power cut in a mode: the OSSM rests
-    // until its own button is pressed. So it does after a crash of a version
-    // that is new here, also when it was switched off since. No homing run is
-    // about to start, so a new image is hashed here, before that press can
-    // start one.
-    const bool rests = restartRest::begin(imageHashesStored) || newVersion::rests();
+    // until its own button is pressed. No homing run is about to start, so a
+    // new image is hashed here, before that press can start one.
+    const bool rests = restartRest::begin(imageHashesStored);
     if (rests) restAgain::rest();
     if (rests && !imageHashesStored) cacheSketchMd5();
 
@@ -202,15 +195,12 @@ void __attribute__((weak)) setup() {
     // on a new image's first start that task sends it after hashing.
     if (imageHashesReady()) ossmHealthBoot();
 
-    // The board, the display, the HAT search and the stored settings are
-    // through: a new version has come this far. It is confirmed now and not
-    // later, because the state machine starts the boot homing run, and a flash
-    // write holds up the core that sends its steps.
-    newVersion::reached();
-    ossmConfirmRunningImage();
-
     // Initialize state machine after global state is set up
     initStateMachine();
+
+    // The board, display, and state machine initialized successfully. Confirm
+    // the running image if a rollback-capable bootloader marked it pending.
+    ossmConfirmRunningImage();
 
     // ialize LED for BLE and machine status indication
     ESP_LOGI("MAIN", "LED initialized for BLE and machine status indication");
@@ -250,13 +240,10 @@ void __attribute__((weak)) setup() {
                 button.tick();
                 encoderClick.update(button.isIdle());
                 restartRest::tick();
-                newVersion::tick();
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
 #endif
-                setup_join::storeAtRest();
-                pages::storeAtRest();
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },

@@ -52,7 +52,6 @@ bool braking = false;     // it brakes along its path, and then it is over
 bool hot = false;      // the motor has to cool down before the next mode
 bool knobDown = true;
 driveGuard::Stop stop = driveGuard::Stop::None;
-bool joining = false;  // a network is being tried
 }  // namespace fake
 
 bool USE_SPEED_KNOB_AS_LIMIT = true, USE_LATENCY_COMPENSATION = false;
@@ -221,9 +220,7 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 
 // services/communication/wifi_join.hpp and services/wm.h
 #include "wifi_window.h"
-wifi_window::Verdict bleWifiWriteVerdict() {
-    return fake::joining ? wifi_window::Verdict::BusyJoining : wifi_window::Verdict::Allow;
-}
+wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
 void restartOfflineWait() {}
 
 #include "ossm/state/network.h"

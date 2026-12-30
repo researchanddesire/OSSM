@@ -17,10 +17,6 @@ namespace restartRest {
 // the first start of a new image. True when the OSSM rests.
 bool begin(bool imageKnown);
 
-// The same without a decision, for newVersion::begin(), which comes first: a
-// mode was open or the OSSM rested, and nobody has seen the page yet.
-bool noted();
-
 // A home is about to switch the motor on. Up to here a dip in the supply counts
 // as part of switching the OSSM on.
 void rodMayMove();
