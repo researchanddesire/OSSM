@@ -9,7 +9,6 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <array>
-#include <atomic>
 #include <cmath>
 
 #include "FirmwareProvenance.h"
@@ -36,10 +35,11 @@
 #include "position_telemetry_logic.h"
 #include "services/encoder.h"
 #include "services/board.h"
-#include "services/knobLimit.h"
 #include "services/communication/remote_request.h"
-#include "services/communication/remote_surface.h"
 #include "services/communication/nimble.h"
+#include "services/communication/wifi_access.h"
+#include "services/communication/wifi_join.hpp"
+#include "services/direct_ota_policy.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
@@ -180,28 +180,28 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"emergency", "target.emergencyStop", "target", "event", "", RWS, ""},
     {"return_to_menu", "event.returnToMenu", "event", "event", "", RW,
      ""},
+    {"done", "event.done", "event", "event", "", RW, ""},
+    {"error", "event.error", "event", "event", "", RW, ""},
     {"home_event", "event.home", "event", "event", "", RWS, ""},
     {"emergency_event", "event.emergencyStop", "event", "event", "", RWS,
      ""},
+    {"update_unavailable", "event.updateUnavailable", "event", "event", "",
+     RW, ""},
 };
 
-// The rows that this image offers (hat_features.h, remote_surface.h), picked
-// while compiling: a feature on trial is not listed in a release image at all,
-// and neither is what only the test bench may use.
-constexpr bool offersPath(const char *path) {
-    return hat_features::offersPath(path) && remote_surface::offersPath(path);
-}
+// The rows of features that this image offers (hat_features.h), picked while
+// compiling: a feature on trial is not listed in a release image at all.
 constexpr size_t offeredResources() {
     size_t count = 0;
     for (const auto &resource : ALL_RESOURCES)
-        if (offersPath(resource.path)) ++count;
+        if (hat_features::offersPath(resource.path)) ++count;
     return count;
 }
 constexpr auto pickResources() {
     std::array<radble::Resource, offeredResources()> picked{};
     size_t count = 0;
     for (const auto &resource : ALL_RESOURCES)
-        if (offersPath(resource.path)) picked[count++] = resource;
+        if (hat_features::offersPath(resource.path)) picked[count++] = resource;
     return picked;
 }
 constexpr auto RESOURCES = pickResources();
@@ -244,7 +244,7 @@ bool selectMenuTarget(Menu target) {
     const bool playMode = target == Menu::StrokeEngine || target == Menu::WarmUp ||
                           target == Menu::SimplePenetration || target == Menu::Streaming;
     bleState.startingUnderBluetoothSpeed =
-        playMode && guard_logic::startsUnderBluetoothSpeed(true, knobLimit::limits());
+        playMode && guard_logic::startsUnderBluetoothSpeed(true, USE_SPEED_KNOB_AS_LIMIT);
     const bool entered = pressMenuEntryForRemote(target);
     bleState.startingUnderBluetoothSpeed = false;
     return entered;
@@ -295,7 +295,7 @@ radble::Result settingValue(const String& path) {
         document["available"] = settings.speedBLE.has_value();
         if (settings.speedBLE.has_value()) document["value"] = *settings.speedBLE;
     } else if (path == "setting.speedKnobAsLimit")
-        document["value"] = knobLimit::limits();
+        document["value"] = USE_SPEED_KNOB_AS_LIMIT;
     else if (path == "setting.latencyCompensation")
         document["value"] = USE_LATENCY_COMPENSATION;
     else if (path == "setting.displayMetric")
@@ -466,8 +466,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
     const String path = request["path"] | "";
     const JsonObjectConst args = request["args"].as<JsonObjectConst>();
 
-    if (!remote_surface::offersPath(path.c_str()))
-        return radble::Result::failure("unknown_path", "Unknown path");
     if (operation == "sensor.read" && path == "pattern.modifiers") {
         JsonDocument capabilities;
         streaming::addModifierCapabilities(capabilities);
@@ -702,8 +700,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!args["value"].is<bool>())
                 return radble::Result::failure("invalid_value",
                                                "A boolean value is required");
-            if (!setSpeedKnobLimit(radBleServer.currentRequestConnection(), args["value"] | false))
-                return radble::Result::failure("disconnected", "The controller has disconnected");
+            USE_SPEED_KNOB_AS_LIMIT = args["value"] | false;
             return settingValue(path);
         }
         if (path == "setting.latencyCompensation") {
@@ -804,6 +801,10 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                                "Unknown button event");
         } else if (operation == "event.emit" && path == "event.returnToMenu")
             handled = returnToMenu();
+        else if (operation == "event.emit" && path == "event.done")
+            handled = stateMachine->process_event(Done{});
+        else if (operation == "event.emit" && path == "event.error")
+            handled = stateMachine->process_event(Error{});
         else if (operation == "event.emit" && path == "event.home") {
             if (remote_request::waitsForOwnButton(currentStateName().c_str()))
                 return ownButtonFirst();
@@ -811,6 +812,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
         }
         else if (operation == "event.emit" && path == "event.emergencyStop")
             handled = stateMachine->process_event(EmergencyStop{});
+        else if (operation == "event.emit" && path == "event.updateUnavailable")
+            handled = stateMachine->process_event(UpdateUnavailable{});
         else
             return radble::Result::failure("unknown_path", "Unknown event path");
         if (path == "event.returnToMenu" || path == "event.emergencyStop")
@@ -898,9 +901,8 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
         } else if (path == "target.restart") {
-            // Refused while the OSSM is in use (authorizeRadBle, and again
-            // when the restart is made). It works on the error page, where a
-            // home without motor power ends.
+            // Restart is a recovery action and must remain available when
+            // homing cannot complete because motor power is absent.
             handled = xTaskCreate(requestRestartTask, "rad-restart", 4096,
                                   nullptr, 1, nullptr) == pdPASS;
         } else if (path == "target.home") {
@@ -1141,10 +1143,15 @@ constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 // give back about 8 KB. The app and the Radar send one request at a time.
 constexpr uint8_t kRadBleQueueDepth = 8;
 
-// Direct OTA installs only signed releases (RAD BLE 2), and only of this
-// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
-// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
-// no published releases yet.
+// Only development builds take an image over Bluetooth
+// (services/direct_ota_policy.h). They install only signed releases (RAD BLE
+// 2), and only of this hardware: V2 (16 MB) and V1 (4 MB) are published
+// separately. The track is named too, so a release build that ever offers the
+// channel cannot be moved to the other track over Bluetooth. OSSM ALT has no
+// published releases yet.
+constexpr radble::ChannelMask kDirectOtaChannels =
+    direct_ota::offeredOnTrack(FIRMWARE_TRACK) ? radble::CHANNEL_APPLICATION_OTA
+                                               : 0;
 #if defined(OSSM_ALT)
 constexpr const char* kOtaHardwareVariant = "alt";
 #elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
@@ -1195,13 +1202,17 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     return radble::Result::success();
 }
 
-// Asked before every operation that needs the control lease, the library's own
-// restart and device name included.
+// Asked before every operation that needs the control lease, the ones the
+// library runs itself included.
 radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
-    if (remote_request::isRestartOrRename(request.operation, request.path) &&
-        remote_request::isInUse(currentStateName().c_str()))
-        return radble::Result::failure(
-            "invalid_state", "Stop the OSSM first: it is moving, homing or updating");
+    if (wifi_access::changesNetwork(request.operation, request.path)) {
+        const auto verdict = bleWifiWriteVerdict();
+        if (verdict != wifi_window::Verdict::Allow) {
+            const auto refusal = wifi_access::refusal(verdict);
+            return radble::Result::failure(refusal.code, refusal.message);
+        }
+    }
+    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
     return radble::Result::success();
 }
 
@@ -1217,12 +1228,6 @@ bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
 
 radble::Server radBleServer;
 
-String stateForLegacyCommands() {
-    String name = "update.installing";
-    if (!updateOverBluetooth) OSSM::writeStateName(name);
-    return name;
-}
-
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {
         .identity = {
@@ -1237,8 +1242,7 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_ANALOG | radble::CAP_MOTION |
                         radble::CAP_CONNECTIVITY | radble::CAP_INDICATOR |
                         radble::CAP_SENSOR_STREAM,
-        .channels = radble::CHANNEL_SENSOR_STREAM |
-                    radble::CHANNEL_APPLICATION_OTA,
+        .channels = radble::CHANNEL_SENSOR_STREAM | kDirectOtaChannels,
         .resources = RESOURCES.data(),
         .resourceCount = RESOURCES.size(),
         .callbacks = {

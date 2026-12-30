@@ -82,6 +82,15 @@ namespace ui {
             .bottomText = skip,
         };
 
+        // The dashboard offered something that is not a signed R+D release for
+        // this OSSM. Nothing was downloaded.
+        static const TextPage updateRefusedPage = {
+            .title = updateRefusedTitle,
+            .subtitle = reasonUpdateRefused,
+            .body = updateRefusedBody,
+            .bottomText = skip,
+        };
+
         // Subtitle is the offered version.
         static const TextPage updateAvailablePage = {
             .title = updateAvailableTitle,
@@ -120,6 +129,40 @@ namespace ui {
             .body = wifiNeededBody,
             .bottomText = wifiBottom,
             .qrUrl = wifiQr,
+        };
+
+        static const TextPage wifiClosedPage = {
+            .title = wifiSetup,
+            .subtitle = wifiClosed,
+            .body = wifiClosedBody,
+            .bottomText = wifiBottom,
+        };
+
+        static const TextPage wifiJoiningPage = {
+            .title = wifiSetup,
+            .subtitle = wifiJoining,
+            .bottomText = wifiJoiningBottom,
+        };
+
+        static const TextPage wifiWrongPasswordPage = {
+            .title = wifiSetup,
+            .subtitle = wifiWrongPassword,
+            .body = wifiWrongPasswordBody,
+            .bottomText = wifiBottom,
+        };
+
+        static const TextPage wifiNotFoundPage = {
+            .title = wifiSetup,
+            .subtitle = wifiNotFound,
+            .body = wifiNotFoundBody,
+            .bottomText = wifiBottom,
+        };
+
+        static const TextPage wifiNotJoinedPage = {
+            .title = wifiSetup,
+            .subtitle = wifiNotJoined,
+            .body = wifiNotJoinedBody,
+            .bottomText = wifiBottom,
         };
 
         static const TextPage wifiConnectedPage = {

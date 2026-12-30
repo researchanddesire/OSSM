@@ -441,6 +441,94 @@ void test_a_slot_that_rejects_the_image_ends_the_download_at_once() {
     TEST_ASSERT_EQUAL_UINT32(1, from.asked.size());
 }
 
+// installSignedApplication, the only way into the installer: nothing but the
+// one file the signature names is asked for.
+void test_only_the_signed_file_is_asked_for() {
+    Storage from(100000);
+    const std::string signedSha256 = sha256Of(from.image);
+    firmware::Decision offer;
+    offer.artifactCount = 1;
+    offer.artifacts[0].role = "application";
+    offer.artifacts[0].url = "https://example.com/firmware.bin";
+    offer.artifacts[0].sha256 = signedSha256;
+    offer.artifacts[0].sizeBytes = from.image.size();
+
+    const auto tries = [&](const firmware::Decision &decision,
+                           const std::string &sha256) {
+        storage = &from;
+        from.asked.clear();
+        Update = {};
+        core = {};
+        String error;
+        const bool installed =
+            firmware::installSignedApplication(decision, sha256, error);
+        TEST_ASSERT_EQUAL(installed, error.isEmpty());
+        TEST_ASSERT_EQUAL(installed, Update.finished == 1);
+        // Refused before the first request, so before the flash as well.
+        if (!installed) {
+            TEST_ASSERT_EQUAL_UINT32(0, from.asked.size());
+            TEST_ASSERT_EQUAL_INT(0, Update.begun);
+        }
+        return installed;
+    };
+
+    TEST_ASSERT_TRUE(tries(offer, signedSha256));
+    TEST_ASSERT_TRUE(Update.bytes == from.image);
+
+    TEST_ASSERT_FALSE(tries(offer, ""));
+    TEST_ASSERT_FALSE(tries(offer, std::string(64, 'a')));
+    TEST_ASSERT_FALSE(tries({}, signedSha256));
+
+    firmware::Decision other = offer;
+    other.artifacts[1] = offer.artifacts[0];
+    other.artifacts[1].role = "filesystem";
+    other.artifactCount = 2;
+    TEST_ASSERT_FALSE(tries(other, signedSha256));
+    other.artifacts[1].role = "application";
+    TEST_ASSERT_FALSE(tries(other, signedSha256));
+    other.artifacts[0].role = "filesystem";
+    other.artifactCount = 1;
+    TEST_ASSERT_FALSE(tries(other, signedSha256));
+}
+
+// Another offer that arrives during the download changes nothing: the image
+// has to be the one whose signature was checked.
+void test_an_offer_that_changes_during_the_download_installs_nothing_else() {
+    for (const bool imageToo : {false, true}) {
+        Storage from(100000);
+        const std::vector<unsigned char> signedImage = from.image;
+        std::string signedSha256 = sha256Of(signedImage);
+        firmware::Decision offer;
+        offer.artifactCount = 1;
+        offer.artifacts[0].role = "application";
+        offer.artifacts[0].url = "https://example.com/firmware.bin";
+        offer.artifacts[0].sha256 = signedSha256;
+        offer.artifacts[0].sizeBytes = from.image.size();
+        from.fault = [&](std::size_t request, Storage::Fault &) {
+            if (request != 5) return;
+            std::vector<unsigned char> other = signedImage;
+            other[99999] ^= 1;
+            offer.artifacts[0].sha256 = sha256Of(other);
+            signedSha256 = offer.artifacts[0].sha256;
+            if (imageToo) from.image = other;
+        };
+        storage = &from;
+        Update = {};
+        core = {};
+        String error;
+        const bool installed =
+            firmware::installSignedApplication(offer, signedSha256, error);
+        TEST_ASSERT_EQUAL(!imageToo, installed);
+        TEST_ASSERT_EQUAL_INT(installed ? 1 : 0, Update.finished);
+        if (installed) {
+            TEST_ASSERT_TRUE(Update.bytes == signedImage);
+        } else {
+            TEST_ASSERT_EQUAL_STRING("artifact SHA-256 mismatch",
+                                     error.c_str());
+        }
+    }
+}
+
 void test_a_failed_write_installs_nothing() {
     Storage from(100000);
     from.fault = [](std::size_t, Storage::Fault &) { Update.takes = 50000; };
@@ -470,5 +558,8 @@ int main(int, char **) {
     RUN_TEST(test_single_bytes_do_not_hold_an_install_longer_than_15_minutes);
     RUN_TEST(test_a_slot_that_rejects_the_image_ends_the_download_at_once);
     RUN_TEST(test_a_failed_write_installs_nothing);
+    RUN_TEST(test_only_the_signed_file_is_asked_for);
+    RUN_TEST(
+        test_an_offer_that_changes_during_the_download_installs_nothing_else);
     return UNITY_END();
 }
