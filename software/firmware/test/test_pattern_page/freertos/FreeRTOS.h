@@ -15,6 +15,8 @@ using SemaphoreHandle_t = void *;
 #define pdMS_TO_TICKS(ms) (ms)
 #define pdTRUE 1
 #define pdFALSE 0
+#define pdPASS 1
+#define tskNO_AFFINITY 0x7fffffff
 #define configMINIMAL_STACK_SIZE 768
 
 TickType_t xTaskGetTickCount();
