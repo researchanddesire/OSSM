@@ -8,6 +8,8 @@ namespace pattern_controls {
  * Allows user to select stroke patterns in Stroke Engine mode
  */
 void drawPatternControls();
+// Header bar's task: opens a page that found no memory (services/pageTask.h).
+void askForPageAgain();
 
 }  // namespace pattern_controls
 
