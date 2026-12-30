@@ -910,7 +910,7 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             if (!remote_request::menuActionAllowed(stateName, false))
                 return radble::Result::failure(
                     "invalid_state",
-                    "Not available while homing, on the error page or while the OSSM waits for its own button");
+                    "Not available while homing, on the error page or after a belt slip");
             handled = selectMenuTarget(path == "target.wifi"     ? Menu::WiFiSetup
                                        : path == "target.update" ? Menu::UpdateOSSM
                                                                  : Menu::Help);
@@ -1241,12 +1241,6 @@ void releaseDiagnosticOutputs(void*) {
 bool bluetoothUpdateRunning() { return updateOverBluetooth.load(); }
 
 radble::Server radBleServer;
-
-String stateForLegacyCommands() {
-    String name = "update.installing";
-    if (!updateOverBluetooth) OSSM::writeStateName(name);
-    return name;
-}
 
 bool initRadBle(NimBLEServer* server) {
     const radble::Config config = {
