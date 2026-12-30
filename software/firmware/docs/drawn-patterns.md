@@ -112,8 +112,13 @@ successful append leaves less than 14 ms and more prepared frames are ready,
 the feeder can offer up to five additional frames during that visit. It
 releases the control mailbox and rechecks the lease, controls and guard before
 each additional frame. The scheduler permits up to two immediate return visits
-before yielding. The driver admits at most 16 ms of queued motion and the
-stop-drain limit is 25 ms.
+before yielding. It then sleeps one tick of 1 ms, or up to three while the next
+frame would still go over the driver's 16 ms (`feederSleepMs()`): with a look
+every tick, a drawing left processor core 1 no time while an app was connected.
+A Stop, Speed 0 or a new Speed reaches the motor no later by it: every visit
+looks for them before it offers a frame, and nothing else offers one. The Force
+Limit is looked at before the frames too. The driver admits at most 16 ms of
+queued motion and the stop-drain limit is 25 ms.
 Moving-plan times count wall time, including preemption, for newly planned
 frames whose target changed. Divide the total by the moving-frame count in
 `patterncost` to obtain the mean.

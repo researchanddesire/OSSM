@@ -62,8 +62,8 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {"headerBar", 4 * configMINIMAL_STACK_SIZE},         // components/HeaderBar.cpp
     {"nimbleLoop", 5 * configMINIMAL_STACK_SIZE},        // communication/nimble.cpp
     {"rad-ble-v1", 12288},       // radble::DEFAULT_TASK_STACK_BYTES; rad_ble.cpp asks for the default
-    {"motorSafety", 4096},       // motorSafety.cpp
-    {"motorSafetyRepo", 4096},   // "motorSafetyReport", motorSafety.cpp
+    {"motorSafety", 2048},       // monitorStackBytes, motorSafety.cpp
+    {"motorSafetyRepo", 3584},   // "motorSafetyReport", reportStackBytes, motorSafety.cpp
     {"ossmHat", rad_perf_tasks::hatReader},
     {"StepperTask", 2000},       // STACK_SIZE, FastAccelStepper pd_esp32/esp32_queue.cpp (ESP-IDF 4)
 
