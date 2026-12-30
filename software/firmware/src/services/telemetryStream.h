@@ -9,7 +9,11 @@ namespace telemetryStream {
 // From the serial console: true when the line was a `plot` command.
 bool command(const char *line);
 
-// From the serial console's loop (every 20 ms). Prints one sample when due.
+// From the serial console's loop (every 20 ms) while busy(). Prints one
+// sample when due.
 void poll();
+
+// True while `plot` is on.
+bool busy();
 
 }  // namespace telemetryStream

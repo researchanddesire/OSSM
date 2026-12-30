@@ -17,8 +17,9 @@ void drawBeltSlipAlert();
 // After leaving a tension test in which the belt slipped: the OSSM has to
 // home, and its own button starts that (machine.h, menu.beltSlipped).
 void drawBeltSlipped();
-// After a crash of a version that is new here (services/newVersion.h): the rod
-// rests until the OSSM's own button is pressed (machine.h, menu.restarted).
+// After a restart that nobody asked for (services/restartRest.h), or a crash of
+// a version that is new here (services/newVersion.h): the rod rests until the
+// OSSM's own button is pressed (machine.h, menu.restarted).
 void drawRestarted();
 // The homing that the page after a belt slip starts.
 void drawBeltRehoming();

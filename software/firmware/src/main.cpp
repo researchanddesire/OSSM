@@ -26,6 +26,8 @@
 #include "services/ossmHealth.h"
 #include "services/priorityLoan.h"
 #include "services/restAgain.h"
+#include "services/restartRest.h"
+#include "services/setup_join.h"
 #include "services/wm.h"
 #include "utils/alloc_watch.h"
 #include "utils/firmware_md5.h"
@@ -186,12 +188,14 @@ void __attribute__((weak)) setup() {
     const bool imageHashesStored = loadStoredImageHashes();
     streaming::loadSavedPattern();
 
-    // No homing run is about to start (menu.restarted): a new image is hashed
-    // here, before a press on that page can start one.
-    if (newVersion::rests()) {
-        restAgain::rest();
-        if (!imageHashesStored) cacheSketchMd5();
-    }
+    // A crash, a dip in the supply or a power cut in a mode: the OSSM rests
+    // until its own button is pressed. So it does after a crash of a version
+    // that is new here, also when it was switched off since. No homing run is
+    // about to start, so a new image is hashed here, before that press can
+    // start one.
+    const bool rests = restartRest::begin(imageHashesStored) || newVersion::rests();
+    if (rests) restAgain::rest();
+    if (rests && !imageHashesStored) cacheSketchMd5();
 
     // The production health boot record carries the image's SHA-256. It
     // registers its Wi-Fi hook before the communication task starts Wi-Fi;
@@ -245,11 +249,14 @@ void __attribute__((weak)) setup() {
                 button.setClickMs(waitsForDoubleClick ? PressPair::pairMs : 0);
                 button.tick();
                 encoderClick.update(button.isIdle());
+                restartRest::tick();
                 newVersion::tick();
 #if !OSSM_HAT_SERIAL_BACKEND
                 // The OSSM ALT has no motor safety monitor to do it.
                 priorityLoanLook();
 #endif
+                setup_join::storeAtRest();
+                pages::storeAtRest();
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },

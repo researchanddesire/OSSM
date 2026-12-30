@@ -15,6 +15,7 @@
 #include "services/communication/remote_request.h"
 #include "services/motorSafety.h"
 #include "services/restAgain.h"
+#include "services/restartRest.h"
 #include "services/stepper.h"
 
 namespace newVersion {
@@ -113,6 +114,7 @@ void begin() {
     start.cutCounts = true;
     start.asked = askedFor();
     start.rested = restAgain::rested();
+    start.unseen = restartRest::noted();
 
     const VersionTrial::Act act = trial.begin(start);
     if (act == VersionTrial::Act::GoBack) {
@@ -159,7 +161,8 @@ void settle() {
 void tick() {
     const uint32_t now = millis();
     // Not while it rests: the home may be what it crashes in.
-    const bool settles = now >= VersionTrial::kSettledMs && trial.onTrial() && !resting;
+    const bool settles = now >= VersionTrial::kSettledMs && trial.onTrial() && !resting &&
+                         !restartRest::waitsForPress();
     if (!settles && !trial.hasCrashed() && !countsShown) return;
     if (now - lookedAt < lookEveryMs) return;
     lookedAt = now;

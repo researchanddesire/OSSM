@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "ossm/state/machine.h"
+#include "restart_rest_logic.h"
+#include "services/communication/remote_request.h"
 #include "wifi_window.h"
 
 namespace fake {
@@ -578,6 +580,42 @@ void test_a_reviewed_motor_fault_comes_back_to_the_rest() {
     expectResting(machine, "a reviewed motor fault");
 }
 
+// The open mode is noted in flash when it starts and forgotten when the state
+// says that it is over. Every state of the table, new ones included: no play
+// mode and no homing may count as over.
+int modesChecked = 0;
+
+template <typename State>
+struct StateOf {};
+
+// The table's own entries without a name (the end of the machine).
+template <typename State>
+void checkModeIsOver(StateOf<State>) {}
+
+template <char... Name>
+void checkModeIsOver(StateOf<sml::aux::string<char, Name...>>) {
+    const char name[] = {Name..., '\0'};
+    const bool open = remote_request::isPlayMode(name) || remote_request::isHoming(name) ||
+                      remote_request::waitsForOwnButton(name);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(!open, restart_rest::modeIsOver(name), name);
+    ++modesChecked;
+}
+
+template <typename... States>
+void checkEachModeIsOver(sml::aux::type_list<States...>) {
+    modesChecked = 0;
+    (checkModeIsOver(StateOf<States>{}), ...);
+    TEST_ASSERT_GREATER_THAN_INT(60, modesChecked);
+}
+
+void test_an_open_mode_is_forgotten_only_when_it_is_over() {
+    checkEachModeIsOver(Machine::states{});
+    TEST_ASSERT_TRUE(restart_rest::modeIsOver("menu.idle"));
+    TEST_ASSERT_TRUE(restart_rest::modeIsOver("error.idle"));
+    TEST_ASSERT_TRUE(restart_rest::modeIsOver("coolDown.idle"));
+    TEST_ASSERT_FALSE(restart_rest::modeIsOver("driveLab.idle"));
+}
+
 // An update that was sent back is told when the menu comes for the first time.
 // A remote's request leaves that page like any other, and the next menu is the
 // menu.
@@ -683,6 +721,7 @@ int main(int, char **) {
     RUN_TEST(test_the_own_button_ends_the_rest_and_the_next_menu_is_the_menu);
     RUN_TEST(test_a_stopped_homing_comes_back_to_the_rest);
     RUN_TEST(test_a_reviewed_motor_fault_comes_back_to_the_rest);
+    RUN_TEST(test_an_open_mode_is_forgotten_only_when_it_is_over);
     RUN_TEST(test_an_update_that_was_undone_is_told_once);
     RUN_TEST(test_the_rest_comes_before_the_news);
     RUN_TEST(test_a_menu_request_starts_a_homing_from_no_state);

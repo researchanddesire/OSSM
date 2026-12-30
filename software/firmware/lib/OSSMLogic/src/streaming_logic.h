@@ -50,6 +50,12 @@ inline int32_t clampToHomedTravel(int32_t target, float measuredStrokeSteps) {
     return std::max(deepest, std::min(target, int32_t{0}));
 }
 
+/// The target of a stream's 0 %, whatever Stroke is.
+inline int32_t deepestTarget(float depthPct, float measuredStrokeSteps) {
+    return clampToHomedTravel(
+        -calculateDepthOffset(measuredStrokeSteps, 0, depthPct), measuredStrokeSteps);
+}
+
 /// Result of motion profile planning.
 struct MotionProfile {
     uint32_t speed;

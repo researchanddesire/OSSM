@@ -38,6 +38,12 @@ struct OSSM {
     static void writeStateName(String &output) { output = state; }
 };
 
+// The other reason to rest has a test of its own, and one for both together
+// (test_both_rests).
+#include "services/restartRest.h"
+bool restartRest::noted() { return false; }
+bool restartRest::waitsForPress() { return false; }
+
 const char *versionName();
 #define OSSM_VERSION_H
 #define VERSION versionName()

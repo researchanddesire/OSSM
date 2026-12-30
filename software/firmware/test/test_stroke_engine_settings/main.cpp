@@ -18,14 +18,11 @@ struct Way {
     bool waited = false;
     double least = 1e9, most = -1e9;
 };
-Way change(float &setting, float a, float b, float then, StrokePatterns pattern = StrokePatterns::SimpleStroke) {
+Way change(float &setting, float a, float b, float then) {
     Way way;
     int ms = 0, since = 0;
     ossm::playStrokeEngine([&](bool loopWaits) {
-        if (++ms == 1) {  // a mode starts at Speed 0 and with Simple Stroke
-            settings.speed = 40;
-            settings.pattern = pattern;
-        }
+        ++ms;
         if (!way.waited) {
             setting = ms / passMs % 2 ? b : a;
             if (!loopWaits) return ms < 120000;
@@ -46,6 +43,7 @@ Way change(float &setting, float a, float b, float then, StrokePatterns pattern 
 
 void setUp() {
     settings = {};
+    settings.speed = 40;
     settings.stroke = settings.depth = 100;
     settings.sensation = 50;
 }
@@ -77,7 +75,8 @@ void test_stroke_counts_while_the_strokes_brake() {
 
 // Insist's strokes get shorter with it, at the far end.
 void test_sensation_counts_while_the_strokes_brake() {
-    const Way way = change(settings.sensation, 50, 52, 90, StrokePatterns::Insist);
+    settings.pattern = StrokePatterns::Insist;
+    const Way way = change(settings.sensation, 50, 52, 90);
     TEST_ASSERT_DOUBLE_WITHIN(1, 0.8 * ossm::farEndMm, way.least);
     TEST_ASSERT_DOUBLE_WITHIN(1, ossm::farEndMm, way.most);
 }
