@@ -11,6 +11,7 @@
 #include "ossm/state/bluetooth.h"
 #include "ossm/state/state.h"
 #include "components/HeaderBar.h"
+#include "services/bench_load.h"
 #include "services/display.h"
 #include "services/setup_join.h"
 #include "services/setup_portal.h"
@@ -142,6 +143,7 @@ struct SetupNetwork {
 void serviceSetupPortal(void *) {
     SetupNetwork network;
     setup_portal::serve(network);
+    benchPortalEnds();
     vTaskDelete(nullptr);
 }
 

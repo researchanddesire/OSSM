@@ -4,6 +4,7 @@
 #include <esp_log.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <nvs.h>
 
 #include <atomic>
@@ -12,6 +13,7 @@
 #include "VersionTrial.h"
 #include "constants/Version.h"
 #include "ossm/OSSM.h"
+#include "services/bench_starts.h"
 #include "services/communication/remote_request.h"
 #include "services/motorSafety.h"
 #include "services/restAgain.h"
@@ -50,6 +52,7 @@ VersionTrial::Note load() {
 // A note that can't be written is erased, which takes no room: an old one
 // would count starts that did not fail. True when it is in flash.
 bool store() {
+    const int64_t began = esp_timer_get_time();
     nvs_handle_t handle;
     esp_err_t error = nvs_open(storageNamespace, NVS_READWRITE, &handle);
     if (error == ESP_OK) {
@@ -61,6 +64,7 @@ bool store() {
         }
         nvs_close(handle);
     }
+    benchStored(uint32_t(esp_timer_get_time() - began));
     if (error != ESP_OK) ESP_LOGW(tag, "Could not store the note: %s", esp_err_to_name(error));
     return error == ESP_OK;
 }
@@ -121,7 +125,7 @@ void begin() {
         if (!store()) {
             // The version before would not know why it starts.
             trial = here;
-        } else if (other != nullptr && esp_ota_set_boot_partition(other) == ESP_OK) {
+        } else if (other != nullptr && benchSwitch(other)) {
             // That has checked the whole program there. It has run here
             // before: no boot loader needs to try it out.
             esp_ota_mark_app_valid_cancel_rollback();
