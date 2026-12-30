@@ -16,6 +16,8 @@
 
 #include <Arduino.h>
 
+#include <functional>
+
 #include "constants/Menu.h"
 #include "ossm/Events.h"
 #include "ossm/state/calibration.h"
@@ -66,7 +68,9 @@ void drawUpdateAvailable() {}
 void drawError() {}
 void checkPairing() {}
 void drawPairingSuccess() {}
-void drawPairingFailed() {}
+void failPairing() {}
+void failPairingOffline() {}
+bool isCurrentPairingWindow(uint32_t) { return true; }
 void drawBeltRehoming() {}
 void drawBeltSlipAlert() {}
 void drawBeltSlipped() {}
@@ -76,7 +80,8 @@ void drawHealth(bool) {}
 bool withoutHatOffered() { return false; }
 }  // namespace pages
 namespace homing {
-void startHoming() {}
+int runs = 0;
+void startHoming() { ++runs; }
 void startSecondHoming(homing_session::Ticket) {}
 bool hasTaskCreationFailed() { return false; }
 bool beltSlipSeen() { return false; }
@@ -96,7 +101,8 @@ namespace stroke_engine {
 void startStrokeEngine() {}
 }
 namespace forceLimit {
-bool available() { return false; }
+bool hatInstalled = false;
+bool available() { return hatInstalled; }
 void restart() {}
 void rest() {}
 uint16_t pressureCapRegister() { return 0; }
@@ -108,7 +114,10 @@ void dismiss() {}
 bool ossmPressedOnDevice() { return false; }
 bool motorHomingTicketCurrent(MotorHomingTicket) { return true; }
 bool completeMotorHomingSession(MotorHomingTicket) { return true; }
-void cancelMotorHomingSession() {}
+std::function<void()> whenTheMotorStops;  // for a test that looks at that moment
+void cancelMotorHomingSession() {
+    if (whenTheMotorStops) whenTheMotorStops();
+}
 
 struct {
     void setBoundaries(long, long, bool) {}

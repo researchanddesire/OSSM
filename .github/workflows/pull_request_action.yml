@@ -75,6 +75,10 @@ jobs:
           pio run -e staging
           pio run -e production
 
+      - name: Test the firmware's root certificates
+        # After a build, which installs the ESP-IDF whose roots it reads.
+        run: python -m unittest discover -s software/scripts -p 'test_broker_roots.py'
+
       - name: Build merged web installers
         run: |
           for environment in staging production; do

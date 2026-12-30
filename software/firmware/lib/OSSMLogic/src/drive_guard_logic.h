@@ -19,8 +19,9 @@
 //   runs tens of millimetres behind its command. The guard caps the top
 //   speed of every move at what the settled supply can reach. The same
 //   supply is pumped at every turn-round (19 V to 25 V measured) as the
-//   motor brakes into it; near the over-voltage alarm (0x15) the guard
-//   softens acceleration, which is also the deceleration, so less is pumped.
+//   motor brakes into it. The guard records those peaks. Near the
+//   over-voltage alarm (0x15) it can also soften acceleration, which is also
+//   the deceleration. That part is off: nobody has measured that it helps.
 //
 //   0x0E, alarm code. Decoded into a message and a recovery step.
 //
@@ -34,9 +35,8 @@
 //
 // NOT MEASURED YET: every threshold below is a starting point named so the
 // bench can replace it (docs/drive-guard.md). The over-voltage alarm level
-// is not in the manual; it gives 24-36 V as the supply range, and the serial
-// guard already treats more than 36 V as unhealthy (motor_supply.h), so
-// softening starts well below that.
+// is not in the manual. It gives 24-36 V as the supply range, so the alarm
+// comes somewhere above 36 V.
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +44,7 @@
 #include <cstdio>
 
 #include "drive_cap_logic.h"
+#include "motor_supply.h"
 
 namespace drive_guard {
 
@@ -246,12 +247,15 @@ struct SupplyConfig {
     float reachMmSPerVolt = 46.0f;
     // Never cap the top speed below this, whatever the supply reads.
     float topSpeedFloorMmS = 300.0f;
-    // Turn-round peaks: acceleration softens from 1 at softenFromVolts to
-    // minAccelShare at softenFullVolts. 36 V is where the serial guard
-    // (motor_supply::maximumVolts) calls the supply unhealthy.
-    float softenFromVolts = 30.0f;
-    float softenFullVolts = 34.0f;
-    float minAccelShare = 0.4f;
+    // Softer braking at the turn-round peaks. Off: with a minAccelShare of 1
+    // no voltage changes an acceleration. Below 1 it softens from 1 at
+    // softenFromVolts to minAccelShare at softenFullVolts, where the motor's
+    // supply range ends. The start should leave a 24 V supply alone: on the
+    // Test Rig one of 23.3 V rose to 29.7 V at Speed 80, which makes 31 to
+    // 35 V at Speed 100 (calculated).
+    float softenFromVolts = 33.0f;
+    float softenFullVolts = motor_supply::maximumVolts;  // 36 V
+    float minAccelShare = 1.0f;
     // The share comes back by this much per second once peaks are lower.
     float recoverSharePerS = 0.1f;
     // The peak tracker rises at once and falls this fast (V/s), so it holds
@@ -391,6 +395,15 @@ inline uint32_t clampSpeedHz(uint32_t requestedHz, uint32_t ceilingHz) {
     return ceilingHz != 0 && requestedHz > ceilingHz ? ceilingHz : requestedHz;
 }
 
+// Whether the ceiling really slows a move of `steps` down. A short one never
+// gets up to the speed it was asked for: with its acceleration it reaches the
+// square root of acceleration times distance at most.
+inline bool heldBack(uint32_t askedHz, uint32_t givenHz, int32_t acceleration, int32_t steps) {
+    if (givenHz >= askedHz) return false;
+    const float given = static_cast<float>(givenHz);
+    return given * given < static_cast<float>(acceleration) * std::fabs(static_cast<float>(steps));
+}
+
 inline int32_t scaleAcceleration(int32_t requested, float share) {
     if (requested <= 0 || !(share < 1.0f)) return requested;
     const float scaled = requested * std::max(0.05f, share);
@@ -449,16 +462,38 @@ inline Notice notice(const NoticeInput &in) {
     return Notice::Ok;
 }
 
+// What holds the play back, below the speed that is set. The header says so
+// only while it is true, and `slowedHoldMs` longer: many patterns have a fast
+// stroke one way and a slow one back.
+enum class SlowedBy : uint8_t { Nothing, Heat, Supply };
+constexpr uint32_t slowedHoldMs = 3000;
+
+// The lower of the two holds it back. The ceiling rises slowly after either
+// has let go; only a supply can let go that fast.
+inline SlowedBy slowedBy(float heatMmS, float supplyMmS, float topMmS) {
+    return heatMmS < topMmS && heatMmS <= supplyMmS ? SlowedBy::Heat : SlowedBy::Supply;
+}
+
+// On the play screen the guard's header takes turns with the mode's own, which
+// says how to stop a drawing. `sinceMs`: since the guard has something to say.
+constexpr uint32_t headerTurnMs = 3000;
+inline bool guardHasHeader(uint32_t sinceMs) { return sinceMs / headerTurnMs % 2 == 0; }
+
 // The play screen's header while the guard has something to say (fits the
-// header: at most 21 characters). Empty for Ok and TopSpeed, which the play
-// screen does not interrupt the pattern's name for.
-inline void headerText(Notice n, float tempC, float volts, char *out, size_t size) {
+// header: at most 21 characters). Empty for Ok, and for a TopSpeed that holds
+// nothing back.
+inline void headerText(Notice n, SlowedBy slowed, float tempC, float volts, char *out, size_t size) {
     const int t = std::isfinite(tempC) ? static_cast<int>(std::lround(tempC)) : 0;
     const int v = std::isfinite(volts) ? static_cast<int>(std::lround(volts)) : 0;
+    if (slowed != SlowedBy::Nothing && n != Notice::Alarm && n != Notice::Hot) {
+        if (slowed == SlowedBy::Heat) snprintf(out, size, "Hot %dC: slowed", t);
+        else snprintf(out, size, "Supply %dV: slowed", v);
+        return;
+    }
     switch (n) {
         case Notice::Alarm: snprintf(out, size, "Motor alarm"); break;
-        case Notice::Hot: snprintf(out, size, "Motor hot %dC", t); break;
-        case Notice::Derating: snprintf(out, size, "Hot %dC: slowed", t); break;
+        case Notice::Hot:
+        case Notice::Derating: snprintf(out, size, "Motor hot %dC", t); break;
         case Notice::Softening: snprintf(out, size, "%dV: soft braking", v); break;
         case Notice::LowSupply: snprintf(out, size, "Low supply %dV", v); break;
         case Notice::Warm: snprintf(out, size, "Motor warm %dC", t); break;

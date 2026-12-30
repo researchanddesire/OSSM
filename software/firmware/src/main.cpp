@@ -76,9 +76,10 @@ extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
 // The MQTT TLS session competes with homing for internal RAM and can leave
-// the backward homing pass unable to start. Bring MQTT and the pairing check
-// up once the boot homing run is over (capped so comms still come up if
-// something else stalls). Later re-homes pause and resume MQTT themselves.
+// the backward homing pass unable to start. The sign-in with the dashboard
+// and MQTT start once the boot homing run is over (capped so comms still come
+// up if something else stalls). Later re-homes pause and resume MQTT
+// themselves.
 // It used 2,112 of 4,608 B (Test Rig, 2026-12-12) and logs what was left.
 static constexpr uint32_t bootWaitStackBytes = 3328;
 
@@ -90,6 +91,11 @@ static constexpr uint32_t bootWaitStackBytes = 3328;
 // was about 2 KB on the Test Rig (2026-12-11) and 3.4 KB in the emulator
 // (first start of a new image, hashing included); it logs what was left.
 static constexpr uint32_t commsStartStackBytes = 8192;
+
+// Stack of the task that watches the button. Whatever a press does runs on
+// it, up to the page or mode it opens; a double press that plays a stored
+// drawing goes deepest.
+static constexpr uint32_t buttonTaskStackBytes = 4096;
 
 static void waitForBootHoming() {
     for (int waited = 0; waited < 1200; waited++) {
@@ -116,13 +122,13 @@ static void hashNewImageAfterBootHoming() {
     ossmHealthBoot();
 }
 
-static void startPairingAfterBootHoming() {
+static void signInAfterBootHoming() {
     waitForBootHoming();
-    // Only schedules the pairing-status check: a timer starts each round,
-    // and retries if it cannot. MQTT's client is created when the first
-    // round is over; internal RAM cannot hold both at once (see
-    // ossm/pages/pairing.cpp).
-    pages::startPairingStatusCheck();
+    // Only schedules the sign-in with the dashboard: a timer starts it when
+    // there is room, and tries again if there is none. MQTT's client is
+    // created when it is over; internal RAM cannot hold both at once (see
+    // lib/OSSMLogic/src/sign_in_schedule.h).
+    pages::startSignIn();
 }
 
 void __attribute__((weak)) setup() {
@@ -230,7 +236,7 @@ void __attribute__((weak)) setup() {
                 vTaskDelay(25 / portTICK_PERIOD_MS);
             }
         },
-        "buttonTask", 4 * configMINIMAL_STACK_SIZE, nullptr,
+        "buttonTask", buttonTaskStackBytes, nullptr,
         configMAX_PRIORITIES - 1, &Tasks::buttonTaskH, 0);
 
     // Communication must remain available while homing and in motor-power
@@ -251,7 +257,7 @@ void __attribute__((weak)) setup() {
             // not create its task.
             if (xTaskCreatePinnedToCore(
                     [](void *) {
-                        startPairingAfterBootHoming();
+                        signInAfterBootHoming();
                         ESP_LOGW("MAIN", "Boot wait task: stack left=%u of %u",
                                  (unsigned)uxTaskGetStackHighWaterMark(nullptr),
                                  (unsigned)bootWaitStackBytes);
@@ -259,7 +265,7 @@ void __attribute__((weak)) setup() {
                     },
                     "bootWait", bootWaitStackBytes, nullptr, 1, nullptr, 0) != pdPASS) {
                 ESP_LOGW("MAIN", "Boot wait task did not start; waiting here");
-                startPairingAfterBootHoming();
+                signInAfterBootHoming();
             }
             ESP_LOGW("MAIN", "Communication start task: stack left=%u of %u",
                      (unsigned)uxTaskGetStackHighWaterMark(nullptr),

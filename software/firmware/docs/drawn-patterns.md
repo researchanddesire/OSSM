@@ -112,8 +112,13 @@ successful append leaves less than 14 ms and more prepared frames are ready,
 the feeder can offer up to five additional frames during that visit. It
 releases the control mailbox and rechecks the lease, controls and guard before
 each additional frame. The scheduler permits up to two immediate return visits
-before yielding. The driver admits at most 16 ms of queued motion and the
-stop-drain limit is 25 ms.
+before yielding. It then sleeps one tick of 1 ms, or up to three while the next
+frame would still go over the driver's 16 ms (`feederSleepMs()`): with a look
+every tick, a drawing left processor core 1 no time while an app was connected.
+A Stop, Speed 0 or a new Speed reaches the motor no later by it: every visit
+looks for them before it offers a frame, and nothing else offers one. The Force
+Limit is looked at before the frames too. The driver admits at most 16 ms of
+queued motion and the stop-drain limit is 25 ms.
 Moving-plan times count wall time, including preemption, for newly planned
 frames whose target changed. Divide the total by the moving-frame count in
 `patterncost` to obtain the mean.
@@ -140,7 +145,7 @@ Status and timing records report the applied goal and strength when the
 hardware accepts its first frame. A change to the acceleration cap discards the
 prepared prefix. An explicit Stop brakes like zero Speed, then ends. A second
 Stop, guard trips and loss of ownership revoke playback immediately.
-Play reports busy when the planner or its workspace cannot be allocated. If the planner worker's task stack does not fit in internal RAM at once when the worker is first started, Play retries for about three seconds before it returns `resource_exhausted`. The first Play after entering Streaming allocates the planner (about 3 KB), its 3,840-byte ring and the worker's 4 KB stack. While Streaming stays open, Stop keeps these blocks and parks the worker, and each later Play reuses them instead of allocating them again from a heap that Bluetooth, Wi-Fi and TLS work fragment between Plays. A Play that starts while the previous worker is still finishing a calculation takes a second set, and only one set is kept afterwards. Leaving Streaming releases them; the parked worker exits within 250 ms. A marked drawing still allocates its marker index for each Play. While a drawn pattern plays, the background pairing-status check of an unpaired OSSM waits and runs after Stop, so its TLS handshake takes neither the worker's RAM nor time on the planner's core. For the same reason a dropped MQTT session reconnects only after playback ends; an established session stays connected.
+Play reports busy when the planner or its workspace cannot be allocated. If the planner worker's task stack does not fit in internal RAM at once when the worker is first started, Play retries for about three seconds before it returns `resource_exhausted`. The first Play after entering Streaming allocates the planner (about 3 KB), its 3,840-byte ring and the worker's 4 KB stack. While Streaming stays open, Stop keeps these blocks and parks the worker, and each later Play reuses them instead of allocating them again from a heap that Bluetooth, Wi-Fi and TLS work fragment between Plays. A Play that starts while the previous worker is still finishing a calculation takes a second set, and only one set is kept afterwards. Leaving Streaming releases them; the parked worker exits within 250 ms. A marked drawing still allocates its marker index for each Play. While a drawn pattern plays, the sign-in with the dashboard that follows a start waits and runs after Stop, so its TLS handshake takes neither the worker's RAM nor time on the planner's core. For the same reason a dropped MQTT session reconnects only after playback ends; an established session stays connected.
 
 After Stop, `patternplanner` reports
 `RAD_PATTERN_PLANNER prepared discarded emptyTurns maxPrepared plannerStackFreeBytes`.

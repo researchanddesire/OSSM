@@ -11,6 +11,7 @@
 #include <utils/random.h>
 #include "FirmwareProvenance.h"
 #include "broker_identity.h"
+#include "TlsGroups.h"
 #include "utils/firmware_md5.h"
 #include "constants/Version.h"
 #include "ossm/pages/pairing.h"
@@ -28,39 +29,11 @@ bool mqttConnected = false;
 esp_mqtt_client_handle_t mqttClient = nullptr;
 String sessionId = "";
 
-// certificate
-#ifdef VERSIONDEV
-static const char* root_ca = nullptr;
-#else
-static const char* root_ca =
-    "-----BEGIN CERTIFICATE-----\n"
-    "MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh\n"
-    "MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\n"
-    "d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBH\n"
-    "MjAeFw0xMzA4MDExMjAwMDBaFw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVT\n"
-    "MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j\n"
-    "b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IEcyMIIBIjANBgkqhkiG\n"
-    "9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/RrohCgiN9RlUyfuI\n"
-    "2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxpsMNzaHxmx\n"
-    "1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ\n"
-    "q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5Wz\n"
-    "tCO7TG1F8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQ\n"
-    "vIOlCsRnKPZzFBQ9RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAP\n"
-    "BgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV\n"
-    "5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcNAQELBQADggEBAGBnKJRvDkhj6zHd6mcY\n"
-    "1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVnNeyIv/iPsGEMNKSuIEyExtv4\n"
-    "NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2ZL7tcu7XUIOGZX1NG\n"
-    "Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91\n"
-    "8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe\n"
-    "pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl\n"
-    "MrY=\n"
-    "-----END CERTIFICATE-----";
-#endif
-
 // True from the broker's CONNECT acknowledgement until the session drops or
 // the client is stopped. Separate from mqttConnected, which the health
 // records read and which a stop has never cleared.
 static std::atomic<bool> sessionUp{false};
+static std::atomic<int> deliveredId{0};
 static std::atomic<bool> initWanted{false};
 // The client has no session and sits waiting (automatic reconnects are off,
 // see OSSM_MQTT_MIN_FREE_START). Set in the client's task when a session or
@@ -188,6 +161,10 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
     reconnectDue = true;
     lookAtReconnectSoon();
     attemptEnds();
+}
+
+static void event_published_handler(void *, esp_event_base_t, int32_t, void *event_data) {
+    deliveredId = static_cast<esp_mqtt_event_handle_t>(event_data)->msg_id;
 }
 
 // The client's task has a 6 KB stack in internal RAM. When a remote connects
@@ -321,7 +298,11 @@ static esp_mqtt_client_config_t clientConfig(const char *identity, const char *u
         .disable_auto_reconnect = true,
         .task_prio = Tasks::mqttClientPriority,
         .buffer_size = 1024,
-        .cert_pem = root_ca,
+        // How the client makes sure that it talks to the broker: against the
+        // firmware's list of root certificates, the one its HTTPS requests
+        // use. Never pin a single root here: the broker moves to a newer
+        // one from time to time.
+        .crt_bundle_attach = firmware::tls::attachBundleFastGroups,
         // Only how often a waiting client looks up (half of this), so that
         // a stop does not wait 5 s for it.
         .reconnect_timeout_ms = 1000};
@@ -485,6 +466,18 @@ void mqttPause() {
 
 bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
 
+bool mqttSessionUp() { return sessionUp.load(); }
+
+int mqttPublishState(const char *payload, size_t length, int qos) {
+    // Keeps the client from being stopped or replaced meanwhile.
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (mqttClient == nullptr || !mqttSessionUp()) return -1;
+    deliveredId = 0;
+    return esp_mqtt_client_publish(mqttClient, mqttTopic().c_str(), payload, length, qos, false);
+}
+
+bool mqttDelivered(int id) { return deliveredId.load() == id; }
+
 bool mqttOwnSession() { return sessionUp.load() && activeOwn.load(); }
 
 int mqttPublishOwn(const char *suffix, const String &payload) {
@@ -512,10 +505,10 @@ void mqttResume() {
 // homing and OTA end playback before they stop MQTT.
 void event_before_connect_handler(void* handler_args, esp_event_base_t base,
                                   int32_t event_id, void* event_data) {
-    // The client is created only after the boot's first pairing-status round
+    // The client is created only after the sign-in that follows a start
     // (requestMqttStart, called from ossm/pages/pairing.cpp): internal RAM
-    // cannot hold that round's worker and handshake beside this client. The
-    // round's worker stack is returned by the idle task after it exits.
+    // cannot hold the sign-in's task and handshake beside this client. The
+    // idle task returns that task's stack after it has ended.
     reconnectDue = false;
     static bool firstConnection = true;
     if (firstConnection) {
@@ -536,8 +529,8 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
 bool initMQTT() {
     ESP_LOGD("MQTT", "Initializing MQTT");
 
-    // this will be used to identify sessions to the
-    sessionId = uuid();
+    // Until the first play begins. One that is already running keeps its id.
+    if (sessionId.isEmpty()) sessionId = uuid();
 
     activeGeneration = brokerLoginGeneration();
     IdentityStep step{true, false, nullptr, false, false};
@@ -558,6 +551,7 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    esp_mqtt_client_register_event(client, MQTT_EVENT_PUBLISHED, event_published_handler, nullptr);
     // After the handlers above: it reads which login the session has.
     patternSyncRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",
