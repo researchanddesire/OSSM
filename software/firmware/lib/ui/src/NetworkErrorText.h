@@ -18,6 +18,7 @@ namespace ui {
             {"low-memory", strings::reasonLowMemory},
             {"check-failed", strings::reasonCheckFailed},
             {"install-failed", strings::reasonInstallFailed},
+            {"update-refused", strings::reasonUpdateRefused},
             {"pairing-failed", strings::reasonPairingFailed},
             {"rate-limited", strings::reasonRateLimited},
             {"replaced", strings::reasonReplaced},

@@ -50,7 +50,9 @@ void drawUpdateFailed() {
     showHeaderIcons = true;
 
     if (beginPage()) {
-        ui::TextPage page = ui::pages::updateFailedPage;
+        ui::TextPage page = networkStatus.error == "update-refused"
+                                ? ui::pages::updateRefusedPage
+                                : ui::pages::updateFailedPage;
         page.subtitle = ui::networkErrorReason(networkStatus.error.c_str());
         if (networkStatus.error == "low-memory") {
             page.body = ui::strings::updateLowMemoryBody;

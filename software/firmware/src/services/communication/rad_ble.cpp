@@ -37,6 +37,9 @@
 #include "services/board.h"
 #include "services/communication/remote_request.h"
 #include "services/communication/nimble.h"
+#include "services/communication/wifi_access.h"
+#include "services/communication/wifi_join.hpp"
+#include "services/direct_ota_policy.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
@@ -1140,10 +1143,15 @@ constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 // give back about 8 KB. The app and the Radar send one request at a time.
 constexpr uint8_t kRadBleQueueDepth = 8;
 
-// Direct OTA installs only signed releases (RAD BLE 2), and only of this
-// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
-// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
-// no published releases yet.
+// Only development builds take an image over Bluetooth
+// (services/direct_ota_policy.h). They install only signed releases (RAD BLE
+// 2), and only of this hardware: V2 (16 MB) and V1 (4 MB) are published
+// separately. The track is named too, so a release build that ever offers the
+// channel cannot be moved to the other track over Bluetooth. OSSM ALT has no
+// published releases yet.
+constexpr radble::ChannelMask kDirectOtaChannels =
+    direct_ota::offeredOnTrack(FIRMWARE_TRACK) ? radble::CHANNEL_APPLICATION_OTA
+                                               : 0;
 #if defined(OSSM_ALT)
 constexpr const char* kOtaHardwareVariant = "alt";
 #elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
@@ -1194,6 +1202,20 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     return radble::Result::success();
 }
 
+// Asked before every operation that needs the control lease, the ones the
+// library runs itself included.
+radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
+    if (wifi_access::changesNetwork(request.operation, request.path)) {
+        const auto verdict = bleWifiWriteVerdict();
+        if (verdict != wifi_window::Verdict::Allow) {
+            const auto refusal = wifi_access::refusal(verdict);
+            return radble::Result::failure(refusal.code, refusal.message);
+        }
+    }
+    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
+    return radble::Result::success();
+}
+
 void releaseDiagnosticOutputs(void*) {
     streaming::cancelRemoteDrawnPattern();
     discardModifierUpload();
@@ -1220,8 +1242,7 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_ANALOG | radble::CAP_MOTION |
                         radble::CAP_CONNECTIVITY | radble::CAP_INDICATOR |
                         radble::CAP_SENSOR_STREAM,
-        .channels = radble::CHANNEL_SENSOR_STREAM |
-                    radble::CHANNEL_APPLICATION_OTA,
+        .channels = radble::CHANNEL_SENSOR_STREAM | kDirectOtaChannels,
         .resources = RESOURCES.data(),
         .resourceCount = RESOURCES.size(),
         .callbacks = {
@@ -1236,7 +1257,7 @@ bool initRadBle(NimBLEServer* server) {
                                        : ossm->getCurrentState();
             },
             .otaVerifyHandler = nullptr,
-            .authorizeHandler = nullptr,
+            .authorizeHandler = authorizeRadBle,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,

@@ -8,9 +8,11 @@
  * shown on the display and reported over the BLE state characteristic.
  *
  * error codes: "wifi" | "low-memory" | "check-failed" | "install-failed" |
- *              "pairing-failed" | "rate-limited" | "replaced" | "refused" |
- *              "storage" | "expired"
+ *              "update-refused" | "pairing-failed" | "rate-limited" |
+ *              "replaced" | "refused" | "storage" | "expired"
  * lib/ui/src/NetworkErrorText.h has their texts.
+ * "update-refused": the offered update is not a signed Research + Desire
+ * release for this OSSM. Nothing was downloaded or changed.
  *
  * The code of a pairing window is in ossm/pages/pairing.h.
  */

@@ -100,7 +100,8 @@ constexpr auto isOption = [](Menu option) { return [option] { return chosen == o
 constexpr auto isPreflightSafe = [] { return knobDown; };
 constexpr auto isNotHomed = [] { return false; };
 constexpr auto isOnline = [] { return false; };
-constexpr auto isRemoteMenuAction = [] { return false; };
+constexpr auto needsWifi = [] { return false; };
+constexpr auto setupLocked = [] { return false; };
 constexpr auto windowPaired = [](const PairingEnded &event) { return event.paired; };
 constexpr auto windowFailed = [](const PairingEnded &event) { return !event.paired; };
 }  // namespace guards
