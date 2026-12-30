@@ -15,7 +15,6 @@
 #include "constants/Version.h"
 #include "ossm/Events.h"
 #include "ossm/OSSM.h"
-#include "ossm/pages/wifi.h"
 #include "ossm/session_reporter.h"
 #include "ossm/state/network.h"
 #include "ossm/state/state.h"
@@ -120,17 +119,18 @@ static void rememberCode(bool out) {
     rememberOwner(false, out);
 }
 
-void loadStoredPairing() {
+static void loadStoredOwner() {
     Preferences prefs;
-    // Read only: this runs while the machine homes, and creating the namespace
-    // would write to flash.
-    if (!prefs.begin("pairing", true)) return;
+    if (!prefs.begin("pairing", false)) return;
     const bool known = prefs.isKey("paired");
     const bool paired = known && prefs.getBool("paired", false);
     const bool codeOut = known && prefs.getBool("codeOut", false);
     session_reporter::setSeconds(prefs.getUChar("reportSeconds", 0));
     prefs.end();
-    if (!known || !ownerMemory.restore(paired, codeOut)) return;
+    if (!known) return;
+    // Unless the pairing page was quicker.
+    if (!ownerMemory.restore(paired, codeOut)) return;
+    networkStatus.isPaired = paired;
     ESP_LOGW("PAIRING", "The dashboard's last answer: %s%s", paired ? "paired" : "not paired",
              codeOut ? ", a code was still out" : "");
 }
@@ -553,7 +553,6 @@ static void startPairingTask() {
 }
 
 void checkPairing() {
-    noteSetupPageOpened();
     const uint32_t screen = claimScreen();
     networkStatus.clearError();
     networkStatus.clearPairing();
@@ -788,8 +787,7 @@ static void lookForSignIn(void *) {
 
 void startSignIn() {
     if (signInTimer != nullptr) return;  // already scheduled
-    // Every entry to the menu clears it, the one after the boot homing too.
-    if (isOssmPaired()) networkStatus.isPaired = true;
+    loadStoredOwner();
     // Read here, on the boot task, so the MQTT service never reads NVS.
     loadDeviceIdentity();
     esp_timer_create_args_t timerArgs = {};

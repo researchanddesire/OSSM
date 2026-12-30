@@ -233,7 +233,6 @@ Menu ossmGetMenuOption() {
 #undef OSSM_STATE_GUARDS_H  // support/firmware_actions.h leaves it out
 #include "ossm/state/guards.h"
 bool ossmMotorSafetyEventCurrent(const MotorSafetyFault &) { return true; }
-bool ossmSetupNetworkLocked() { return false; }
 bool ossmIsStrokeTooShort() { return false; }
 bool ossmIsPreflightSafe() { return fake::knobDown; }
 bool ossmIsNotHomed() { return !calibration.isHomed; }
