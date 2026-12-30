@@ -17,6 +17,7 @@ struct State {
     double speed = 0, acceleration = 0;
     double strength = 0, stepsPerMm = 0;
     double fullSpeed = 0, fraction = 0;
+    double ceiling = 0;  // steps/s the motor or its supply allows now, 0 = no limit (drive_guard)
     // Native input values for detecting wired control or calibration changes
     // between contiguous electrical writes under one motor command lock.
     float speedPercent = 0, sensationPercent = 0, strokePercent = 0, depthPercent = 0, rail = 0;
@@ -27,6 +28,8 @@ constexpr double baseAcceleration(double maximum) { return .5 * maximum; }
 using drawn_pattern::Frame;
 using drawn_pattern::FrameResult;
 State read(uint64_t revision, bool annotated = false);
+// The drawing plays slower than its Speed, because of `State::ceiling`.
+void noteSlowed();
 void readFiniteState(State &state, bool checkQueue);
 void setSensation(uint8_t value);
 uint32_t now();
