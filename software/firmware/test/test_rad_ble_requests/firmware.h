@@ -216,6 +216,11 @@ Snapshot runningSnapshot(const char *, const char *, const char *, const char *)
 wifi_window::Verdict bleWifiWriteVerdict() { return wifi_window::Verdict::Allow; }
 void restartOfflineWait() {}
 
+// services/knobLimit.h: nobody turns the knob down here.
+#include "services/knobLimit.h"
+bool knobLimit::limits() { return USE_SPEED_KNOB_AS_LIMIT; }
+bool knobLimit::handHolds() { return false; }
+
 #include "ossm/state/network.h"
 ErrorState errorState;
 CalibrationState calibration;
@@ -254,6 +259,7 @@ void noteBleMotionCommand(uint16_t connection, const std::string &command) {
     owner.takeCommand(connection, command, [] { streaming::cancelDrawnPattern(); });
 }
 void stopForExpiredLease(uint16_t) {}
+bool setSpeedKnobLimit(uint16_t, bool limit) { return USE_SPEED_KNOB_AS_LIMIT = limit, true; }
 void resetSpeedForModeStart() { startModeSpeed(USE_SPEED_KNOB_AS_LIMIT); }
 void noteMenuOpened() {}
 void noteBleStopRequest(uint16_t) {}
