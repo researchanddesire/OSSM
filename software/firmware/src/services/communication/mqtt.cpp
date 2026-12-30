@@ -33,6 +33,7 @@ String sessionId = "";
 // the client is stopped. Separate from mqttConnected, which the health
 // records read and which a stop has never cleared.
 static std::atomic<bool> sessionUp{false};
+static std::atomic<int> deliveredId{0};
 static std::atomic<bool> initWanted{false};
 // The client has no session and sits waiting (automatic reconnects are off,
 // see OSSM_MQTT_MIN_FREE_START). Set in the client's task when a session or
@@ -160,6 +161,10 @@ void event_disconnected_handler(void* handler_args, esp_event_base_t base,
     reconnectDue = true;
     lookAtReconnectSoon();
     attemptEnds();
+}
+
+static void event_published_handler(void *, esp_event_base_t, int32_t, void *event_data) {
+    deliveredId = static_cast<esp_mqtt_event_handle_t>(event_data)->msg_id;
 }
 
 // The client's task has a 6 KB stack in internal RAM. When a remote connects
@@ -461,6 +466,18 @@ void mqttPause() {
 
 bool mqttStartingUp() { return initWanted.load() && !sessionUp.load(); }
 
+bool mqttSessionUp() { return sessionUp.load(); }
+
+int mqttPublishState(const char *payload, size_t length, int qos) {
+    // Keeps the client from being stopped or replaced meanwhile.
+    std::lock_guard<std::mutex> lock(clientLock);
+    if (mqttClient == nullptr || !mqttSessionUp()) return -1;
+    deliveredId = 0;
+    return esp_mqtt_client_publish(mqttClient, mqttTopic().c_str(), payload, length, qos, false);
+}
+
+bool mqttDelivered(int id) { return deliveredId.load() == id; }
+
 bool mqttOwnSession() { return sessionUp.load() && activeOwn.load(); }
 
 int mqttPublishOwn(const char *suffix, const String &payload) {
@@ -488,10 +505,10 @@ void mqttResume() {
 // homing and OTA end playback before they stop MQTT.
 void event_before_connect_handler(void* handler_args, esp_event_base_t base,
                                   int32_t event_id, void* event_data) {
-    // The client is created only after the boot's first pairing-status round
+    // The client is created only after the sign-in that follows a start
     // (requestMqttStart, called from ossm/pages/pairing.cpp): internal RAM
-    // cannot hold that round's worker and handshake beside this client. The
-    // round's worker stack is returned by the idle task after it exits.
+    // cannot hold the sign-in's task and handshake beside this client. The
+    // idle task returns that task's stack after it has ended.
     reconnectDue = false;
     static bool firstConnection = true;
     if (firstConnection) {
@@ -512,8 +529,8 @@ void event_before_connect_handler(void* handler_args, esp_event_base_t base,
 bool initMQTT() {
     ESP_LOGD("MQTT", "Initializing MQTT");
 
-    // this will be used to identify sessions to the
-    sessionId = uuid();
+    // Until the first play begins. One that is already running keeps its id.
+    if (sessionId.isEmpty()) sessionId = uuid();
 
     activeGeneration = brokerLoginGeneration();
     IdentityStep step{true, false, nullptr, false, false};
@@ -534,6 +551,7 @@ bool initMQTT() {
     esp_mqtt_client_register_event(client, MQTT_EVENT_BEFORE_CONNECT,
                                    event_before_connect_handler, nullptr);
     esp_mqtt_client_register_event(client, MQTT_EVENT_ERROR, event_error_handler, nullptr);
+    esp_mqtt_client_register_event(client, MQTT_EVENT_PUBLISHED, event_published_handler, nullptr);
     // After the handlers above: it reads which login the session has.
     patternSyncRegister(client);
     ESP_LOGW("MQTT", "MQTT client signs in with %s",

@@ -13,6 +13,8 @@ bool ossmIsPreflightSafe();
 Menu ossmGetMenuOption();
 struct MotorSafetyFault;
 bool ossmMotorSafetyEventCurrent(const MotorSafetyFault &event);
+struct PairingEnded;
+bool ossmPairingWindowEnded(const PairingEnded &event, bool paired);
 
 namespace guards {
 
@@ -58,6 +60,14 @@ namespace guards {
 
     // Guard for checking if online
     constexpr auto isOnline = []() { return WiFiClass::status() == WL_CONNECTED; };
+
+    // The pairing window on the screen has ended, with an owner or without.
+    constexpr auto windowPaired = [](const PairingEnded &event) {
+        return ossmPairingWindowEnded(event, true);
+    };
+    constexpr auto windowFailed = [](const PairingEnded &event) {
+        return ossmPairingWindowEnded(event, false);
+    };
 
     // True when the current menu action was requested over BLE (RADR/app).
     constexpr auto isRemoteMenuAction = []() { return bleState.remoteMenuAction; };
