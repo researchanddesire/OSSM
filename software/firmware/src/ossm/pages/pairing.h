@@ -32,9 +32,6 @@ void requestPairingCheck();
 // ";phase;detail;expiresIn" for the Bluetooth pairing characteristic.
 void appendPairingFields(String &info);
 
-// Reads the dashboard's last answer from flash. Call before Bluetooth starts:
-// whether a client may change the Wi-Fi network depends on it.
-void loadStoredPairing();
 // The dashboard's last answer was that this OSSM has an owner.
 bool isOssmPaired();
 // Whether what the machine does is worth sending: false only for an OSSM that

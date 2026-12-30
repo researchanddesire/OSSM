@@ -109,7 +109,6 @@ static void startStrokeEngineTask(void *pvParameters) {
                stateMachine->is("strokeEngine.pattern"_s);
     };
 
-    mode_start::PatternStart patternStart;
     while (isInCorrectState()) {
         if (!motorSafetyCanEnableOutputs()) break;
         // Pairing may arrive during play.
@@ -117,18 +116,14 @@ static void startStrokeEngineTask(void *pvParameters) {
         // Each setting is read once per pass: the engine takes it when the
         // strokes let go of its lock, and the setting may have gone on by then.
         const float speed = settings.speed;
-        if (patternStart.due(isChangeSignificant(lastSetting.speed, speed) ||
-                             wasLastSpeedCommandFromBLE())) {
-            bool hasTask = true;
+        if (isChangeSignificant(lastSetting.speed, speed) ||
+            wasLastSpeedCommandFromBLE()) {
             // Speed is float, so give a little wiggle room here to assume 0
             if (speed < 0.1f) {
                 Stroker.stopMotionForOwner(safetyRevision);
             } else if (Stroker.getState() == READY) {
-                // Its task is there from boot, unless memory was short then.
-                hasTask = Stroker.prepare();
-                if (hasTask) Stroker.startPatternForOwner(safetyRevision);
+                Stroker.startPatternForOwner(safetyRevision);
             }
-            Tasks::modeStart = patternStart.tried(hasTask);
 
             Stroker.setSpeed(speed, true);
             lastSetting.speed = speed;

@@ -39,7 +39,7 @@ PatternStart startOwnedDrawnPattern(const char *hex, size_t length, uint32_t per
 bool renewDrawnPattern(uint64_t ownerRevision);
 bool applyLeasedBleSpeed(motion_link::Owner &link, uint16_t connection,
                          float value, bool selectBleSource);
-bool applyLeasedBleSensation(const motion_link::Owner &link, uint16_t connection, uint8_t value);
+bool applyLeasedBleSensation(motion_link::Owner &link, uint16_t connection, uint8_t value);
 // Immediate end: mode exit, legacy streaming, OTA and storage paths.
 void cancelDrawnPattern();
 // An ordinary user Stop (BLE pattern.stop, wired double-click). Moving
@@ -80,7 +80,6 @@ struct PatternStop {
 struct PatternServiceTiming {
     uint32_t atMs = 0, frame = 0, offUs = 0, outerUs = 0, mailboxUs = 0;
     uint32_t readUs = 0, commandGateUs = 0, serviceUs = 0;
-    uint32_t overUs = 0;    // how far the refused row would have overfilled the driver
     uint64_t intervalUs() const { return uint64_t(offUs) + outerUs + mailboxUs + serviceUs; }
 };
 struct PatternWork {
@@ -137,10 +136,7 @@ PatternPlannerLifetime drawnPatternPlannerLifetime();
 // Called only by the guarded streaming task.
 void setDrawnPatternReady(uint64_t revision, bool ready, const char *exitReason = "mode_exit");
 uint32_t patternServiceMicros();
-// `refillNow`: take another turn at once. `overUs`: the driver is full, and the
-// next row would go over its limit by that much; 0 in every other case.
-bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs = 0, bool *refillNow = nullptr,
-                         uint32_t *overUs = nullptr);
+bool serviceDrawnPattern(uint64_t revision, uint32_t wakeUs = 0, bool *refillNow = nullptr);
 // What the Force Limit reports, after every turn of serviceDrawnPattern(). A
 // carriage that meets something is held there while the drawing's clock runs
 // on, and joins in again on the drawing's way back (drawn_hold_logic.h).

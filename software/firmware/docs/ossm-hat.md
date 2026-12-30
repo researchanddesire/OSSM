@@ -682,12 +682,12 @@ The servo's temperature (0x12), supply (0x11) and alarm (0x0E) come with every
 telemetry read. The drive guard (`drive-guard.md`) reads them and, during
 play, slows the moves and lowers the Force Limit's setting in force when the
 motor runs hot, caps each move's top speed at what the settled supply can
-reach, records how high the supply rises at the turn-rounds, ends play on a
-cool-down page when the motor is too hot, and ends it on the error page with
-a plain message and recovery step when the servo stops on an alarm. It writes
-nothing to the drive and works on every bus mode. The wired remote's Menu >
-Motor Health (under Help) shows it all; RAD BLE has `motor.health`; USB serial
-has `guard`. Its thresholds are not measured yet.
+reach, softens braking when turn-round pumps near the over-voltage alarm,
+ends play on a cool-down page when the motor is too hot, and ends it on the
+error page with a plain message and recovery step when the servo stops on
+an alarm. It writes nothing to the drive and works on every bus mode. The
+wired remote's Menu > Motor Health (under Help) shows it all; RAD BLE has
+`motor.health`; USB serial has `guard`. Its thresholds are not measured yet.
 
 ## Features that wait for a test with a person
 
@@ -1438,10 +1438,8 @@ no measured carriage position (it comes back with the next homing run)
   so a stroke that ends early ends at or before its set depth. Simple
   Penetration and Stroke Engine turn around.
   A streamed position stops where it is and takes no deeper point until the
-  stream asks for a retraction of at least 1 mm. It then follows the stream
-  again, and the next push is free to go in once the carriage is that far out
-  (`streaming_logic::ExtensionHold`): a retraction that had no time to run, or
-  that the next point replaced at once (`stream:P:T:now`), does not count.
+  stream asks for a retraction of at least 1 mm; it then follows the stream
+  again, and the next push is free to go in (`streaming_logic::ExtensionHold`).
   Without that hold a stream that keeps asking for depth would go back into
   the load each time the limiter re-arms. A drawn or saved pattern goes back
   to where the ceiling was passed, waits there and joins the drawing again on
@@ -1504,7 +1502,7 @@ Over BLE:
 
 | Command or field | Meaning |
 | --- | --- |
-| `set:force:<0-100>` | Set the ceiling in any play mode; 100 switches it off. Send it after entering the mode. Unlike the other settings it does not brake a running drawn pattern. |
+| `set:force:<0-100>` | Set the ceiling in any play mode; 100 switches it off. Send it after entering the mode. Unlike the other settings it does not take motion ownership or brake a running drawn pattern. |
 | `go:warmUp` | Enter Warm Up Mode from the menu. Ignored without a HAT. |
 | state `hat`, `force` | Sent only when a HAT answers: `"hat":true` and the current setting. |
 | RAD BLE `motion.forceLimit` | Read or write the setting; a read also reports `available`, `ceilingAmps`, `motorAmps`, `yields` (strokes ended early) and `speedScale` (1, or 0 while the readings are missing). |

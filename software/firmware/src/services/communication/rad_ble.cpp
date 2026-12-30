@@ -37,9 +37,6 @@
 #include "services/board.h"
 #include "services/communication/remote_request.h"
 #include "services/communication/nimble.h"
-#include "services/communication/wifi_access.h"
-#include "services/communication/wifi_join.hpp"
-#include "services/direct_ota_policy.h"
 #include "services/led.h"
 #include "services/forceLimit.h"
 #include "services/driveGuard.h"
@@ -66,11 +63,6 @@ constexpr uint16_t R = radble::RESOURCE_READABLE |
 constexpr uint16_t RW = R | radble::RESOURCE_WRITABLE |
                         radble::RESOURCE_LEASE_REQUIRED;
 constexpr uint16_t RWS = RW | radble::RESOURCE_SAFETY_CRITICAL;
-// The emergency stop: every connected client may send it, with or without the
-// control lease (RadBLE's README, "Stopping without the lease"). A speed of
-// zero is the other stop; motion.speed keeps the flag for every other speed.
-constexpr uint16_t RWStop = R | radble::RESOURCE_WRITABLE |
-                            radble::RESOURCE_SAFETY_CRITICAL;
 constexpr uint16_t RS = R | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RWST = RWS | radble::RESOURCE_STREAMABLE;
@@ -182,7 +174,7 @@ constexpr radble::Resource ALL_RESOURCES[] = {
     {"help", "target.help", "target", "event", "", RW, ""},
     {"restart", "target.restart", "target", "event", "", RW, ""},
     {"home", "target.home", "target", "event", "", RWS, ""},
-    {"emergency", "target.emergencyStop", "target", "event", "", RWStop, ""},
+    {"emergency", "target.emergencyStop", "target", "event", "", RWS, ""},
     {"return_to_menu", "event.returnToMenu", "event", "event", "", RW,
      ""},
     {"done", "event.done", "event", "event", "", RW, ""},
@@ -821,8 +813,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             handled = stateMachine->process_event(UpdateUnavailable{});
         else
             return radble::Result::failure("unknown_path", "Unknown event path");
-        if (path == "event.returnToMenu" || path == "event.emergencyStop")
-            noteBleStopRequest(radBleServer.currentRequestConnection());
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this event");
@@ -850,7 +840,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             } else {
                 handled = returnToMenuSafely();
             }
-            noteBleStopRequest(radBleServer.currentRequestConnection());
         } else if (path == "target.simplePenetration" ||
                    path == "target.strokeEngine" ||
                    path == "target.streaming") {
@@ -928,7 +917,6 @@ radble::Result handleCommandOnServerTask(JsonObjectConst request) {
             disarmMotorSafety();
             calibration.isHomed = false;
             stateMachine->process_event(EmergencyStop{});
-            noteBleStopRequest(radBleServer.currentRequestConnection());
             // Apply the stop even if a latched error keeps its current UI.
             handled = true;
         } else if (path == "motion.position") {
@@ -1148,15 +1136,10 @@ constexpr uint32_t kRadBleTaskStackBytes = 0;  // library default (12288)
 // give back about 8 KB. The app and the Radar send one request at a time.
 constexpr uint8_t kRadBleQueueDepth = 8;
 
-// Only development builds take an image over Bluetooth
-// (services/direct_ota_policy.h). They install only signed releases (RAD BLE
-// 2), and only of this hardware: V2 (16 MB) and V1 (4 MB) are published
-// separately. The track is named too, so a release build that ever offers the
-// channel cannot be moved to the other track over Bluetooth. OSSM ALT has no
-// published releases yet.
-constexpr radble::ChannelMask kDirectOtaChannels =
-    direct_ota::offeredOnTrack(FIRMWARE_TRACK) ? radble::CHANNEL_APPLICATION_OTA
-                                               : 0;
+// Direct OTA installs only signed releases (RAD BLE 2), and only of this
+// hardware and track: V2 (16 MB) and V1 (4 MB) are published separately, and
+// a production build cannot be moved to staging over Bluetooth. OSSM ALT has
+// no published releases yet.
 #if defined(OSSM_ALT)
 constexpr const char* kOtaHardwareVariant = "alt";
 #elif defined(CONFIG_ESPTOOLPY_FLASHSIZE_4MB)
@@ -1207,20 +1190,6 @@ radble::Result prepareOta(bool starting, const char*, void*) {
     return radble::Result::success();
 }
 
-// Asked before every operation that needs the control lease, the ones the
-// library runs itself included.
-radble::Result authorizeRadBle(const radble::AccessRequest &request, void*) {
-    if (wifi_access::changesNetwork(request.operation, request.path)) {
-        const auto verdict = bleWifiWriteVerdict();
-        if (verdict != wifi_window::Verdict::Allow) {
-            const auto refusal = wifi_access::refusal(verdict);
-            return radble::Result::failure(refusal.code, refusal.message);
-        }
-    }
-    if (wifi_access::interruptsWifi(request.operation)) restartOfflineWait();
-    return radble::Result::success();
-}
-
 void releaseDiagnosticOutputs(void*) {
     streaming::cancelRemoteDrawnPattern();
     discardModifierUpload();
@@ -1247,7 +1216,8 @@ bool initRadBle(NimBLEServer* server) {
                         radble::CAP_ANALOG | radble::CAP_MOTION |
                         radble::CAP_CONNECTIVITY | radble::CAP_INDICATOR |
                         radble::CAP_SENSOR_STREAM,
-        .channels = radble::CHANNEL_SENSOR_STREAM | kDirectOtaChannels,
+        .channels = radble::CHANNEL_SENSOR_STREAM |
+                    radble::CHANNEL_APPLICATION_OTA,
         .resources = RESOURCES.data(),
         .resourceCount = RESOURCES.size(),
         .callbacks = {
@@ -1262,10 +1232,7 @@ bool initRadBle(NimBLEServer* server) {
                                        : ossm->getCurrentState();
             },
             .otaVerifyHandler = nullptr,
-            .authorizeHandler = authorizeRadBle,
-            .leaseStopHandler = [](uint16_t connection, void*) {
-                stopForExpiredLease(connection);
-            },
+            .authorizeHandler = nullptr,
         },
         .context = nullptr,
         .taskStackBytes = kRadBleTaskStackBytes,

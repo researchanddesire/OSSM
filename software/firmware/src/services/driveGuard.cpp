@@ -40,7 +40,6 @@ std::atomic<bool> playing{false};
 std::atomic<bool> brakingNow{false};
 std::atomic<uint32_t> ceilingHz{0};
 std::atomic<float> share{1.0f};
-std::atomic<uint32_t> slowedAtMs{0};  // 0 = not since play began
 std::atomic<uint32_t> generation{0};
 std::atomic<uint8_t> stopPending{static_cast<uint8_t>(Stop::None)};
 std::atomic<bool> hotNow{false};
@@ -123,9 +122,7 @@ __attribute__((noinline)) void stopForAlarm(uint16_t code) {
 // Every 20 ms, in every mode and at rest.
 OSSM_FAST_CODE_WHOLE void tick(void *) {
     if (!motor::hasHat()) {
-        // The OSSM ALT loses its HAT when the servo stops answering. The motor
-        // is as hot as before, so its limits stay until play ends.
-        if (!playing.load()) publishLimits(false, maxMmS, 1.0f);
+        publishLimits(false, maxMmS, 1.0f);
         return;
     }
     const uint32_t now = millis();
@@ -252,10 +249,7 @@ void announce() {
     const AlarmInfo a = describeAlarm(s.alarm);
     Serial.printf("RAD_DRIVE_GUARD {\"available\":%s,\"playing\":%s,\"simulated\":%s,", flag(s.available),
                   flag(s.playing), flag(s.simulated));
-    char header[24];
-    headerText(header, sizeof(header));
-    Serial.printf("\"notice\":\"%s\",\"thermal\":\"%s\",\"header\":\"%s\",", noticeId(s.notice),
-                  thermalName(s.thermal), header);
+    Serial.printf("\"notice\":\"%s\",\"thermal\":\"%s\",", noticeId(s.notice), thermalName(s.thermal));
     printNumber("tempC", s.temperatureC);
     printNumber("peakC", s.peakC);
     printNumber("volts", s.settledVolts);
@@ -338,15 +332,7 @@ void begin() {
         ESP_LOGE("DriveGuard", "Could not start the drive guard timer");
 }
 
-void setPlaying(bool value) {
-    slowedAtMs = 0;
-    playing = value;
-}
-
-void noteSlowed() {
-    const uint32_t now = millis();
-    slowedAtMs = now != 0 ? now : 1;
-}
+void setPlaying(bool value) { playing = value; }
 
 uint32_t speedCeilingHz() { return playing.load() ? ceilingHz.load() : 0; }
 
@@ -385,17 +371,12 @@ Status status() {
 
 void headerText(char *out, unsigned size) {
     const Status s = status();
-    const uint32_t at = slowedAtMs.load();
-    const SlowedBy slowed = at != 0 && millis() - at < slowedHoldMs
-                                ? slowedBy(s.maxMmS * s.thermalSpeedShare, s.supplyTopMmS, s.maxMmS)
-                                : SlowedBy::Nothing;
-    // The servo went silent: only the limits it left behind are worth a header.
-    if (!s.available && slowed == SlowedBy::Nothing) {
+    if (!s.available) {
         if (size) out[0] = '\0';
         return;
     }
-    const bool softening = slowed == SlowedBy::Nothing && s.notice == Notice::Softening;
-    drive_guard::headerText(s.notice, slowed, s.temperatureC, softening ? s.peakVolts : s.settledVolts, out, size);
+    drive_guard::headerText(s.notice, s.temperatureC, s.notice == drive_guard::Notice::Softening ? s.peakVolts : s.settledVolts,
+                            out, size);
 }
 
 bool consoleCommand(const char *command) {

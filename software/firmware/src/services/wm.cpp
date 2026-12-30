@@ -8,10 +8,7 @@
 #include <atomic>
 #include <esp_timer.h>
 
-#include "services/setup_join.h"
-#include "services/setup_portal.h"
 #include "wifi_keeper.h"
-#include "wifi_window.h"
 
 WiFiManager wm;
 Preferences wifiPrefs;
@@ -27,10 +24,6 @@ std::atomic<bool> attemptRunning{false};
 std::atomic<bool> retryRunning{false};
 std::atomic<bool> credentialsChanged{false};
 wifi_keeper::Keeper keeper(keeperFirstWaitMs, keeperLongestWaitMs);
-
-// Asked by the keeper's timer and by the Bluetooth host task.
-portMUX_TYPE offlineMux = portMUX_INITIALIZER_UNLOCKED;
-wifi_window::OfflineWait offlineWait;
 
 // On a short task of its own: the tick runs on the esp_timer task, which has
 // no stack to spare for the Wi-Fi calls.
@@ -56,7 +49,6 @@ void wifiRetryTask(void*) {
 }
 
 void keeperTick(void*) {
-    wifiCountsAsOffline();  // sees the last moment with Wi-Fi
     if (credentialsChanged.exchange(false)) keeper.fresh();
     if (!keeper.due(WiFi.status() == WL_CONNECTED, attemptRunning.load(), lastStationEventMs.load(),
                     millis()))
@@ -81,78 +73,13 @@ void startKeeper() {
 }
 }  // namespace
 
-// How much internal RAM the Wi-Fi driver may take. The Arduino core can start
-// it with numbers of its own or with those of our sdkconfig files. Its own let
-// 32 received packets wait, 1,696 B each: 54 KB, while a drawing leaves about
-// 19 KB free. On the Test Rig (2026-12-24, rad-app#3746) test packets took all
-// 32 during a drawing: 2.4 KB were left, and 13 requests for memory failed.
-// WiFi.useStaticBuffers(true) takes ours; in spite of its name it makes no
-// buffer static. At the limit the driver drops the next packet, as if it had
-// been lost on the air: TCP (the broker, the dashboard, an update) sends it
-// again, a broadcast stays lost. Six hold the full window of a TCP connection
-// (5,760 B, four packets) and two more. ESP-IDF allows no fewer, see the last
-// check below. With eight, nine requests still failed in a drawing at 2 Mbit/s
-// of test packets; with six none did, and messages, new app connections and
-// the reading of a file took as long as before.
-//
-// Every number that this call decides is checked here: CMake can keep an older
-// sdkconfig, and a wrong number shows only once the memory runs out.
-static_assert(CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM == 6,
-              "The Wi-Fi driver must not keep more than 6 received packets (sdkconfig.defaults)");
-static_assert(CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM == 4,
-              "The Wi-Fi driver must keep its 4 fixed receive buffers (sdkconfig.defaults)");
-static_assert(CONFIG_ESP32_WIFI_TX_BUFFER_TYPE == 1 && WIFI_STATIC_TX_BUFFER_NUM == 0 &&
-              WIFI_DYNAMIC_TX_BUFFER_NUM == 32,
-              "The Wi-Fi driver must take memory for sent packets only while it needs it (sdkconfig.defaults)");
-// The access point may send this many packets before it waits for an answer.
-// They have to fit into both kinds of receive buffer (the fixed ones count
-// twice, ESP-IDF's "Wi-Fi Buffer Configure").
-static_assert(WIFI_DEFAULT_RX_BA_WIN == 6 && WIFI_DEFAULT_RX_BA_WIN <= CONFIG_ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM &&
-              WIFI_DEFAULT_RX_BA_WIN <= 2 * CONFIG_ESP32_WIFI_STATIC_RX_BUFFER_NUM,
-              "The Wi-Fi receive window must fit into the receive buffers (sdkconfig.defaults)");
-
-static std::atomic<bool> setupExit{false};
-
-// Answers nothing: it only sees that Exit was chosen, because WiFiManager
-// reports Exit and the time limit alike.
-class SetupExitWatcher : public RequestHandler {
-   public:
-    bool canHandle(HTTPMethod, String uri) override {
-        if (uri == "/exit") setupExit = true;
-        return false;
-    }
-};
-
-// WiFiManager calls this for every setup page it opens, before it registers
-// its own routes. The web server answers a request with the first handler that
-// matches it, upload callbacks included, so these win. The server deletes its
-// handlers when the page closes.
-static void prepareSetupRoutes() {
-    setupExit = false;
-    wm.server->addHandler(new SetupExitWatcher());
-    for (const char *route : setup_portal::REFUSED_ROUTES) {
-        wm.server->on(
-            route, HTTP_ANY,
-            []() {
-                wm.server->sendHeader("Connection", "close");
-                wm.server->send(404, "text/plain", "Not available");
-            },
-            []() {});
-    }
-    wm.server->on(setup_portal::SAVE_ROUTE, HTTP_ANY, setup_join::answerSave);
-}
-
 void initWM() {
-    WiFi.useStaticBuffers(true);
+    WiFi.useStaticBuffers(false);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
 
-    const char *menu[setup_portal::MENU_SIZE];
-    for (std::size_t i = 0; i < setup_portal::MENU_SIZE; ++i)
-        menu[i] = setup_portal::MENU[i];
-    wm.setMenu(menu, setup_portal::MENU_SIZE);
-    wm.setShowInfoUpdate(false);
-    wm.setShowInfoErase(false);
-    wm.setWebServerCallback(prepareSetupRoutes);
+    wm.setSaveConfigCallback([]() {
+        ESP_LOGI("WM", "WiFi credentials saved to NVS");
+    });
 
 #if defined(WIFI_SSID) && defined(WIFI_PASSWORD)
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -160,9 +87,7 @@ void initWM() {
     WiFi.begin();
 #endif
     lastStationEventMs = millis();
-    restartOfflineWait();
     startKeeper();
-    setup_join::begin();
 
     ESP_LOGI("WM", "WiFi initialization complete, status: %d", WiFi.status());
 }
@@ -184,35 +109,6 @@ bool setWiFiCredentials(const String& ssid, const String& password) {
     return true;
 }
 
-bool wifiCountsAsOffline() {
-    const bool connected = WiFi.status() == WL_CONNECTED;
-    portENTER_CRITICAL(&offlineMux);
-    const bool offline = offlineWait.offline(connected, millis());
-    portEXIT_CRITICAL(&offlineMux);
-    return offline;
-}
-
-void restartOfflineWait() {
-    portENTER_CRITICAL(&offlineMux);
-    offlineWait.begin(millis());
-    portEXIT_CRITICAL(&offlineMux);
-}
-
-bool wifiJoinRunning() { return attemptRunning || setup_join::running(); }
-
-void lookForOwnNetwork() {
-    wifi_config_t stored = {};
-    if (WiFi.status() == WL_CONNECTED || attemptRunning ||
-        esp_wifi_get_config(WIFI_IF_STA, &stored) != ESP_OK || stored.sta.ssid[0] == 0) {
-        return;
-    }
-    credentialsChanged = true;
-    lastStationEventMs = millis();
-    WiFi.begin();
-}
-
-bool setupExitChosen() { return setupExit; }
-
 bool connectWiFi() {
     // Read credentials from NVS
     if (!wifiPrefs.begin("wifi", true)) {
@@ -229,7 +125,7 @@ bool connectWiFi() {
         return false;
     }
 
-    ESP_LOGI("WM", "Connecting to the stored Wi-Fi network");
+    ESP_LOGI("WM", "Attempting to connect to WiFi: %s", ssid.c_str());
 
     // The keeper stays out of an attempt that is running, and counts its
     // wait from the attempt's end.
@@ -259,7 +155,7 @@ bool connectWiFi() {
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-        ESP_LOGI("WM", "Connected to Wi-Fi");
+        ESP_LOGI("WM", "Connected to WiFi. IP: %s", WiFi.localIP().toString().c_str());
         return true;
     } else {
         ESP_LOGW("WM", "Failed to connect to WiFi. Status: %d", WiFi.status());

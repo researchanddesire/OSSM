@@ -30,10 +30,8 @@ float calculateSensation(float percent) { return percent * 2 - 100; }
 
 // services/tasks.h: the loop's task runs until its session ends.
 #define OSSM_SOFTWARE_TASKS_H
-#include "mode_start.h"
 namespace Tasks {
 TaskHandle_t runStrokeEngineTaskH = nullptr;
-mode_start::State modeStart = mode_start::State::Ready;
 bool startOperation(TaskFunction_t task, const char *, uint32_t, TaskHandle_t *, void *context) {
     task(context);
     return true;

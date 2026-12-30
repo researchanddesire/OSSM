@@ -96,20 +96,6 @@ namespace ui {
         static const char force[] PROGMEM = "Force";
         static const char accel[] PROGMEM = "Accel";
         static const char max[] PROGMEM = "Max";
-        // While internal RAM has no room for the task that moves the motor, in
-        // the play page's header. It is asked for during five seconds; after
-        // that nothing moves until the mode is opened again (modeGaveUp), also
-        // when there is room later and the page itself comes back.
-        static const char modeWaiting[] PROGMEM = "Waiting for memory";
-        // No room for the page itself, whose task also reads the speed knob.
-        // The machine may be moving then.
-        static const char pageWaitingBody[] PROGMEM =
-            "The knob does nothing until the page is back. Hold the button to stop.";
-        static const char modeGaveUp[] PROGMEM = "Open the mode again";
-        // The page is back and the knob or an app asked for more in the
-        // meantime: the speed waits until it is asked for anew.
-        static const char speedKnobToZero[] PROGMEM = "Turn the knob to 0";
-        static const char speedChange[] PROGMEM = "Change the speed";
 
         // ============================================================
         // Warnings / errors
@@ -158,10 +144,6 @@ namespace ui {
         // Under reasonLowMemory. The most memory is free after a restart.
         static const char updateLowMemoryBody[] PROGMEM =
             "Restart the OSSM\nand try again.";
-        // An update without R+D's signature for exactly this OSSM.
-        static const char updateRefusedTitle[] PROGMEM = "Update Refused";
-        static const char updateRefusedBody[] PROGMEM =
-            "Nothing was changed.\nTry again later or\nask R+D for help.";
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";
@@ -171,8 +153,6 @@ namespace ui {
         static const char reasonLowMemory[] PROGMEM = "Not enough memory";
         static const char reasonCheckFailed[] PROGMEM = "Could not reach server";
         static const char reasonInstallFailed[] PROGMEM = "Install failed";
-        static const char reasonUpdateRefused[] PROGMEM =
-            "Not a valid R+D update";
         static const char reasonPairingFailed[] PROGMEM = "Could not reach server";
         static const char reasonRateLimited[] PROGMEM = "Too many tries";
         static const char reasonReplaced[] PROGMEM = "A newer code exists";
@@ -201,23 +181,6 @@ namespace ui {
         static const char wifiQr[] PROGMEM =
             "WIFI:S:OSSM Setup;T:nopass;;";
         static const char ossmSetup[] PROGMEM = "OSSM Setup";
-        // The setup network closed because nobody used it.
-        static const char wifiClosed[] PROGMEM = "Setup has closed";
-        static const char wifiClosedBody[] PROGMEM =
-            "Nobody used it for\na few minutes.";
-        // The network that was saved on the setup page. Its name is the body
-        // while the OSSM tries it, and then this says why it is not on it.
-        static const char wifiJoining[] PROGMEM = "Connecting...";
-        static const char wifiJoiningBottom[] PROGMEM = "Click to cancel";
-        static const char wifiWrongPassword[] PROGMEM = "Wrong password";
-        static const char wifiWrongPasswordBody[] PROGMEM =
-            "Check it on your phone\nand save it again.";
-        static const char wifiNotFound[] PROGMEM = "Network not found";
-        static const char wifiNotFoundBody[] PROGMEM =
-            "The OSSM needs 2.4 GHz.\nPick a network again.";
-        static const char wifiNotJoined[] PROGMEM = "Can't connect";
-        static const char wifiNotJoinedBody[] PROGMEM =
-            "Check the password, or\nmove closer to the router.";
         // The hold erases the saved network and restarts the OSSM.
         static const char wifiConnected[] PROGMEM =
             "Connected to Wi-Fi.\nHold the button to\nforget it and restart.";

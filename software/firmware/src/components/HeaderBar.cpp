@@ -6,8 +6,6 @@
 #include <services/board.h>
 
 #include "constants/LogTags.h"
-#include "ossm/pattern_controls/pattern_controls.h"
-#include "ossm/play_controls/play_controls.h"
 #include "services/communication/nimble.h"
 #include "ossm/pages/error.h"
 #include "services/boardSupply.h"
@@ -116,9 +114,6 @@ BleStatus getBleStatus() {
 
         updateLEDForMachineStatus();
         pages::tickSupplyPages(boardSupply::poll());
-
-        play_controls::askForPageAgain();
-        pattern_controls::askForPageAgain();
 
         // A page that hides the icons redraws the corner itself.
         const bool redraw = show && (statusChanged || shownChanged);
