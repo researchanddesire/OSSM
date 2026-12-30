@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <functional>
 #include <vector>
 #include <thread>
 #include "../../src/ossm/state/ble.cpp"
@@ -31,7 +32,7 @@ io::Park parkState;
 unsigned parkPolls;
 int entrySubmissions;
 int entryUpdates;
-unsigned finiteReads, legacyQueueReads;
+unsigned finiteReads, legacyQueueReads, slowedNotes;
 double entrySpeed, entryAcceleration;
 bool timedPulses = false, simulateReserve = false;
 // Most tests start a loop with the shaft already resting on the drawing's
@@ -101,6 +102,7 @@ void readFiniteState(State &out, bool checkQueue) {
     }
 }
 uint32_t now() { return clockMs; }
+void noteSlowed() { ++slowedNotes; }
 bool current(uint64_t ticket) { return ticket == revision; }
 bool configureEntry(uint64_t ticket, const State &caps) {
     if (!read(ticket).ready) return false;
@@ -1000,7 +1002,8 @@ void test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns() {
     tick(); // guarded finite move
     feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 6400};
     bool again = false;
-    auto turn = [&]() { return serviceDrawnPattern(revision, 0, &again); };
+    uint32_t over = 0;
+    auto turn = [&]() { return serviceDrawnPattern(revision, 0, &again, &over); };
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_TRUE(again);
     const auto entryReads = finiteReads;
@@ -1018,13 +1021,17 @@ void test_raw_low_water_reenters_with_unlocked_owner_and_bounded_cpu_turns() {
     feedback.queuedUs = 1300;
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_TRUE(again);
+    TEST_ASSERT_EQUAL_UINT32(0, over);
     feedback = {io::Frame::Retry, "pulse_full"};
+    feedback.overUs = 1500;
     TEST_ASSERT_TRUE(turn());
     TEST_ASSERT_FALSE(again); // no spin when the hardware cannot accept a frame
+    TEST_ASSERT_EQUAL_UINT32(1500, over);
     cancelDrawnPattern();
     const auto atStop = frames.size();
     TEST_ASSERT_FALSE(turn());
     TEST_ASSERT_FALSE(again);
+    TEST_ASSERT_EQUAL_UINT32(0, over);
     TEST_ASSERT_EQUAL_UINT(atStop, frames.size());
     PatternWork stopped;
     TEST_ASSERT_TRUE(stoppedPatternWork(stopped));
@@ -1364,6 +1371,120 @@ void test_full_stroke_high_speed_and_live_changes_preserve_phase_and_limits() {
     }
     TEST_ASSERT_EQUAL_UINT(40, peaks);
     TEST_ASSERT_EQUAL_INT(0, stops);
+}
+
+// The fastest 10 ms and the hardest change between two rows, in steps/s and
+// steps/s^2. A row's target is a whole step, so both are a little too high.
+struct Motion { double fastest = 0, hardest = 0; int32_t lowest = INT32_MAX, highest = INT32_MIN; };
+static Motion motionOf(size_t from) {
+    Motion m;
+    for (size_t i = from; i < frames.size(); ++i) {
+        m.lowest = std::min(m.lowest, frames[i]);
+        m.highest = std::max(m.highest, frames[i]);
+        if (i >= from + 5) m.fastest = std::max(m.fastest, std::abs(frames[i] - frames[i - 5]) / .010);
+        if (i >= from + 2) m.hardest = std::max(m.hardest, std::abs(frames[i] - 2. * frames[i - 1] + frames[i - 2]) / 4e-6);
+    }
+    return m;
+}
+
+// The motor or its supply can't keep up (drive_guard). A drawing at Speed 100
+// then plays slower, over the same stroke, and Speed stays what it was. The
+// ceiling moves while it plays, on a warming motor many times a second.
+void test_a_ceiling_slows_a_drawing_without_a_jump_and_keeps_its_stroke() {
+    const char smooth[] = "000a254f7fb0daf5fff5dab07f4f250a";
+    motor.from = -3600; // 180 mm
+    motor.to = 0;
+    motor.speed = 20000; // 100 %
+    motor.acceleration = 500000;
+    TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(smooth, sizeof(smooth)-1, 500, revision)));
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    tick(3);
+    simulateReserve = true; // a planner that comes too late ends the drawing with pulse_underrun
+    reserveThrough = clockMs + 16;
+    const auto play = [&](unsigned ms, const std::function<double(unsigned)> &ceiling) {
+        const auto from = frames.size();
+        for (unsigned at = 0; at < ms; ++at) {
+            if (at % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+            motor.ceiling = ceiling(at);
+            tick();
+            TEST_ASSERT_TRUE(drawnPatternActive());
+            const auto speed = drawnPatternStatus().speed;
+            TEST_ASSERT_EQUAL_DOUBLE(100, speed.speedPct);
+            TEST_ASSERT_EQUAL_DOUBLE(1000, speed.nominalMmS);
+        }
+        return from;
+    };
+    const auto steady = [&](double ceiling) {
+        play(1000, [&](unsigned) { return ceiling; });
+        const auto m = motionOf(play(4000, [&](unsigned) { return ceiling; }));
+        TEST_ASSERT_INT32_WITHIN(2, motor.from, m.lowest);
+        TEST_ASSERT_INT32_WITHIN(2, motor.to, m.highest);
+        return m;
+    };
+    // The play screen says "slowed" all the time while a ceiling holds the
+    // drawing back, and never otherwise.
+    const auto notes = [&](unsigned ms, const std::function<double(unsigned)> &ceiling) {
+        slowedNotes = 0;
+        play(ms, ceiling);
+        return slowedNotes;
+    };
+    const auto start = frames.size();
+    TEST_ASSERT_DOUBLE_WITHIN(500, 20000, steady(0).fastest);
+    TEST_ASSERT_EQUAL_DOUBLE(20000, 20 * std::round(drawnPatternStatus().speed.plannedPeakMmS / 10) * 10);
+    TEST_ASSERT_EQUAL_UINT(0, notes(1000, [](unsigned) { return 0.; }));
+
+    TEST_ASSERT_DOUBLE_WITHIN(350, 17480, steady(17480).fastest); // a supply of 19 V
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(874, drawnPatternStatus().speed.plannedPeakMmS);
+    TEST_ASSERT_EQUAL_UINT(1000, notes(1000, [](unsigned) { return 17480.; }));
+    TEST_ASSERT_DOUBLE_WITHIN(350, 10000, steady(10000).fastest); // a motor at 75 C
+    TEST_ASSERT_DOUBLE_WITHIN(500, 20000, steady(0).fastest);
+    TEST_ASSERT_EQUAL_UINT(0, notes(1000, [](unsigned) { return 0.; }));
+
+    // 1 % of the speed at a time, down and up again, as drive_guard reports it.
+    const auto moving = play(12000, [](unsigned at) {
+        const double way = at < 6000 ? 1 - at / 12000. : at / 12000.;
+        return std::floor(way * 100) * 200;
+    });
+    const auto m = motionOf(moving);
+    TEST_ASSERT_INT32_WITHIN(2, motor.from, m.lowest);
+    TEST_ASSERT_INT32_WITHIN(2, motor.to, m.highest);
+    TEST_ASSERT_DOUBLE_WITHIN(500, 20000, steady(0).fastest);
+
+    // Never harder than the acceleration of the moves, a whole step more or less.
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(500000 + 2 / 4e-6, motionOf(start).hardest);
+    TEST_ASSERT_EQUAL_INT(0, stops);
+}
+
+// The way to a drawing's first point keeps under the ceiling as well, also
+// when the drawing itself stands still and has no speed of its own.
+void test_the_way_to_the_first_point_stays_under_the_ceiling() {
+    restAtEntry = false;
+    timedPulses = true;
+    motor.from = -3600;
+    motor.to = 0;
+    motor.speed = 20000;
+    motor.acceleration = 500000;
+    feedback = {io::Frame::Accepted, nullptr, 0, drawn_pattern::FrameTiming::Running, 0, 16000};
+    const char smooth[] = "000a254f7fb0daf5fff5dab07f4f250a", flat[] = "00000000000000000000000000000000";
+    for (const char *shape : {smooth, flat}) {
+        double fastest[2]{};
+        for (const double ceiling : {0., 8000.}) {
+            frames.clear();
+            nextPulseAt = 0;
+            motor.position = -3600;
+            motor.ceiling = ceiling;
+            TEST_ASSERT_EQUAL_INT(int(PatternStart::Accepted), int(startDrawnPattern(shape, 32, 500, revision)));
+            for (unsigned ms = 1; ms <= 5000 && std::string(drawnPatternStatus().stage) != "playing"; ++ms) {
+                tick();
+                if (ms % 1000 == 0) TEST_ASSERT_TRUE(renewDrawnPattern(revision));
+            }
+            TEST_ASSERT_EQUAL_STRING("playing", drawnPatternStatus().stage);
+            fastest[ceiling > 0] = motionOf(0).fastest;
+            cancelDrawnPattern();
+        }
+        TEST_ASSERT_GREATER_THAN_DOUBLE(14000, fastest[0]);
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE(8100, fastest[1]);
+    }
 }
 
 void test_rate_stamp_history_uses_accepted_frames_and_preserves_real_prefill_time() {
@@ -3040,6 +3161,8 @@ void test_a_held_approach_waits_until_the_way_is_free() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_a_ceiling_slows_a_drawing_without_a_jump_and_keeps_its_stroke);
+    RUN_TEST(test_the_way_to_the_first_point_stays_under_the_ceiling);
     RUN_TEST(test_a_held_drawing_waits_rejoins_and_keeps_its_time);
     RUN_TEST(test_the_command_stays_close_to_a_held_carriage);
     RUN_TEST(test_a_held_drawing_pauses_resumes_and_stops);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <random>
 
 #include "../../src/services/leadLimit.h"
@@ -177,6 +178,71 @@ void test_next_move_from_rest_is_softer() {
     TEST_ASSERT_DOUBLE_WITHIN(2, msOfRamp(4000), msForFiveMm());
 }
 
+// ------------------------------------- a move that is slowed is reported
+
+namespace {
+// From rest to rest, in ms.
+int msOfMove(double mm, double mmS, double mmS2, double ceilingMmS) {
+    MotionAxis &axis = ossm::begin();
+    ossm::protect(1, ceilingMmS);
+    axis.setSpeedInHz(steps(mmS));
+    axis.setAcceleration(steps(mmS2));
+    axis.moveTo(steps(mm));
+    int ms = 0;
+    for (; axis.isRunning() && ms < 20000; ++ms) ossm::runMs(1);
+    return ms;
+}
+}  // namespace
+
+// The play screen says "slowed" for these moves, so the word is only true if
+// the ceiling makes them take longer. A short stroke never gets up to its
+// speed, and a ceiling above that changes nothing.
+void test_a_move_is_reported_as_slowed_when_the_ceiling_makes_it_longer() {
+    int longer = 0, same = 0;
+    for (double mm : {5., 10., 20., 40., 80., 160.}) {
+        for (double mmS2 : {2000., 10000., 50000.}) {
+            for (double mmS : {100., 300., 600., 1000.}) {
+                for (double ceiling : {300., 500., 883.}) {
+                    const int free = msOfMove(mm, mmS, mmS2, 0);
+                    const int before = ossm::slowedMoves();
+                    const int held = msOfMove(mm, mmS, mmS2, ceiling);
+                    const bool reported = ossm::slowedMoves() != before;
+                    // Between the two, the ceiling costs less than the ramp's
+                    // own rounding.
+                    if (held > free + 2) {
+                        TEST_ASSERT_TRUE(reported);
+                        ++longer;
+                    } else if (reported) {
+                        TEST_ASSERT_LESS_THAN_DOUBLE(std::sqrt(mm * mmS2) * 1.001, ceiling);
+                    } else {
+                        TEST_ASSERT_INT_WITHIN(1, free, held);
+                        ++same;
+                    }
+                }
+            }
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(40, longer);
+    TEST_ASSERT_GREATER_THAN_INT(80, same);
+}
+
+// Strokes: every one while the ceiling holds, none after it has let go.
+void test_strokes_are_reported_while_the_ceiling_holds_them() {
+    ossm::begin();
+    ossm::Strokes strokes(100, 60);
+    const auto reported = [](double ms) {
+        const int before = ossm::slowedMoves();
+        ossm::runMs(ms);
+        return ossm::slowedMoves() - before;
+    };
+    TEST_ASSERT_EQUAL_INT(0, reported(3000));
+    ossm::protect(1, 300);
+    TEST_ASSERT_GREATER_THAN_INT(4, reported(3000));
+    ossm::protect(1, 0);
+    reported(1000);  // the stroke that was under way
+    TEST_ASSERT_EQUAL_INT(0, reported(3000));
+}
+
 // ------------------------------------------------- the Force Limit's brake
 
 void test_force_limits_brake_is_never_softened() {
@@ -198,6 +264,146 @@ void test_force_limits_brake_is_never_softened() {
     }
     TEST_ASSERT_LESS_THAN_DOUBLE(20, way[0]);
     TEST_ASSERT_DOUBLE_WITHIN(oneStep, way[0], way[1]);
+}
+
+// ---------------------------- Speed 0 at any point of what the strokes do
+
+namespace {
+constexpr double playedMm = 60, playedSpeed = 40, bodyMm = 30;
+
+// What the strokes are about to do when Speed 0 comes, and how long they take
+// for it.
+struct Moment {
+    const char *what;
+    double ms;
+    void (*playTo)(ossm::Strokes &strokes);
+};
+
+void run(double untilMm) {
+    while (ossm::carriageMm() < untilMm) ossm::runMs(1);
+}
+
+const Moment moments[] = {
+    {"the next stroke", 12, [](ossm::Strokes &strokes) { run(playedMm - 0.2); }},
+    {"a remote's speed", 4,
+     [](ossm::Strokes &strokes) {
+         run(30);
+         strokes.remoteSpeed(playedSpeed + 5);
+     }},
+    {"the Force Limit", 60,
+     [](ossm::Strokes &strokes) {
+         strokes.body(bodyMm);
+         run(bodyMm + 0.5);
+     }},
+    {"what holds the carriage gives way", 12,
+     [](ossm::Strokes &strokes) {
+         strokes.body(bodyMm);
+         run(bodyMm + 0.5);
+         ossm::runMs(45);
+         strokes.body(1000);
+     }},
+    {"the way back from what holds it", 60,
+     [](ossm::Strokes &strokes) {
+         strokes.body(bodyMm);
+         run(bodyMm + 0.5);
+         ossm::runMs(100);
+     }},
+};
+const Moment &forceLimitEndsAStroke = moments[2];
+
+std::unique_ptr<ossm::Strokes> play(const Moment &moment, bool warmUp) {
+    ossm::begin();
+    if (warmUp) {
+        ossm::warmUp(true, 10 * playedSpeed);
+        ossm::keepLooking();
+    }
+    auto strokes = std::make_unique<ossm::Strokes>(playedMm, playedSpeed);
+    moment.playTo(*strokes);
+    return strokes;
+}
+
+// Speed 0 at every point of the strokes' work in that moment, and again with the
+// strokes going on at every point of that stop. Each time `then` gets the
+// strokes, how long the stop took and how far the carriage went in it.
+struct Stop {
+    ossm::Strokes &strokes;
+    double ms, mm;
+    const char *what;
+};
+void stopEverywhereIn(const Moment &moment, bool warmUp, void (*then)(const Stop &)) {
+    const std::vector<int> points = play(moment, warmUp)->pointsOfChanges(moment.ms);
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(10, points.size(), moment.what);
+    for (const int point : points) {
+        bool strokesFirst = true;
+        for (int later = 0; strokesFirst; ++later) {
+            char what[128];
+            std::snprintf(what, sizeof what, "%s: at point %d, the strokes go on at %d", moment.what, point, later);
+            const auto strokes = play(moment, warmUp);
+            strokes->haltAt(point);
+            const double from = ossm::carriageMm();
+            const double ms = strokes->stop(later, strokesFirst);
+            strokesFirst = strokesFirst || later == 0;
+            then({*strokes, ms, std::fabs(ossm::carriageMm() - from), what});
+        }
+    }
+}
+
+// The stop holds as any other does, and nothing moves after it until the next
+// speed.
+void stopAtEveryPoint(bool warmUp) {
+    for (const Moment &moment : moments) stopEverywhereIn(moment, warmUp, [](const Stop &stop) {
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(220, stop.ms, stop.what);
+        // From 450 mm/s, in 0.2 s at most.
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(48, stop.mm, stop.what);
+        const double at = ossm::carriageMm();
+        ossm::runMs(100);
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, at, ossm::carriageMm(), stop.what);
+        stop.strokes.start(20);
+        ossm::runMs(200);
+        TEST_ASSERT_GREATER_THAN_DOUBLE_MESSAGE(1, std::fabs(ossm::carriageMm() - at), stop.what);
+    });
+}
+}  // namespace
+
+void test_stop_holds_at_every_point_of_the_strokes() { stopAtEveryPoint(false); }
+void test_stop_holds_at_every_point_of_the_strokes_in_warm_up() { stopAtEveryPoint(true); }
+
+// The Force Limit ends a stroke with a harder brake than the stroke's own. That
+// one is over with the stroke, also when Speed 0 comes during it.
+void test_strokes_after_a_stop_have_their_own_brake() {
+    static double own;
+    play(moments[0], false);  // strokes without a body
+    own = ossm::brake();
+    TEST_ASSERT_GREATER_THAN_DOUBLE(1000, own);
+    stopEverywhereIn(forceLimitEndsAStroke, false, [](const Stop &stop) {
+        ossm::runMs(100);
+        stop.strokes.start(20);
+        for (int ms = 0; ms < 300; ++ms) {
+            ossm::runMs(1);
+            TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(1.01 * own, ossm::brake(), stop.what);
+        }
+    });
+}
+
+// At the turn the carriage stands. Speed 0 finds nothing that runs and is over
+// at once, while the next stroke may already be on its way to the axis.
+void test_stop_holds_while_the_carriage_stands_at_the_turn() {
+    const Moment &turn = moments[0];
+    for (bool warmUp : {false, true}) {
+        int stood = 0;
+        for (const int point : play(turn, warmUp)->pointsOfChanges(turn.ms)) {
+            const auto strokes = play(turn, warmUp);
+            strokes->haltAt(point);
+            const double at = ossm::carriageMm();
+            if (strokes->stop() > 0) continue;  // the next stroke runs
+            ++stood;
+            ossm::runMs(500);
+            char what[48];
+            std::snprintf(what, sizeof what, "Warm Up %d, at point %d", warmUp, point);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(oneStep, at, ossm::carriageMm(), what);
+        }
+        TEST_ASSERT_GREATER_THAN_INT(10, stood);
+    }
 }
 
 // ---------------------------------------- Warm Up's lead limit, and its end
@@ -287,7 +493,13 @@ int main() {
     RUN_TEST(test_move_that_only_gets_another_target_keeps_its_brake);
     RUN_TEST(test_lead_limit_does_not_bring_a_softer_brake);
     RUN_TEST(test_next_move_from_rest_is_softer);
+    RUN_TEST(test_a_move_is_reported_as_slowed_when_the_ceiling_makes_it_longer);
+    RUN_TEST(test_strokes_are_reported_while_the_ceiling_holds_them);
     RUN_TEST(test_force_limits_brake_is_never_softened);
+    RUN_TEST(test_stop_holds_at_every_point_of_the_strokes);
+    RUN_TEST(test_stop_holds_at_every_point_of_the_strokes_in_warm_up);
+    RUN_TEST(test_strokes_after_a_stop_have_their_own_brake);
+    RUN_TEST(test_stop_holds_while_the_carriage_stands_at_the_turn);
     RUN_TEST(test_lead_limit_has_no_work_outside_warm_up);
     RUN_TEST(test_lead_limit_slows_the_pulses_in_warm_up_and_ends_with_it);
     RUN_TEST(test_lead_record_stays_until_reset_and_a_new_session_learns_afresh);

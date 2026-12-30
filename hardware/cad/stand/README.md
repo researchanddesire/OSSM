@@ -32,20 +32,38 @@ upper, motor adapter, dogbones and one-piece lever with integral pivot loop.
 It is used by the editable actuator assembly; the Mini/BOM references above
 remain available as their matched earlier set.
 
+## Pivot-plate stand
+
+This is Stand 1.0, the stand the OSSM ships with. Its printed parts:
+
+- [Pivot plate 1](pivot-plate-1.step) (right) and [pivot plate 2](pivot-plate-2.step) (left)
+- [Handle spacer](handle-spacer.step), eight per stand
+- [Foot](foot.step), four, and [end cap](end-cap.step), six
+- The PitClamp Mini on the arm: [lower v1.1](pitclamp-lower-v1.1.step), the upper
+  and handle above, and the [hex](pitclamp-dogbone-hex.step) and
+  [round](pitclamp-dogbone-round.step) dogbones
+
+It also takes two M6 × 25 adjustable handles and two 38 mm rubber washers. All
+its parts are in the [parts list](../../bom.csv), and its build guide is Stand
+1.0 on
+[ohai.researchanddesire.com/ossm/build-guides](https://ohai.researchanddesire.com/ossm/build-guides).
+Stand 0.0 there is the same stand with the earlier PitClamp Mini, whose
+[handle](pitclamp-handle.step) is a separate part.
+
 ## Lower pivot
 
 [Lower Pitclamp pivot](lower-pivot/) includes the active lower clamp, the
 passive pivot, the reinforced print project and both stand assemblies.
 
-These are the two stands the OSSM ships with. Every hinge has one active
+The two stands built with it are not released yet. Every hinge has one active
 lower PitClamp on one side of the arm and one passive pivot on the other:
 
 - **1-arm stand:** the single hinge.
 - **2-arm stand:** the double hinge, two arms in series, so two active lower
   PitClamps and two passive pivots.
 
-Their parts and quantities are in [the BOM](../../BOM.md#stands). They use
-only fastener sizes the OSSM already ships.
+The parts of one hinge are in [its own notes](lower-pivot/README.md#how-a-hinge-is-built),
+not in the parts list. The stands use only fastener sizes the OSSM already ships.
 
 ## Multicolor PCB cover
 
@@ -53,15 +71,3 @@ only fastener sizes the OSSM already ships.
 [STEP](pcb-mount-lid-multicolor.step) ·
 [3MF](../../print-files/3mf/pcb-mount-lid-multicolor.3mf) ·
 [Printing notes](../../print-files/3mf/README.md)
-
-## Discontinued: pivot-plate stand
-
-The pivot-plate stand is no longer made. Its files stay here for existing
-stands:
-
-- [Pivot plate 1](pivot-plate-1.step) (right) and [pivot plate 2](pivot-plate-2.step) (left)
-- [Handle spacer](handle-spacer.step), eight per stand
-
-It also used two M6 × 25 adjustable handles and two 38 mm rubber washers. Its
-build guides, Stand Build Guide 0.1 and 0.0, are listed on
-[ohai.researchanddesire.com/ossm/build-guides](https://ohai.researchanddesire.com/ossm/build-guides).

@@ -2,6 +2,9 @@
 
 Designed by **Alex - R+D** for OSSM stands using 3030 extrusion.
 
+The two stands built with these parts are not released yet. The OSSM ships with
+the [pivot-plate stand](../README.md#pivot-plate-stand).
+
 Both configurations are included in the [OSSM assembly](../../ossm-assembly.FCStd).
 
 ## How a hinge is built
