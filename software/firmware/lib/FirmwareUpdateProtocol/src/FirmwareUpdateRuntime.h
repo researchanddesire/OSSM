@@ -240,8 +240,10 @@ class ArtifactConnection {
     const std::uint32_t started_ = now();
 };
 
+// `beforeSwitch` runs when the whole image is in flash and right, before the
+// OSSM can start from it.
 inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
-                                    String &error) {
+                                    String &error, void (*beforeSwitch)() = nullptr) {
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
     mbedtls_sha256_starts_ret(&sha, 0);
@@ -295,6 +297,7 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
         Update.abort();
         return false;
     }
+    if (beforeSwitch != nullptr) beforeSwitch();
     if (!Update.end(true)) {
         error = "artifact finalization failed";
         return false;
@@ -309,7 +312,8 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
 // itself is checked against the same hash before the OSSM can start from it.
 inline bool installSignedApplication(const Decision &decision,
                                      const std::string &signedApplicationSha256,
-                                     String &error) {
+                                     String &error,
+                                     void (*beforeSwitch)() = nullptr) {
     const Artifact *offered = offeredApplication(decision);
     if (offered == nullptr) {
         error = "release has no application artifact";
@@ -327,7 +331,7 @@ inline bool installSignedApplication(const Decision &decision,
         error = "application image is not the signed image";
         return false;
     }
-    return installStreamedArtifact(application, U_FLASH, error);
+    return installStreamedArtifact(application, U_FLASH, error, beforeSwitch);
 }
 
 }  // namespace firmware

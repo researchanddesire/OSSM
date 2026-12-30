@@ -55,6 +55,12 @@ namespace ui {
         static const char beltSlippedBody[] PROGMEM =
             "Take your hands away. The rod moves when you click.";
         static const char beltSlippedBottom[] PROGMEM = "Click to home";
+        // After a crash of a version that is new here: the page waits for a
+        // click, which homes.
+        static const char restartedTitle[] PROGMEM = "OSSM Restarted";
+        static const char restartedBody[] PROGMEM =
+            "Move clear of the rod. It goes all the way out when you click.";
+        static const char restartedBottom[] PROGMEM = "Click to home";
         // While homing, with the voltage the board reads. The Error page has
         // its own text (motor_safety_text::noPower).
         static const char lowSupplyTitle[] PROGMEM = "Low Power";
@@ -162,6 +168,11 @@ namespace ui {
         static const char updateRefusedTitle[] PROGMEM = "Update Refused";
         static const char updateRefusedBody[] PROGMEM =
             "Nothing was changed.\nTry again later or\nask R+D for help.";
+        // A new version that kept crashing, or that the boot loader sent back.
+        // With both versions; each has up to 11 characters.
+        static const char updateUndoneTitle[] PROGMEM = "Update Undone";
+        static const char updateUndoneBody[] PROGMEM = "%s had a problem.\n%s is back.";
+        constexpr int updateUndoneSize = 56;
         static const char updateAvailableTitle[] PROGMEM = "Update Available";
         static const char updateAvailableBottom[] PROGMEM = "Click to install";
         static const char pairingFailedTitle[] PROGMEM = "Pairing Failed";

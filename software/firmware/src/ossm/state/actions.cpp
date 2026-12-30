@@ -16,6 +16,8 @@
 #include "ossm/pages/preflight.h"
 #include "ossm/pages/update.h"
 #include "services/boardSupply.h"
+#include "services/newVersion.h"
+#include "services/restAgain.h"
 #include "services/ossmHatMode.h"
 #include "ossm/state/ble.h"
 #include "ossm/state/bluetooth.h"
@@ -193,6 +195,22 @@ bool ossmBeltTensionSlipped() { return belt_tension_test::beltSlippedThisSession
 void ossmDrawBeltSlipped() { pages::drawBeltSlipped(); }
 
 void ossmNoteRehomeAfterSlip() { belt_tension_test::noteRehomeAfterSlip(); }
+
+bool ossmRestsAfterRestart() { return newVersion::rests(); }
+
+void ossmDrawRestarted() { pages::drawRestarted(); }
+
+bool ossmUpdateUndone() { return newVersion::undone() != nullptr; }
+
+void ossmShowUpdateUndone() {
+    networkStatus.error = "update-undone";
+    pages::drawUpdateFailed();
+    newVersion::undoneShown();
+}
+
+void ossmReadUpdateFailed() {
+    if (ossmPressedOnDevice()) newVersion::undoneRead();
+}
 
 void ossmResetSettingsSimplePen() {
     sessionId = uuid();
@@ -414,7 +432,10 @@ void ossmSetNetworkError(const char *code) {
 
 void ossmSetHomed(const HomingPassDone &event) {
     completeMotorHomingSession(event.ticket);
-    if (calibration.isHomed) belt_tension_test::forgetSlip();
+    if (!calibration.isHomed) return;
+    belt_tension_test::forgetSlip();
+    newVersion::homed();
+    restAgain::homed();
 }
 
 void ossmSetNotHomed() {

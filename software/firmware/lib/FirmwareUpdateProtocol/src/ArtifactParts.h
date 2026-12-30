@@ -13,7 +13,9 @@
 //
 // No Arduino code in here: test/test_artifact_parts loads whole images through
 // it, from a server that cuts its pieces the way our storage does. The
-// connection and the flash are in FirmwareUpdateRuntime.h.
+// connection and the flash are each firmware's own: ArtifactInstall.h in the
+// Trainer, FirmwareUpdateRuntime.h in the OSSM. This file is the same in both;
+// change both together.
 
 #include <algorithm>
 #include <cctype>
@@ -24,7 +26,9 @@
 
 namespace firmware::parts {
 
-// The size of a part, and what a short memory brings it down to.
+// The size of a part, and what a short memory brings it down to. A firmware
+// with more memory may begin with larger ones, because every part costs a
+// round trip.
 constexpr std::uint32_t LARGEST = 4096;
 constexpr std::uint32_t SMALLEST = 1024;
 
@@ -36,9 +40,13 @@ constexpr std::uint32_t GOOD_PARTS = 8;
 constexpr std::size_t HEADER_ROOM = 1536;
 constexpr std::size_t TLS_ROOM = 365;
 
+// No piece carries more than this. A longer answer comes in several, and they
+// are held one after the other.
+constexpr std::size_t LARGEST_PIECE = 16384;
+
 // The block of memory that an answer with `size` bytes of the image needs.
 constexpr std::size_t blockFor(std::uint32_t size) {
-    return size + HEADER_ROOM + TLS_ROOM;
+    return std::min(size + HEADER_ROOM, LARGEST_PIECE) + TLS_ROOM;
 }
 
 // The largest part, up to `limit`, whose answer fits into `room` bytes. 0 if
@@ -58,11 +66,14 @@ constexpr std::uint32_t sizeFor(std::size_t room, std::uint32_t limit) {
 // Two breaks close together count as short memory all the same.
 class PartLimit {
   public:
+    explicit PartLimit(std::uint32_t largest = LARGEST)
+        : largest_(largest), size_(largest) {}
+
     std::uint32_t size() const { return size_; }
 
     void arrived() {
         ++inARow_;
-        if (size_ == LARGEST || inARow_ < toGrow_) return;
+        if (size_ == largest_ || inARow_ < toGrow_) return;
         size_ *= 2;
         inARow_ = 0;
     }
@@ -78,7 +89,8 @@ class PartLimit {
     }
 
   private:
-    std::uint32_t size_ = LARGEST;
+    std::uint32_t largest_;
+    std::uint32_t size_;
     std::uint32_t inARow_ = GOOD_PARTS;  // no break so far
     std::uint32_t toGrow_ = 0;
 };
@@ -182,27 +194,15 @@ enum class Step {
     Stop,
 };
 
-// One request and its answer.
+// Reads the next `left` bytes of an answer and hands them on.
+//
+// Never inline: its buffer would then lie on the stack below the handshake of
+// a new connection, which is the deepest that the update's task ever gets.
 template <typename Connection, typename Write>
-Step loadPart(Connection &connection, Write &write, const Range &range,
-              std::uint32_t total, std::uint32_t started, Result &result) {
-    const Answer answer = connection.ask(range);
-    ++result.requests;
-    result.status = answer.status;
-    const Verdict verdict = judge(answer, range, total);
-    if (verdict == Verdict::Again || verdict == Verdict::Refused) {
-        if (answer.status == NO_ANSWER) {
-            result.error = INCOMPLETE;
-            return Step::BrokeOff;
-        }
-        result.error = answer.status == NOT_CONNECTED
-                           ? "artifact connection failed"
-                           : "artifact server gave another answer";
-        return verdict == Verdict::Again ? Step::Again : Step::Stop;
-    }
-
+__attribute__((noinline)) Step readPart(Connection &connection, Write &write,
+                                        std::uint32_t left,
+                                        std::uint32_t started, Result &result) {
     unsigned char buffer[1024];
-    std::uint32_t left = verdict == Verdict::Whole ? total : range.length();
     while (left > 0) {
         if (connection.now() - started >= LONGEST_MS) {
             result.error = TOO_LONG;
@@ -224,8 +224,33 @@ Step loadPart(Connection &connection, Write &write, const Range &range,
     return Step::Done;
 }
 
+// One request and its answer.
+template <typename Connection, typename Write>
+Step loadPart(Connection &connection, Write &write, const Range &range,
+              std::uint32_t total, std::uint32_t started, Result &result) {
+    const Answer answer = connection.ask(range);
+    ++result.requests;
+    result.status = answer.status;
+    const Verdict verdict = judge(answer, range, total);
+    if (verdict == Verdict::Again || verdict == Verdict::Refused) {
+        if (answer.status == NO_ANSWER) {
+            result.error = INCOMPLETE;
+            return Step::BrokeOff;
+        }
+        result.error = answer.status == NOT_CONNECTED
+                           ? "artifact connection failed"
+                           : "artifact server gave another answer";
+        return verdict == Verdict::Again ? Step::Again : Step::Stop;
+    }
+
+    return readPart(connection, write,
+                    verdict == Verdict::Whole ? total : range.length(), started,
+                    result);
+}
+
 // Loads the `total` bytes of an image and hands them to
 // write(unsigned char *bytes, std::size_t size), which returns false to stop.
+// `largest`: the size of a part, SMALLEST times a power of two.
 //
 // Connection:
 //   bool isOpen()
@@ -239,10 +264,11 @@ Step loadPart(Connection &connection, Write &write, const Range &range,
 //   std::uint32_t now()         in milliseconds
 //   void pause(std::uint32_t ms, const Result &)  before the next try
 template <typename Connection, typename Write>
-Result load(Connection &connection, std::uint32_t total, Write &&write) {
+Result load(Connection &connection, std::uint32_t total, Write &&write,
+            std::uint32_t largest = LARGEST) {
     Result result;
     const std::uint32_t started = connection.now();
-    PartLimit limit;
+    PartLimit limit(largest);
     int failedInARow = 0;
     while (result.bytes < total) {
         if (connection.now() - started >= LONGEST_MS) {
